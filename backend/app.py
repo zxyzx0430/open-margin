@@ -401,6 +401,8 @@ app.add_middleware(LimitOAuthRequests)
 
 @asynccontextmanager
 async def finance_lifespan(application):
+    with db_connection():
+        pass
     async with mcp.session_manager.run():
         yield
 
@@ -410,7 +412,7 @@ app.router.lifespan_context = finance_lifespan
 async def record_device_sync(request: Request, call_next):
     response = await call_next(request)
     if (
-        response.status_code == 200
+        response.status_code in (200, 201)
         and request.url.path in DEVICE_SYNC_PATHS
         and request.headers.get("x-device-token")
         and is_device_user_agent(request.headers.get("user-agent"))

@@ -97,7 +97,8 @@ class BackupRegressionTests(unittest.TestCase):
         with sqlite_connect(finance) as db:
             db.execute("CREATE TABLE ledger_settings(key TEXT PRIMARY KEY, value TEXT)")
         with sqlite_connect(wallos) as db:
-            db.execute("CREATE TABLE fixture(value TEXT)")
+            db.execute("CREATE TABLE open_margin_calendar_feeds(owner_id INTEGER, token_hash TEXT)")
+            db.execute("INSERT INTO open_margin_calendar_feeds VALUES(1,'synthetic_hash')")
         folder = self.root / "backups"
         with patch.multiple(backup, SOURCES={"transactions": finance, "wallos": wallos},
                             OAUTH_DB=self.root / "missing-oauth.sqlite3", BACKUPS=folder):
@@ -119,6 +120,10 @@ class BackupRegressionTests(unittest.TestCase):
                 self.assertEqual(restored.execute(key).fetchone(), ("1",))
             with sqlite_connect(finance) as original:
                 self.assertIsNone(original.execute(key).fetchone())
+            with sqlite_connect(completed / "wallos.sqlite3") as restored:
+                self.assertEqual(restored.execute("SELECT count(*) FROM open_margin_calendar_feeds").fetchone(), (0,))
+            with sqlite_connect(wallos) as original:
+                self.assertEqual(original.execute("SELECT count(*) FROM open_margin_calendar_feeds").fetchone(), (1,))
 
 if __name__=="__main__":
     unittest.main()

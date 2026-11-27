@@ -64,6 +64,8 @@ def schema(db: sqlite3.Connection) -> None:
         db.execute("INSERT OR IGNORE INTO ledger_settings(key,value) VALUES('sync_v2_server_id',?)",
                    (uuid.uuid4().hex,))
     if db.execute("DELETE FROM ledger_settings WHERE key='restore_requires_new_sync_id'").rowcount:
+        from oauth_support import rotate_owner_generation
+        rotate_owner_generation()
         db.execute("UPDATE ledger_settings SET value=? WHERE key='sync_v2_server_id'", (uuid.uuid4().hex,))
     # Seed pre-existing transactions exactly once. This migration is safe for
     # online SQLite backups and does not change pre-existing ledger rows.
@@ -462,8 +464,15 @@ def _reconcile_wallos(db: sqlite3.Connection, wallos_subs, now_ms: int | None = 
     for wid, sub in wallos_by_id.items():
         w_hash = _wallos_sub_hash(sub)
         meta = meta_by_wallos_id.get(wid)
+        native_identity = sub.get("sync_uuid")
+        if meta is not None and native_identity and native_identity != meta["sync_uuid"]:
+            db.execute("""UPDATE subscription_sync_meta SET wallos_id=NULL,
+                deleted_at_ms=COALESCE(deleted_at_ms, MAX(updated_at_ms+1,?)),
+                updated_at_ms=MAX(updated_at_ms+1,?), revision=revision+1 WHERE sync_uuid=?""",
+                (now_ms, now_ms, meta["sync_uuid"]))
+            meta = None
         if meta is None:
-            sync_uuid = sub.get("sync_uuid") or str(uuid.uuid4())
+            sync_uuid = native_identity or str(uuid.uuid4())
             if db.execute("SELECT 1 FROM subscription_sync_meta WHERE sync_uuid=?", (sync_uuid,)).fetchone():
                 continue
             db.execute(
@@ -677,7 +686,7 @@ def subscriptions_push(body: SubscriptionPushRequest):
                 try:
                     if deleted:
                         if remote is not None:
-                            wallos_api.delete(wid, expected_version=remote.get("wallos_version"))
+                            wallos_api.delete(wid, **wallos_api.subscription_precondition(remote))
                             wallos_by_id.pop(wid,None)
                             refresh_needed = True
                         with core.db_connection() as db:
@@ -705,7 +714,7 @@ def subscriptions_push(body: SubscriptionPushRequest):
                         }
                         if item.start_ms is not None:
                             changes["start_date"] = datetime.fromtimestamp(item.start_ms/1000,wallos_api.LOCAL_TZ).date().isoformat()
-                        wallos_api.edit(wid, expected_version=remote.get("wallos_version"), **changes)
+                        wallos_api.edit(wid, **wallos_api.subscription_precondition(remote), **changes)
                         with core.db_connection() as db:
                             _record_subscription(db,item,wid,item_hash)
                         result["status"] = "updated"

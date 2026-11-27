@@ -172,7 +172,7 @@ def edit_subscription(subscription_id:int,name:str|None=None,amount_cents:int|No
     """Edit an existing Wallos subscription by ID; only supplied fields change.
     start_date is YYYY-MM-DD in the configured Finance timezone.
     """
-    from wallos_api import edit,get_all,WallosError
+    from wallos_api import edit,get_all,subscription_precondition,WallosError
     try:
         if not isinstance(subscription_id,int) or subscription_id<1:raise ValueError("bad subscription ID")
         changes={k:v for k,v in locals().items()
@@ -189,7 +189,7 @@ def edit_subscription(subscription_id:int,name:str|None=None,amount_cents:int|No
             _subscription_due(original["start_ms"]) if original.get("start_ms") else None)
         due=_subscription_due(next_due_ms if next_due_ms is not None else original["next_due_ms"])
         if first and first>due:raise ValueError("start_date cannot be later than next due date")
-        edit(subscription_id,**changes)
+        edit(subscription_id,**subscription_precondition(original),**changes)
         updated=next((s for s in get_all() if s["id"]==subscription_id),None)
         if updated is None:return {"updated":True,"verified":False,"error":"Wallos edit succeeded but readback missing"}
         expected={"name":"name","amount_cents":"amount_cents","currency":"currency",
@@ -219,7 +219,7 @@ def delete_subscription(subscription_id:int,confirm:bool=False) -> dict:
     This is not the same as edit_subscription(active=false), which keeps history and only
     stops renewal. Requires confirm=true. Does not initiate or refund any payment.
     """
-    from wallos_api import delete,get_all,WallosError
+    from wallos_api import delete,get_all,subscription_precondition,WallosError,SubscriptionChanged
     attempted=False
     try:
         if not isinstance(subscription_id,int) or subscription_id<1:raise ValueError("bad subscription ID")
@@ -227,7 +227,7 @@ def delete_subscription(subscription_id:int,confirm:bool=False) -> dict:
         original=next((s for s in get_all() if s["id"]==subscription_id),None)
         if original is None:raise ValueError("Subscription not found")
         attempted=True
-        delete(subscription_id)
+        delete(subscription_id,**subscription_precondition(original))
         remaining=next((s for s in get_all() if s["id"]==subscription_id),None)
         links_removed=None;cleanup_error=None
         try:
@@ -248,6 +248,8 @@ def delete_subscription(subscription_id:int,confirm:bool=False) -> dict:
         if remaining is not None:
             result["error"]="Wallos delete reported success but readback still shows the subscription"
         return result
+    except SubscriptionChanged as exc:
+        return {"error":str(exc),"deleted":False,"subscription_id":subscription_id}
     except (WallosError,ValueError,OverflowError) as exc:
         result={"error":str(exc)}
         if attempted:

@@ -31,7 +31,7 @@ def sources_for_backup() -> dict[str,Path]:
         sources["oauth"]=OAUTH_DB
     return sources
 
-def snapshot_one(src:Path,dest:Path, *, mark_finance_restore=False):
+def snapshot_one(src:Path,dest:Path, *, mark_finance_restore=False, clear_calendar_feeds=False):
     if not src.is_file():
         raise FileNotFoundError("Required finance database missing: "+str(src))
     tmp=dest.with_name(dest.name+".partial")
@@ -51,6 +51,9 @@ def snapshot_one(src:Path,dest:Path, *, mark_finance_restore=False):
                     raise RuntimeError("Unable to finalize a standalone SQLite snapshot")
                 if mark_finance_restore:
                     mark_for_restore(snapshot)
+                if clear_calendar_feeds:
+                    clear_calendar_authorizations(snapshot)
+                if mark_finance_restore or clear_calendar_feeds:
                     snapshot.commit()
         with closing(sqlite3.connect(tmp.resolve().as_uri()+"?mode=ro",uri=True)) as verify:
             result=verify.execute("PRAGMA integrity_check").fetchone()
@@ -80,6 +83,11 @@ def mark_for_restore(db):
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='ledger_settings'").fetchone():
         db.execute("""INSERT INTO ledger_settings(key,value) VALUES('restore_requires_new_sync_id','1')
             ON CONFLICT(key) DO UPDATE SET value='1'""")
+
+
+def clear_calendar_authorizations(db):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='open_margin_calendar_feeds'").fetchone():
+        db.execute("DELETE FROM open_margin_calendar_feeds")
 
 
 def retention_batches(now:datetime, folder:Path):
@@ -117,7 +125,8 @@ def run():
                     sources[name].resolve().as_uri()+"?mode=rw",uri=True,timeout=20)))
                 guard.execute("BEGIN IMMEDIATE")
             for name,src in sources.items():
-                snapshot_one(src,stage/f"{name}.sqlite3",mark_finance_restore=name=="transactions")
+                snapshot_one(src,stage/f"{name}.sqlite3",mark_finance_restore=name=="transactions",
+                             clear_calendar_feeds=name=="wallos")
         manifest=stage/"manifest.json"
         manifest.write_text(json.dumps({"created_at":now.isoformat(),"databases":list(sources)})+"\n",encoding="utf-8")
         manifest.chmod(0o600)
@@ -137,5 +146,7 @@ if __name__=="__main__":
     if args.mark_restored:
         with closing(sqlite3.connect(SOURCES["transactions"].resolve().as_uri()+"?mode=rw",uri=True)) as db, db:
             mark_for_restore(db)
+        with closing(sqlite3.connect(SOURCES["wallos"].resolve().as_uri()+"?mode=rw",uri=True)) as db, db:
+            clear_calendar_authorizations(db)
     else:
         run()

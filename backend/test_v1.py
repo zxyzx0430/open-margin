@@ -104,6 +104,28 @@ class TestV1(unittest.TestCase):
         with core.db_connection() as db:
             self.assertEqual(db.execute("SELECT SUM(amount_cents) FROM refund_links").fetchone()[0], 700)
 
+    def test_statement_reappears_in_review_after_linked_transaction_changes(self):
+        path = "/api/v1/reconciliation"
+        header = "timestamp_ms,amount_cents,currency,direction,merchant\n"
+        row = f"{self.now},1000,CNY,EXPENSE,Cafe\n"
+        csv_file = {"file": ("statement.csv", (header + row * 2).encode(), "text/csv")}
+        for expected in (2, 0):
+            response = self.client.post(path + "/import-csv", files=csv_file, headers=self.admin)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["imported_rows"], expected)
+        payment = self.event("WECHAT", "test:match:001", 1000)
+        self.client.post("/api/v1/transactions/batch", json={"events": [payment]}, headers=self.device)
+        transaction = self.client.get("/api/v1/transactions", headers=self.admin).json()["items"][0]
+        statement = self.client.get(path + "/review", headers=self.admin).json()["items"][0]
+        statement_id = statement["statement_row_id"]
+        response = self.client.put(f"{path}/{statement_id}/match", headers=self.admin,
+                                   json={"transaction_id": transaction["id"]})
+        self.assertEqual(response.status_code, 200, response.text)
+        with core.db_connection() as db:
+            db.execute("UPDATE transactions SET amount_cents=2000 WHERE id=?", (transaction["id"],))
+        review = self.client.get(path + "/review", headers=self.admin).json()["items"]
+        self.assertIn(statement_id, [item["statement_row_id"] for item in review])
+
     def test_public_boundary(self):
         self.assertEqual(self.client.get("/health").status_code,200)
         landing=self.client.get("/",follow_redirects=False)

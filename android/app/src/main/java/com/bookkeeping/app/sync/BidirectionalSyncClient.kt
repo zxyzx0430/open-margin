@@ -211,20 +211,10 @@ internal class BidirectionalSyncClient(
             return
         }
         if(previous?.syncDirty==true){
-            val next = serverValue(previous,id,revision,change.getString("action"),
-                                   change.optJSONObject("record"))
-            if(next!=null && hasSameBusinessContent(previous,next)){
-                val acknowledged=previous.copy(remoteEventId=id,remoteRevision=revision,
-                    syncDirty=false,syncMutationId=null)
-                dao.update(acknowledged)
-                clearConflictApproval(id)
-                recordSync(acknowledged,TransactionDiagnostics.RESULT_SUCCESS,"Equivalent server revision acknowledged")
-                return
-            }
-            // Never replace an unsent local edit. Push uses the preserved base
-            // revision to detect an actual concurrent edit and resolve it.
+            // Pull can contain revisions superseded by later entries, so only
+            // a push result may acknowledge an unsent local edit.
             try {
-                if(previous.remoteEventId==null)dao.update(previous.copy(remoteEventId=id))
+                if(previous.remoteEventId==null)dao.updateIfUnchanged(previous,previous.copy(remoteEventId=id))
             } catch(failure:Exception) {
                 recordSync(previous,TransactionDiagnostics.RESULT_FAILURE,diagnosticError())
                 throw failure
@@ -245,7 +235,7 @@ internal class BidirectionalSyncClient(
             val saved = if(previous==null) {
                 next.copy(id=dao.insert(next))
             } else {
-                dao.update(next)
+                if(!dao.updateIfUnchanged(previous,next)) return
                 next
             }
             recordSync(saved,TransactionDiagnostics.RESULT_SUCCESS,"Server transaction change applied locally")
@@ -291,9 +281,9 @@ internal class BidirectionalSyncClient(
 
     private suspend fun send(row:TransactionEntity,overrideRevision:Long?=null):JSONObject? {
         val id=row.remoteEventId ?: ownPrefix + row.id
-        val mutation=if(overrideRevision!=null)UUID.randomUUID().toString()
-            else row.syncMutationId ?: UUID.randomUUID().toString().also{
-                dao.update(row.copy(syncMutationId=it))
+        val mutation = if (overrideRevision != null) UUID.randomUUID().toString() else row.syncMutationId
+            ?: UUID.randomUUID().toString().also {
+                if (!dao.updateIfUnchanged(row,row.copy(syncMutationId=it))) return null
             }
         val op=JSONObject().apply{
             put("mutation_id",mutation)
@@ -346,7 +336,7 @@ internal class BidirectionalSyncClient(
                     recordSync(row,TransactionDiagnostics.RESULT_WARNING,"Transaction was removed while sync push was in progress")
                     continue
                 }
-                if(live.syncModifiedMs!=row.syncModifiedMs ||
+                if(live.copy(syncMutationId=row.syncMutationId)!=row ||
                    (row.syncMutationId!=null && live.syncMutationId!=row.syncMutationId)){
                     recordSync(live,TransactionDiagnostics.RESULT_WARNING,"Local transaction changed during sync; stale response ignored")
                     continue
@@ -354,14 +344,15 @@ internal class BidirectionalSyncClient(
                 val id=live.remoteEventId ?: ownPrefix+live.id
                 when(result.getString("status")){
                     "applied"->{
-                        dao.update(live.copy(remoteEventId=id,
+                        val acknowledged = live.copy(remoteEventId=id,
                             remoteRevision=result.getLong("revision"),
-                            syncDirty=false,syncMutationId=null))
+                            syncDirty=false,syncMutationId=null)
+                        if (!dao.updateIfUnchanged(live, acknowledged)) continue
                         clearConflictApproval(id)
                         conflictIds.remove(id)
                         missingIds.remove(id)
                         recordSync(
-                            live.copy(remoteEventId=id,remoteRevision=result.getLong("revision"),syncDirty=false,syncMutationId=null),
+                            acknowledged,
                             TransactionDiagnostics.RESULT_SUCCESS,
                             "Server applied transaction change",
                         )
@@ -383,8 +374,8 @@ internal class BidirectionalSyncClient(
                         val equivalent = serverValue(live,id,serverRevision,
                             current.getString("action"),current.optJSONObject("record"))
                         if(equivalent != null && hasSameBusinessContent(live,equivalent)){
-                            dao.update(live.copy(remoteEventId=id,remoteRevision=serverRevision,
-                                syncDirty=false,syncMutationId=null))
+                            if (!dao.updateIfUnchanged(live,live.copy(remoteEventId=id,remoteRevision=serverRevision,
+                                syncDirty=false,syncMutationId=null))) continue
                             clearConflictApproval(id)
                             conflictIds.remove(id)
                             missingIds.remove(id)
@@ -422,7 +413,7 @@ internal class BidirectionalSyncClient(
                                 val applied=live.copy(remoteEventId=id,
                                     remoteRevision=retry.getLong("revision"),
                                     syncDirty=false,syncMutationId=null)
-                                dao.update(applied)
+                                if (!dao.updateIfUnchanged(live,applied)) continue
                                 clearConflictApproval(id)
                                 conflictIds.remove(id)
                                 missingIds.remove(id)
@@ -436,7 +427,7 @@ internal class BidirectionalSyncClient(
                             val updated=serverValue(live,id,serverRevision,
                                 current.getString("action"),current.optJSONObject("record"))
                             if(updated!=null){
-                                dao.update(updated)
+                                if (!dao.updateIfUnchanged(live,updated)) continue
                                 clearConflictApproval(id)
                                 conflictIds.remove(id)
                                 missingIds.remove(id)

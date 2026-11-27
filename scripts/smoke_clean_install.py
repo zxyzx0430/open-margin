@@ -176,7 +176,8 @@ def send_subscription(item):
         json={"protocol_version":2,"items":[item]},timeout=25)
 
 created_subscription=send_subscription(subscription)
-check(created_subscription.status_code==200, "Wallos accepts a phone-created subscription")
+check(created_subscription.status_code==200,
+      "Wallos accepts a phone-created subscription (HTTP "+str(created_subscription.status_code)+")")
 first=created_subscription.json()["results"][0]
 check(first["status"]=="created" and first["revision"]>0,"Wallos returns a subscription revision")
 replayed=send_subscription(subscription)

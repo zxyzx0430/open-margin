@@ -95,7 +95,7 @@ class FakeWallos:
             self.creations[creation_key] = wid
         return wid
 
-    def edit(self, subscription_id, *, expected_version=None, **changes):
+    def edit(self, subscription_id, *, expected_version=None, expected_identity=None, **changes):
         self.edit_calls.append((subscription_id, dict(changes)))
         row = self.rows[subscription_id]
         if "name" in changes:
@@ -130,7 +130,7 @@ class FakeWallos:
         row["open_margin_version"] = (row.get("open_margin_version") or 0) + 1
         return subscription_id
 
-    def delete(self, subscription_id, *, expected_version=None):
+    def delete(self, subscription_id, *, expected_version=None, expected_identity=None):
         self.delete_calls.append(subscription_id)
         self.rows.pop(subscription_id, None)
         return subscription_id
@@ -481,6 +481,19 @@ class SubscriptionSyncTests(unittest.TestCase):
         self.assertEqual(len(fake.add_calls), 1)
         self.assertEqual(len(reply.json()["items"]), 1)
         self.assertFalse(reply.json()["items"][0]["active"])
+
+    def test_reused_native_id_keeps_old_tombstone_and_adds_new_identity(self):
+        native = {"id": 7, "name": "First", "amount_cents": 123, "currency": "CNY",
+                  "cadence": "monthly", "next_due_ms": 1797264000000, "sync_uuid": "wallos:first"}
+        path = "/api/v2/sync/subscriptions"
+        with patch("wallos_api.get_all", side_effect=[[native], [], [
+            {**native, "name": "Replacement", "sync_uuid": "wallos:replacement"},
+        ]]):
+            self.assertEqual(self.client.get(path, headers=self.headers).json()["items"][0]["name"], "First")
+            self.assertEqual(len(self.client.get(path, headers=self.headers).json()["tombstones"]), 1)
+            current = self.client.get(path, headers=self.headers).json()
+        self.assertEqual([row["sync_uuid"] for row in current["items"]], ["wallos:replacement"])
+        self.assertEqual([row["sync_uuid"] for row in current["tombstones"]], ["wallos:first"])
 
 
 if __name__ == "__main__":

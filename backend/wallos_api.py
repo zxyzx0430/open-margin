@@ -105,7 +105,10 @@ def normalize(row: dict) -> dict:
 
 def get_all():
     result=call("/api/subscriptions/get_subscriptions.php",{})
-    return sorted([normalize(item) for item in result.get("subscriptions",[])],
+    rows = result.get("subscriptions")
+    if not isinstance(rows, list):
+        raise WallosError("Invalid subscription response")
+    return sorted([normalize(item) for item in rows],
                   key=lambda row:row["next_due_ms"] or 0)
 
 PAYMENT_CHANNEL_CANDIDATES: dict[str, tuple[str, ...]] = {
@@ -248,7 +251,14 @@ def add(name: str,amount_cents:int,currency:str,cadence:str,next_due_ms:int,
     return int(result["subscriptionId"])
 
 
-def delete(subscription_id:int, *, expected_version:int|None=None):
+def subscription_precondition(snapshot:dict) -> dict:
+    version = snapshot.get("wallos_version")
+    if version is None:
+        return {}
+    return {"expected_version": version, "expected_identity": snapshot.get("sync_uuid") or ""}
+
+
+def delete(subscription_id:int, *, expected_version:int|None=None, expected_identity:str|None=None):
     """Permanently delete one subscription through the native Wallos API.
 
     Upstream set_subscriptions.php has handled action=delete since v5.0.0
@@ -261,11 +271,13 @@ def delete(subscription_id:int, *, expected_version:int|None=None):
     data={"action":"delete","id":subscription_id}
     if expected_version is not None:
         data["open_margin_expected_version"] = expected_version
+    if expected_identity is not None:
+        data["open_margin_expected_identity"] = expected_identity
     call("/api/subscriptions/set_subscriptions.php",data)
     return subscription_id
 
 
-def edit(subscription_id:int, *, expected_version:int|None=None, **changes):
+def edit(subscription_id:int, *, expected_version:int|None=None, expected_identity:str|None=None, **changes):
     """Partial edit through native Wallos API. Missing fields remain untouched."""
     payload={"action":"edit","id":subscription_id}
     for key,value in changes.items():
@@ -287,5 +299,7 @@ def edit(subscription_id:int, *, expected_version:int|None=None, **changes):
     if len(payload)==2: raise WallosError("No edit fields supplied")
     if expected_version is not None:
         payload["open_margin_expected_version"] = expected_version
+    if expected_identity is not None:
+        payload["open_margin_expected_identity"] = expected_identity
     call("/api/subscriptions/set_subscriptions.php",payload)
     return subscription_id

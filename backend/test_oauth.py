@@ -15,9 +15,10 @@ import oauth_support as oauth
 class OAuthTest(unittest.TestCase):
     def setUp(self):
         self.dir=tempfile.TemporaryDirectory()
-        self.old=(oauth.OAUTH_DB,oauth.WALLOS_DB)
+        self.old=(oauth.OAUTH_DB,oauth.WALLOS_DB,core.DB)
         oauth.OAUTH_DB=Path(self.dir.name)/"oauth.sqlite3"
         oauth.WALLOS_DB=Path(self.dir.name)/"wallos.sqlite3"
+        core.DB=Path(self.dir.name)/"finance.sqlite3"
         with sqlite_connect(oauth.WALLOS_DB) as db:
             db.execute("CREATE TABLE user (id INTEGER PRIMARY KEY, username TEXT UNIQUE, password TEXT NOT NULL)")
             db.execute("INSERT INTO user (username, password) VALUES (?,?)",("owner",bcrypt.hashpw(b"test-only-password",bcrypt.gensalt()).decode()))
@@ -27,7 +28,8 @@ class OAuthTest(unittest.TestCase):
         self.challenge=base64.urlsafe_b64encode(hashlib.sha256(self.verifier.encode()).digest()).rstrip(b"=").decode()
     def tearDown(self):
         self.client.close()
-        oauth.OAUTH_DB,oauth.WALLOS_DB=self.old
+        core._DB_INITIALIZED.discard(str(core.DB.resolve()))
+        oauth.OAUTH_DB,oauth.WALLOS_DB,core.DB=self.old
         self.dir.cleanup()
 
     def test_second_wallos_account_cannot_authorize_global_ledger(self):
@@ -139,5 +141,20 @@ class OAuthTest(unittest.TestCase):
         saved.replace(oauth.OAUTH_DB)
         self.assertFalse(oauth.verify_access_token(first["access_token"]))
         self.assertTrue(oauth.verify_access_token(other["access_token"]))
+
+    def test_restoring_finance_rotates_sync_and_owner_authorization_generation(self):
+        with oauth.store() as db:
+            db.execute("INSERT INTO clients VALUES(?,?,?,?,?)", ("test-restore", "[]", "Restore", 1, 1))
+            issued = oauth.new_tokens(db, "test-restore", "finance:read", oauth.RESOURCE,
+                                      oauth.owner_credential_version())
+        with core.db_connection() as db:
+            key = "SELECT value FROM ledger_settings WHERE key='sync_v2_server_id'"
+            before = db.execute(key).fetchone()[0]
+            db.execute("INSERT INTO ledger_settings VALUES('restore_requires_new_sync_id','1')")
+        self.assertTrue(oauth.verify_access_token(issued["access_token"]))
+        core._DB_INITIALIZED.discard(str(core.DB.resolve()))  # Simulate the restart after offline restore.
+        with core.db_connection() as db:
+            self.assertNotEqual(db.execute(key).fetchone()[0], before)
+        self.assertFalse(oauth.verify_access_token(issued["access_token"]))
 
 if __name__=="__main__":unittest.main()

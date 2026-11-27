@@ -94,6 +94,12 @@ def authorization_state():
         yield db
 
 
+def rotate_owner_generation() -> None:
+    with authorization_state() as db:
+        db.execute("UPDATE authorization_state SET value=? WHERE key='generation'",
+                   (secrets.token_urlsafe(32),))
+
+
 def owner_credential_version() -> str | None:
     try:
         with closing(sqlite3.connect(WALLOS_DB.resolve().as_uri() + "?mode=ro", uri=True)) as db:
@@ -268,10 +274,14 @@ def verify_owner_login(request: Request, username: str, password: str) -> str | 
 
 @router.get("/oauth/authorize")
 def authorize(request:Request):
+    throttle(request, "oauth-authorize", 30, 60)
     q=request.query_params
     client_id=q.get("client_id","")
     redirect_uri=q.get("redirect_uri","")
     challenge=q.get("code_challenge","")
+    state=q.get("state", "")
+    if len(client_id)>128 or len(redirect_uri)>2048 or len(state)>1024 or len(q.get("scope",""))>128:
+        raise HTTPException(400,"Authorization parameters too long")
     if (q.get("response_type")!="code" or q.get("code_challenge_method")!="S256" or
         not re.fullmatch(r"[A-Za-z0-9_-]{43}",challenge)):
         raise HTTPException(400,"Authorization code with PKCE S256 required")
@@ -282,16 +292,20 @@ def authorize(request:Request):
     if resource.rstrip("/")!=RESOURCE.rstrip("/"):
         raise HTTPException(400,"Invalid MCP resource")
     with store() as db:
+        db.execute("BEGIN IMMEDIATE")
         row=db.execute("SELECT * FROM clients WHERE client_id=?",(client_id,)).fetchone()
         if (not row or not callback_ok(redirect_uri) or is_revoked(client_id)
                 or redirect_uri not in json.loads(row["redirect_uris"])):
             raise HTTPException(400,"Unknown client or redirect URI")
         request_id=secrets.token_urlsafe(30)
-        db.execute("DELETE FROM pending WHERE expires<?",(int(time.time()),))
-        db.execute("DELETE FROM auth_codes WHERE expires<?",(int(time.time()),))
+        now=int(time.time())
+        db.execute("DELETE FROM pending WHERE expires<=?",(now,))
+        db.execute("DELETE FROM auth_codes WHERE expires<=?",(now,))
+        if db.execute("SELECT count(*) FROM pending WHERE client_id=?", (client_id,)).fetchone()[0]>=10:
+            raise HTTPException(429,"Too many pending authorization requests")
         db.execute("INSERT INTO pending VALUES (?,?,?,?,?,?,?,?)",
-                   (request_id,client_id,redirect_uri,challenge,q.get("state"),
-                    " ".join(sorted(scopes)),RESOURCE,int(time.time())+600))
+                   (request_id,client_id,redirect_uri,challenge,state,
+                    " ".join(sorted(scopes)),RESOURCE,now+600))
     return consent_page(request_id,row["client_name"],scopes=" ".join(sorted(scopes)))
 
 @router.post("/oauth/authorize")

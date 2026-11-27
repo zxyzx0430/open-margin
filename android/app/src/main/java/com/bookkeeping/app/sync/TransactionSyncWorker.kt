@@ -185,7 +185,7 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
                         "同步授权失败，请核对设备密钥", Result.failure()
                     )
                 }
-                if (response.first != 200) {
+                if (response.first != 200 && response.first != 201) {
                     val rejected = response.first in 400..499
                     recordBatchFailure(batch, "Upload rejected by server")
                     return finish(
@@ -383,7 +383,7 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
             conn.setRequestProperty("X-Device-Token", token)
             conn.outputStream.use { it.write(JSONObject().put("events", events).toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
-            val body = if (code == 200) conn.inputStream.bufferedReader().use { it.readText() } else ""
+            val body = if (code == 200 || code == 201) conn.inputStream.bufferedReader().use { it.readText() } else ""
             return code to body
         } catch (_: java.io.IOException) {
             return null

@@ -20,6 +20,18 @@ def schema(db):
     db.execute("""CREATE INDEX IF NOT EXISTS statement_match_candidates ON
       statement_rows(amount_cents,currency,direction,timestamp_ms) WHERE matched_tx_id IS NULL""")
     db.execute("CREATE INDEX IF NOT EXISTS statement_matched_tx ON statement_rows(matched_tx_id)")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS statement_rematch_after_transaction_update
+      AFTER UPDATE OF amount_cents, currency, direction, timestamp_ms, category, review_status ON transactions
+      BEGIN
+        UPDATE statement_rows SET matched_tx_id=NULL WHERE matched_tx_id=NEW.id AND (
+          amount_cents<>NEW.amount_cents OR currency<>NEW.currency OR direction<>NEW.direction OR
+          ABS(timestamp_ms-NEW.timestamp_ms)>86400000 OR NEW.category='TRANSFER' OR
+          NEW.review_status IN ('excluded', 'transfer', 'refund'));
+      END""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS statement_rematch_after_transaction_delete
+      AFTER DELETE ON transactions BEGIN
+        UPDATE statement_rows SET matched_tx_id=NULL WHERE matched_tx_id=OLD.id;
+      END""")
 
 def normalize_merchant(db, name):
     row=db.execute('SELECT canonical FROM merchant_aliases WHERE lower(alias)=lower(?)',(name,)).fetchone()
@@ -40,6 +52,7 @@ def import_standard_csv(db, content, source, filename):
     cur=db.execute("INSERT INTO imported_statements(source,filename) VALUES(?,?)",(source,filename))
     sid=cur.lastrowid
     count=0
+    occurrences = {}
     for index, row in enumerate(reader):
         if index >= 10000:
             from fastapi import HTTPException
@@ -51,7 +64,13 @@ def import_standard_csv(db, content, source, filename):
         if not (946684800000 < timestamp < 4102444800000 and 0 <= amount <= 100_000_000_000
                 and row["direction"] in {"EXPENSE", "INCOME"} and len(row["currency"]) == 3):
             raise ValueError("invalid statement data")
-        ext=row.get("external_id") or hashlib.sha256(str(row).encode()).hexdigest()[:40]
+        ext = row.get("external_id")
+        if not ext:
+            entry = str(row)
+            occurrence = occurrences.get(entry, 0)
+            occurrences[entry] = occurrence + 1
+            fingerprint = entry if occurrence == 0 else f"{entry}\n{occurrence}"
+            ext = hashlib.sha256(fingerprint.encode()).hexdigest()[:40]
         if db.execute("SELECT 1 FROM statement_rows WHERE external_id=?",(ext,)).fetchone():
             continue
         db.execute("INSERT INTO statement_rows(statement_id,external_id,timestamp_ms,amount_cents,currency,direction,merchant) VALUES(?,?,?,?,?,?,?)",(sid,ext,timestamp,amount,row["currency"],row["direction"],row["merchant"]))

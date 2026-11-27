@@ -53,6 +53,26 @@ $subscriptionToReturn = $subscription;
         unset($subscriptionToReturn['open_margin_creation_key']);
         if (!$omBridge) unset($subscriptionToReturn['open_margin_sync_uuid'], $subscriptionToReturn['open_margin_version']);
 PHP, $read);
+$read = replace_once(<<<'PHP'
+$result = $stmt->execute();
+    if ($result) {
+        $subscriptions = array();
+        while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
+            $subscriptions[] = $row;
+        }
+    }
+PHP, <<<'PHP'
+try {
+        $db->enableExceptions(true);
+        $result = $stmt->execute();
+        $subscriptions = [];
+        while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
+            $subscriptions[] = $row;
+        }
+    } catch (Throwable $error) {
+        om_sync_failure(503, 'Subscription read unavailable');
+    }
+PHP, $read);
 file_put_contents($readPath, $read);
 
 $feedPath = $dir . '/get_ical_feed.php';

@@ -118,7 +118,9 @@ interface SubscriptionDao {
 
     @Transaction
     suspend fun mergeRemote(remote: SubscriptionEntity) {
-        val current = getBySyncUuid(remote.syncUuid) ?: remote.wallosId?.let { getByWallosId(it) }
+        val current = getBySyncUuid(remote.syncUuid) ?: if (remote.serverRevision == null) {
+            remote.wallosId?.let { getByWallosId(it) }
+        } else null
         if (current?.dirty == true || (current == null && remote.deletedAtMs != null)) return
         if (current?.serverRevision != null && remote.serverRevision != null &&
             remote.serverRevision < current.serverRevision) return

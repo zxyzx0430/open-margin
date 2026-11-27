@@ -54,6 +54,9 @@ LABEL org.opencontainers.image.title="Open Margin (清衡) · Wallos-powered fin
 RUN rm -f /var/www/html/integration.php && \
     sed -i '/location ~ \\.db\$ {/i\        location = /db { return 404; }\n        location ^~ /db/ { return 404; }\n        location = /api/subscriptions/get_ical_feed.php { return 404; }' \
         /etc/nginx/nginx.conf /etc/nginx/http.d/default.conf && \
+    sed -i '/location = \/api\/subscriptions\/get_ical_feed.php/i\        location = /calendar-feed.php {\n            access_log off;\n            error_log /var/log/nginx/error.log crit;\n            fastcgi_pass 127.0.0.1:9000;\n            fastcgi_param SCRIPT_FILENAME /var/www/html/calendar-feed.php;\n            include fastcgi_params;\n        }' /etc/nginx/nginx.conf && \
+    sed -i '/location = \/api\/subscriptions\/get_ical_feed.php/i\        location = /calendar-feed.php {\n            access_log off;\n            error_log /var/log/nginx/error.log crit;\n            fastcgi_pass unix:/var/run/php-fpm.sock;\n            fastcgi_param SCRIPT_FILENAME /var/www/html/calendar-feed.php;\n            include fastcgi_params;\n        }' /etc/nginx/http.d/default.conf && \
     sed -i 's/"\$request"/"\$request_method \$uri \$server_protocol"/; s/"\$http_referer" /"-" /' /etc/nginx/nginx.conf && \
     grep -Fq 'location ^~ /db/' /etc/nginx/nginx.conf && \
-    grep -Fq 'location ^~ /db/' /etc/nginx/http.d/default.conf
+    grep -Fq 'location ^~ /db/' /etc/nginx/http.d/default.conf && \
+    printf '%s\n' 'display_errors=Off' 'log_errors=On' > /usr/local/etc/php/conf.d/open-margin-errors.ini

@@ -27,6 +27,13 @@ interface TransactionDao {
     @Update
     suspend fun update(transaction: TransactionEntity)
 
+    @Transaction
+    suspend fun updateIfUnchanged(expected: TransactionEntity, replacement: TransactionEntity): Boolean {
+        if (getById(expected.id) != expected) return false
+        update(replacement)
+        return true
+    }
+
     @Update
     suspend fun updateAll(transactions: List<TransactionEntity>)
 

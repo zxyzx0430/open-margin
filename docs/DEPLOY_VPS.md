@@ -38,9 +38,11 @@ Android 设置 → 双向同步：
 
 更新时同时重建 Finance API 和 Wallos 扩展。更新后的订阅同步使用服务端版本，手机和网页修改同一订阅时保留待确认结果。旧版手机可以拉取和创建订阅，已有订阅遇到版本冲突时需升级 App 后裁决。
 
+使用宿主机反向代理时，如后端日志或连接调试显示所有请求来自同一个 Docker 网关，请在 backend.env 的 FORWARDED_ALLOW_IPS 填写 Finance 容器实际看到的受信任代理地址。Nginx 示例用它观察到的来源覆盖 X-Forwarded-For。仅信任代理地址，保留 Finance 端口的回环绑定。
+
 新备份位于 `snapshot-日期-时间-批次号/`，用 `manifest.json` 判断批次是否完整。恢复前停止 Finance API 和 Wallos。按同一批次恢复数据库文件，保留 Finance 卷上的授权状态数据库。恢复新快照会自动切换同步身份。恢复旧格式的交易快照后，在启动服务前运行 `docker compose --profile maintenance run --rm backup python /scripts/backup.py --mark-restored`。
 
-恢复后先核对服务器和手机账本，再继续同步。手机暂停同步时仍保留本地记录。旧 AI 连接在本次升级后需要重新授权，可从 Wallos 菜单的「AI 连接」查看并撤销授权。日历的 iCalendar 导出使用独立只读链接，已有外部日历订阅需重新生成链接。应用新 Nginx 示例，让公网入口拒绝 Wallos 数据库目录、旧日历接口和内部桥接 API。
+恢复后先核对服务器和手机账本，再继续同步。手机暂停同步时仍保留本地记录。升级或从快照恢复后需要重新登录清衡网页并授权 AI 连接，可从 Wallos 菜单的「AI 连接」查看并撤销授权。日历的 iCalendar 导出使用独立只读链接，已有外部日历订阅需在升级或恢复后重新生成链接。应用新 Nginx 示例，让公网入口拒绝 Wallos 数据库目录、旧日历接口和内部桥接 API。
 
 ## 同步语义
 
