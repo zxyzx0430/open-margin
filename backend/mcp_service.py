@@ -220,25 +220,26 @@ def delete_subscription(subscription_id:int,confirm:bool=False) -> dict:
     stops renewal. Requires confirm=true. Does not initiate or refund any payment.
     """
     from wallos_api import delete,get_all,subscription_precondition,WallosError,SubscriptionChanged
+    from sync_v2 import subscription_write_guard
+    from fastapi import HTTPException
     attempted=False
     try:
         if not isinstance(subscription_id,int) or subscription_id<1:raise ValueError("bad subscription ID")
         if confirm is not True:raise ValueError("confirm=true is required for permanent subscription deletion")
         original=next((s for s in get_all() if s["id"]==subscription_id),None)
         if original is None:raise ValueError("Subscription not found")
-        attempted=True
-        delete(subscription_id,**subscription_precondition(original))
-        remaining=next((s for s in get_all() if s["id"]==subscription_id),None)
         links_removed=None;cleanup_error=None
-        try:
-            import app as core
-            with core.db_connection() as db:
-                links_removed=db.execute("DELETE FROM tx_subscription_links WHERE sub_id=?",
-                                         (subscription_id,)).rowcount
-        except Exception as exc:
-            # Wallos deletion already happened; report the local cleanup failure
-            # instead of pretending the operation was fully atomic.
-            cleanup_error=str(exc)[:150]
+        with subscription_write_guard():
+            attempted=True
+            delete(subscription_id,**subscription_precondition(original))
+            try:
+                import app as core
+                with core.db_connection() as db:
+                    links_removed=db.execute("DELETE FROM tx_subscription_links WHERE sub_id=?",
+                                             (subscription_id,)).rowcount
+            except Exception:
+                cleanup_error="Wallos deleted the subscription, but its Finance links could not be removed"
+        remaining=next((s for s in get_all() if s["id"]==subscription_id),None)
         result={"deleted":remaining is None,"verified":remaining is None,
                 "subscription_id":subscription_id,
                 "finance_links_removed":links_removed,"cleanup_error":cleanup_error,
@@ -250,8 +251,8 @@ def delete_subscription(subscription_id:int,confirm:bool=False) -> dict:
         return result
     except SubscriptionChanged as exc:
         return {"error":str(exc),"deleted":False,"subscription_id":subscription_id}
-    except (WallosError,ValueError,OverflowError) as exc:
-        result={"error":str(exc)}
+    except (WallosError,ValueError,OverflowError,HTTPException) as exc:
+        result={"error":_error_detail(exc)}
         if attempted:
             # A timeout after the POST is indistinguishable from a failed send.
             # Never let the caller assume the subscription still exists.

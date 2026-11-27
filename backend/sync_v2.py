@@ -11,6 +11,7 @@ import json
 import sqlite3
 import time
 import uuid
+from contextlib import closing, contextmanager
 from datetime import datetime
 from threading import Lock
 from typing import Literal
@@ -29,6 +30,23 @@ DEFAULT_FX_RATES: dict[str, float] = {
 
 router = APIRouter(prefix="/api/v2/sync")
 _subscription_lock = Lock()
+
+
+@contextmanager
+def subscription_write_guard():
+    import app as core
+    gate = core.DB.with_suffix(".subscription-operations.sqlite3")
+    gate.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    gate.touch(mode=0o600, exist_ok=True)
+    with closing(sqlite3.connect(gate, timeout=20)) as connection:
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+            raise HTTPException(503, "Subscription writer is busy; retry shortly") from exc
+        yield
+
 
 RECORD_JSON = """json_object(
  'event_id',NEW.event_id,'timestamp_ms',NEW.timestamp_ms,
@@ -644,7 +662,7 @@ def subscriptions_push(body: SubscriptionPushRequest):
     id_map = {}
     if len({item.sync_uuid for item in body.items}) != len(body.items):
         raise HTTPException(422, "Duplicate subscription identity in batch")
-    with _subscription_lock:
+    with _subscription_lock, subscription_write_guard():
         wallos_subs = _read_wallos()
         with core.db_connection() as db:
             db.execute("BEGIN IMMEDIATE")

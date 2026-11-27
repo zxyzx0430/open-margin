@@ -4,6 +4,7 @@ import importlib.util
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from testutil import connect as sqlite_connect
 from pathlib import Path
 from unittest.mock import patch
@@ -124,6 +125,26 @@ class BackupRegressionTests(unittest.TestCase):
                 self.assertEqual(restored.execute("SELECT count(*) FROM open_margin_calendar_feeds").fetchone(), (0,))
             with sqlite_connect(wallos) as original:
                 self.assertEqual(original.execute("SELECT count(*) FROM open_margin_calendar_feeds").fetchone(), (1,))
+
+    def test_backup_waits_for_subscription_write_to_finish(self):
+        finance = self.root / "finance.sqlite3"
+        wallos = self.root / "wallos.db"
+        gate = finance.with_suffix(".subscription-operations.sqlite3")
+        folder = self.root / "backups"
+        for database in (finance, wallos):
+            with sqlite_connect(database) as db:
+                db.execute("CREATE TABLE fixture(value TEXT)")
+        with patch.multiple(backup, SOURCES={"transactions": finance, "wallos": wallos},
+                            OAUTH_DB=self.root / "missing.sqlite3", BACKUPS=folder):
+            with ThreadPoolExecutor(max_workers=1) as executor, sqlite_connect(gate) as writer:
+                writer.execute("BEGIN IMMEDIATE")
+                task = executor.submit(backup.run)
+                with self.assertRaises(FutureTimeout):
+                    task.result(timeout=0.25)
+                self.assertFalse(list(folder.glob("snapshot-*")))
+                writer.rollback()
+                task.result(timeout=5)
+        self.assertEqual(len(list(folder.glob("snapshot-*/manifest.json"))), 1)
 
 if __name__=="__main__":
     unittest.main()

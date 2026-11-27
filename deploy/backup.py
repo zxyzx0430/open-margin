@@ -119,6 +119,13 @@ def run():
     destination=BACKUPS/f"snapshot-{stamp}-{uuid.uuid4().hex[:12]}"
     try:
         with ExitStack() as locks:
+            # The application creates this gate before accepting requests.
+            # Wait for Wallos writes and their Finance metadata to finish.
+            gate = sources["transactions"].with_suffix(".subscription-operations.sqlite3")
+            if gate.is_file():
+                subscription_guard = locks.enter_context(closing(sqlite3.connect(
+                    gate.resolve().as_uri()+"?mode=rw", uri=True, timeout=30)))
+                subscription_guard.execute("BEGIN IMMEDIATE")
             # Reserve both ledgers before either snapshot. Readers remain allowed.
             for name in ("transactions", "wallos"):
                 guard=locks.enter_context(closing(sqlite3.connect(

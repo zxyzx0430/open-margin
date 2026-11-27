@@ -403,6 +403,9 @@ app.add_middleware(LimitOAuthRequests)
 async def finance_lifespan(application):
     with db_connection():
         pass
+    # The backup worker uses this independent lock to wait for a full
+    # subscription operation without blocking writes to the Finance ledger.
+    DB.with_suffix(".subscription-operations.sqlite3").touch(mode=0o600, exist_ok=True)
     async with mcp.session_manager.run():
         yield
 
