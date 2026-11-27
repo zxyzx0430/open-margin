@@ -65,4 +65,22 @@ class WebLoginTests(unittest.TestCase):
            json={"username":"owner","password":"example-test-password"})
         self.assertEqual(bad.status_code,403)
 
+    def test_rejected_password_is_not_in_validation_response(self):
+        password = "synthetic-password-" * 15
+        response = self.client.post("/auth/login", headers=self.headers,
+                                    json={"username": "owner", "password": password})
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn(password, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_password_change_invalidates_existing_browser_cookie(self):
+        signed_in = self.client.post("/auth/login", headers=self.headers,
+                                     json={"username": "owner", "password": "example-test-password"})
+        self.assertEqual(signed_in.status_code, 200)
+        headers = {"Cookie": f"{COOKIE_NAME}={signed_in.cookies[COOKIE_NAME]}"}
+        self.assertEqual(self.client.get("/api/v1/dashboard", headers=headers).status_code, 200)
+        with sqlite_connect(oauth.WALLOS_DB) as db:
+            db.execute("UPDATE user SET password=?", (bcrypt.hashpw(b"new-password",bcrypt.gensalt()).decode(),))
+        self.assertEqual(self.client.get("/api/v1/dashboard", headers=headers).status_code, 401)
+
 if __name__=="__main__": unittest.main()

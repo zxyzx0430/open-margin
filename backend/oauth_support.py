@@ -15,46 +15,133 @@ import re
 import secrets
 import sqlite3
 import time
+from collections import OrderedDict
 from contextlib import closing, contextmanager
 from pathlib import Path
-from urllib.parse import urlencode
+from threading import Lock
+from urllib.parse import parse_qsl, urlencode
 
 import bcrypt
-from fastapi import APIRouter, HTTPException, Request, Form
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
 
 from config import PUBLIC_BASE, OAUTH_DB, WALLOS_DB, ALLOWED_CALLBACK_HOSTS, WALLOS_OWNER_ID
 ISSUER = PUBLIC_BASE + "/oauth"
 RESOURCE = PUBLIC_BASE + "/mcp/"
 SCOPES = {"finance:read", "finance:write"}
+_attempts_lock = Lock()
+_attempts: OrderedDict[tuple[str, str], tuple[float, int]] = OrderedDict()
 
 router=APIRouter()
 
 @contextmanager
 def store():
-    OAUTH_DB.parent.mkdir(parents=True,exist_ok=True)
+    OAUTH_DB.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
     db=sqlite3.connect(str(OAUTH_DB),timeout=10)
     db.row_factory=sqlite3.Row
     try:
         db.execute("PRAGMA busy_timeout=10000")
-        db.execute("""CREATE TABLE IF NOT EXISTS clients (
-           client_id TEXT PRIMARY KEY, redirect_uris TEXT NOT NULL,
-           client_name TEXT NOT NULL, created_at INTEGER NOT NULL)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS pending (
-           request_id TEXT PRIMARY KEY, client_id TEXT NOT NULL, redirect_uri TEXT NOT NULL,
-           challenge TEXT NOT NULL, state TEXT, scope TEXT NOT NULL,
-           resource TEXT NOT NULL, expires INTEGER NOT NULL)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS auth_codes (
-           code_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL,
-           redirect_uri TEXT NOT NULL, challenge TEXT NOT NULL,
-           scope TEXT NOT NULL, resource TEXT NOT NULL, expires INTEGER NOT NULL)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS tokens (
-           token_hash TEXT PRIMARY KEY, token_type TEXT NOT NULL,
-           client_id TEXT NOT NULL, scope TEXT NOT NULL,
-           resource TEXT NOT NULL, expires INTEGER NOT NULL)""")
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                _initialize_store(db)
+            db.commit()
         yield db
         db.commit()
     finally: db.close()
+
+
+def _initialize_store(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS clients (
+           client_id TEXT PRIMARY KEY, redirect_uris TEXT NOT NULL,
+           client_name TEXT NOT NULL, created_at INTEGER NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS pending (
+           request_id TEXT PRIMARY KEY, client_id TEXT NOT NULL, redirect_uri TEXT NOT NULL,
+           challenge TEXT NOT NULL, state TEXT, scope TEXT NOT NULL,
+           resource TEXT NOT NULL, expires INTEGER NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS auth_codes (
+           code_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL,
+           redirect_uri TEXT NOT NULL, challenge TEXT NOT NULL,
+           scope TEXT NOT NULL, resource TEXT NOT NULL, expires INTEGER NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS tokens (
+           token_hash TEXT PRIMARY KEY, token_type TEXT NOT NULL,
+           client_id TEXT NOT NULL, scope TEXT NOT NULL,
+           resource TEXT NOT NULL, expires INTEGER NOT NULL)""")
+    db.execute("ALTER TABLE clients ADD COLUMN authorized_at INTEGER")
+    db.execute("ALTER TABLE auth_codes ADD COLUMN owner_version TEXT")
+    db.execute("ALTER TABLE tokens ADD COLUMN owner_version TEXT")
+    db.execute("ALTER TABLE tokens ADD COLUMN family TEXT")
+    db.execute("""CREATE TABLE used_refresh_tokens (
+        token_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, family TEXT NOT NULL,
+        owner_version TEXT NOT NULL, expires INTEGER NOT NULL)""")
+    # Old clients can authorize again without dynamic re-registration.
+    db.execute("UPDATE clients SET authorized_at=created_at WHERE client_id IN (SELECT client_id FROM tokens)")
+    db.execute("PRAGMA user_version=1")
+
+
+@contextmanager
+def authorization_state():
+    """Revocations live beside the token DB and outside portable snapshots."""
+    OAUTH_DB.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = OAUTH_DB.with_suffix(".authorization-state.sqlite3")
+    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS authorization_state(
+            key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
+        generation = db.execute("SELECT value FROM authorization_state WHERE key='generation'").fetchone()
+        if generation is None:
+            db.execute("INSERT OR IGNORE INTO authorization_state VALUES('generation', ?)", (secrets.token_urlsafe(32),))
+        yield db
+
+
+def owner_credential_version() -> str | None:
+    try:
+        with closing(sqlite3.connect(WALLOS_DB.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            row = db.execute("SELECT username,password FROM user WHERE id=?", (WALLOS_OWNER_ID,)).fetchone()
+    except sqlite3.Error:
+        return None
+    if not row or not row[1]:
+        return None
+    with authorization_state() as db:
+        generation = db.execute("SELECT value FROM authorization_state WHERE key='generation'").fetchone()[0]
+    return sha(json.dumps([generation, WALLOS_OWNER_ID, *row], ensure_ascii=False))
+
+
+def is_revoked(client_id: str, family: str = "") -> bool:
+    with authorization_state() as db:
+        return db.execute(
+            "SELECT 1 FROM authorization_state WHERE key IN (?,?)",
+            ("client:" + client_id, "family:" + family),
+        ).fetchone() is not None
+
+
+def throttle(request: Request, bucket: str, maximum: int, window: int) -> tuple[str, str]:
+    key = (bucket, request.client.host if request.client else "")
+    now = time.monotonic()
+    with _attempts_lock:
+        started, used = _attempts.get(key, (now, 0))
+        if now - started >= window:
+            started, used = now, 0
+        if used >= maximum:
+            raise HTTPException(429, "Too many attempts", headers={"Retry-After": str(max(1, int(started + window - now)))})
+        _attempts[key] = (started, used + 1)
+        _attempts.move_to_end(key)
+        if len(_attempts) > 4096:
+            _attempts.popitem(last=False)
+    return key
+
+
+async def oauth_form(request: Request) -> dict[str, str]:
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/x-www-form-urlencoded":
+        raise HTTPException(415, "Expected a URL-encoded OAuth form")
+    try:
+        pairs = parse_qsl((await request.body()).decode("utf-8"), keep_blank_values=True, max_num_fields=12)
+    except ValueError:
+        raise HTTPException(400, "Invalid OAuth form") from None
+    body = dict(pairs)
+    if len(body) != len(pairs) or any(len(value) > 2048 for value in body.values()):
+        raise HTTPException(400, "Invalid OAuth form")
+    return body
 
 def sha(x: str) -> str:
     return hashlib.sha256(x.encode()).hexdigest()
@@ -93,7 +180,13 @@ def oauth_metadata():
 
 @router.post("/oauth/register")
 async def register(request: Request):
-    body=await request.json()
+    throttle(request, "oauth-register", 20, 60)
+    try:
+        body=await request.json()
+    except ValueError:
+        raise HTTPException(400, "Invalid client metadata") from None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Invalid client metadata")
     uri_list=body.get("redirect_uris")
     if (not isinstance(uri_list,list) or not 1<=len(uri_list)<=5 or
         not all(isinstance(x,str) and callback_ok(x) for x in uri_list)):
@@ -102,17 +195,23 @@ async def register(request: Request):
         raise HTTPException(400,"Only public PKCE clients accepted")
     client_name=str(body.get("client_name") or "ChatGPT Personal Finance")[:100]
     client_id="chatgpt_"+secrets.token_urlsafe(24)
-    with store() as db:
-        if db.execute("SELECT count(*) FROM clients").fetchone()[0]>60:
-            raise HTTPException(429,"Too many clients")
-        db.execute("INSERT INTO clients VALUES (?,?,?,?)",
-              (client_id,json.dumps(uri_list),client_name,int(time.time())))
+    await run_in_threadpool(save_registration, client_id, uri_list, client_name)
     return JSONResponse(status_code=201,content={"client_id":client_id,
         "client_id_issued_at":int(time.time()),
         "client_name":client_name,
         "redirect_uris":uri_list,
         "grant_types":["authorization_code","refresh_token"],
         "response_types":["code"],"token_endpoint_auth_method":"none"})
+
+
+def save_registration(client_id: str, uri_list: list[str], client_name: str):
+    with store() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM clients WHERE authorized_at IS NULL AND created_at<?", (int(time.time()) - 3600,))
+        if db.execute("SELECT count(*) FROM clients WHERE authorized_at IS NULL").fetchone()[0]>=60:
+            raise HTTPException(429,"Too many clients")
+        db.execute("INSERT INTO clients(client_id,redirect_uris,client_name,created_at) VALUES (?,?,?,?)",
+              (client_id,json.dumps(uri_list),client_name,int(time.time())))
 
 def consent_page(request_id: str,client_name: str,msg: str="",scopes: str="finance:read") -> HTMLResponse:
     notice='<p class="warn">'+html.escape(msg)+'</p>' if msg else ''
@@ -147,21 +246,34 @@ def consent_page(request_id: str,client_name: str,msg: str="",scopes: str="finan
 def owner_ok(username:str,password:str)->bool:
     if not WALLOS_DB.exists() or not username or not password:
         return False
-    with closing(sqlite3.connect(str(WALLOS_DB))) as db:
-        row=db.execute("SELECT password FROM user WHERE username=? AND id=? LIMIT 1",(username,WALLOS_OWNER_ID)).fetchone()
+    try:
+        with closing(sqlite3.connect(WALLOS_DB.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            row=db.execute("SELECT password FROM user WHERE username=? AND id=? LIMIT 1",(username,WALLOS_OWNER_ID)).fetchone()
+    except sqlite3.Error:
+        return False
     if not row: return False
     stored=row[0].encode().replace(b"$2y$",b"$2b$",1)
     try: return bcrypt.checkpw(password.encode(),stored)
     except ValueError: return False
 
+
+def verify_owner_login(request: Request, username: str, password: str) -> str | None:
+    key = throttle(request, "owner-login", 10, 60)
+    before = owner_credential_version()
+    if before is None or not owner_ok(username, password) or owner_credential_version() != before:
+        return None
+    with _attempts_lock:
+        _attempts.pop(key, None)
+    return before
+
 @router.get("/oauth/authorize")
-async def authorize(request:Request):
+def authorize(request:Request):
     q=request.query_params
     client_id=q.get("client_id","")
     redirect_uri=q.get("redirect_uri","")
     challenge=q.get("code_challenge","")
     if (q.get("response_type")!="code" or q.get("code_challenge_method")!="S256" or
-        not re.fullmatch(r"[A-Za-z0-9_~-]{43,128}",challenge)):
+        not re.fullmatch(r"[A-Za-z0-9_-]{43}",challenge)):
         raise HTTPException(400,"Authorization code with PKCE S256 required")
     scopes=set((q.get("scope") or "finance:read").split())
     if not scopes or not scopes.issubset(SCOPES):
@@ -171,17 +283,28 @@ async def authorize(request:Request):
         raise HTTPException(400,"Invalid MCP resource")
     with store() as db:
         row=db.execute("SELECT * FROM clients WHERE client_id=?",(client_id,)).fetchone()
-        if not row or redirect_uri not in json.loads(row["redirect_uris"]):
+        if (not row or not callback_ok(redirect_uri) or is_revoked(client_id)
+                or redirect_uri not in json.loads(row["redirect_uris"])):
             raise HTTPException(400,"Unknown client or redirect URI")
         request_id=secrets.token_urlsafe(30)
         db.execute("DELETE FROM pending WHERE expires<?",(int(time.time()),))
+        db.execute("DELETE FROM auth_codes WHERE expires<?",(int(time.time()),))
         db.execute("INSERT INTO pending VALUES (?,?,?,?,?,?,?,?)",
                    (request_id,client_id,redirect_uri,challenge,q.get("state"),
                     " ".join(sorted(scopes)),RESOURCE,int(time.time())+600))
     return consent_page(request_id,row["client_name"],scopes=" ".join(sorted(scopes)))
 
 @router.post("/oauth/authorize")
-async def accept(request_id:str=Form(...),username:str=Form(...),password:str=Form(...)):
+async def accept(request: Request):
+    body = await oauth_form(request)
+    if not (0 < len(body.get("request_id", "")) <= 128 and 0 < len(body.get("username", "")) <= 100
+            and 0 < len(body.get("password", "")) <= 200):
+        raise HTTPException(400, "Invalid authorization form")
+    return await run_in_threadpool(complete_consent, request, body)
+
+
+def complete_consent(request: Request, body: dict[str, str]):
+    request_id = body["request_id"]
     with store() as db:
         row=db.execute("""SELECT p.*,c.client_name FROM pending p JOIN clients c
                             ON p.client_id=c.client_id
@@ -197,66 +320,123 @@ async def accept(request_id:str=Form(...),username:str=Form(...),password:str=Fo
               <p>请返回 ChatGPT 的插件连接页面，重新点击“连接/授权”，不要重复提交旧网页。</p>
               <p>这不代表账号密码错误。新的连接会生成新的一次性授权请求。</p>
               </body></html>""",status_code=410,headers={"Cache-Control":"no-store"})
-        if not owner_ok(username,password):
+        if not callback_ok(row["redirect_uri"]) or is_revoked(row["client_id"]):
+            raise HTTPException(400, "This callback is no longer authorized")
+        owner_version = verify_owner_login(request, body["username"], body["password"])
+        if not owner_version:
             return consent_page(request_id,row["client_name"],"Wallos 用户名或密码不正确。",scopes=row["scope"])
-        db.execute("DELETE FROM pending WHERE request_id=?",(request_id,))
+        db.execute("BEGIN IMMEDIATE")
+        consumed = db.execute("DELETE FROM pending WHERE request_id=? AND expires>?",(request_id,int(time.time())))
+        if consumed.rowcount != 1:
+            raise HTTPException(410, "Authorization request expired")
         code=secrets.token_urlsafe(48)
-        db.execute("INSERT INTO auth_codes VALUES (?,?,?,?,?,?,?)",
+        db.execute("INSERT INTO auth_codes VALUES (?,?,?,?,?,?,?,?)",
             (sha(code),row["client_id"],row["redirect_uri"],row["challenge"],
-            row["scope"],row["resource"],int(time.time())+180))
+             row["scope"],row["resource"],int(time.time())+180,owner_version))
+        db.execute("UPDATE clients SET authorized_at=? WHERE client_id=?",(int(time.time()),row["client_id"]))
         redirect=details_url(row["redirect_uri"],code=code,
                              **({"state":row["state"]} if row["state"] is not None else {}))
-    return RedirectResponse(redirect,status_code=303)
+    return RedirectResponse(redirect,status_code=303,headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
 
-def new_tokens(db, client_id:str,scopes:str,resource:str):
+def new_tokens(db, client_id:str,scopes:str,resource:str,owner_version: str, family: str | None = None):
     access=secrets.token_urlsafe(48)
     refresh=secrets.token_urlsafe(48)
     now=int(time.time())
-    db.execute("INSERT INTO tokens VALUES (?,?,?,?,?,?)",
-               (sha(access),"access",client_id,scopes,resource,now+3600))
-    db.execute("INSERT INTO tokens VALUES (?,?,?,?,?,?)",
-               (sha(refresh),"refresh",client_id,scopes,resource,now+30*86400))
+    family = family or secrets.token_urlsafe(24)
+    db.execute("INSERT INTO tokens VALUES (?,?,?,?,?,?,?,?)",
+               (sha(access),"access",client_id,scopes,resource,now+3600,owner_version,family))
+    db.execute("INSERT INTO tokens VALUES (?,?,?,?,?,?,?,?)",
+               (sha(refresh),"refresh",client_id,scopes,resource,now+30*86400,owner_version,family))
     return {"access_token":access,"token_type":"Bearer","expires_in":3600,
             "scope":scopes,"refresh_token":refresh}
 
 @router.post("/oauth/token")
 async def exchange(request:Request):
-    body=await request.form()
+    return await run_in_threadpool(exchange_grant, await oauth_form(request))
+
+
+def exchange_grant(body: dict[str, str]):
     grant=body.get("grant_type")
     client_id=str(body.get("client_id") or "")
     now=int(time.time())
+    owner_version = owner_credential_version()
+    if not owner_version or is_revoked(client_id):
+        raise HTTPException(400,"invalid_client")
     with store() as db:
+        db.execute("BEGIN IMMEDIATE")
         client=db.execute("SELECT * FROM clients WHERE client_id=?",(client_id,)).fetchone()
         if not client: raise HTTPException(400,"invalid_client")
         if grant=="authorization_code":
             code=str(body.get("code") or "")
             verifier=str(body.get("code_verifier") or "")
             redirect=str(body.get("redirect_uri") or "")
-            if not re.fullmatch(r"[A-Za-z0-9_~-]{43,128}",verifier):
+            if not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}",verifier):
                 raise HTTPException(400,"invalid_grant")
             row=db.execute("SELECT * FROM auth_codes WHERE code_hash=? AND client_id=? AND expires>?",
                         (sha(code),client_id,now)).fetchone()
-            if not row or row["redirect_uri"]!=redirect:
+            if (not row or row["redirect_uri"]!=redirect or not callback_ok(redirect)
+                    or row["owner_version"] != owner_version):
                 raise HTTPException(400,"invalid_grant")
             computed=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
             if not hmac.compare_digest(computed,row["challenge"]):
                 raise HTTPException(400,"invalid_grant")
             db.execute("DELETE FROM auth_codes WHERE code_hash=?",(sha(code),))
-            issued=new_tokens(db,client_id,row["scope"],row["resource"])
+            issued=new_tokens(db,client_id,row["scope"],row["resource"],owner_version)
         elif grant=="refresh_token":
             refresh=str(body.get("refresh_token") or "")
             row=db.execute("""SELECT * FROM tokens WHERE token_hash=? AND token_type='refresh'
                           AND client_id=? AND expires>?""",(sha(refresh),client_id,now)).fetchone()
-            if not row:raise HTTPException(400,"invalid_grant")
+            if not row:
+                replay = db.execute("""SELECT family FROM used_refresh_tokens
+                    WHERE token_hash=? AND client_id=? AND owner_version=? AND expires>?""",
+                    (sha(refresh),client_id,owner_version,now)).fetchone()
+                if replay:
+                    with authorization_state() as state:
+                        state.execute(
+                            "INSERT OR IGNORE INTO authorization_state VALUES(?,?)",
+                            ("family:" + replay["family"], str(now)),
+                        )
+                raise HTTPException(400,"invalid_grant")
+            if row["owner_version"] != owner_version or not row["family"] or is_revoked(client_id, row["family"]):
+                raise HTTPException(400,"invalid_grant")
             db.execute("DELETE FROM tokens WHERE token_hash=?",(sha(refresh),))
-            issued=new_tokens(db,client_id,row["scope"],row["resource"])
+            db.execute("INSERT INTO used_refresh_tokens VALUES(?,?,?,?,?)",
+                       (sha(refresh),client_id,row["family"],owner_version,row["expires"]))
+            issued=new_tokens(db,client_id,row["scope"],row["resource"],owner_version,row["family"])
         else: raise HTTPException(400,"unsupported_grant_type")
         db.execute("DELETE FROM tokens WHERE expires<?",(now,))
+        db.execute("DELETE FROM used_refresh_tokens WHERE expires<?",(now,))
     return JSONResponse(issued,headers={"Cache-Control":"no-store","Pragma":"no-cache"})
 
-def verify_access_token(token:str,scope:str|None=None)->bool:
-    if not token: return False
+def access_scopes(token: str) -> frozenset[str] | None:
+    if not token:
+        return None
     with store() as db:
         row=db.execute("""SELECT * FROM tokens WHERE token_hash=? AND token_type='access'
                    AND resource=? AND expires>?""",(sha(token),RESOURCE,int(time.time()))).fetchone()
-    return bool(row and (scope is None or scope in row["scope"].split()))
+    if (not row or not row["owner_version"] or row["owner_version"] != owner_credential_version()
+            or is_revoked(row["client_id"], row["family"] or "")):
+        return None
+    return frozenset(row["scope"].split())
+
+
+def verify_access_token(token:str,scope:str|None=None)->bool:
+    scopes = access_scopes(token)
+    return scopes is not None and (scope is None or scope in scopes)
+
+
+def authorized_clients():
+    with store() as db:
+        rows = db.execute("""SELECT client_id,client_name,authorized_at FROM clients
+                          WHERE authorized_at IS NOT NULL ORDER BY authorized_at DESC""").fetchall()
+    return [dict(row) for row in rows if not is_revoked(row["client_id"])]
+
+
+def revoke_client(client_id: str) -> None:
+    with store() as db:
+        if not db.execute("SELECT 1 FROM clients WHERE client_id=? AND authorized_at IS NOT NULL",(client_id,)).fetchone():
+            raise HTTPException(404, "Connector not found")
+        with authorization_state() as state:
+            state.execute("INSERT OR IGNORE INTO authorization_state VALUES(?,?)", ("client:" + client_id, str(int(time.time()))))
+        for table in ("pending", "auth_codes", "tokens", "clients"):
+            db.execute(f"DELETE FROM {table} WHERE client_id=?",(client_id,))

@@ -42,6 +42,10 @@ data class SubscriptionEntity(
     val deletedAtMs: Long? = null,
     @ColumnInfo(defaultValue = "1")
     val dirty: Boolean = true,
+    val serverRevision: Long? = null,
+    val syncConflict: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val restoreOnSync: Boolean = false,
 )
 
 object SubscriptionCadence {

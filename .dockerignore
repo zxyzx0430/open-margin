@@ -1,5 +1,9 @@
 secrets/
-.env
+**/.env
+**/.env.*
+**/*.env
+**/*.pem
+**/*.key
 data/
 backups/
 .git/
@@ -8,6 +12,8 @@ android/
 **/*.pyc
 **/*.db
 **/*.sqlite3
+**/*.db-*
+**/*.sqlite3-*
 *.p12
 *.jks
 *.keystore

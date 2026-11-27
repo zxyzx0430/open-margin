@@ -3,6 +3,13 @@
 FROM bellamy/wallos@sha256:0006879778f31a962a3873f7682514b92a3c7665dcbc4764fcc241ad968eaccd
 
 COPY calendar.php /var/www/html/calendar.php
+COPY calendar-feed.php calendar-feed-token.php calendar-feed.js /var/www/html/
+COPY open-margin-wallos-sync.php /var/www/html/open-margin-wallos-sync.php
+COPY install-wallos-sync.php /tmp/install-wallos-sync.php
+RUN php /tmp/install-wallos-sync.php && rm -f /tmp/install-wallos-sync.php && \
+    php -l /var/www/html/api/subscriptions/set_subscriptions.php && \
+    php -l /var/www/html/api/subscriptions/get_subscriptions.php && \
+    php -l /var/www/html/api/subscriptions/get_ical_feed.php
 COPY about.php /var/www/html/about.php
 COPY stats.php /var/www/html/stats.php
 COPY finance-unified-common.php /var/www/html/finance-unified-common.php
@@ -37,10 +44,16 @@ RUN chmod 0644 /var/www/html/finance-unified.css \
                /var/www/html/dashboard-carousel.js \
                /var/www/html/ui-unified.css \
                /var/www/html/ui-unified.js \
+               /var/www/html/calendar-feed.js \
                /var/www/html/pairing-qrcode.min.js
 
 LABEL org.opencontainers.image.title="Open Margin (清衡) · Wallos-powered finance" \
       org.opencontainers.image.description="Wallos vendor UI with custom expense ledger endpoint. Two separate databases."
 
 # The retired subscription/payment reconciliation page must stay unavailable.
-RUN rm -f /var/www/html/integration.php
+RUN rm -f /var/www/html/integration.php && \
+    sed -i '/location ~ \\.db\$ {/i\        location = /db { return 404; }\n        location ^~ /db/ { return 404; }\n        location = /api/subscriptions/get_ical_feed.php { return 404; }' \
+        /etc/nginx/nginx.conf /etc/nginx/http.d/default.conf && \
+    sed -i 's/"\$request"/"\$request_method \$uri \$server_protocol"/; s/"\$http_referer" /"-" /' /etc/nginx/nginx.conf && \
+    grep -Fq 'location ^~ /db/' /etc/nginx/nginx.conf && \
+    grep -Fq 'location ^~ /db/' /etc/nginx/http.d/default.conf

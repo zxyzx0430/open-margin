@@ -112,6 +112,14 @@ interface TransactionDao {
     @Query("SELECT COUNT(*) FROM transactions WHERE syncDirty = 1")
     suspend fun pendingCount(): Int
 
+    @Query("""
+        UPDATE transactions SET
+          remoteRevision = CASE WHEN syncDirty = 1 AND remoteRevision > 0 THEN :diverged ELSE 0 END,
+          syncMutationId = NULL
+        WHERE remoteEventId IS NOT NULL
+    """)
+    suspend fun resetServerRevisionsAfterRestore(diverged: Long)
+
     // One-time audit after upgrading from the floating-point parser.
     // No raw notification text is uploaded; this check runs only on-device.
     @Query("SELECT * FROM transactions WHERE source IN ('WECHAT','ALIPAY','BANK_SMS') AND note != '' ORDER BY id DESC LIMIT 2000")

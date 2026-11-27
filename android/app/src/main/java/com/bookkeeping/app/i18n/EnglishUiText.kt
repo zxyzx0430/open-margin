@@ -5,6 +5,21 @@ package com.bookkeeping.app.i18n
  */
 internal object EnglishUiText {
     private val english: Map<String, String> = mapOf(
+        "订阅有冲突" to "Subscription conflict",
+        "手机版本" to "Phone version",
+        "此订阅已删除" to "This subscription was deleted",
+        "服务器版本" to "Server version",
+        "服务器上没有这条订阅" to "This subscription is missing on the server",
+        "保留手机版本" to "Keep phone version",
+        "保留服务器版本" to "Keep server version",
+        "当前服务器未开放订阅同步" to "This server does not offer subscription sync",
+        "订阅同步已暂停，请核对服务器账本" to "Subscription sync paused. Verify the server ledger.",
+        "服务器拒绝旧订阅版本，请更新后重试" to "The server refused an old subscription version. Update and try again.",
+        "订阅同步暂不可用，将保留修改并重试" to "Subscription sync is unavailable. Changes are kept for retry.",
+        "%d 项订阅待同步" to "%d subscriptions waiting to sync",
+        "核对恢复后的服务器账本" to "Verify the restored server ledger",
+        "确认服务器确实恢复了已核对的备份。重新下载时会保留未上传的手机修改，冲突由你逐笔选择。" to "Confirm the server restored a backup you verified. Uploads waiting on this phone will be kept, and you can resolve conflicts one at a time.",
+        "已核对，继续同步" to "Verified. Resume syncing",
         "WebDAV 备份目录地址" to "WebDAV backup folder URL",
         "WebDAV 网盘自动备份" to "Automatic WebDAV backup",
         "「合并恢复」只补回缺的账单，不会冲掉新记的账；选「覆盖设置」前会自动在本机悄悄留一份兜底备份。" to "Merge restore adds only missing transactions without replacing new entries. A local safety backup is made before overwriting settings.",

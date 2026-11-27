@@ -10,7 +10,6 @@ if (!headers_sent()) {
 // that changed JS/CSS without remembering to bump a hardcoded cache version
 // used to leave already-visited browsers stuck on old cached files indefinitely.
 const STATIC_CACHE = 'static-cache-<?= $version ?>-finance-native-v10';
-const PAGES_CACHE = 'pages-cache-v11-finance-native';
 const LOGOS_CACHE = 'logos-cache-v2';
 
 // manifest.php is intentionally not precached here: it's per-user (theme
@@ -169,18 +168,6 @@ const staticAssets = [
     'images/uploads/icons/webmoney.png',
 ];
 
-const pagesToPrefetch = [
-    'index.php',
-    'subscriptions.php',
-    'profile.php',
-    'calendar.php',
-    'settings.php',
-    'stats.php',
-    'about.php',
-    'login.php',
-    'admin.php',
-];
-
 // Install: cache static assets in small batches. Firing all ~150 fetches at
 // once starves large files (apexcharts is 600KB) of connections on HTTP/1.1
 // origins, and a dropped one is silently skipped - see the static-asset
@@ -205,32 +192,16 @@ self.addEventListener('install', function (event) {
 
 // Activate: clean up old caches
 self.addEventListener('activate', function (event) {
-    const validCaches = [STATIC_CACHE, PAGES_CACHE, LOGOS_CACHE];
+    const validCaches = [STATIC_CACHE, LOGOS_CACHE];
     event.waitUntil(
         caches.keys().then(keys =>
             Promise.all(
-                keys.filter(key => !validCaches.includes(key))
+                keys.filter(key => /^(static|pages|logos)-cache-/.test(key) && !validCaches.includes(key))
                     .map(key => caches.delete(key))
             )
         )
     );
     self.clients.claim();
-});
-
-// Message: prefetch pages after login
-self.addEventListener('message', function (event) {
-    if (event.data && event.data.type === 'PREFETCH_PAGES') {
-        caches.open(PAGES_CACHE).then(cache => {
-            pagesToPrefetch.forEach(url => {
-                fetch(url).then(response => {
-                    // Only cache if user is actually logged in (no redirect)
-                    if (response.ok && !response.redirected) {
-                        cache.put(url, response);
-                    }
-                }).catch(() => {});
-            });
-        });
-    }
 });
 
 // Fetch: single handler for all requests
@@ -239,7 +210,7 @@ self.addEventListener('fetch', function (event) {
     const url = new URL(request.url);
 
     // Never intercept non-GET requests (POST, etc.)
-    if (request.method !== 'GET') return;
+    if (request.method !== 'GET' || url.origin !== self.location.origin) return;
 
     // Financial records are sensitive, user-specific and change mid-month.
     // Never cache ledger HTML or return a stale zero-spend page offline.
@@ -247,6 +218,7 @@ self.addEventListener('fetch', function (event) {
         url.pathname.endsWith('/expenses.php') ||
         url.pathname.endsWith('/integration.php') ||
         url.pathname.endsWith('/expenses-export.php') ||
+        url.pathname.endsWith('/calendar-feed.php') ||
         url.pathname.endsWith('/finance-unified-data.php') ||
         url.pathname.endsWith('/index.php') ||
         url.pathname.endsWith('/calendar.php') ||
@@ -333,21 +305,7 @@ self.addEventListener('fetch', function (event) {
         return;
     }
 
-    // PHP pages and everything else: network-first, cache as fallback
-    // Also update the pages cache on every successful load
-    event.respondWith(
-        fetch(request).then(response => {
-            if (response.ok && !response.redirected) {
-                const responseClone = response.clone(); // clone before any async operation
-                caches.open(PAGES_CACHE).then(cache => {
-                    cache.put(request, responseClone);
-                });
-            }
-            return response;
-        }).catch(() => {
-            return caches.match(request, { ignoreSearch: true });
-        })
-    );
+    // Authenticated pages and responses must never be stored in Cache Storage.
 });
 
 // Web Push (RFC 8291/8292): the payload includes/webpush_helper.php sends is

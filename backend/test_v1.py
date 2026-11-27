@@ -2,6 +2,7 @@ import io
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 from fastapi.testclient import TestClient
@@ -72,12 +73,44 @@ class TestV1(unittest.TestCase):
         self.assertEqual(response.status_code,200)
         self.assertIn("timestamp_ms,amount_cents",response.text)
 
+    def test_identical_rows_in_one_csv_are_distinct_and_reimport_is_idempotent(self):
+        header = "timestamp_ms,amount_cents,currency,direction,source,merchant,category\n"
+        row = f"{self.now},2550,CNY,EXPENSE,ALIPAY,Taxi,TRANSPORT\n"
+        csv_file = {"file": ("expenses.csv", (header + row * 2).encode(), "text/csv")}
+        for expected in (2, 0):
+            response = self.client.post("/api/v1/import/standard-csv", files=csv_file, headers=self.admin)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["inserted"], expected)
+
+    def test_concurrent_refunds_cannot_collectively_exceed_payment(self):
+        payment = self.event("WECHAT", "test:payment:001", 1000)
+        first = {**self.event("WECHAT", "test:refund:001", 700), "direction": "INCOME"}
+        second = {**self.event("ALIPAY", "test:refund:002", 700), "direction": "INCOME"}
+        self.client.post("/api/v1/transactions/batch", json={"events": [payment, first, second]}, headers=self.device)
+        rows = self.client.get("/api/v1/transactions", headers=self.admin).json()["items"]
+        ids = {row["event_id"]: row["id"] for row in rows}
+
+        secret = "test-bridge-token-for-parallel-refunds"
+        def link(income):
+            return self.client.post("/api/v1/wallos-ledger/integration/refund",
+                                    headers={"X-Wallos-Ledger-Token": secret}, json={
+                "original_tx_id": ids[payment["event_id"]],
+                "refund_tx_id": ids[income["event_id"]],
+                "amount_cents": 700,
+            }).status_code
+
+        with patch.dict("os.environ", FINANCE_WALLOS_LEDGER_TOKEN=secret), ThreadPoolExecutor(max_workers=2) as executor:
+            self.assertEqual(sorted(executor.map(link, (first, second))), [200, 422])
+        with core.db_connection() as db:
+            self.assertEqual(db.execute("SELECT SUM(amount_cents) FROM refund_links").fetchone()[0], 700)
+
     def test_public_boundary(self):
         self.assertEqual(self.client.get("/health").status_code,200)
         landing=self.client.get("/",follow_redirects=False)
         self.assertEqual(landing.status_code,302)
         self.assertEqual(landing.headers["location"],"/finance/wallos/expenses.php")
-        self.assertEqual(self.client.get("/mcp/").status_code,401)
+        self.assertEqual(self.client.get("/mcp/").status_code,421)
+        self.assertEqual(self.client.get("/mcp/", headers={"Host": "127.0.0.1:8767"}).status_code,401)
         self.assertEqual(self.client.get("/api/v1/dashboard").status_code,401)
 
 if __name__=="__main__":unittest.main()

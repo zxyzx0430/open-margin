@@ -15,9 +15,10 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from config import LOCAL_TIMEZONE
 
 router = APIRouter(prefix="/api/v1/wallos-ledger")
-LOCAL = ZoneInfo("Asia/Shanghai")
+LOCAL = ZoneInfo(LOCAL_TIMEZONE)
 
 CATEGORIES = {
     "FOOD": "餐饮", "TRANSPORT": "交通", "SHOPPING": "购物",
@@ -30,7 +31,7 @@ CURRENCIES = {"CNY","USD","HKD","EUR","JPY","GBP"}
 
 def require_wallos_token(x_wallos_ledger_token: str | None = Header(default=None)) -> None:
     expected=os.getenv("FINANCE_WALLOS_LEDGER_TOKEN","")
-    if not expected or not x_wallos_ledger_token or not hmac.compare_digest(expected,x_wallos_ledger_token):
+    if not expected or not x_wallos_ledger_token or not hmac.compare_digest(expected.encode(),x_wallos_ledger_token.encode()):
         raise HTTPException(status_code=401,detail="Not authorized")
 
 @router.post("/pairing", dependencies=[Depends(require_wallos_token)])
@@ -74,6 +75,7 @@ class NewEntry(BaseModel):
 
 class ReviewEntry(BaseModel):
     status: str
+    event_id: str | None = Field(default=None, max_length=130)
 
 def check_new(t: NewEntry) -> None:
     if t.currency not in CURRENCIES or t.direction not in {"EXPENSE","INCOME"} or t.category not in CATEGORIES:
@@ -138,20 +140,22 @@ def month_view(
         params.append("%"+pattern+"%")
     where=" AND ".join(conditions)
     with core.db_connection() as db:
-        rows=db.execute(f"""SELECT id,timestamp_ms,amount_cents,currency,direction,source,category,
+        db.create_function("local_day", 1, lambda ms: datetime.fromtimestamp(ms/1000,LOCAL).date().isoformat(),
+                           deterministic=True)
+        rows=db.execute(f"""SELECT id,event_id,timestamp_ms,amount_cents,currency,direction,source,category,
                 merchant,review_status,event_time_needs_confirmation FROM transactions WHERE {where}
                 ORDER BY timestamp_ms DESC,id DESC LIMIT 101 OFFSET ?""",(*params,offset)).fetchall()
         total=db.execute(f"""SELECT currency,direction,category,COUNT(*) AS count,
                 SUM(amount_cents) AS total_cents
                 FROM transactions WHERE timestamp_ms>=? AND timestamp_ms<? AND {valid}
                 GROUP BY currency,direction,category""",(start_ms,end_ms)).fetchall()
-        daily=db.execute(f"""SELECT date(timestamp_ms/1000,'unixepoch','+8 hours') AS day,
+        daily=db.execute(f"""SELECT local_day(timestamp_ms) AS day,
                 currency,direction,SUM(amount_cents) AS total_cents, COUNT(*) AS count
                 FROM transactions WHERE timestamp_ms>=? AND timestamp_ms<? AND {valid}
                 GROUP BY day,currency,direction ORDER BY day ASC""",(start_ms,end_ms)).fetchall()
         # Reconciliation only: show excluded CNY spending separately.
         # The actual daily totals above already exclude these rows.
-        daily_excluded=db.execute("""SELECT date(timestamp_ms/1000,'unixepoch','+8 hours') AS day,
+        daily_excluded=db.execute("""SELECT local_day(timestamp_ms) AS day,
                 currency,direction,SUM(amount_cents) AS total_cents, COUNT(*) AS count
                 FROM transactions WHERE timestamp_ms>=? AND timestamp_ms<?
                 AND (review_status IN ('excluded','refund') OR (direction='EXPENSE' AND (review_status='transfer' OR category='TRANSFER')))
@@ -223,7 +227,8 @@ def export_month_csv(month: str = Query(...,pattern=r"^\d{4}-(0[1-9]|1[0-2])$"))
         return text
     def stream():
         yield "\ufeff"
-        names=["北京时间","金额","币种","收支","商户","分类","来源","审核状态"]
+        names=["北京时间" if LOCAL_TIMEZONE == "Asia/Shanghai" else f"时间 ({LOCAL_TIMEZONE})",
+               "金额","币种","收支","商户","分类","来源","审核状态"]
         buf=io.StringIO()
         writer=csv.writer(buf)
         writer.writerow(names);yield buf.getvalue();buf.seek(0);buf.truncate(0)
@@ -272,6 +277,11 @@ def add_manual(t: NewEntry):
     check_new(t)
     event_id="wallos:manual:"+t.idempotency_key.lower()
     with core.db_connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        from sync_v2 import latest
+        previous = latest(db,event_id)
+        if previous is not None and previous["action"] == "delete":
+            raise HTTPException(409, "This request refers to a deleted record")
         cur=db.execute("""INSERT OR IGNORE INTO transactions
             (event_id,timestamp_ms,amount_cents,currency,direction,source,category,merchant,review_status)
             VALUES (?,?,?,?,?,'MANUAL',?,?, 'unverified')""",
@@ -285,8 +295,11 @@ def review(entry_id:int,t:ReviewEntry):
     if t.status not in {"confirmed","unverified","excluded","transfer","refund","possible_duplicate"}:
         raise HTTPException(status_code=422,detail="Invalid review status")
     with core.db_connection() as db:
-        from integration import schema
-        schema(db)
+        db.execute("BEGIN IMMEDIATE")
+        if t.event_id is not None:
+            row = db.execute("SELECT event_id FROM transactions WHERE id=?", (entry_id,)).fetchone()
+            if not row or row["event_id"] != t.event_id:
+                raise HTTPException(409,"Transaction changed. Refresh the ledger.")
         if t.status=="refund" and not db.execute(
             "SELECT 1 FROM refund_links WHERE refund_tx_id=?",(entry_id,)).fetchone():
             raise HTTPException(status_code=422,detail="Link refund to a purchase first")

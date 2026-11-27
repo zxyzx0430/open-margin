@@ -1,7 +1,7 @@
 <?php
 /** Shared financial read model for Wallos native pages. No second ledger. */
 require_once __DIR__.'/ledger-common.php';
-date_default_timezone_set('Asia/Shanghai');
+date_default_timezone_set(ledger_timezone()->getName());
 
 function finance_month(string $value): string {
     if (!preg_match('/^\\d{4}-(0[1-9]|1[0-2])$/D',$value)) throw new InvalidArgumentException('Invalid month');
@@ -49,7 +49,7 @@ function finance_subscription_months(int $cycle,int $frequency):?float {
 }
 function finance_plan_month(SQLite3 $db,int $uid,string $month):array {
     finance_month($month);
-    $zone=new DateTimeZone('Asia/Shanghai');
+    $zone=ledger_timezone();
     $start=new DateTimeImmutable($month.'-01 00:00:00',$zone);
     $end=$start->modify('+1 month');
     $query=$db->prepare('SELECT s.id,s.name,s.price,s.next_payment,s.cycle,s.frequency,s.start_date,
@@ -212,7 +212,7 @@ function finance_unified_model(SQLite3 $db,int $uid,string $month):array {
     }
     arsort($categories);
     return [
-        'month'=>$month,'timezone'=>'Asia/Shanghai','currency'=>'CNY',
+        'month'=>$month,'timezone'=>ledger_timezone()->getName(),'currency'=>'CNY',
         'income_cents'=>$income,'expense_cents'=>$expense,'net_cents'=>$income-$expense,
         'budget_cents'=>$budget,
         'remaining_cents'=>$budget===null?null:$budget-$expense,

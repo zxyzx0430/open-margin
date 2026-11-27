@@ -453,6 +453,7 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
                 // Safe only before any successful upload/download, as enforced
                 // by SyncEndpointPolicy above.
                 edit.remove("sync_server_id").remove("sync_security_blocker")
+                    .remove("sync_recovery_candidate").remove("sync_recovery_approved_server")
             }
             edit.apply()
             val wm = WorkManager.getInstance(context)
@@ -474,6 +475,8 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
                 .edit()
                 .remove("url")
                 .remove("token")
+                .remove("sync_recovery_candidate")
+                .remove("sync_recovery_approved_server")
                 .putBoolean("enabled", false)
                 .apply()
             val workManager = WorkManager.getInstance(context)

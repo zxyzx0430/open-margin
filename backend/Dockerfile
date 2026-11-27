@@ -4,7 +4,11 @@ WORKDIR /app
 COPY backend/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt && \
     mkdir -p /data/finance && chown -R www-data:www-data /data/finance
-COPY backend /app
+COPY backend/app.py backend/config.py backend/device_status.py backend/features.py backend/integration.py \
+     backend/mcp_access.py backend/mcp_service.py backend/mcp_stdio.py backend/oauth_support.py \
+     backend/request_limits.py backend/sync_v2.py backend/v15_reconciliation.py backend/wallos_api.py \
+     backend/wallos_bridge.py backend/wallos_ledger.py backend/web_login.py \
+     backend/connections.html backend/connections.js backend/dashboard.html /app/
 USER 33:33
 EXPOSE 8767
-CMD ["uvicorn","app:app","--host","0.0.0.0","--port","8767","--workers","1"]
+CMD ["uvicorn","app:app","--host","0.0.0.0","--port","8767","--workers","1","--no-access-log"]

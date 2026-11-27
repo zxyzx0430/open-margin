@@ -7,6 +7,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from contextlib import closing
 import json
+import os
 import sqlite3
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from pathlib import Path
@@ -27,15 +28,32 @@ LOCAL_TZ=ZoneInfo(LOCAL_TIMEZONE)
 class WallosError(Exception):
     pass
 
+
+class SubscriptionChanged(WallosError):
+    pass
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def call(endpoint: str, data: dict) -> dict:
     token=get_api_key()
     if not token:raise WallosError("Wallos account or API access unavailable")
     payload=urllib.parse.urlencode({"api_key":token,**data}).encode()
-    request=urllib.request.Request(WALLOS+endpoint,data=payload,
-                       headers={"Content-Type":"application/x-www-form-urlencoded"})
+    headers={"Content-Type":"application/x-www-form-urlencoded"}
+    bridge_token = os.getenv("FINANCE_WALLOS_LEDGER_TOKEN", "")
+    if bridge_token:
+        headers["X-Open-Margin-Bridge"] = bridge_token
+    request=urllib.request.Request(WALLOS+endpoint,data=payload,headers=headers)
     try:
-        with urllib.request.urlopen(request,timeout=12) as response:
+        with urllib.request.build_opener(_NoRedirect).open(request,timeout=12) as response:
             result=json.load(response)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 409:
+            raise SubscriptionChanged("Wallos subscription changed") from exc
+        raise WallosError("Wallos API request failed") from exc
     except (OSError,ValueError) as exc:
         raise WallosError("Wallos API request failed") from exc
     if not result.get("success"):
@@ -81,6 +99,8 @@ def normalize(row: dict) -> dict:
         "active":not bool(int(row.get("inactive") or 0)),
         "note":row.get("notes") or "",
         "source":"Wallos", "payment_confirmed":False,
+        "sync_uuid": row.get("open_margin_sync_uuid"),
+        "wallos_version": row.get("open_margin_version"),
     }
 
 def get_all():
@@ -204,7 +224,7 @@ def format_wallos_notes(payment_channel: str = "", note: str = "") -> str:
 def add(name: str,amount_cents:int,currency:str,cadence:str,next_due_ms:int,
         payment_channel:str="",start_date:str|None=None,
         auto_renew:bool=True,notify:bool=False,notify_days_before:int|None=None,
-        note:str=""):
+        note:str="", active:bool=True, sync_uuid:str|None=None, creation_key:str|None=None):
     """Create through the native Wallos HTTP API; never write Wallos SQLite."""
     if currency not in CURRENCIES or cadence not in CYCLES:
         raise WallosError("Unsupported currency or cadence")
@@ -216,15 +236,19 @@ def add(name: str,amount_cents:int,currency:str,cadence:str,next_due_ms:int,
         "action":"add","name":name,"price":f"{amount_cents/100:.2f}",
         "currency_id":CURRENCIES[currency],"frequency":freq,"cycle":cycle,
         "next_payment":local_date,"auto_renew":int(auto_renew),"notify":int(notify),
-        "notes":format_wallos_notes(payment_channel, note)
+        "notes":format_wallos_notes(payment_channel, note),
+        "inactive":int(not active),
     }
     if start_date is not None: payload["start_date"]=start_date
     if notify_days_before is not None: payload["notify_days_before"]=notify_days_before
+    if sync_uuid is not None:
+        payload["open_margin_sync_uuid"] = sync_uuid
+        payload["open_margin_creation_key"] = creation_key
     result=call("/api/subscriptions/set_subscriptions.php",payload)
     return int(result["subscriptionId"])
 
 
-def delete(subscription_id:int):
+def delete(subscription_id:int, *, expected_version:int|None=None):
     """Permanently delete one subscription through the native Wallos API.
 
     Upstream set_subscriptions.php has handled action=delete since v5.0.0
@@ -234,11 +258,14 @@ def delete(subscription_id:int):
     """
     if not isinstance(subscription_id,int) or subscription_id<1:
         raise WallosError("bad subscription ID")
-    call("/api/subscriptions/set_subscriptions.php",{"action":"delete","id":subscription_id})
+    data={"action":"delete","id":subscription_id}
+    if expected_version is not None:
+        data["open_margin_expected_version"] = expected_version
+    call("/api/subscriptions/set_subscriptions.php",data)
     return subscription_id
 
 
-def edit(subscription_id:int, **changes):
+def edit(subscription_id:int, *, expected_version:int|None=None, **changes):
     """Partial edit through native Wallos API. Missing fields remain untouched."""
     payload={"action":"edit","id":subscription_id}
     for key,value in changes.items():
@@ -258,5 +285,7 @@ def edit(subscription_id:int, **changes):
         elif key=="note": payload["notes"]=value
         else: raise WallosError("Unsupported edit field: "+key)
     if len(payload)==2: raise WallosError("No edit fields supplied")
+    if expected_version is not None:
+        payload["open_margin_expected_version"] = expected_version
     call("/api/subscriptions/set_subscriptions.php",payload)
     return subscription_id

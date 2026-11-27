@@ -1,8 +1,8 @@
 package com.bookkeeping.app.sync
 
 import android.content.SharedPreferences
+import androidx.room.withTransaction
 import com.bookkeeping.app.data.local.BookkeepingDatabase
-import com.bookkeeping.app.data.local.entity.SubscriptionEntity
 import com.bookkeeping.app.data.local.entity.TransactionEntity
 import com.bookkeeping.app.data.diagnostics.TransactionDiagnostics
 import com.bookkeeping.app.data.subscription.SubscriptionFxRatesCalculator
@@ -85,20 +85,46 @@ internal class BidirectionalSyncClient(
                     "旧同步记录没有账本身份验证：需先核对数据库迁移"
                 else -> "服务器缺少账本身份信息，暂停同步以保护交易"
             }
-            prefs.edit().putString("sync_security_blocker",message)
-                .putString("last_result",message).commit()
+            val edit = prefs.edit().putString("sync_security_blocker",message)
+                .putString("last_result",message)
+            if (decision in setOf(SyncServerIdentityPolicy.Decision.DIFFERENT_SERVER, SyncServerIdentityPolicy.Decision.CURSOR_AHEAD)) {
+                edit.putString("sync_recovery_candidate",remoteId)
+            } else {
+                edit.remove("sync_recovery_candidate").remove("sync_recovery_approved_server")
+            }
+            edit.commit()
             return false
         }
         if(existing.isNullOrBlank()) {
             if(!prefs.edit().putString("sync_server_id",remoteId).commit())
                 return false
         }
-        prefs.edit().remove("sync_security_blocker").apply()
+        prefs.edit().remove("sync_security_blocker").remove("sync_recovery_candidate")
+            .remove("sync_recovery_approved_server").apply()
         return true
     }
 
     /** Guard every upload, including legacy v1 uploads and rounding repairs. */
-    fun verifyServerIdentity():Boolean {
+    suspend fun verifyServerIdentity():Boolean {
+        val approved = prefs.getString("sync_recovery_approved_server", null)
+        if (approved != null && approved == prefs.getString("sync_recovery_candidate", null)) {
+            val response = request("GET", "changes?since=0&limit=1")
+            if (response?.first != 200) return false
+            val observed = response.second.optString("server_id")
+            if (observed == approved && observed.length >= 16 && response.second.optLong("head_revision", -1) >= 0) {
+                db.withTransaction {
+                    // Existing dirty rows must conflict against the restored server, even if
+                    // a recycled revision happens to equal their original base revision.
+                    dao.resetServerRevisionsAfterRestore(Long.MAX_VALUE)
+                    db.subscriptionDao().resetServerRevisionsAfterRestore()
+                }
+                val edit = prefs.edit().putString("sync_server_id", observed).putLong("last_pull_revision", 0L)
+                    .remove("sync_security_blocker").remove("sync_recovery_approved_server").remove("sync_recovery_candidate")
+                for (key in prefs.all.keys) if (key.startsWith("conflict_")) edit.remove(key)
+                return edit.commit()
+            }
+            prefs.edit().remove("sync_recovery_approved_server").apply()
+        }
         val cursor=prefs.getLong("last_pull_revision",0L)
         val response=request("GET","changes?since=$cursor&limit=1") ?: run {
             prefs.edit().putString("last_result","同步服务器连接超时或不可达，将自动重试").commit()
@@ -443,14 +469,20 @@ internal class BidirectionalSyncClient(
 
     private suspend fun syncSubscriptions() {
         val subDao = db.subscriptionDao()
-        val dirty = subDao.getDirty()
-        val response = if (dirty.isNotEmpty()) {
-            val payloadItems = JSONArray()
-            for (row in dirty) {
-                payloadItems.put(
-                    JSONObject().apply {
+        val pending = subDao.getDirty()
+        val batches = pending.chunked(200).ifEmpty { listOf(emptyList()) }
+        for (batch in batches) {
+            val response = if (batch.isEmpty()) {
+                request("GET", "subscriptions")
+            } else {
+                val items = JSONArray()
+                for (row in batch) {
+                    items.put(JSONObject().apply {
                         put("sync_uuid", row.syncUuid)
                         row.wallosId?.let { put("wallos_id", it) }
+                        if (row.serverRevision != null) put("base_revision", row.serverRevision)
+                        else if (row.wallosId == null) put("base_revision", 0)
+                        if (row.restoreOnSync) put("restore", true)
                         put("name", row.name)
                         put("amount_cents", row.amountCents)
                         put("currency", row.currency)
@@ -466,117 +498,61 @@ internal class BidirectionalSyncClient(
                         put("note", row.note)
                         put("updated_at_ms", row.updatedAtMs)
                         row.deletedAtMs?.let { put("deleted_at_ms", it) }
-                    },
-                )
+                    })
+                }
+                request("POST", "subscriptions/push", JSONObject().put("protocol_version", 2).put("items", items))
             }
-            request("POST", "subscriptions/push", JSONObject().put("items", payloadItems))
-        } else {
-            request("GET", "subscriptions")
-        } ?: return
+            if (response?.first != 200) {
+                prefs.edit().putString("subscription_sync_status", when (response?.first) {
+                    404, 405, 501 -> "unsupported"
+                    409 -> "conflict"
+                    else -> "retry"
+                }).apply()
+                return
+            }
 
-        if (response.first in setOf(404, 405, 501, 503) || response.first != 200) {
-            // Gracefully preserve existing transaction sync if server lacks subscription sync or Wallos is down.
-            return
-        }
-
-        val doc = response.second
-        val expectedServerId = prefs.getString("sync_server_id", null)
-        val remoteServerId = doc.optString("server_id", "")
-        if (!expectedServerId.isNullOrBlank() && remoteServerId.isNotBlank() && expectedServerId != remoteServerId) {
-            return
-        }
-
-        val fxJson = doc.optJSONObject("fx_rates")
-        val fxRates = if (fxJson != null) {
-            val merged = SubscriptionFxRatesCalculator.mergeRatesJson(fxJson)
-            prefs.edit()
-                .putString(
-                    SubscriptionFxRatesCalculator.PREFS_KEY_FX_RATES,
-                    SubscriptionFxRatesCalculator.encodeRatesJson(merged),
-                )
-                .apply()
-            merged
-        } else {
-            SubscriptionFxRatesCalculator.parseRatesJson(
+            val doc = response.second
+            val expectedServerId = prefs.getString("sync_server_id", null)
+            if (doc.optString("server_id") != expectedServerId) {
+                prefs.edit().putString("subscription_sync_status", "identity").apply()
+                return
+            }
+            val fxRates = doc.optJSONObject("fx_rates")?.let { rates ->
+                val merged = SubscriptionFxRatesCalculator.mergeRatesJson(rates)
+                prefs.edit().putString(SubscriptionFxRatesCalculator.PREFS_KEY_FX_RATES,
+                    SubscriptionFxRatesCalculator.encodeRatesJson(merged)).apply()
+                merged
+            } ?: SubscriptionFxRatesCalculator.parseRatesJson(
                 prefs.getString(SubscriptionFxRatesCalculator.PREFS_KEY_FX_RATES, null),
             )
-        }
 
-        val idMap = doc.optJSONObject("id_map")
-        val pushResults = doc.optJSONArray("results")
-        if (pushResults != null) {
-            for (i in 0 until pushResults.length()) {
-                val res = pushResults.optJSONObject(i) ?: continue
-                val status = res.optString("status", "")
-                val uuid = res.optString("sync_uuid", "")
-                if (uuid.isBlank() || status == "server_wins") continue
-                val wid = when {
-                    res.has("wallos_id") && !res.isNull("wallos_id") -> res.optLong("wallos_id")
-                    idMap != null && idMap.has(uuid) && !idMap.isNull(uuid) -> idMap.optLong(uuid)
-                    else -> null
-                }
-                subDao.clearDirty(uuid, wid)
-            }
-        }
-
-        val remoteItems = doc.optJSONArray("items")
-        if (remoteItems != null) {
-            for (i in 0 until remoteItems.length()) {
-                val item = remoteItems.optJSONObject(i) ?: continue
-                val syncUuid = item.optString("sync_uuid", "")
-                if (syncUuid.isBlank()) continue
-                val wallosId = if (item.has("wallos_id") && !item.isNull("wallos_id")) item.optLong("wallos_id") else null
-                val remoteUpdatedAtMs = item.optLong("updated_at_ms", 0L)
-                val local = subDao.getBySyncUuid(syncUuid) ?: wallosId?.let { subDao.getByWallosId(it) }
-                if (local != null && local.dirty && local.updatedAtMs >= remoteUpdatedAtMs) {
-                    continue
-                }
-                val amountCents = item.optLong("amount_cents", 0L)
-                val currency = item.optString("currency", "CNY")
-                val nextDueMs = item.optLong("next_due_ms", 0L)
-                if (nextDueMs <= 0L) continue
-                val startMs = if (item.has("start_ms") && !item.isNull("start_ms")) item.optLong("start_ms") else null
-                val merged = SubscriptionEntity(
-                    id = local?.id ?: 0L,
-                    syncUuid = syncUuid,
-                    wallosId = wallosId,
-                    name = item.optString("name", ""),
-                    amountCents = amountCents,
-                    currency = currency,
-                    cnyEstimateCents = SubscriptionFxRatesCalculator.estimateCnyCents(amountCents, currency, fxRates),
-                    cadence = item.optString("cadence", "monthly"),
-                    nextDueMs = nextDueMs,
-                    startMs = startMs,
-                    paymentChannel = item.optString("payment_channel", ""),
-                    autoRenew = item.optBoolean("auto_renew", true),
-                    pendingCancel = item.optBoolean("pending_cancel", false),
-                    notifyEnabled = item.optBoolean("notify_enabled", true),
-                    notifyDaysBefore = item.optInt("notify_days_before", 3),
-                    active = item.optBoolean("active", true),
-                    note = item.optString("note", ""),
-                    updatedAtMs = remoteUpdatedAtMs,
-                    deletedAtMs = null,
-                    dirty = false,
-                )
-                subDao.upsert(merged)
-            }
-        }
-
-        val tombstones = doc.optJSONArray("tombstones")
-        if (tombstones != null) {
-            for (i in 0 until tombstones.length()) {
-                val tomb = tombstones.optJSONObject(i) ?: continue
-                val syncUuid = tomb.optString("sync_uuid", "")
-                if (syncUuid.isBlank()) continue
-                val deletedAtMs = tomb.optLong("deleted_at_ms", 0L)
-                val remoteUpdatedAtMs = tomb.optLong("updated_at_ms", deletedAtMs)
-                if (deletedAtMs <= 0L) continue
-                val local = subDao.getBySyncUuid(syncUuid) ?: continue
-                if (!local.dirty || remoteUpdatedAtMs > local.updatedAtMs) {
-                    subDao.applyRemoteTombstone(syncUuid, deletedAtMs)
+            val snapshots = listOfNotNull(doc.optJSONArray("items"), doc.optJSONArray("tombstones"))
+                .flatMap { array -> (0 until array.length()).mapNotNull { array.optJSONObject(it) } }
+            val byUuid = snapshots.associateBy { it.optString("sync_uuid") }
+            val sent = batch.associateBy { it.syncUuid }
+            val results = doc.optJSONArray("results") ?: JSONArray()
+            for (index in 0 until results.length()) {
+                val result = results.optJSONObject(index) ?: continue
+                val row = sent[result.optString("sync_uuid")] ?: continue
+                val current = result.optJSONObject("current") ?: byUuid[row.syncUuid]
+                when (result.optString("status")) {
+                    "created", "updated", "deleted" -> subDao.acknowledge(
+                        row,
+                        result.optLong("wallos_id").takeIf { it > 0 },
+                        (current?.optLong("revision") ?: result.optLong("revision")).takeIf { it > 0 },
+                    )
+                    "conflict", "server_wins" -> subDao.holdConflict(
+                        row, (current ?: JSONObject().put("missing", true)).toString(),
+                    )
                 }
             }
+            for (item in snapshots) {
+                val uuid = item.optString("sync_uuid")
+                val previous = subDao.getBySyncUuid(uuid)
+                subscriptionFromServer(item, previous, fxRates)?.let { subDao.mergeRemote(it) }
+            }
         }
+        prefs.edit().remove("subscription_sync_status").apply()
     }
 
     suspend fun run():Boolean=withContext(Dispatchers.IO){
@@ -590,6 +566,7 @@ internal class BidirectionalSyncClient(
             throw e
         } catch (_: Exception) {
             // Subscription sync errors must never fail or block transaction sync.
+            prefs.edit().putString("subscription_sync_status", "retry").apply()
         }
         // 两个数字分开写：pending 是还没推上去的本地修改（正常现象），
         // conflictIds 才是两端都改过、需要用户逐笔决定的冲突。

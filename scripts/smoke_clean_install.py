@@ -105,6 +105,27 @@ for native in ("stats.php","calendar.php"):
     view=session.get(wallos+"/"+native+"?finance_month=2026-10",timeout=25)
     check(view.status_code==200 and "finance" in view.text.lower(),
           "Native "+native+" remains available")
+for private_path in ("/db/wallos.db", "/db/wallos.db-wal", "/db/wallos.db-shm",
+                     "/api/subscriptions/get_ical_feed.php"):
+    check(requests.get(wallos+private_path, timeout=12).status_code==404,
+          "Private Wallos URL denied: "+private_path)
+calendar_csrf=re.search(r'data-feed-csrf="([^"]+)"',view.text)
+check(calendar_csrf is not None,"Calendar feed settings have owner CSRF")
+calendar_action=wallos+"/calendar-feed-token.php"
+denied=session.post(calendar_action,json={"action":"create"},timeout=12)
+check(denied.status_code==403,"Calendar token creation requires CSRF")
+created_feed=session.post(calendar_action,
+    json={"action":"create","csrf":calendar_csrf.group(1)},timeout=12)
+check(created_feed.status_code==200,"Owner creates a dedicated calendar credential")
+feed_token=created_feed.json()["token"]
+calendar_feed=wallos+"/calendar-feed.php"
+ical=requests.get(calendar_feed,params={"token":feed_token},timeout=12)
+check(ical.status_code==200 and "text/calendar" in ical.headers["Content-Type"]
+      and ical.text.startswith("BEGIN:VCALENDAR"),"Calendar client can read the ICS feed")
+revoked=session.post(calendar_action,
+    json={"action":"revoke","csrf":calendar_csrf.group(1)},timeout=12)
+check(revoked.status_code==200 and requests.get(calendar_feed,params={"token":feed_token},timeout=12).status_code==404,
+      "Revoked calendar credential can no longer fetch events")
 syncurl=finance+"/api/v2/sync"
 denied=requests.get(syncurl+"/changes",timeout=12)
 check(denied.status_code==401,"Device sync pull denies anonymous access")
@@ -145,6 +166,31 @@ retry_old=requests.post(finance+"/api/v1/transactions/batch",
    headers=headers,json={"events":[{**sync_record,"event_id":seed_event}]},timeout=12)
 check(retry_old.status_code==200 and retry_old.json()["inserted"]==0,
       "Old offline phone replay cannot resurrect tombstoned transaction")
+
+subscription={"sync_uuid":"smoke-subscription-"+uuid.uuid4().hex,
+    "name":"Offline sync fixture","amount_cents":958,"currency":"CNY","cadence":"monthly",
+    "next_due_ms":event["timestamp_ms"],"updated_at_ms":event["timestamp_ms"],
+    "active":False,"note":"Synthetic note"}
+def send_subscription(item):
+    return requests.post(syncurl+"/subscriptions/push",headers=headers,
+        json={"protocol_version":2,"items":[item]},timeout=25)
+
+created_subscription=send_subscription(subscription)
+check(created_subscription.status_code==200, "Wallos accepts a phone-created subscription")
+first=created_subscription.json()["results"][0]
+check(first["status"]=="created" and first["revision"]>0,"Wallos returns a subscription revision")
+replayed=send_subscription(subscription)
+check(replayed.status_code==200 and replayed.json()["results"][0]["wallos_id"]==first["wallos_id"]
+      and len(replayed.json()["items"])==1,"Retry keeps one Wallos subscription")
+latest={**subscription,"wallos_id":first["wallos_id"],"base_revision":first["revision"],
+        "updated_at_ms":event["timestamp_ms"]+1000,"note":"Updated synthetic note"}
+updated=send_subscription(latest)
+check(updated.status_code==200 and updated.json()["results"][0]["status"]=="updated"
+      and updated.json()["items"][0]["note"]=="Updated synthetic note"
+      and not updated.json()["items"][0]["active"],"Wallos preserves note and disabled state")
+stale=send_subscription({**latest,"note":"Stale offline edit"})
+check(stale.status_code==200 and stale.json()["results"][0]["status"]=="conflict",
+      "Stale subscription edit is surfaced for confirmation")
 
 # Export and PHP budget save test, both same Wallos login.
 export=session.get(wallos+"/expenses-export.php?month=2026-10",timeout=25)

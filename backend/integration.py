@@ -334,17 +334,20 @@ class Edit(BaseModel):
     amount_cents:int|None=Field(default=None,gt=0,le=100_000_000_000)
     merchant:str|None=Field(default=None,max_length=140)
     category:str|None=None
+    event_id:str|None=Field(default=None,max_length=130)
 
 @router.patch("/integration/transaction/{tx_id}")
 def edit_transaction(tx_id:int, t:Edit):
     import app as core
-    changes=t.model_dump(exclude_unset=True)
+    changes=t.model_dump(exclude_unset=True,exclude={"event_id"})
     if not changes:raise HTTPException(422,"No edits supplied")
     if "category" in changes and changes["category"] not in CATEGORIES:raise HTTPException(422,"Unknown category")
     if any(v is None for v in changes.values()):raise HTTPException(422,"Null values not permitted")
     with core.db_connection() as db:
-        schema(db)
+        db.execute("BEGIN IMMEDIATE")
         row=db.execute("SELECT * FROM transactions WHERE id=?",(tx_id,)).fetchone()
+        if t.event_id is not None and (not row or row["event_id"] != t.event_id):
+            raise HTTPException(409,"Transaction changed. Refresh the ledger.")
         if not row:raise HTTPException(404,"Transaction not found")
         if "amount_cents" in changes:
             linked=db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM refund_links WHERE original_tx_id=?",
@@ -353,8 +356,12 @@ def edit_transaction(tx_id:int, t:Edit):
                 raise HTTPException(409,"Corrected amount below existing linked refunds")
             income_refund=db.execute("SELECT amount_cents FROM refund_links WHERE refund_tx_id=?",
                                     (tx_id,)).fetchone()
-            if income_refund and income_refund[0]>changes["amount_cents"]:
-                raise HTTPException(409,"Corrected income below linked refund")
+            if income_refund and income_refund[0]!=changes["amount_cents"]:
+                raise HTTPException(409,"Unlink refund before editing its income amount")
+        if changes.get("category") == "TRANSFER" and db.execute(
+            "SELECT 1 FROM refund_links WHERE original_tx_id=? OR refund_tx_id=?", (tx_id,tx_id)
+        ).fetchone():
+            raise HTTPException(409,"Unlink refunds before reclassifying as a transfer")
         if ("timestamp_ms" in changes and changes["timestamp_ms"]!=row["timestamp_ms"]
                 and row["event_time_needs_confirmation"]):
             # This endpoint accepts timestamp only from the existing explicit
@@ -380,14 +387,16 @@ def refund(t:Refund):
     import app as core
     if t.original_tx_id==t.refund_tx_id:raise HTTPException(422,"Cannot refund itself")
     with core.db_connection() as db:
-        schema(db)
+        db.execute("BEGIN IMMEDIATE")
         original=db.execute("SELECT * FROM transactions WHERE id=?",(t.original_tx_id,)).fetchone()
         received=db.execute("SELECT * FROM transactions WHERE id=?",(t.refund_tx_id,)).fetchone()
         if not original or not received:raise HTTPException(404,"Transaction not found")
         if original["direction"]!="EXPENSE" or received["direction"]!="INCOME":
             raise HTTPException(422,"Refund must link income to expense")
         if original["currency"]!=received["currency"]:raise HTTPException(422,"Currency mismatch")
-        if original["review_status"] in ("excluded","transfer","refund") or received["review_status"] in ("excluded","transfer"):
+        if (original["category"]=="TRANSFER" or received["category"]=="TRANSFER"
+                or original["review_status"] in ("excluded","transfer","refund")
+                or received["review_status"] in ("excluded","transfer")):
             raise HTTPException(422,"Excluded or transferred records cannot be linked as a refund")
         # Each observed refund event has one linked purchase in the current
         # schema. A partial allocation silently drops the unmatched income.
@@ -414,12 +423,18 @@ def unlink_refund(refund_tx_id:int):
     if not n:raise HTTPException(404,"Refund link not found")
     return {"ok":True}
 
+class TransactionIdentity(BaseModel):
+    event_id: str = Field(min_length=1,max_length=130)
+
+
 @router.post("/integration/duplicate/{tx_id}")
-def mark_duplicate(tx_id:int):
+def mark_duplicate(tx_id:int, identity: TransactionIdentity | None = None):
     import app as core
     with core.db_connection() as db:
-        schema(db)
-        row=db.execute("SELECT id FROM transactions WHERE id=?",(tx_id,)).fetchone()
+        db.execute("BEGIN IMMEDIATE")
+        row=db.execute("SELECT id,event_id FROM transactions WHERE id=?",(tx_id,)).fetchone()
+        if identity is not None and (not row or row["event_id"] != identity.event_id):
+            raise HTTPException(409,"Transaction changed. Refresh the ledger.")
         if not row:raise HTTPException(404,"Transaction not found")
         if db.execute("SELECT 1 FROM refund_links WHERE original_tx_id=? OR refund_tx_id=?",
                       (tx_id,tx_id)).fetchone():

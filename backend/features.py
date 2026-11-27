@@ -9,6 +9,10 @@ from datetime import datetime, timezone
 from typing import Literal
 from fastapi import Depends, HTTPException, Query, UploadFile, File
 from pydantic import BaseModel, Field
+from zoneinfo import ZoneInfo
+from config import LOCAL_TIMEZONE
+
+LOCAL = ZoneInfo(LOCAL_TIMEZONE)
 
 def attach(api, core):
     class Subscription(BaseModel):
@@ -52,21 +56,8 @@ def attach(api, core):
 
     @api.patch("/api/v1/transactions/{tx_id}/review",dependencies=[Depends(core.admin_auth)])
     def review(tx_id:int, review: Review):
-        with core.db_connection() as db:
-            from integration import schema
-            schema(db)
-            if review.status=="refund" and not db.execute(
-                "SELECT 1 FROM refund_links WHERE refund_tx_id=?",(tx_id,)).fetchone():
-                raise HTTPException(422,"Link refund to a purchase before marking it as refund")
-            if review.status!="refund" and db.execute(
-                "SELECT 1 FROM refund_links WHERE refund_tx_id=?",(tx_id,)).fetchone():
-                raise HTTPException(409,"Unlink refund first")
-            if review.status in ("excluded","transfer","refund"):
-                if db.execute("SELECT 1 FROM refund_links WHERE original_tx_id=?",(tx_id,)).fetchone():
-                    raise HTTPException(409,"Unlink original purchase refund first")
-                db.execute("DELETE FROM tx_subscription_links WHERE tx_id=?",(tx_id,))
-            cur=db.execute("UPDATE transactions SET review_status=? WHERE id=?",(review.status,tx_id))
-            if cur.rowcount!=1: raise HTTPException(404,"Transaction not found")
+        from wallos_ledger import ReviewEntry, review as review_entry
+        review_entry(tx_id, ReviewEntry(status=review.status))
         return {"updated":True}
 
     @api.get("/api/v1/candidates",dependencies=[Depends(core.admin_auth)])
@@ -113,9 +104,14 @@ def attach(api, core):
                 raise HTTPException(422,"Missing required columns: "+",".join(sorted(required)))
             inserted=0
             rejected=0
+            skipped_deleted=0
+            duplicates=0
+            occurrences=defaultdict(int)
             with core.db_connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                from sync_v2 import latest
                 for i,row in enumerate(rows):
-                    if i>10000:raise HTTPException(413,"Too many rows")
+                    if i>=10000:raise HTTPException(413,"Too many rows")
                     try:
                         timestamp=int(row["timestamp_ms"])
                         amount=int(row["amount_cents"])
@@ -127,21 +123,35 @@ def attach(api, core):
                         if not re.fullmatch(r"[A-Z]{3}",currency):raise ValueError()
                         merchant=(row.get("merchant") or "")[:140]
                         cat=(row.get("category") or "OTHER")[:45]
-                        dedup="csv:"+hashlib.sha256(("|".join([str(timestamp),str(amount),currency,direction,source,merchant])).encode()).hexdigest()
-                        inserted+=db.execute("""INSERT OR IGNORE INTO transactions
+                        external_id = (row.get("external_id") or "").strip()
+                        if external_id:
+                            identity = f"external:{source}:{external_id}"
+                        else:
+                            identity = "|".join([str(timestamp),str(amount),currency,direction,source,merchant])
+                        dedup = "csv:" + hashlib.sha256(identity.encode()).hexdigest()
+                        occurrences[dedup] += 1
+                        if not external_id and occurrences[dedup] > 1:
+                            dedup += f":{occurrences[dedup]}"
+                        previous = latest(db, dedup)
+                        if previous is not None and previous["action"] == "delete":
+                            skipped_deleted += 1
+                            continue
+                        count = db.execute("""INSERT OR IGNORE INTO transactions
                           (event_id,timestamp_ms,amount_cents,currency,direction,source,category,merchant,review_status)
                           VALUES (?,?,?,?,?,?,?,?,?)""",
                           (dedup,timestamp,amount,currency,direction,source,cat,merchant,"unverified")).rowcount
+                        inserted += count
+                        duplicates += 1 - count
                     except (ValueError,TypeError,KeyError):rejected+=1
-            return {"inserted":inserted,"invalid_rows":rejected,
+            return {"inserted":inserted,"invalid_rows":rejected,"duplicates":duplicates,"skipped_deleted":skipped_deleted,
                     "notice":"Imports are not reconciled automatically against notifications; review possible duplicates."}
         except UnicodeDecodeError:
             raise HTTPException(422,"Only UTF-8/UTF-8-BOM CSV supported")
 
     @api.get("/api/v1/dashboard",dependencies=[Depends(core.admin_auth)])
     def dashboard():
-        now=datetime.now(timezone.utc)
-        start=datetime(now.year,now.month,1,tzinfo=timezone.utc)
+        now=datetime.now(LOCAL)
+        start=datetime(now.year,now.month,1,tzinfo=LOCAL)
         start_ms=int(start.timestamp()*1000); end_ms=int(now.timestamp()*1000)
         with core.db_connection() as db:
             totals=db.execute("""SELECT currency,direction,COUNT(*) AS count,SUM(amount_cents) AS cents

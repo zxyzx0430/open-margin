@@ -12,6 +12,7 @@ import sqlite3
 import time
 import uuid
 from datetime import datetime
+from threading import Lock
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -27,6 +28,7 @@ DEFAULT_FX_RATES: dict[str, float] = {
 }
 
 router = APIRouter(prefix="/api/v2/sync")
+_subscription_lock = Lock()
 
 RECORD_JSON = """json_object(
  'event_id',NEW.event_id,'timestamp_ms',NEW.timestamp_ms,
@@ -61,6 +63,8 @@ def schema(db: sqlite3.Connection) -> None:
     if db.execute("SELECT 1 FROM ledger_settings WHERE key='sync_v2_server_id'").fetchone() is None:
         db.execute("INSERT OR IGNORE INTO ledger_settings(key,value) VALUES('sync_v2_server_id',?)",
                    (uuid.uuid4().hex,))
+    if db.execute("DELETE FROM ledger_settings WHERE key='restore_requires_new_sync_id'").rowcount:
+        db.execute("UPDATE ledger_settings SET value=? WHERE key='sync_v2_server_id'", (uuid.uuid4().hex,))
     # Seed pre-existing transactions exactly once. This migration is safe for
     # online SQLite backups and does not change pre-existing ledger rows.
     if db.execute("SELECT 1 FROM ledger_settings WHERE key='sync_v2_seeded'").fetchone() is None:
@@ -86,6 +90,11 @@ def schema(db: sqlite3.Connection) -> None:
     )""")
     if not any(col[1] == "payment_channel" for col in db.execute("PRAGMA table_info(subscription_sync_meta)")):
         db.execute("ALTER TABLE subscription_sync_meta ADD COLUMN payment_channel TEXT NOT NULL DEFAULT ''")
+    columns = {col[1] for col in db.execute("PRAGMA table_info(subscription_sync_meta)")}
+    if "revision" not in columns:
+        db.execute("ALTER TABLE subscription_sync_meta ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+    if "request_hash" not in columns:
+        db.execute("ALTER TABLE subscription_sync_meta ADD COLUMN request_hash TEXT")
 
 
 def _journal_triggers_need_upgrade(db: sqlite3.Connection) -> bool:
@@ -308,6 +317,7 @@ def push(body:Mutations):
                         if linked and (existing["amount_cents"]!=record.amount_cents
                                 or existing["currency"]!=record.currency
                                 or existing["direction"]!=record.direction
+                                or (record.category=="TRANSFER" and existing["category"]!="TRANSFER")
                                 or existing["review_status"]!=requested_status):
                             results.append({"mutation_id":operation.mutation_id,
                                             "status":"linked_refund"})
@@ -339,6 +349,9 @@ def push(body:Mutations):
                             results.append({"mutation_id":operation.mutation_id,
                                             "status":"linked_refund"})
                             continue
+                        if db.execute("SELECT 1 FROM statement_rows WHERE matched_tx_id=?", (existing["id"],)).fetchone():
+                            results.append({"mutation_id":operation.mutation_id,"status":"linked_statement"})
+                            continue
                         db.execute("DELETE FROM tx_subscription_links WHERE tx_id=?",(existing["id"],))
                         db.execute("DELETE FROM transaction_splits WHERE transaction_id=?",(existing["id"],))
                         db.execute("DELETE FROM transactions WHERE id=?",(existing["id"],))
@@ -364,7 +377,7 @@ class SubscriptionPushItem(BaseModel):
     currency: str = Field(default="CNY", pattern=r"^[A-Z]{3}$")
     cadence: Literal["weekly", "monthly", "quarterly", "yearly"]
     next_due_ms: int = Field(gt=946684800000, lt=4102444800000)
-    start_ms: int | None = None
+    start_ms: int | None = Field(default=None,gt=946684800000,lt=4102444800000)
     payment_channel: str = Field(default="", max_length=90)
     auto_renew: bool = True
     pending_cancel: bool = False
@@ -374,10 +387,13 @@ class SubscriptionPushItem(BaseModel):
     note: str = Field(default="", max_length=500)
     updated_at_ms: int = Field(gt=0)
     deleted_at_ms: int | None = None
+    base_revision: int | None = Field(default=None,ge=0)
+    restore: bool = False
 
 
 class SubscriptionPushRequest(BaseModel):
     items: list[SubscriptionPushItem] = Field(default_factory=list, max_length=200)
+    protocol_version: Literal[1, 2] = 1
 
 
 def _fx_rates(db: sqlite3.Connection) -> dict[str, float]:
@@ -408,6 +424,7 @@ def _wallos_sub_hash(sub: dict) -> str:
         "notify": bool(sub.get("notify", False)),
         "notify_days_before": sub.get("notify_days_before"),
         "active": bool(sub.get("active", True)),
+        "note": _clean_wallos_note(sub.get("note") or ""),
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -433,11 +450,9 @@ def _channel_matches_preserved(preserved: str, wallos_channel: str) -> bool:
     return wallos_channel.strip().casefold() in candidates
 
 
-def _reconcile_wallos(db: sqlite3.Connection, now_ms: int | None = None) -> tuple[list[dict], dict[int, dict]]:
-    import wallos_api
+def _reconcile_wallos(db: sqlite3.Connection, wallos_subs, now_ms: int | None = None) -> dict[int, dict]:
     if now_ms is None:
         now_ms = int(time.time() * 1000)
-    wallos_subs = wallos_api.get_all()
     wallos_by_id = {sub["id"]: sub for sub in wallos_subs if sub.get("id") is not None}
     meta_rows = db.execute("SELECT * FROM subscription_sync_meta").fetchall()
     meta_by_wallos_id = {
@@ -448,7 +463,9 @@ def _reconcile_wallos(db: sqlite3.Connection, now_ms: int | None = None) -> tupl
         w_hash = _wallos_sub_hash(sub)
         meta = meta_by_wallos_id.get(wid)
         if meta is None:
-            sync_uuid = str(uuid.uuid4())
+            sync_uuid = sub.get("sync_uuid") or str(uuid.uuid4())
+            if db.execute("SELECT 1 FROM subscription_sync_meta WHERE sync_uuid=?", (sync_uuid,)).fetchone():
+                continue
             db.execute(
                 """INSERT INTO subscription_sync_meta(
                      sync_uuid, wallos_id, payment_channel, pending_cancel, note,
@@ -464,7 +481,7 @@ def _reconcile_wallos(db: sqlite3.Connection, now_ms: int | None = None) -> tupl
                     w_hash,
                 ),
             )
-        elif meta["last_wallos_hash"] != w_hash:
+        elif meta["deleted_at_ms"] is None and meta["last_wallos_hash"] != w_hash:
             new_channel = sub.get("payment_channel") or ""
             preserved_channel = meta["payment_channel"] or ""
             if preserved_channel and _channel_matches_preserved(preserved_channel, new_channel):
@@ -472,10 +489,11 @@ def _reconcile_wallos(db: sqlite3.Connection, now_ms: int | None = None) -> tupl
             else:
                 effective_channel = new_channel
             web_note = _clean_wallos_note(sub.get("note") or "")
-            effective_note = web_note if web_note and not meta["note"] else meta["note"]
+            effective_note = web_note
             db.execute(
                 """UPDATE subscription_sync_meta
-                   SET payment_channel=?, note=?, updated_at_ms=?, deleted_at_ms=NULL, last_wallos_hash=?
+                   SET payment_channel=?, note=?, updated_at_ms=MAX(updated_at_ms+1,?), last_wallos_hash=?,
+                       revision=revision+1
                    WHERE sync_uuid=?""",
                 (effective_channel, effective_note, now_ms, w_hash, meta["sync_uuid"]),
             )
@@ -485,12 +503,13 @@ def _reconcile_wallos(db: sqlite3.Connection, now_ms: int | None = None) -> tupl
         if wid is not None and wid not in wallos_by_id and meta["deleted_at_ms"] is None:
             db.execute(
                 """UPDATE subscription_sync_meta
-                   SET deleted_at_ms=?, updated_at_ms=?
+                   SET deleted_at_ms=MAX(updated_at_ms+1,?), updated_at_ms=MAX(updated_at_ms+1,?),
+                       revision=revision+1
                    WHERE sync_uuid=?""",
                 (now_ms, now_ms, meta["sync_uuid"]),
             )
 
-    return wallos_subs, wallos_by_id
+    return wallos_by_id
 
 
 def _build_subscription_snapshot(db: sqlite3.Connection, wallos_subs: list[dict]) -> dict:
@@ -510,7 +529,7 @@ def _build_subscription_snapshot(db: sqlite3.Connection, wallos_subs: list[dict]
         if meta is None or meta["deleted_at_ms"] is not None:
             continue
         channel = (meta["payment_channel"] or sub.get("payment_channel") or "")
-        note = meta["note"] or _clean_wallos_note(sub.get("note") or "")
+        note = meta["note"]
         notify_days = sub.get("notify_days_before")
         items.append({
             "sync_uuid": meta["sync_uuid"],
@@ -529,6 +548,7 @@ def _build_subscription_snapshot(db: sqlite3.Connection, wallos_subs: list[dict]
             "active": bool(sub.get("active", True)),
             "note": note,
             "updated_at_ms": int(meta["updated_at_ms"]),
+            "revision": meta["revision"],
             "deleted_at_ms": None,
         })
 
@@ -537,6 +557,7 @@ def _build_subscription_snapshot(db: sqlite3.Connection, wallos_subs: list[dict]
             "sync_uuid": row["sync_uuid"],
             "wallos_id": row["wallos_id"],
             "updated_at_ms": int(row["updated_at_ms"]),
+            "revision": row["revision"],
             "deleted_at_ms": int(row["deleted_at_ms"]),
         }
         for row in meta_rows
@@ -551,224 +572,167 @@ def _build_subscription_snapshot(db: sqlite3.Connection, wallos_subs: list[dict]
     }
 
 
+def _read_wallos():
+    import wallos_api
+    try:
+        return wallos_api.get_all()
+    except wallos_api.WallosError as exc:
+        raise HTTPException(503, "Wallos subscriptions are temporarily unavailable") from exc
+
+
 def subscriptions_pull():
     import app as core
-    from wallos_api import WallosError
 
-    with core.db_connection() as db:
-        try:
-            wallos_subs, _ = _reconcile_wallos(db)
-        except WallosError as exc:
-            raise HTTPException(status_code=503, detail=str(exc))
-        return _build_subscription_snapshot(db, wallos_subs)
+    with _subscription_lock:
+        wallos_subs = _read_wallos()
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            _reconcile_wallos(db, wallos_subs)
+            return _build_subscription_snapshot(db, wallos_subs)
+
+
+def _subscription_fields(item, wallos):
+    from wallos_api import LOCAL_TZ
+
+    def local_date(value):
+        return datetime.fromtimestamp(value / 1000, LOCAL_TZ).date() if value else None
+
+    return (
+        item.name == wallos["name"] and item.amount_cents == wallos["amount_cents"]
+        and item.currency == wallos["currency"] and item.cadence == wallos["cadence"]
+        and local_date(item.next_due_ms) == local_date(wallos["next_due_ms"])
+        and (item.start_ms is None or local_date(item.start_ms) == local_date(wallos.get("start_ms")))
+        and (item.payment_channel == wallos["payment_channel"]
+             or _channel_matches_preserved(item.payment_channel, wallos["payment_channel"]))
+        and item.auto_renew == wallos["auto_renew"] and item.active == wallos["active"]
+        and item.notify_enabled == wallos["notify"]
+        and item.notify_days_before == int(wallos.get("notify_days_before") if wallos.get("notify_days_before") is not None else 3)
+        and item.note.strip() == _clean_wallos_note(wallos.get("note") or "")
+    )
+
+
+def _record_subscription(db, item, wallos_id, request_hash, *, deleted=False, wallos_hash=""):
+    now = int(time.time() * 1000)
+    db.execute("""INSERT INTO subscription_sync_meta(
+        sync_uuid,wallos_id,payment_channel,pending_cancel,note,updated_at_ms,deleted_at_ms,last_wallos_hash,revision,request_hash
+        ) VALUES(?,?,?,?,?,?,?,?,1,?)
+        ON CONFLICT(sync_uuid) DO UPDATE SET wallos_id=excluded.wallos_id,
+          payment_channel=excluded.payment_channel,pending_cancel=excluded.pending_cancel,note=excluded.note,
+          updated_at_ms=MAX(subscription_sync_meta.updated_at_ms+1,excluded.updated_at_ms),
+          deleted_at_ms=CASE WHEN excluded.deleted_at_ms IS NULL THEN NULL
+                        ELSE MAX(subscription_sync_meta.updated_at_ms+1,excluded.updated_at_ms) END,
+          last_wallos_hash=excluded.last_wallos_hash,revision=subscription_sync_meta.revision+1,
+          request_hash=excluded.request_hash""",
+        (item.sync_uuid,wallos_id,item.payment_channel,int(item.pending_cancel),item.note,
+         now,now if deleted else None,wallos_hash,request_hash))
 
 
 def subscriptions_push(body: SubscriptionPushRequest):
     import app as core
     import wallos_api
-    from wallos_api import LOCAL_TZ, WallosError
 
-    id_map: dict[str, int] = {}
-    results: list[dict] = []
-    mutated_uuids: set[str] = set()
-
-    with core.db_connection() as db:
-        try:
-            wallos_subs, wallos_by_id = _reconcile_wallos(db)
-        except WallosError as exc:
-            raise HTTPException(status_code=503, detail=str(exc))
+    results = []
+    id_map = {}
+    if len({item.sync_uuid for item in body.items}) != len(body.items):
+        raise HTTPException(422, "Duplicate subscription identity in batch")
+    with _subscription_lock:
+        wallos_subs = _read_wallos()
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            wallos_by_id = _reconcile_wallos(db, wallos_subs)
+        refresh_needed = False
 
         for item in body.items:
-            meta = db.execute(
-                "SELECT * FROM subscription_sync_meta WHERE sync_uuid=?",
-                (item.sync_uuid,),
-            ).fetchone()
-            if meta is None and item.wallos_id is not None:
-                meta = db.execute(
-                    "SELECT * FROM subscription_sync_meta WHERE wallos_id=?",
-                    (item.wallos_id,),
-                ).fetchone()
+            item_hash = hashlib.sha256(item.model_dump_json().encode()).hexdigest()
+            with core.db_connection() as db:
+                meta = db.execute("SELECT * FROM subscription_sync_meta WHERE sync_uuid=?", (item.sync_uuid,)).fetchone()
+                other = (db.execute("SELECT sync_uuid FROM subscription_sync_meta WHERE wallos_id=?", (item.wallos_id,)).fetchone()
+                         if meta is None and item.wallos_id is not None else None)
 
-            if item.deleted_at_ms is not None:
-                if meta is not None and meta["deleted_at_ms"] is None and int(meta["updated_at_ms"]) > item.updated_at_ms:
-                    results.append({
-                        "sync_uuid": item.sync_uuid,
-                        "wallos_id": meta["wallos_id"],
-                        "status": "server_wins",
-                    })
-                    continue
+            wid = meta["wallos_id"] if meta else None
+            remote = wallos_by_id.get(wid)
+            deleted = item.deleted_at_ms is not None
+            tombstoned = meta is not None and meta["deleted_at_ms"] is not None
+            revision = meta["revision"] if meta else 0
+            result = {"sync_uuid":item.sync_uuid,"wallos_id":wid,"status":"conflict"}
+            results.append(result)
 
-                if meta is not None and meta["deleted_at_ms"] is None and meta["wallos_id"] is not None and meta["wallos_id"] in wallos_by_id:
-                    try:
-                        wallos_api.delete(int(meta["wallos_id"]))
-                    except WallosError as exc:
-                        raise HTTPException(status_code=503, detail=str(exc))
-                    wallos_by_id.pop(meta["wallos_id"], None)
-
-                db.execute(
-                    """INSERT INTO subscription_sync_meta(
-                         sync_uuid, wallos_id, payment_channel, pending_cancel, note,
-                         updated_at_ms, deleted_at_ms, last_wallos_hash
-                       ) VALUES(?,?,?,?,?,?,?,?)
-                       ON CONFLICT(sync_uuid) DO UPDATE SET
-                         payment_channel=excluded.payment_channel,
-                         pending_cancel=excluded.pending_cancel,
-                         note=excluded.note,
-                         updated_at_ms=excluded.updated_at_ms,
-                         deleted_at_ms=excluded.deleted_at_ms,
-                         last_wallos_hash=''""",
-                    (
-                        item.sync_uuid,
-                        meta["wallos_id"] if meta else None,
-                        item.payment_channel,
-                        int(item.pending_cancel),
-                        item.note,
-                        item.updated_at_ms,
-                        item.deleted_at_ms,
-                        "",
-                    ),
-                )
-                mutated_uuids.add(item.sync_uuid)
-                results.append({
-                    "sync_uuid": item.sync_uuid,
-                    "wallos_id": meta["wallos_id"] if meta else None,
-                    "status": "deleted",
-                })
-                continue
-
-            start_date_str = (
-                datetime.fromtimestamp(item.start_ms / 1000, LOCAL_TZ).strftime("%Y-%m-%d")
-                if item.start_ms is not None else None
-            )
-
-            if meta is None or (meta["deleted_at_ms"] is not None and item.updated_at_ms >= int(meta["updated_at_ms"])):
+            same_fields = not deleted and not tombstoned and remote is not None and _subscription_fields(item, remote)
+            if other is not None or (meta is None and item.wallos_id is not None):
+                pass  # A numeric ID cannot claim or replace another subscription identity.
+            elif tombstoned and deleted:
+                result["status"] = "deleted"
+            elif not tombstoned and meta is not None and meta["request_hash"] == item_hash and remote is not None:
+                result["status"] = "updated"
+            elif same_fields and (bool(meta["pending_cancel"]) == item.pending_cancel
+                                  or (item.base_revision == 0 and remote.get("sync_uuid") == item.sync_uuid
+                                      and remote.get("wallos_version") == 0)):
+                if bool(meta["pending_cancel"]) != item.pending_cancel:
+                    with core.db_connection() as db:
+                        _record_subscription(db,item,wid,item_hash,wallos_hash=_wallos_sub_hash(remote))
+                result["status"] = "updated"
+            elif ((meta is None and item.base_revision in (None,0)) or item.base_revision == revision) and (
+                not tombstoned or item.restore
+            ):
                 try:
-                    wid = wallos_api.add(
-                        name=item.name,
-                        amount_cents=item.amount_cents,
-                        currency=item.currency,
-                        cadence=item.cadence,
-                        next_due_ms=item.next_due_ms,
-                        payment_channel=item.payment_channel,
-                        start_date=start_date_str,
-                        auto_renew=item.auto_renew,
-                        notify=item.notify_enabled,
-                        notify_days_before=item.notify_days_before,
-                        note=item.note,
-                    )
-                except WallosError as exc:
-                    raise HTTPException(status_code=503, detail=str(exc))
+                    if deleted:
+                        if remote is not None:
+                            wallos_api.delete(wid, expected_version=remote.get("wallos_version"))
+                            wallos_by_id.pop(wid,None)
+                            refresh_needed = True
+                        with core.db_connection() as db:
+                            _record_subscription(db,item,wid,item_hash,deleted=True)
+                        result["status"] = "deleted"
+                    elif meta is None or tombstoned:
+                        creation_key = hashlib.sha256(f"{item.sync_uuid}:{revision}".encode()).hexdigest()
+                        start_date = (datetime.fromtimestamp(item.start_ms/1000,wallos_api.LOCAL_TZ).date().isoformat()
+                                      if item.start_ms else None)
+                        wid = wallos_api.add(item.name,item.amount_cents,item.currency,item.cadence,item.next_due_ms,
+                            payment_channel=item.payment_channel,start_date=start_date,auto_renew=item.auto_renew,
+                            notify=item.notify_enabled,notify_days_before=item.notify_days_before,note=item.note,
+                            active=item.active,sync_uuid=item.sync_uuid,creation_key=creation_key)
+                        with core.db_connection() as db:
+                            _record_subscription(db,item,wid,item_hash)
+                        result.update(status="created",wallos_id=wid)
+                        refresh_needed = True
+                    elif remote is not None:
+                        changes = {
+                            "name":item.name,"amount_cents":item.amount_cents,"currency":item.currency,
+                            "cadence":item.cadence,"next_due_ms":item.next_due_ms,"payment_channel":item.payment_channel,
+                            "auto_renew":item.auto_renew,"notify":item.notify_enabled,
+                            "notify_days_before":item.notify_days_before,"active":item.active,
+                            "note":wallos_api.format_wallos_notes(item.payment_channel,item.note),
+                        }
+                        if item.start_ms is not None:
+                            changes["start_date"] = datetime.fromtimestamp(item.start_ms/1000,wallos_api.LOCAL_TZ).date().isoformat()
+                        wallos_api.edit(wid, expected_version=remote.get("wallos_version"), **changes)
+                        with core.db_connection() as db:
+                            _record_subscription(db,item,wid,item_hash)
+                        result["status"] = "updated"
+                        refresh_needed = True
+                except wallos_api.SubscriptionChanged:
+                    refresh_needed = True
+                except wallos_api.WallosError as exc:
+                    raise HTTPException(503, "Wallos could not confirm the subscription operation") from exc
 
-                db.execute(
-                    """INSERT INTO subscription_sync_meta(
-                         sync_uuid, wallos_id, payment_channel, pending_cancel, note,
-                         updated_at_ms, deleted_at_ms, last_wallos_hash
-                       ) VALUES(?,?,?,?,?,?,NULL,'')
-                       ON CONFLICT(sync_uuid) DO UPDATE SET
-                         wallos_id=excluded.wallos_id,
-                         payment_channel=excluded.payment_channel,
-                         pending_cancel=excluded.pending_cancel,
-                         note=excluded.note,
-                         updated_at_ms=excluded.updated_at_ms,
-                         deleted_at_ms=NULL,
-                         last_wallos_hash=''""",
-                    (
-                        item.sync_uuid,
-                        wid,
-                        item.payment_channel,
-                        int(item.pending_cancel),
-                        item.note,
-                        item.updated_at_ms,
-                    ),
-                )
+            if result["status"] == "conflict" and body.protocol_version == 1:
+                # Legacy Android acknowledges every status except server_wins.
+                # An HTTP failure keeps the local pending edit intact.
+                raise HTTPException(409, "Subscription changed. Update the app to resolve the conflict.")
+            if result["status"] in {"created","updated"} and wid is not None:
                 id_map[item.sync_uuid] = wid
-                mutated_uuids.add(item.sync_uuid)
-                results.append({
-                    "sync_uuid": item.sync_uuid,
-                    "wallos_id": wid,
-                    "status": "created",
-                })
-                continue
 
-            if meta["deleted_at_ms"] is not None and int(meta["updated_at_ms"]) > item.updated_at_ms:
-                results.append({
-                    "sync_uuid": item.sync_uuid,
-                    "wallos_id": meta["wallos_id"],
-                    "status": "server_wins",
-                })
-                continue
-
-            if int(meta["updated_at_ms"]) > item.updated_at_ms:
-                if meta["wallos_id"] is not None:
-                    id_map[item.sync_uuid] = int(meta["wallos_id"])
-                results.append({
-                    "sync_uuid": item.sync_uuid,
-                    "wallos_id": meta["wallos_id"],
-                    "status": "server_wins",
-                })
-                continue
-
-            wid = int(meta["wallos_id"])
-            edit_fields = {
-                "name": item.name,
-                "amount_cents": item.amount_cents,
-                "currency": item.currency,
-                "cadence": item.cadence,
-                "next_due_ms": item.next_due_ms,
-                "payment_channel": item.payment_channel,
-                "auto_renew": item.auto_renew,
-                "notify": item.notify_enabled,
-                "notify_days_before": item.notify_days_before,
-                "active": item.active,
-                "note": wallos_api.format_wallos_notes(item.payment_channel, item.note),
-            }
-            if start_date_str is not None:
-                edit_fields["start_date"] = start_date_str
-            try:
-                wallos_api.edit(wid, **edit_fields)
-            except WallosError as exc:
-                raise HTTPException(status_code=503, detail=str(exc))
-
-            db.execute(
-                """UPDATE subscription_sync_meta
-                   SET payment_channel=?, pending_cancel=?, note=?, updated_at_ms=?, deleted_at_ms=NULL
-                   WHERE sync_uuid=?""",
-                (
-                    item.payment_channel,
-                    int(item.pending_cancel),
-                    item.note,
-                    item.updated_at_ms,
-                    meta["sync_uuid"],
-                ),
-            )
-            id_map[item.sync_uuid] = wid
-            mutated_uuids.add(meta["sync_uuid"])
-            results.append({
-                "sync_uuid": item.sync_uuid,
-                "wallos_id": wid,
-                "status": "updated",
-            })
-
-        if mutated_uuids:
-            try:
-                wallos_subs = wallos_api.get_all()
-            except WallosError as exc:
-                raise HTTPException(status_code=503, detail=str(exc))
-            by_id = {sub["id"]: sub for sub in wallos_subs if sub.get("id") is not None}
-            for sync_uuid in mutated_uuids:
-                row = db.execute(
-                    "SELECT wallos_id FROM subscription_sync_meta WHERE sync_uuid=?",
-                    (sync_uuid,),
-                ).fetchone()
-                if row and row["wallos_id"] in by_id:
-                    db.execute(
-                        "UPDATE subscription_sync_meta SET last_wallos_hash=? WHERE sync_uuid=?",
-                        (_wallos_sub_hash(by_id[row["wallos_id"]]), sync_uuid),
-                    )
-
-        snapshot = _build_subscription_snapshot(db, wallos_subs)
-        return {
-            **snapshot,
-            "id_map": id_map,
-            "results": results,
-        }
+        if refresh_needed:
+            wallos_subs = _read_wallos()
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            _reconcile_wallos(db, wallos_subs)
+            snapshot = _build_subscription_snapshot(db,wallos_subs)
+        by_uuid = {item["sync_uuid"]:item for item in snapshot["items"] + snapshot["tombstones"]}
+        for result in results:
+            current = by_uuid.get(result["sync_uuid"])
+            if current is not None:
+                result["revision"] = current["revision"]
+                if result["status"] == "conflict":
+                    result["current"] = current
+        return {**snapshot,"id_map":id_map,"results":results}

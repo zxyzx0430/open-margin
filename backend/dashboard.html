@@ -47,7 +47,11 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}td,th{border-bottom:1p
 <section class="card"><h2>可能的周期扣费</h2><p class="muted">同商户、同金额、相似月份间隔的建议。系统不会自动增加订阅。</p><button class="gray" onclick="candidates()">识别候选订阅</button><div id="candidateList"></div></section>
 <section class="card"><h2>实际交易（最近 25 条）</h2><div class="scroller"><table><thead><tr><th>时间</th><th>商户</th><th>金额</th><th>来源</th><th>类别</th><th>核对</th></tr></thead><tbody id="transactions"></tbody></table></div></section>
 <section class="card"><h2>账单补录（标准 CSV）</h2><p class="muted">支持列 timestamp_ms, amount_cents, currency, direction, source, merchant, category。导入后需要核对与手机通知重合的记录。</p>
-<div class="row"><input id="csv" type="file" accept=".csv,text/csv"><button onclick="uploadCSV()">导入 CSV</button><button class="gray" onclick="downloadCSV()">导出全部交易</button></div><p id="message" class="muted"></p></section></div>
+<div class="row"><input id="csv" type="file" accept=".csv,text/csv"><button onclick="uploadCSV()">导入 CSV</button><button class="gray" onclick="downloadCSV()">导出全部交易</button></div><p id="message" class="muted" role="status"></p></section>
+<section class="card"><h2>账单对账</h2><p class="muted">导入标准账单只生成待对账项。核对候选后，再选择要关联的已有流水。</p>
+<div class="row"><input id="statement-csv" type="file" accept=".csv,text/csv" aria-label="待对账 CSV"><button onclick="uploadStatement()">导入待对账账单</button><button class="gray" onclick="loadStatements(0)">查看待对账项</button></div>
+<p id="statement-status" class="muted" role="status"></p><div id="statement-results"></div>
+<button class="gray" id="statement-next" hidden>下一页</button></section></div>
 <script>
 const apiRoot = './api/v1/';
 const escapeHtml=x=>String(x??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -100,5 +104,43 @@ async function refresh(){
 async function reviewRow(el){const id=Number(el.dataset.id),status=el.value;if(!status)return;if(status==='excluded'&&!confirm('确认从消费统计中排除本条记录？'))return;try{await request('transactions/'+id+'/review',{method:'PATCH',body:JSON.stringify({status})});await refresh();}catch(err){alert(err.message);}}
 async function candidates(){try{const r=await request('candidates');document.getElementById('candidateList').innerHTML=r.items.map(x=>'<p>'+escapeHtml(x.merchant)+' · '+money(x.amount_cents,escapeHtml(x.currency))+' / '+escapeHtml(x.cadence)+' （待确认）</p>').join('')||'<p>尚未发现候选订阅</p>';}catch(err){alert(err.message);}}
 async function downloadCSV(){try{const r=await fetch(apiRoot+'export/standard-csv',{credentials:'same-origin'});if(!r.ok)throw Error('HTTP '+r.status);const u=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=u;a.download='finance-transactions.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),3000);}catch(err){alert(err.message);}}
-async function uploadCSV(){const file=document.getElementById('csv').files[0];if(!file)return;const form=new FormData();form.append('file',file);try{const r=await request('import/standard-csv',{method:'POST',body:form});document.getElementById('message').textContent=JSON.stringify(r);await refresh();}catch(err){document.getElementById('message').textContent=err.message;}}
+async function uploadCSV(){const file=document.getElementById('csv').files[0];if(!file)return;const form=new FormData();form.append('file',file);try{const r=await request('import/standard-csv',{method:'POST',body:form});document.getElementById('message').textContent=`导入 ${r.inserted} 笔 · 重复 ${r.duplicates||0} 笔 · 已删除 ${r.skipped_deleted||0} 笔 · 无效 ${r.invalid_rows} 笔`;await refresh();}catch(err){document.getElementById('message').textContent=err.message;}}
+async function uploadStatement(){
+  const file=document.getElementById('statement-csv').files[0];if(!file)return;
+  const status=document.getElementById('statement-status'),form=new FormData();form.append('file',file);
+  try{await request('reconciliation/import-csv',{method:'POST',body:form});await loadStatements(0);}
+  catch(error){status.textContent=error.message;}
+}
+async function loadStatements(after){
+  const status=document.getElementById('statement-status');
+  const target=document.getElementById('statement-results'),next=document.getElementById('statement-next');
+  status.textContent='正在读取待对账项…';next.hidden=true;
+  try{
+    const result=await request('reconciliation/review?limit=25&after_id='+Number(after));
+    status.textContent=result.items.length?'':'当前没有待对账项。';
+    target.replaceChildren(...result.items.map(row=>{
+      const card=document.createElement('div'),label=document.createElement('p');
+      label.textContent=`${row.merchant || '未填写商户'} · ${money(row.amount_cents,row.currency)} · ${date(row.timestamp_ms)} · ${row.status==='MISSING_LOCAL'?'未找到候选':'待确认'}`;
+      card.append(label);
+      for(const candidate of row.candidates){
+        const button=document.createElement('button');button.className='gray';
+        button.textContent=`关联 ${candidate.merchant || '未填写商户'} · ${date(candidate.timestamp_ms)} · #${candidate.id}`;
+        button.addEventListener('click',async()=>{
+          if(!confirm('确认关联这笔已有流水？'))return;
+          button.disabled=true;
+          try{
+            await request('reconciliation/'+Number(row.statement_row_id)+'/match',{
+              method:'PUT',body:JSON.stringify({transaction_id:candidate.id}),
+            });
+            await loadStatements(after);
+            status.textContent='已关联流水。';
+          }catch(error){status.textContent=error.message;button.disabled=false;}
+        });
+        card.append(button);
+      }
+      return card;
+    }));
+    if(result.next_after_id!==null){next.hidden=false;next.onclick=()=>loadStatements(result.next_after_id);}
+  }catch(error){status.textContent=error.message;}
+}
 </script></body></html>

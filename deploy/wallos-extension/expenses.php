@@ -330,6 +330,7 @@ $notice=$_GET['notice'] ?? '';
   <?php if ($notice==='added'): ?><div class="ledger-section-message" role="status"><i class="fa-solid fa-circle-check"></i> 已成功记录交易。</div>
   <?php elseif ($notice==='reviewed'): ?><div class="ledger-section-message" role="status"><i class="fa-solid fa-circle-check"></i> 已更新核对状态。</div>
   <?php elseif ($notice==='budget'): ?><div class="ledger-section-message" role="status"><i class="fa-solid fa-circle-check"></i> 本月消费预算已保存。</div>
+  <?php elseif ($notice==='conflict'): ?><div class="error-box" role="alert">交易或关联状态已变化，请核对最新流水。</div>
   <?php elseif ($notice==='failed'): ?><div class="error-box" role="alert">未能保存，请检查金额与日期。</div><?php endif; ?>
 
   <?php if (!$ledgerLoaded): ?>
@@ -516,6 +517,7 @@ $notice=$_GET['notice'] ?? '';
                 <input type="hidden" name="return_offset" value="<?= intval($offset) ?>">
                 <input type="hidden" name="action" value="edit">
                 <input type="hidden" name="entry_id" value="<?=$id?>">
+                <input type="hidden" name="event_id" value="<?=ledger_escape($entry['event_id']??'')?>">
                 <label>金额（元）<input name="amount" value="<?=ledger_escape(number_format(intval($entry['amount_cents'])/100,2,'.',''))?>" pattern="[0-9]+(\.[0-9]{1,2})?" required></label>
                 <label>商户<input name="merchant" maxlength="140" value="<?=ledger_escape($entry['merchant'])?>"></label>
                 <?php if($needsTimeConfirmation): ?>
@@ -534,6 +536,7 @@ $notice=$_GET['notice'] ?? '';
                 <input type="hidden" name="return_offset" value="<?= intval($offset) ?>">
                 <input type="hidden" name="action" value="duplicate">
                 <input type="hidden" name="entry_id" value="<?=$id?>">
+                <input type="hidden" name="event_id" value="<?=ledger_escape($entry['event_id']??'')?>">
                 <button class="button secondary-button tiny" type="submit">确认这笔是重复交易（不计入统计）</button>
               </form>
             </details>
@@ -552,6 +555,7 @@ $notice=$_GET['notice'] ?? '';
                 <input type="hidden" name="return_offset" value="<?= intval($offset) ?>">
                 <input type="hidden" name="action" value="review">
                 <input type="hidden" name="entry_id" value="<?= $id ?>">
+                <input type="hidden" name="event_id" value="<?=ledger_escape($entry['event_id']??'')?>">
                 <select name="status" aria-label="核对 <?= ledger_escape($entry['merchant']??'交易') ?>" onchange="this.form.submit()">
                   <?php foreach(['unverified'=>'待核对','confirmed'=>'已确认','excluded'=>'不计入','transfer'=>'转账'] as $state=>$title): ?>
                     <option value="<?= ledger_escape($state) ?>" <?= $status===$state?'selected':'' ?>><?= ledger_escape($title) ?></option>

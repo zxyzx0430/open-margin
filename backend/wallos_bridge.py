@@ -20,16 +20,19 @@ def get_api_key():
     local_db = WALLOS_DB
     if not local_db.exists():
         return ""
-    with closing(sqlite3.connect(f"file:{local_db}?mode=ro", uri=True)) as connection:
-        rows = connection.execute("SELECT api_key FROM user").fetchall()
+    try:
+        with closing(sqlite3.connect(local_db.resolve().as_uri()+"?mode=ro", uri=True)) as connection:
+            rows = connection.execute("SELECT api_key FROM user").fetchall()
+    except sqlite3.Error:
+        return ""
     return rows[0][0] if len(rows) == 1 and rows[0][0] else ""
 
-API_KEY=get_api_key()
 WALLOS_URL=WALLOS_API_URL
 CURRENCIES={"EUR":1,"USD":2,"JPY":3,"GBP":7,"CNY":20,"HKD":21}
 CYCLES={"weekly":(1,2),"monthly":(1,3),"quarterly":(3,3),"yearly":(1,4)}
 
 def sync():
+    API_KEY=get_api_key()
     if not API_KEY:
         return {"enabled":False,"reason":"Wallos account/API key has not been configured"}
     if not DB.exists():

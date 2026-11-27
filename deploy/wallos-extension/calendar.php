@@ -2,6 +2,10 @@
 require_once 'includes/header.php';
 require_once 'includes/currency_rates.php';
 
+if (empty($_SESSION['finance_csrf'])) {
+  $_SESSION['finance_csrf'] = bin2hex(random_bytes(32));
+}
+
 function getPriceConverted($price, $currency, $database, $userId)
 {
   return wallos_convert_price($price, $currency, $database, $userId);
@@ -157,19 +161,22 @@ else echo '<section class="finance-unavailable">Finance 交易暂不可用，原
         ?>
       </div>
     </div>
-    <button class="button secondary-button export-ical" onClick="showExportPopup()"
+    <button class="button secondary-button export-ical" onClick="openCalendarFeed()"
       title="<?= translate('export_icalendar', $i18n) ?>" aria-label="<?= translate('export_icalendar', $i18n) ?>">
       <?php require_once 'images/siteicons/svg/export_ical.php'; ?>
     </button>
-    <div id="subscriptions_calendar" class="subscription-modal">
+    <div id="subscriptions_calendar" class="subscription-modal"
+         data-feed-csrf="<?= ledger_escape($_SESSION['finance_csrf']) ?>">
         <div class="modal-header">
             <h3><?= translate('export_icalendar', $i18n) ?></h3>
             <span class="fa-solid fa-xmark close-modal" onclick="closePopup()"></span>
         </div>
         <div class="form-group-inline">
             <input id="iCalendarUrl" type="text" value="" readonly>
-            <input type="hidden" id="apiKey" value="<?= $userData['api_key'] ?>">
-            <button onclick="copyToClipboard()" class="button tiny"> <?= translate('copy_to_clipboard', $i18n) ?> </button>
+            <button type="button" data-feed-create class="button tiny">生成或更换只读链接</button>
+            <button type="button" data-feed-copy class="button tiny" disabled><?= translate('copy_to_clipboard', $i18n) ?></button>
+            <button type="button" data-feed-revoke class="button tiny">撤销链接</button>
+            <p role="status" data-feed-status></p>
         </div>
     </div>
   </div>
@@ -342,6 +349,7 @@ else echo '<section class="finance-unavailable">Finance 交易暂不可用，原
 
 <?php require_once 'includes/subscription_details_popup.php'; ?>
 <script src="scripts/calendar.js?<?= $version ?>"></script>
+<script src="calendar-feed.js?v=<?=filemtime(__DIR__."/calendar-feed.js")?>"></script>
 <script src="scripts/libs/apexcharts.min.js"></script>
 <script src="finance-unified.js?v=<?=filemtime(__DIR__."/finance-unified.js")?>"></script>
 <?php

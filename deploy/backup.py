@@ -8,10 +8,13 @@
 """
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
-from contextlib import closing
+from contextlib import ExitStack, closing
+import json
 import os
-from configparser import ConfigParser
+import shutil
 import sqlite3
+import tempfile
+import uuid
 
 BACKUPS=Path(os.getenv("FINANCE_BACKUP_DIR", "/data/backups"))
 SOURCES={
@@ -28,7 +31,7 @@ def sources_for_backup() -> dict[str,Path]:
         sources["oauth"]=OAUTH_DB
     return sources
 
-def snapshot_one(src:Path,dest:Path):
+def snapshot_one(src:Path,dest:Path, *, mark_finance_restore=False):
     if not src.is_file():
         raise FileNotFoundError("Required finance database missing: "+str(src))
     tmp=dest.with_name(dest.name+".partial")
@@ -40,13 +43,16 @@ def snapshot_one(src:Path,dest:Path):
     for part in temp_files:
         part.unlink(missing_ok=True)
     try:
-        with closing(sqlite3.connect(f"file:{src}?mode=ro",uri=True,timeout=20)) as live:
+        with closing(sqlite3.connect(src.resolve().as_uri()+"?mode=ro",uri=True,timeout=20)) as live:
             with closing(sqlite3.connect(tmp,timeout=20)) as snapshot:
                 live.backup(snapshot, pages=100, sleep=0.05)
                 mode=snapshot.execute("PRAGMA journal_mode=DELETE").fetchone()
                 if not mode or mode[0].lower()!="delete":
                     raise RuntimeError("Unable to finalize a standalone SQLite snapshot")
-        with closing(sqlite3.connect(f"file:{tmp}?mode=ro",uri=True)) as verify:
+                if mark_finance_restore:
+                    mark_for_restore(snapshot)
+                    snapshot.commit()
+        with closing(sqlite3.connect(tmp.resolve().as_uri()+"?mode=ro",uri=True)) as verify:
             result=verify.execute("PRAGMA integrity_check").fetchone()
             if not result or result[0]!="ok":
                 raise RuntimeError(f"SQLite integrity check failed: {src.name}")
@@ -70,6 +76,29 @@ def retention(name:str,now:datetime,folder:Path):
         if f not in keep:
             f.unlink(missing_ok=True)
 
+def mark_for_restore(db):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='ledger_settings'").fetchone():
+        db.execute("""INSERT INTO ledger_settings(key,value) VALUES('restore_requires_new_sync_id','1')
+            ON CONFLICT(key) DO UPDATE SET value='1'""")
+
+
+def retention_batches(now:datetime, folder:Path):
+    batches = sorted((path for path in folder.glob("snapshot-*")
+                      if path.is_dir() and not path.is_symlink() and (path/"manifest.json").is_file()),
+                     reverse=True)
+    keep = set(batches[:3])
+    oldest = (now-timedelta(days=30)).strftime("%Y%m%d")
+    day_seen = set()
+    for batch in batches:
+        day = batch.name.split("-")[1]
+        if day >= oldest and day not in day_seen:
+            keep.add(batch)
+            day_seen.add(day)
+    for batch in batches:
+        if batch not in keep:
+            shutil.rmtree(batch)
+
+
 def run():
     BACKUPS.mkdir(mode=0o700,parents=True,exist_ok=True)
     os.chmod(BACKUPS,0o700)
@@ -78,21 +107,35 @@ def run():
     sources=sources_for_backup()
     now=datetime.now(timezone.utc)
     stamp=now.strftime("%Y%m%d-%H%M%S")
-    created=[]
-    # Prefer all-or-nothing observable snapshots, even though the two stores
-    # represent separate domains and do not need cross-database transactions.
+    stage=Path(tempfile.mkdtemp(prefix=".snapshot-",dir=BACKUPS))
+    destination=BACKUPS/f"snapshot-{stamp}-{uuid.uuid4().hex[:12]}"
     try:
-        for name,src in sources.items():
-            dest=BACKUPS/f"{name}-{stamp}.sqlite3"
-            snapshot_one(src,dest)
-            created.append(dest)
-    except Exception:
-        for dest in created:
-            dest.unlink(missing_ok=True)
-        raise
-    for name in sources:
-        retention(name,now,BACKUPS)
+        with ExitStack() as locks:
+            # Reserve both ledgers before either snapshot. Readers remain allowed.
+            for name in ("transactions", "wallos"):
+                guard=locks.enter_context(closing(sqlite3.connect(
+                    sources[name].resolve().as_uri()+"?mode=rw",uri=True,timeout=20)))
+                guard.execute("BEGIN IMMEDIATE")
+            for name,src in sources.items():
+                snapshot_one(src,stage/f"{name}.sqlite3",mark_finance_restore=name=="transactions")
+        manifest=stage/"manifest.json"
+        manifest.write_text(json.dumps({"created_at":now.isoformat(),"databases":list(sources)})+"\n",encoding="utf-8")
+        manifest.chmod(0o600)
+        stage.rename(destination)
+    finally:
+        if stage.is_dir():
+            shutil.rmtree(stage)
+    retention_batches(now,BACKUPS)
     print("Verified SQLite backups completed: " + ", ".join(sources) + "")
 
 if __name__=="__main__":
-    run()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mark-restored", action="store_true",
+                        help="Rotate the sync identity at next startup after an offline restore of a legacy Finance snapshot")
+    args = parser.parse_args()
+    if args.mark_restored:
+        with closing(sqlite3.connect(SOURCES["transactions"].resolve().as_uri()+"?mode=rw",uri=True)) as db, db:
+            mark_for_restore(db)
+    else:
+        run()

@@ -78,12 +78,8 @@ class DiagnosticMigrationTest {
     }
 
     @Test
-    fun `the shared builder declares version 14 and registers the migration`() {
+    fun `the shared builder includes the diagnostic migration after subsequent schema changes`() {
         val source = databaseSource()
-        assertTrue(
-            "BookkeepingDatabase must declare version = 14",
-            Regex("""version\s*=\s*14""").containsMatchIn(source),
-        )
         assertTrue(
             "MIGRATION_13_14 must be part of the addMigrations chain",
             Regex("""addMigrations\([^)]*MIGRATION_13_14""").containsMatchIn(source),

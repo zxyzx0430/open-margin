@@ -14,7 +14,7 @@ try {
         $payload=finance_unified_model($db,(int)$userId,$month);
     } elseif($mode==='day') {
         $day=(string)($_GET['day']??'');
-        $dt=DateTimeImmutable::createFromFormat('!Y-m-d',$day,new DateTimeZone('Asia/Shanghai'));
+        $dt=DateTimeImmutable::createFromFormat('!Y-m-d',$day,ledger_timezone());
         if(!$dt || $dt->format('Y-m-d')!==$day || substr($day,0,7)!==$month)
             throw new InvalidArgumentException('Invalid date');
         $offset=filter_var($_GET['offset']??0,FILTER_VALIDATE_INT,
@@ -35,7 +35,7 @@ try {
         if($offset===false)throw new InvalidArgumentException('Invalid page');
         $params='month?month='.$month;
         if($day!=='') {
-            $dt=DateTimeImmutable::createFromFormat('!Y-m-d',$day,new DateTimeZone('Asia/Shanghai'));
+            $dt=DateTimeImmutable::createFromFormat('!Y-m-d',$day,ledger_timezone());
             if(!$dt || $dt->format('Y-m-d')!==$day || substr($day,0,7)!==$month)
                 throw new InvalidArgumentException('Invalid day');
             $params.='&day='.$day;

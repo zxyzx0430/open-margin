@@ -4,6 +4,10 @@
 
 location = /finance { return 308 /finance/; }
 
+# The bridge is reached by Wallos over the Compose network.
+location = /finance/api/v1/wallos-ledger { return 404; }
+location ^~ /finance/api/v1/wallos-ledger/ { return 404; }
+
 location /finance/ {
     proxy_pass http://127.0.0.1:8767/;
     proxy_http_version 1.1;
@@ -19,6 +23,15 @@ location /finance/ {
 
 # Place BEFORE the broader /finance/ location.
 location = /finance/wallos { return 308 /finance/wallos/; }
+location = /finance/wallos/db { return 404; }
+location ^~ /finance/wallos/db/ { return 404; }
+location = /finance/wallos/api/subscriptions/get_ical_feed.php { return 404; }
+location = /finance/wallos/calendar-feed.php {
+    access_log off;
+    proxy_pass http://127.0.0.1:18082/calendar-feed.php;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
 location ^~ /finance/wallos/ {
     proxy_pass http://127.0.0.1:18082/;
     proxy_http_version 1.1;
@@ -26,6 +39,7 @@ location ^~ /finance/wallos/ {
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Prefix /finance/wallos;
+    proxy_set_header X-Open-Margin-Bridge "";
     proxy_cookie_path / /finance/wallos/;
     proxy_redirect default;
     client_max_body_size 8m;

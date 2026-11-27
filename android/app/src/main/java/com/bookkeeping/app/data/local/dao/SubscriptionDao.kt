@@ -48,8 +48,14 @@ interface SubscriptionDao {
     )
     suspend fun getActiveNonDeleted(): List<SubscriptionEntity>
 
-    @Query("SELECT * FROM subscriptions WHERE dirty = 1 ORDER BY updatedAtMs ASC, id ASC")
+    @Query("SELECT * FROM subscriptions WHERE dirty = 1 AND syncConflict IS NULL ORDER BY updatedAtMs ASC, id ASC")
     suspend fun getDirty(): List<SubscriptionEntity>
+
+    @Query("SELECT * FROM subscriptions WHERE dirty = 1 AND syncConflict IS NOT NULL ORDER BY id")
+    fun observeSyncConflicts(): Flow<List<SubscriptionEntity>>
+
+    @Query("UPDATE subscriptions SET serverRevision=NULL, syncConflict=NULL, restoreOnSync=0")
+    suspend fun resetServerRevisionsAfterRestore()
 
     @Query("SELECT COUNT(*) FROM subscriptions WHERE dirty = 1")
     suspend fun dirtyCount(): Int
@@ -95,21 +101,35 @@ interface SubscriptionDao {
     )
     suspend fun softDelete(id: Long, deletedAtMs: Long, updatedAtMs: Long = deletedAtMs)
 
-    @Query(
-        """
-        UPDATE subscriptions
-        SET deletedAtMs = :deletedAtMs, updatedAtMs = :deletedAtMs, dirty = 0
-        WHERE syncUuid = :syncUuid
-        """,
-    )
-    suspend fun applyRemoteTombstone(syncUuid: String, deletedAtMs: Long)
+    @Transaction
+    suspend fun acknowledge(sent: SubscriptionEntity, wallosId: Long?, revision: Long?) {
+        val current = getBySyncUuid(sent.syncUuid) ?: return
+        if (current == sent) {
+            update(current.copy(wallosId = wallosId ?: current.wallosId, serverRevision = revision,
+                dirty = false, syncConflict = null, restoreOnSync = false))
+        }
+    }
 
-    @Query(
-        """
-        UPDATE subscriptions
-        SET wallosId = COALESCE(:wallosId, wallosId), dirty = 0
-        WHERE syncUuid = :syncUuid
-        """,
-    )
-    suspend fun clearDirty(syncUuid: String, wallosId: Long? = null)
+    @Transaction
+    suspend fun holdConflict(sent: SubscriptionEntity, preview: String) {
+        val current = getBySyncUuid(sent.syncUuid) ?: return
+        if (current == sent) update(current.copy(syncConflict = preview))
+    }
+
+    @Transaction
+    suspend fun mergeRemote(remote: SubscriptionEntity) {
+        val current = getBySyncUuid(remote.syncUuid) ?: remote.wallosId?.let { getByWallosId(it) }
+        if (current?.dirty == true || (current == null && remote.deletedAtMs != null)) return
+        if (current?.serverRevision != null && remote.serverRevision != null &&
+            remote.serverRevision < current.serverRevision) return
+        if (current == null) insert(remote) else update(remote.copy(id = current.id))
+    }
+
+    @Transaction
+    suspend fun resolveConflict(reviewed: SubscriptionEntity, resolved: SubscriptionEntity): Boolean {
+        val current = getById(reviewed.id) ?: return false
+        if (current != reviewed || current.syncConflict == null) return false
+        update(resolved)
+        return true
+    }
 }

@@ -64,6 +64,18 @@ class SubscriptionsViewModel @Inject constructor(
     val dirtyCount: StateFlow<Int> = subscriptionRepository.observeDirtyCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
+    val syncConflicts = subscriptionRepository.observeSyncConflicts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val subscriptionSyncStatus = subscriptionRepository.observeSubscriptionSyncStatus()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun conflictServerCopy(row: SubscriptionEntity) = subscriptionRepository.conflictServerCopy(row)
+
+    fun resolveSyncConflict(row: SubscriptionEntity, keepLocal: Boolean) {
+        viewModelScope.launch { subscriptionRepository.resolveSyncConflict(row, keepLocal) }
+    }
+
     private val allTransactions: StateFlow<List<TransactionEntity>> = transactionRepository.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 

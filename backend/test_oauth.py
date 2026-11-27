@@ -23,7 +23,7 @@ class OAuthTest(unittest.TestCase):
             db.execute("INSERT INTO user (username, password) VALUES (?,?)",("owner",bcrypt.hashpw(b"test-only-password",bcrypt.gensalt()).decode()))
         self.client=TestClient(core.app,follow_redirects=False)
         self.redirect="https://chatgpt.com/oauth/1234/callback"
-        self.verifier="v"*43
+        self.verifier="v"*42+"."
         self.challenge=base64.urlsafe_b64encode(hashlib.sha256(self.verifier.encode()).digest()).rstrip(b"=").decode()
     def tearDown(self):
         self.client.close()
@@ -114,6 +114,30 @@ class OAuthTest(unittest.TestCase):
         reused=self.client.post("/oauth/token",data={"grant_type":"refresh_token",
                 "client_id":client,"refresh_token":tokens["refresh_token"]})
         self.assertEqual(reused.status_code,400)
-        self.assertTrue(oauth.verify_access_token(new.json()["access_token"]))
+        self.assertFalse(oauth.verify_access_token(new.json()["access_token"]))
+
+    def test_connector_revocation_outlives_an_older_token_snapshot(self):
+        from unittest.mock import patch
+        with oauth.store() as db:
+            db.execute("INSERT INTO clients VALUES(?,?,?,?,?)",
+                       ("test-revoked","[]","Revoked",1,1))
+            db.execute("INSERT INTO clients VALUES(?,?,?,?,?)",
+                       ("test-unchanged","[]","Unchanged",1,1))
+            version = oauth.owner_credential_version()
+            first = oauth.new_tokens(db,"test-revoked","finance:write",oauth.RESOURCE,version)
+            other = oauth.new_tokens(db,"test-unchanged","finance:read",oauth.RESOURCE,version)
+            db.commit()
+            saved = Path(self.dir.name)/"saved-oauth.sqlite3"
+            with sqlite_connect(saved) as snapshot:
+                db.backup(snapshot)
+        with patch.object(core, "ADMIN_TOKEN", "test-admin-only"):
+            headers = {"X-Admin-Token": "test-admin-only"}
+            self.assertEqual(self.client.delete("/auth/oauth-clients/test-revoked",headers=headers).status_code,200)
+            self.assertEqual([row["client_id"] for row in self.client.get("/auth/oauth-clients",headers=headers).json()["items"]],
+                             ["test-unchanged"])
+        oauth.OAUTH_DB.unlink()
+        saved.replace(oauth.OAUTH_DB)
+        self.assertFalse(oauth.verify_access_token(first["access_token"]))
+        self.assertTrue(oauth.verify_access_token(other["access_token"]))
 
 if __name__=="__main__":unittest.main()

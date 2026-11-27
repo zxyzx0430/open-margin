@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AI 连接 · 清衡</title>
+  <style>
+    body{font:1rem system-ui,sans-serif;margin:0;background:#f2f5f3;color:#172921}
+    main{max-width:34rem;margin:3rem auto;padding:1.5rem}
+    label, input{display:block} label{margin:.8rem 0} input{box-sizing:border-box;width:100%;padding:.65rem;margin-top:.3rem}
+    button{font:inherit;padding:.55rem .85rem} li{margin:.75rem 0} li button{margin-inline-start:.8rem}
+  </style>
+  <script src="connections.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>AI 连接</h1>
+  <form id="owner-login" method="post" action="login" hidden>
+    <label>Wallos 用户名<input name="username" autocomplete="username" maxlength="100" required></label>
+    <label>Wallos 密码<input name="password" type="password" autocomplete="current-password" maxlength="200" required></label>
+    <button type="submit">登录</button>
+  </form>
+  <p id="connections-status" role="status" aria-live="polite"></p>
+  <ul id="connections-list" aria-label="已授权连接器"></ul>
+</main>
+</body>
+</html>
