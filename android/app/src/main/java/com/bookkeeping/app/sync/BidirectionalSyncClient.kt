@@ -461,13 +461,15 @@ internal class BidirectionalSyncClient(
     private suspend fun syncSubscriptions() {
         val subDao = db.subscriptionDao()
         val pending = subDao.getDirty()
-        val batches = pending.chunked(200).ifEmpty { listOf(emptyList()) }
+        val ready = pending.filter { SubscriptionSyncValidation.problem(SubscriptionSyncValidation.forUpload(it)) == null }
+        val batches = ready.chunked(200).ifEmpty { listOf(emptyList()) }
         for (batch in batches) {
             val response = if (batch.isEmpty()) {
                 request("GET", "subscriptions")
             } else {
                 val items = JSONArray()
-                for (row in batch) {
+                for (original in batch) {
+                    val row = SubscriptionSyncValidation.forUpload(original)
                     items.put(JSONObject().apply {
                         put("sync_uuid", row.syncUuid)
                         row.wallosId?.let { put("wallos_id", it) }
@@ -543,7 +545,10 @@ internal class BidirectionalSyncClient(
                 subscriptionFromServer(item, previous, fxRates)?.let { subDao.mergeRemote(it) }
             }
         }
-        prefs.edit().remove("subscription_sync_status").apply()
+        val status = prefs.edit()
+        if (ready.size == pending.size) status.remove("subscription_sync_status")
+        else status.putString("subscription_sync_status", "invalid")
+        status.apply()
     }
 
     suspend fun run():Boolean=withContext(Dispatchers.IO){

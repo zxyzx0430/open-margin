@@ -71,12 +71,14 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.bookkeeping.app.data.local.entity.SubscriptionEntity
 import com.bookkeeping.app.data.subscription.RecurringCandidate
 import com.bookkeeping.app.data.subscription.SubscriptionProjection
+import com.bookkeeping.app.sync.SubscriptionSyncValidation
 import com.bookkeeping.app.i18n.tr
 import com.bookkeeping.app.ui.components.LedgerFilterChip
 import com.bookkeeping.app.ui.components.SoftBadge
 import com.bookkeeping.app.ui.components.StatusTone
 import com.bookkeeping.app.ui.components.formatCny
 import com.bookkeeping.app.ui.theme.QingBackground
+import com.bookkeeping.app.ui.theme.QingExpense
 import com.bookkeeping.app.ui.theme.QingMintSoft
 import com.bookkeeping.app.ui.theme.QingOutline
 import com.bookkeeping.app.ui.theme.QingPrimary
@@ -730,6 +732,7 @@ private fun DirtySyncBanner(dirtyCount: Int, syncStatus: String?) {
                     "identity" -> tr("订阅同步已暂停，请核对服务器账本")
                     "conflict" -> tr("服务器拒绝旧订阅版本，请更新后重试")
                     "retry" -> tr("订阅同步暂不可用，将保留修改并重试")
+                    "invalid" -> tr("有订阅待修正，其他订阅会继续同步")
                     else -> tr("%d 项订阅待同步").format(dirtyCount)
                 },
                 style = MaterialTheme.typography.labelMedium,
@@ -820,6 +823,11 @@ private fun SubscriptionCompactCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (subscription.dirty) {
+                    SubscriptionSyncValidation.problem(subscription)?.let { message ->
+                        Text(tr(message), style = MaterialTheme.typography.labelSmall, color = QingExpense)
+                    }
+                }
             }
 
             Column(

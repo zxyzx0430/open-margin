@@ -66,7 +66,10 @@ object UploadPayload {
             source = entity.source.uppercase(),
             category = entity.category,
             merchant = entity.merchant.take(140),
-            reviewStatus = entity.remoteReviewStatus.takeIf { it in REVIEW_STATUSES },
+            reviewStatus = when {
+                entity.remoteEventId == null && entity.remoteReviewStatus in setOf("refund", "duplicate") -> "excluded"
+                else -> entity.remoteReviewStatus.takeIf { it in REVIEW_STATUSES }
+            },
             eventTimeNeedsConfirmation = entity.eventTimeNeedsConfirmation,
         )
 }

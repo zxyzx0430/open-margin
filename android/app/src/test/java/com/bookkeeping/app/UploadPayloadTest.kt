@@ -89,7 +89,13 @@ class UploadPayloadTest {
     }
 
     @Test fun v2DropsUnknownReviewStatus() {
-        assertNull(UploadPayload.v2Record(entity(reviewStatus = "refund")).reviewStatus)
+        assertNull(UploadPayload.v2Record(entity(reviewStatus = "future-status")).reviewStatus)
+    }
+
+    @Test fun v2KeepsNewlyRestoredRefundOutOfTotalsWithoutChangingLinkedRefundOnServer() {
+        val refund = entity(reviewStatus = "refund")
+        assertEquals("excluded", UploadPayload.v2Record(refund).reviewStatus)
+        assertNull(UploadPayload.v2Record(refund.copy(remoteEventId = "existing-refund")).reviewStatus)
     }
 
     @Test fun pendingEventTimeFlagIsExplicitlyUploadedAndCanBeCleared() {
