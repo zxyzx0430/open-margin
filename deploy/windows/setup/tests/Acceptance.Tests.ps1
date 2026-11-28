@@ -101,7 +101,8 @@ BeforeAll {
             [Parameter(Mandatory = $true)][string]$FilePath,
             [string[]]$ArgumentList = @(),
             [string]$WorkingDirectory = '',
-            [int]$TimeoutSec = 180
+            [int]$TimeoutSec = 180,
+            [switch]$Utf8Stdout
         )
         $id = [guid]::NewGuid().ToString('N')
         $stdout = Join-Path $script:acceptanceTemp ('child-' + $id + '.out')
@@ -121,9 +122,11 @@ BeforeAll {
             try { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue } catch { }
             throw ('child process timed out after ' + $TimeoutSec + 's: ' + $FilePath)
         }
+        $readOptions = @{}
+        if ($Utf8Stdout) { $readOptions.Encoding = 'UTF8' }
         return [pscustomobject]@{
             ExitCode = $process.ExitCode
-            StdOut   = (Get-Content -Path $stdout -Raw -ErrorAction SilentlyContinue)
+            StdOut   = (Get-Content -Path $stdout -Raw -ErrorAction SilentlyContinue @readOptions)
             StdErr   = (Get-Content -Path $stderr -Raw -ErrorAction SilentlyContinue)
         }
     }
@@ -715,7 +718,7 @@ Describe 'CLI check and the wizard setup port' -Tag 'Acceptance' {
                 '-WallosPort', [string]$wallosPort,
                 '-GatewayPort', [string]$gatewayPort,
                 '-SetupPort', [string]$wizard.Port
-            ) -TimeoutSec 180
+            ) -TimeoutSec 180 -Utf8Stdout
 
             $json = $null
             if ([string]::IsNullOrWhiteSpace([string]$result.StdOut)) {
