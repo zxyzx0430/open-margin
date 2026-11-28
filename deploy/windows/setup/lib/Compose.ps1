@@ -189,48 +189,48 @@ function New-OmSecrets {
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     $bootstrap = Join-Path $secrets '.bootstrap.json'
     try {
-    if (-not (Test-Path $bootstrap) -and ((Test-Path $backend) -xor (Test-Path $ledger))) {
-        throw 'A legacy secret file is missing. Restore the matching configuration from backup.'
-    }
-    if (-not (Test-Path $bootstrap) -and -not (Test-Path $backend)) {
-        $device = New-OmSecretValue
-        $admin = New-OmSecretValue
-        $ledgerToken = New-OmSecretValue
-        $nl = [Environment]::NewLine
-        $be = @(
-            'FINANCE_PUBLIC_URL=' + $FinancePublicUrl.TrimEnd('/')
-            'FINANCE_SYNC_PUBLIC_URL=' + $SyncPublicUrl.TrimEnd('/')
-            'FINANCE_DEVICE_TOKEN=' + $device
-            'FINANCE_ADMIN_TOKEN=' + $admin
-            'FINANCE_WALLOS_LEDGER_TOKEN=' + $ledgerToken
-            'FINANCE_WALLOS_OWNER_ID=' + $OwnerId
-            'FINANCE_TIMEZONE=' + $Timezone
-            'FINANCE_OAUTH_CALLBACK_HOSTS=chatgpt.com,chat.openai.com'
-        ) -join $nl
-        $wl = @(
-            'FINANCE_WALLOS_LEDGER_TOKEN=' + $ledgerToken
-            'FINANCE_LEDGER_API_URL=http://finance-api:8767/api/v1/wallos-ledger'
-            'FINANCE_WALLOS_OWNER_ID=' + $OwnerId
-            'FINANCE_TIMEZONE=' + $Timezone
-        ) -join $nl
-        Write-OmBootstrapFile -Path $bootstrap -Content (@{ backend = $be + $nl; ledger = $wl + $nl } | ConvertTo-Json -Compress)
-    }
-    if (Test-Path -LiteralPath $bootstrap) {
-        $pending = Get-Content -LiteralPath $bootstrap -Encoding UTF8 -Raw | ConvertFrom-Json
-        foreach ($entry in @(@{path = $backend; content = $pending.backend}, @{path = $ledger; content = $pending.ledger})) {
-            if (-not $entry.content) { throw 'Incomplete initialization record. Existing configuration was preserved.' }
-            if ((Test-Path -LiteralPath $entry.path) -and [IO.File]::ReadAllText($entry.path) -cne $entry.content) {
-                throw 'Existing configuration differs from the initialization record.'
-            }
+        if (-not (Test-Path $bootstrap) -and ((Test-Path $backend) -xor (Test-Path $ledger))) {
+            throw 'A legacy secret file is missing. Restore the matching configuration from backup.'
         }
-        foreach ($entry in @(@{path = $backend; content = $pending.backend}, @{path = $ledger; content = $pending.ledger})) {
-            if (-not (Test-Path -LiteralPath $entry.path)) {
-                Write-OmBootstrapFile -Path $entry.path -Content $entry.content
-                $created = $true
-            }
+        if (-not (Test-Path $bootstrap) -and -not (Test-Path $backend)) {
+            $device = New-OmSecretValue
+            $admin = New-OmSecretValue
+            $ledgerToken = New-OmSecretValue
+            $nl = [Environment]::NewLine
+            $be = @(
+                'FINANCE_PUBLIC_URL=' + $FinancePublicUrl.TrimEnd('/')
+                'FINANCE_SYNC_PUBLIC_URL=' + $SyncPublicUrl.TrimEnd('/')
+                'FINANCE_DEVICE_TOKEN=' + $device
+                'FINANCE_ADMIN_TOKEN=' + $admin
+                'FINANCE_WALLOS_LEDGER_TOKEN=' + $ledgerToken
+                'FINANCE_WALLOS_OWNER_ID=' + $OwnerId
+                'FINANCE_TIMEZONE=' + $Timezone
+                'FINANCE_OAUTH_CALLBACK_HOSTS=chatgpt.com,chat.openai.com'
+            ) -join $nl
+            $wl = @(
+                'FINANCE_WALLOS_LEDGER_TOKEN=' + $ledgerToken
+                'FINANCE_LEDGER_API_URL=http://finance-api:8767/api/v1/wallos-ledger'
+                'FINANCE_WALLOS_OWNER_ID=' + $OwnerId
+                'FINANCE_TIMEZONE=' + $Timezone
+            ) -join $nl
+            Write-OmBootstrapFile -Path $bootstrap -Content (@{ backend = $be + $nl; ledger = $wl + $nl } | ConvertTo-Json -Compress)
         }
-        Remove-Item -LiteralPath $bootstrap -Force -ErrorAction Stop
-    }
+        if (Test-Path -LiteralPath $bootstrap) {
+            $pending = Get-Content -LiteralPath $bootstrap -Encoding UTF8 -Raw | ConvertFrom-Json
+            foreach ($entry in @(@{path = $backend; content = $pending.backend}, @{path = $ledger; content = $pending.ledger})) {
+                if (-not $entry.content) { throw 'Incomplete initialization record. Existing configuration was preserved.' }
+                if ((Test-Path -LiteralPath $entry.path) -and [IO.File]::ReadAllText($entry.path) -cne $entry.content) {
+                    throw 'Existing configuration differs from the initialization record.'
+                }
+            }
+            foreach ($entry in @(@{path = $backend; content = $pending.backend}, @{path = $ledger; content = $pending.ledger})) {
+                if (-not (Test-Path -LiteralPath $entry.path)) {
+                    Write-OmBootstrapFile -Path $entry.path -Content $entry.content
+                    $created = $true
+                }
+            }
+            Remove-Item -LiteralPath $bootstrap -Force -ErrorAction Stop
+        }
     } finally { $gate.Dispose() }
     Set-OmFileAcl -Path $backend
     Set-OmFileAcl -Path $ledger
@@ -353,29 +353,45 @@ function Invoke-OmComposeUp {
         [string]$FinancePublicUrl = 'https://local.openmargin.invalid/finance',
         [switch]$SkipBuild,
         [switch]$NoBuild,
-        [switch]$SkipHealth
+        [switch]$SkipHealth,
+        [switch]$AdoptExistingVolumes
     )
     if ($NoBuild -and -not (Test-OmAvailableReleaseImages -RepoRoot $RepoRoot -ProjectName $ProjectName)) {
-        return [pscustomobject]@{ ok = $false; output = '当前版本的 Finance / Wallos 镜像未找到，请导入匹配离线包或联网构建。'; step = 'version' }
+        return [pscustomobject]@{ ok = $false; output = '缺少当前版本的后端、Wallos 或网关镜像，请导入匹配离线包或联网构建。'; step = 'version' }
     }
-    if ((Get-OmWindowsRelease -RepoRoot $RepoRoot) -and
-        -not (Test-Path -LiteralPath (Join-Path $RepoRoot 'secrets/backend.env')) -and
-        -not (Test-Path -LiteralPath (Join-Path $RepoRoot 'secrets/.bootstrap.json'))) {
+    $gatewayProfile = 'windows-public-sync'
+    if (Get-OmWindowsRelease -RepoRoot $RepoRoot) {
         $docker = Get-OmCommandPath 'docker'
         $target = @(Get-OmLocalDockerArguments)
         if (-not $docker) { return [pscustomobject]@{ ok = $false; output = '本机 Docker Desktop 不可用。'; step = 'docker' } }
-        $volumes = @(& $docker @target volume ls -q --filter "label=com.docker.compose.project=$ProjectName" 2>$null)
-        if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ ok = $false; output = '无法检查本机 Docker 数据卷。'; step = 'docker' } }
-        if ($volumes.Count -gt 0) {
-            return [pscustomobject]@{ ok = $false; output = '检测到已有清衡数据卷。请复用原安装目录或先迁移原配置。'; step = 'ownership' }
+        if (-not (Test-OmDockerProjectOwner -DockerPath $docker -ProjectName $ProjectName -AppRoot $RepoRoot)) {
+            return [pscustomobject]@{ ok = $false; output = '已有清衡项目属于另一个安装目录，或无法检查本机 Docker。'; step = 'ownership' }
+        }
+        if (-not (Get-OmDockerRecordedRoot $docker $ProjectName)) {
+            $containers = @(& $docker @target ps -aq --filter "label=com.docker.compose.project=$ProjectName" 2>$null)
+            if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ ok = $false; output = '无法检查本机 Docker 服务。'; step = 'docker' } }
+            $volumes = @(& $docker @target volume ls -q --filter "label=com.docker.compose.project=$ProjectName" 2>$null)
+            if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ ok = $false; output = '无法检查本机 Docker 数据卷。'; step = 'docker' } }
+            if ($volumes.Count -gt 0 -and $containers.Count -eq 0 -and -not $AdoptExistingVolumes) {
+                return [pscustomobject]@{ ok = $false; output = '检测到未登记归属的清衡数据卷。请从原安装目录升级，或使用目录迁移助手。'; step = 'ownership' }
+            }
+            if (-not (Register-OmDockerProjectRoot $docker $ProjectName $RepoRoot)) {
+                return [pscustomobject]@{ ok = $false; output = '无法登记本机 Docker 项目归属。'; step = 'ownership' }
+            }
         }
     }
     $null = New-OmSecrets -RepoRoot $RepoRoot -Ports $Ports -FinancePublicUrl $FinancePublicUrl
-    $composeArgs = @('--profile', 'windows-public-sync', 'up', '-d')
+    if (Get-OmWindowsRelease -RepoRoot $RepoRoot) {
+        $gatewayProfile = Get-OmWindowsGatewayProfile -RepoRoot $RepoRoot -ProjectName $ProjectName
+        if (-not $gatewayProfile) {
+            return [pscustomobject]@{ ok = $false; output = '无法检查本机清衡网关配置。'; step = 'compose' }
+        }
+    }
+    $composeArgs = @('--profile', $gatewayProfile, 'up', '-d')
     if ($NoBuild) {
         # Offline bundle path: images were loaded with `docker load` and must
         # not be rebuilt from a possibly incomplete source tree.
-        $composeArgs += '--no-build'
+        $composeArgs += @('--no-build', '--pull', 'never')
     } elseif (-not $SkipBuild) {
         $composeArgs += '--build'
     }
@@ -415,13 +431,19 @@ function Invoke-OmComposeUp {
     if (-not $healthy) {
         return [pscustomobject]@{ ok = $false; output = $result.output; step = 'health'; healthUrl = $healthUrl }
     }
-    $gatewayUrl = 'http://127.0.0.1:' + $Ports.gateway + '/finance/health'
+    $wallosUrl = 'http://127.0.0.1:' + $Ports.wallos + '/login.php'
+    if (-not (Wait-OmHttpOk -Url $wallosUrl -TimeoutSec 180)) {
+        return [pscustomobject]@{ ok = $false; output = 'Wallos 尚未就绪。请检查 Docker 日志后重试。'; step = 'wallos'; healthUrl = $wallosUrl }
+    }
+    $gatewayPort = $Ports.gateway
+    if ($gatewayProfile -eq 'windows-private-sync') { $gatewayPort = 18768 }
+    $gatewayUrl = 'http://127.0.0.1:' + $gatewayPort + '/finance/health'
     $gatewayHealthy = Wait-OmHttpOk -Url $gatewayUrl -TimeoutSec 120
     if (-not $gatewayHealthy) {
         return [pscustomobject]@{ ok = $false; output = $result.output; step = 'gateway'; healthUrl = $gatewayUrl }
     }
     if (-not (Test-OmRunningRelease -RepoRoot $RepoRoot -ProjectName $ProjectName)) {
-        return [pscustomobject]@{ ok = $false; output = 'Running Finance and Wallos images do not match this Windows release.'; step = 'version' }
+        return [pscustomobject]@{ ok = $false; output = '运行中的后端、Wallos 或网关与当前安装版本不匹配。'; step = 'version' }
     }
     return [pscustomobject]@{ ok = $true; output = $result.output; step = 'compose'; healthUrl = $healthUrl; gatewayUrl = $gatewayUrl }
 }
@@ -433,6 +455,8 @@ function Test-OmRunningRelease {
     $docker = Get-OmCommandPath 'docker'
     if (-not $docker) { return $false }
     $target = @(Get-OmLocalDockerArguments)
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
     foreach ($service in @('finance-api', 'wallos')) {
         $container = Invoke-OmDockerCompose -RepoRoot $RepoRoot -ProjectName $ProjectName -Arguments @('ps','-q',$service)
         $id = $container.output.Trim()
@@ -440,7 +464,22 @@ function Test-OmRunningRelease {
         $revision = & $docker @target inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' $id 2>$null
         if ($LASTEXITCODE -ne 0 -or $revision -cne $release.revision) { return $false }
     }
-    return $true
+    $profile = Get-OmWindowsGatewayProfile -RepoRoot $RepoRoot -ProjectName $ProjectName
+    if (-not $profile) { return $false }
+    $service = $profile.Substring('windows-'.Length) + '-gateway'
+    $container = Invoke-OmDockerCompose -RepoRoot $RepoRoot -ProjectName $ProjectName -Arguments @('--profile',$profile,'ps','-q',$service)
+    $id = $container.output.Trim()
+    if ($container.exitCode -ne 0 -or $id -notmatch '^[0-9a-f]{12,64}$') { return $false }
+    $revision = & $docker @target inspect --format '{{index .Config.Labels "org.openmargin.release-revision"}}' $id 2>$null
+    return ($LASTEXITCODE -eq 0 -and $revision -ceq $release.revision)
+}
+
+function Get-OmWindowsGatewayProfile {
+    param([string]$RepoRoot, [string]$ProjectName)
+    $private = Invoke-OmDockerCompose -RepoRoot $RepoRoot -ProjectName $ProjectName -Arguments @('--profile','windows-private-sync','ps','--all','-q','private-sync-gateway')
+    if ($private.exitCode -ne 0) { return $null }
+    if ($private.output.Trim() -match '^[0-9a-f]{12,64}$') { return 'windows-private-sync' }
+    return 'windows-public-sync'
 }
 
 function Test-OmAvailableReleaseImages {
@@ -450,11 +489,13 @@ function Test-OmAvailableReleaseImages {
     if (-not $DockerPath) { $DockerPath = Get-OmCommandPath 'docker' }
     if (-not $DockerPath) { return $false }
     $target = @(Get-OmLocalDockerArguments)
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
     foreach ($service in @('finance-api', 'wallos')) {
         $revision = & $DockerPath @target image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ProjectName-$service" 2>$null
         if ($LASTEXITCODE -ne 0 -or $revision -cne $release.revision) { return $false }
     }
-    return $true
+    return (Test-OmLocalImagePresent -DockerPath $DockerPath -Image 'nginx:1.28-alpine')
 }
 
 function Test-OmLocalImagePresent {

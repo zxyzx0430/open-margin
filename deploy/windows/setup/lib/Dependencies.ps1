@@ -507,6 +507,10 @@ function Get-OmResumeRegistryPath {
     return ('Registry::HKEY_USERS\' + $sid + '\Software\Microsoft\Windows\CurrentVersion\RunOnce')
 }
 
+function Get-OmResumePayloadPath {
+    return ((Get-OmResumeRegistryPath) -replace '\\Microsoft\\Windows\\CurrentVersion\\RunOnce$', '\OpenMarginResume')
+}
+
 function Register-OmResumeRunOnce {
     param(
         [Parameter(Mandatory = $true)][string]$ScriptPath,
@@ -523,16 +527,30 @@ function Register-OmResumeRunOnce {
         }
         $parts += $text
     }
-    $command = ('"' + $exe + '" ' + ($parts -join ' '))
+    if ($Name -notmatch '^[A-Za-z0-9_-]{1,40}$') { throw 'Invalid RunOnce value name.' }
+    $argumentsText = $parts -join ' '
+    $command = ('"' + $exe + '" ' + $argumentsText)
+    $mechanism = 'runonce'
+    if ($command.Length -gt 260) {
+        $mechanism = 'runonce-registry-payload'
+        $command = '"{0}" -NoP -W Hidden -C "Start-Process $PSHOME\powershell.exe -WindowStyle Hidden -ArgumentList (Get-ItemPropertyValue ''HKCU:\Software\OpenMarginResume'' ''{1}'')"' -f $exe, $Name
+    }
     if ($DryRun) {
-        return [pscustomobject]@{ ok = $true; code = 'DRY_RUN'; name = $Name; command = $command }
+        return [pscustomobject]@{ ok = $true; code = 'DRY_RUN'; name = $Name; command = $command
+            mechanism = $mechanism }
     }
     try {
+        if ($command.Length -gt 260) { throw 'RunOnce launcher exceeds the Windows command length limit.' }
         $registryPath = Get-OmResumeRegistryPath
         if (-not (Test-Path -LiteralPath $registryPath)) {
             $parent = Split-Path -Parent $registryPath
             if (-not (Test-Path -LiteralPath $parent)) { throw 'Original Windows user hive is not loaded.' }
             New-Item -Path $registryPath -ErrorAction Stop | Out-Null
+        }
+        if ($mechanism -eq 'runonce-registry-payload') {
+            $payloadPath = Get-OmResumePayloadPath
+            if (-not (Test-Path -LiteralPath $payloadPath)) { New-Item -Path $payloadPath -ErrorAction Stop | Out-Null }
+            Set-ItemProperty -LiteralPath $payloadPath -Name $Name -Value $argumentsText -ErrorAction Stop
         }
         Set-ItemProperty -LiteralPath $registryPath -Name $Name -Value $command -ErrorAction Stop
         return [pscustomobject]@{ ok = $true; code = 'RUNONCE_SET'; name = $Name; command = $command }
@@ -549,6 +567,7 @@ function Unregister-OmResumeRunOnce {
     if ($DryRun) { return [pscustomobject]@{ ok = $true; code = 'DRY_RUN'; name = $Name } }
     try {
         Remove-ItemProperty -LiteralPath (Get-OmResumeRegistryPath) -Name $Name -ErrorAction SilentlyContinue
+        Remove-ItemProperty -LiteralPath (Get-OmResumePayloadPath) -Name $Name -ErrorAction SilentlyContinue
         return [pscustomobject]@{ ok = $true; code = 'RUNONCE_REMOVED'; name = $Name }
     } catch {
         return [pscustomobject]@{ ok = $false; code = 'RUNONCE_REMOVE_FAILED'; message = $_.Exception.Message }

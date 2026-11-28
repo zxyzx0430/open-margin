@@ -14,9 +14,10 @@ function Get-OmBuildRevision {
     # agree on the same source even when Git used different line endings.
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
-        $parts = @('compose.yaml', '.dockerignore')
+        $parts = @('compose.yaml', '.dockerignore', 'deploy/windows/private-sync-gateway.conf',
+            'deploy/windows/public-sync-gateway.conf')
         $parts += @(Get-ChildItem (Join-Path $RepoRoot 'backend') -File |
-            Where-Object { $_.Name -notmatch '^test|^conftest' -and $_.Name -match '^(Dockerfile|requirements.txt)$|\.(py|js|html)$' } |
+            Where-Object { $_.Name -notmatch '^(test|conftest|e2e_)' -and $_.Name -match '^(Dockerfile|requirements.txt)$|\.(py|js|html)$' } |
             ForEach-Object { 'backend/' + $_.Name })
         $parts += @(Get-ChildItem (Join-Path $RepoRoot 'deploy/wallos-extension') -File -Force |
             Where-Object { $_.Name -match '^(Dockerfile|\.dockerignore)$|\.(php|js|css)$' } |

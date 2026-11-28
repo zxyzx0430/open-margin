@@ -39,7 +39,7 @@ param(
 
 $ErrorActionPreference = 'Continue'
 . (Join-Path $PSScriptRoot '../lib/InstallOwner.ps1')
-if ($ChoosePort) { $Ports = @(18770..18779) }
+if ($ChoosePort) { $Ports = @(18770..18799) }
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
 $netsh = Join-Path $env:SystemRoot 'System32\netsh.exe'
@@ -107,7 +107,14 @@ if (-not $userSidValue) {
 
 $adminsSid = 'S-1-5-32-544'
 # SDDL DACL: generic execute (listen) for the installing user and Administrators.
-$sddl = 'D:(A;;GX;;;' + $userSidValue + ')(A;;GX;;;' + $adminsSid + ')'
+function ConvertTo-OmCanonicalSddl([string]$Value) {
+    if (-not $Value) { return '' }
+    try {
+        $descriptor = New-Object Security.AccessControl.RawSecurityDescriptor($Value)
+        return $descriptor.GetSddlForm([Security.AccessControl.AccessControlSections]::Access)
+    } catch { return '' }
+}
+$sddl = ConvertTo-OmCanonicalSddl ('D:(A;;GX;;;' + $userSidValue + ')(A;;GX;;;' + $adminsSid + ')')
 
 $installKey = Get-OmInstallKey $AppRoot
 $recordsKey = Join-Path $installKey 'UrlReservations'
@@ -142,10 +149,10 @@ foreach ($port in $Ports) {
     $url = 'http://127.0.0.1:' + $port + '/'
     $keyName = 'Port' + $port
     $property = if ($records) { $records.PSObject.Properties[$keyName] } else { $null }
-    $recorded = if ($property) { [string]$property.Value } else { '' }
+    $recorded = if ($property) { ConvertTo-OmCanonicalSddl ([string]$property.Value) } else { '' }
     $current = & $netsh http show urlacl ('url=' + $url) 2>&1 | Out-String
     $match = [regex]::Match($current, '(?im)^\s*[^:\r\n]+:\s*(D:[^\r\n]+)\s*$')
-    $currentSddl = if ($match.Success) { $match.Groups[1].Value.Trim() } else { '' }
+    $currentSddl = if ($match.Success) { ConvertTo-OmCanonicalSddl $match.Groups[1].Value.Trim() } else { '' }
 
     if ($Remove) {
         if (-not $currentSddl) { continue }

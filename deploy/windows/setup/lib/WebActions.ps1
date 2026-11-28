@@ -115,12 +115,17 @@ function Invoke-OmWebAction {
                     $null = Set-OmStep 'WAITING_REBOOT'
                     $resumePort = $(if ($Params.PSObject.Properties['setupPort'] -and $Params.setupPort) { [int]$Params.setupPort } else { [int]$Ports.setup })
                     $resumeScript = Join-Path $script:OmSetupRoot 'Start-OpenMarginSetupWeb.ps1'
-                    $resumeArgs = @('-Port', [string]$resumePort, '-StateRoot', $StateRoot, '-Resume')
-                    if ($env:OPENMARGIN_ORIGINAL_USER_SID) {
-                        $resumeArgs += @('-OriginalUserSid', $env:OPENMARGIN_ORIGINAL_USER_SID)
+                    $resumeArgs = @('-Port', [string]$resumePort, '-Resume')
+                    $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+                    if (($env:OPENMARGIN_ORIGINAL_USER_SID -and $env:OPENMARGIN_ORIGINAL_USER_SID -ne $currentSid) -or
+                        $StateRoot -ne (Join-Path $env:LOCALAPPDATA 'OpenMargin')) {
+                        $resumeArgs += @('-StateRoot', $StateRoot)
                     }
                     $resume = Register-OmResumeRunOnce -ScriptPath $resumeScript -Arguments $resumeArgs
-                    if (-not $resume.ok) { Write-OmLog -Level WARN -Message ('RunOnce registration failed: ' + $resume.code) }
+                    if (-not $resume.ok) {
+                        Write-OmLog -Level WARN -Message ('Reboot continuation registration failed: ' + $resume.code)
+                        $result.message += '。请在重启后登录原 Windows 用户，并从开始菜单打开清衡设置。'
+                    }
                 } else {
                     $null = Set-OmStateValue -Name pendingReboot -Value ([bool]$result.pendingReboot)
                     $null = Set-OmStep 'READY' -Force

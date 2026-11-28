@@ -1,6 +1,4 @@
 FROM python:3.11-slim
-ARG OPENMARGIN_RELEASE_REVISION=source
-LABEL org.opencontainers.image.revision=$OPENMARGIN_RELEASE_REVISION
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY backend/requirements.txt /app/requirements.txt
@@ -13,4 +11,6 @@ COPY backend/app.py backend/config.py backend/device_status.py backend/features.
      backend/connections.html backend/connections.js backend/dashboard.html /app/
 USER 33:33
 EXPOSE 8767
+ARG OPENMARGIN_RELEASE_REVISION=source
+LABEL org.opencontainers.image.revision=$OPENMARGIN_RELEASE_REVISION
 CMD ["uvicorn","app:app","--host","0.0.0.0","--port","8767","--workers","1","--no-access-log"]

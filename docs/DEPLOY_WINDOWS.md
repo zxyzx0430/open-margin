@@ -168,7 +168,7 @@ Remove-Item -Force "$app\.env"
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\OpenMargin"
 ```
 
-**升级 / 覆盖安装：** Inno 对相同 `AppId` 的新版本采用覆盖式升级（追加卸载日志，不会自动运行旧版卸载程序）。因此 `OpenMargin.iss` 的 `PrepareToInstall` 会把随安装包携带的 `Stop-OpenMargin.ps1` / `Lifecycle.Common.ps1` 提取到 `{tmp}` 后运行，先停掉旧的隐藏向导、看门狗和 compose 项目，再替换文件，避免锁文件或继续跑旧代码。`[UninstallRun]` 只用于真正的卸载，并在 `waituntilterminated` 下等待清理完成；`RunOnceId` 防止多次升级后重复执行。从更早版本（没有 lifecycle 脚本）升级时，Pascal 代码回退为 `uninstall-watchdog` + `schtasks /End` + `docker compose ... down`。升级后旧容器已停止，重新打开“清衡设置”并执行一次部署即可；数据卷和 `secrets/` 不受影响。
+**升级 / 覆盖安装：** Inno 按原安装目录升级时会暂停该目录的向导和看门狗，复制新文件期间保留运行中的账本服务。随后由“清衡设置”启动匹配版本的 Finance、Wallos 和网关，并在核验通过后打开账本。启动失败时打开设置向导，可联网构建或导入匹配的离线包重试。升级保留原有数据卷、密钥和手机配对。
 
 **单实例：** 隐藏向导把 PID/端口写入 `%LOCALAPPDATA%\OpenMargin\setup-web.json`。`Stop-OpenMargin.ps1 -Status -Json` 返回：
 
@@ -217,11 +217,11 @@ Remove-Item -Recurse -Force "$env:LOCALAPPDATA\OpenMargin"
 ### 0.11 安装器界面、许可与迁移（安装器 UX/合规）
 
 - **界面语言**：`[Languages]` 第一项为简体中文，`LanguageDetectionMethod=uilanguage`；非中文 Windows UI 仍可在安装器里切换 English。中文语言文件随安装器打包在 `installer/languages/ChineseSimplified.isl`（来自 Inno Setup 官方翻译，仅把版本过低提示改成 Open Margin 专用文案），不依赖本机是否安装编译器语言包。
-- **系统门槛**：`MinVersion=10.0.19044`（64 位 Windows 10 21H2，也是 Docker Desktop 的最低要求）。`[Code]` 的 `InitializeSetup` 再检查 64 位与内部版本；Windows 10 21H2（19044）会提示“建议升级 22H2/Windows 11”但继续；系统盘可用空间低于 15 GB 只警告不阻止；硬件虚拟化仍由向导 `Probes.ps1` 检测。
-- **版本过低文案**：`ChineseSimplified.isl` 的 `WinVersionTooLowError` 已改为中文，明确写出 64 位、19044/22H2、Windows Update 和“安装已停止”。
+- **系统门槛**：安装器与向导要求 x64 Windows 10 22H2（19045）或 x64 Windows 11 23H2（22631）及以上。向导检查实际安装盘、Docker 数据盘的剩余空间与硬件虚拟化。
+- **版本过低文案**：`ChineseSimplified.isl` 给出最低版本和 Windows Update 操作提示。
 - **Docker Desktop 许可/同意**：安装器在安装任何文件前显示自定义“Docker Desktop 许可与依赖说明”页，内容来自 `DockerDesktopNotice.txt`；必须勾选“我已阅读并理解上述说明”才能继续。文案说明 Docker Subscription Service Agreement、个人/教育/非商业开源/小企业免费条件（员工 <250 且年收入 <$10M）、商业订阅链接，以及向导的 `--accept-license` 会代表用户接受 Docker 条款。勾选后在 `{app}\docker-license-ack.txt` 写确认标记（时间、安装器版本、说明文件名；不含账号、密码或订阅密钥）。
   - **集成结果**：向导的 `install-deps` 卡片现在显示 Docker 许可同意复选框；`lib/Dependencies.ps1` 的 `Install-OmDockerDesktop` 只有在 `{app}\docker-license-ack.txt` 存在（安装器已确认）或本次请求携带 `licenseAcknowledged=true`（网页复选框）时才传 `--accept-license`，否则返回 `DOCKER_LICENSE_REQUIRED` 并提示用户确认许可。
-- **安装前要求页**：`REQUIREMENTS.txt` 通过 `InfoBeforeFile` 在 Ready 页前显示；涵盖 Windows 22H2+/19044、虚拟化、15 GB 磁盘、UAC、Docker/Tailscale、SmartScreen、SHA256、自定义路径、浏览器兜底和离线包位置。`README-INSTALL.txt` 是开始菜单“安装说明”和同目录文本说明。
+- **安装前要求页**：`REQUIREMENTS.txt` 通过 `InfoBeforeFile` 在 Ready 页前显示，涵盖最低 Windows 版本、虚拟化、磁盘空间、UAC、依赖、校验和离线包位置。`README-INSTALL.txt` 随安装包提供，也可从开始菜单打开。
 - **浏览器兜底与单实例**：安装完成后 `[Run]` 启动 `Launch-Setup.ps1`，且已去掉 `skipifsilent`，静默安装也会拉起向导。向导在 18770–18779 选空闲端口并打开浏览器。README-INSTALL 说明浏览器未打开时查看 `%LOCALAPPDATA%\OpenMargin\setup-web.json` 的端口、结束旧隐藏 `powershell.exe` 后重新打开“清衡设置”，并明确只允许同时运行一个向导。`Launch-Setup.ps1` 会用 `explorer.exe` 把 URL 交给原用户 shell，等待浏览器进程出现；若没有出现则退回 `Start-Process`，仍失败时弹出包含完整 token URL 的 MessageBox。token 文件在向导运行期间保留，避免 handoff 失败后无法恢复。
   - **集成结果**：`Start-OpenMarginSetupWeb.ps1` 不再吞掉 `Start-Process $url` 失败，会把 URL 写入仅当前用户可读的 `setup-web-url.txt`；`/api/config` 同时返回 `elevated`，非管理员向导（`/NOELEVATE`）会在环境页显示说明。`open-margin-setup.ps1 check`/`status` 与网页 `check` 都会忽略向导自身的 setup 端口（含 `setup-web.json` 记录的实时端口），不会再误报 `PORT_CONFLICT`。
 - **自定义路径迁移**：`UsePreviousAppDir=yes` 会优先沿用注册表里的 `InstallLocation`（本机现有安装即 `D:\OpenMargin\app`）；`DirExistsWarning=no` 保留 Inno 的升级/修复行为。`[Code]` 在选择目录页检测“上一安装目录 ≠ 新目录”或“默认目录（D:\OpenMargin\app，无 D: 时 E:\OpenMargin\app，再退回系统盘）已存在”，用中文警告说明继续会留下两套程序目录/secrets/看门狗，旧容器和命名卷不会自动迁移或删除。

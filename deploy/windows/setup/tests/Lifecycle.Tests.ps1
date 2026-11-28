@@ -539,7 +539,7 @@ Describe 'ACL hardening' {
         $commands = @($plan.commands)
         $add = @($commands | Where-Object { $_.arguments -contains 'add' })[0]
         $add | Should -Not -BeNullOrEmpty
-        ($add.arguments -join ' ') | Should -Match ('sddl=D:\(A;;GX;;;' + [regex]::Escape($script:testSid) + '\)\(A;;GX;;;S-1-5-32-544\)')
+        ($add.arguments -join ' ') | Should -Match ('sddl=D:\(A;;GX;;;' + [regex]::Escape($script:testSid) + '\)\(A;;GX;;;BA\)')
         foreach ($command in $commands) {
             ($command.arguments -join ' ') | Should -Not -Match 'S-1-5-32-545'
             ($command.arguments -join ' ') | Should -Not -Match 'S-1-1-0'

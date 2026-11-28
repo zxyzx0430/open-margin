@@ -378,7 +378,7 @@ function Stop-OldInstall {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $DockerPath @dockerTarget compose --project-directory $SourceRoot --project-name $ProjectName -f $compose down 2>&1 | Out-Null
+        & $DockerPath @dockerTarget compose --project-directory $SourceRoot --project-name $ProjectName -f $compose --profile windows-private-sync --profile windows-public-sync down 2>&1 | Out-Null
         $stopExitCode = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $previous
@@ -387,6 +387,13 @@ function Stop-OldInstall {
         throw ('停止旧项目失败。退出码：' + $stopExitCode)
     } else {
         Write-InfoLine '旧容器已停止；数据卷和 secrets 均未删除。'
+        if (Get-OmDockerRecordedRoot $DockerPath $ProjectName) {
+            $null = & $DockerPath @dockerTarget volume rm (Get-OmDockerOwnerVolume $ProjectName) 2>&1
+            if ($LASTEXITCODE -ne 0) { throw '无法转移安装目录登记。' }
+        }
+        if (-not (Register-OmDockerProjectRoot $DockerPath $ProjectName $NewAppRoot)) {
+            throw '无法登记新目录。账本卷仍保留，请从迁移助手重试。'
+        }
     }
 
     $watchdog = Invoke-Schtasks -Arguments @('/Query', '/TN', $WatchdogTask)

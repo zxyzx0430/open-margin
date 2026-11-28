@@ -78,6 +78,13 @@ Describe 'Image pull preflight' {
         (Invoke-OmComposeUp -RepoRoot $script:repoRoot -SkipHealth).ok | Should -BeTrue
         Should -Invoke Invoke-OmDockerCompose -ModuleName OpenMargin.Setup -ParameterFilter { $Arguments -contains '--build' }
     }
+
+    It 'does not report a fresh deployment ready while Wallos is starting' {
+        Mock -ModuleName OpenMargin.Setup Wait-OmHttpOk { $Url -notlike '*/login.php' }
+        $result = Invoke-OmComposeUp -RepoRoot $script:repoRoot -SkipBuild
+        $result.ok | Should -BeFalse
+        $result.step | Should -Be 'wallos'
+    }
 }
 
 Describe 'Secrets ACL verification' {

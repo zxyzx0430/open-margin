@@ -308,6 +308,8 @@ function Get-OmLcComposeDownArguments {
         '--project-name', $ProjectName,
         '--project-directory', $AppRoot,
         '-f', $composeFile,
+        '--profile', 'windows-private-sync',
+        '--profile', 'windows-public-sync',
         'down'
     )
 }

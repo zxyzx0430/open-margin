@@ -30,9 +30,42 @@ Describe 'Windows release activation and ownership' {
         Should -Invoke Invoke-OmDockerCompose -ModuleName OpenMargin.Setup -Times 0 -Exactly
     }
 
+    It 'revises the release identity when either Windows gateway changes' {
+        foreach ($directory in @('backend', 'deploy/windows', 'deploy/wallos-extension')) {
+            $null = New-Item -ItemType Directory -Path (Join-Path $script:root $directory) -Force
+        }
+        foreach ($file in @('compose.yaml', '.dockerignore', 'deploy/windows/private-sync-gateway.conf', 'deploy/windows/public-sync-gateway.conf')) {
+            Set-Content -LiteralPath (Join-Path $script:root $file) -Value 'first'
+        }
+        $before = Get-OmBuildRevision -RepoRoot $script:root
+        foreach ($gateway in @('private-sync-gateway', 'public-sync-gateway')) {
+            Set-Content -LiteralPath (Join-Path $script:root "deploy/windows/$gateway.conf") -Value 'updated'
+            $after = Get-OmBuildRevision -RepoRoot $script:root
+            $after | Should -Not -Be $before
+            $before = $after
+        }
+    }
+
+    It 'retains an existing private gateway profile during release activation' {
+        Mock -ModuleName OpenMargin.Setup Invoke-OmDockerCompose { [pscustomobject]@{exitCode=0; output='0123456789ab'} }
+        (Get-OmWindowsGatewayProfile -RepoRoot $script:root -ProjectName 'synthetic-project') | Should -Be 'windows-private-sync'
+        Should -Invoke Invoke-OmDockerCompose -ModuleName OpenMargin.Setup -Times 1 -Exactly -ParameterFilter {
+            $Arguments -contains 'windows-private-sync' -and $Arguments -contains '--all'
+        }
+    }
+
     It 'routes an over-the-shoulder reboot through the original SID hive' {
         $sid = 'S-1-5-21-101-202-303-9999'
         (Get-OmResumeRegistryPath -OriginalUserSid $sid) | Should -Be ("Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion\RunOnce")
+    }
+
+    It 'uses a short RunOnce launcher when the installed paths would exceed the limit' {
+        $scriptPath = 'D:\OpenMargin\app\deploy\windows\setup\Start-OpenMarginSetupWeb.ps1'
+        $longState = 'C:\Users\Owner\AppData\Local\OpenMargin\' + ('test path\' * 22)
+        $plan = Register-OmResumeRunOnce -ScriptPath $scriptPath -Arguments @('-Port','18780','-StateRoot',$longState,'-Resume') -DryRun
+        $plan.command.Length | Should -BeLessOrEqual 260
+        $plan.command | Should -Match 'HKCU:\\Software\\OpenMarginResume'
+        $plan.mechanism | Should -Be 'runonce-registry-payload'
     }
 
     It 'rejects a Compose project owned by a different install path' {

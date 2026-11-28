@@ -94,7 +94,8 @@ function Start-DockerDesktopIfFound {
 }
 
 function Get-DockerContainers {
-    $output = & docker @dockerTarget compose --project-name $projectName --profile windows-public-sync ps --format json 2>$null | Out-String
+    param([string[]]$ComposeArguments)
+    $output = & docker @dockerTarget @ComposeArguments ps --format json 2>$null | Out-String
     if ($LASTEXITCODE -ne 0) { return @() }
     $items = [System.Collections.Generic.List[object]]::new()
     foreach ($line in (($output -split "`r?`n"))) {
@@ -175,6 +176,8 @@ if (-not (Test-Path -LiteralPath $modulePath)) {
 }
 Import-Module $modulePath -Force -DisableNameChecking -ErrorAction Stop
 $dockerTarget = @(Get-OmLocalDockerArguments)
+$watchCompose = @('compose', '--project-name', $projectName, '--project-directory', $workingDirectory,
+    '-f', (Join-Path $workingDirectory 'compose.yaml'))
 
 $watchdogState = Read-JsonFile $watchdogStatePath
 if (-not $watchdogState) {
@@ -249,16 +252,21 @@ function Invoke-WatchdogPass {
         Write-WatchdogLog 'installed release images missing; user must finish upgrade in setup'
         return
     }
-    # Containers: start the public profile if any required service is missing.
-    $containers = @(Get-DockerContainers)
+    $profile = Get-OmWindowsGatewayProfile -RepoRoot $workingDirectory -ProjectName $projectName
+    if (-not $profile) {
+        Write-WatchdogLog 'could not determine the installed gateway profile; skipping repair'
+        return
+    }
+    $gateway = $profile.Substring('windows-'.Length) + '-gateway'
+    $activeCompose = $watchCompose + @('--profile', $profile)
+    $containers = @(Get-DockerContainers -ComposeArguments $activeCompose)
     $runningNames = @($containers | Where-Object { [string]$_.State -eq 'running' } | ForEach-Object { [string]$_.Service })
-    $required = @('finance-api', 'wallos', 'public-sync-gateway')
+    $required = @('finance-api', 'wallos', $gateway)
     $missing = @($required | Where-Object { $runningNames -notcontains $_ })
     if ($missing.Count -gt 0) {
         if (Test-RepairAllowed) {
             $null = Invoke-WatchdogAction ('compose up (missing: ' + ($missing -join ', ') + ')') {
-                $composeArgs = @('compose', '--project-name', $projectName, '--profile', 'windows-public-sync', 'up', '-d', '--no-build')
-                & docker @dockerTarget @composeArgs *> $null
+                & docker @dockerTarget @activeCompose up -d --no-build --pull never *> $null
                 if ($LASTEXITCODE -ne 0) { throw 'compose up failed' }
             }
             $null = Record-Failure
@@ -277,7 +285,7 @@ function Invoke-WatchdogPass {
     } catch { $healthy = $false }
     if (-not $healthy -and (Test-RepairAllowed)) {
         $null = Invoke-WatchdogAction 'restart finance-api' {
-            & docker @dockerTarget compose --project-name $projectName restart finance-api *> $null
+            & docker @dockerTarget @activeCompose restart finance-api *> $null
             if ($LASTEXITCODE -ne 0) { throw 'restart finance-api failed' }
         }
         Start-Sleep -Seconds 8
@@ -286,8 +294,8 @@ function Invoke-WatchdogPass {
             $healthy = ([int]$health.StatusCode -eq 200)
         } catch { }
         if (-not $healthy) {
-            $null = Invoke-WatchdogAction 'restart public-sync-gateway' {
-                & docker @dockerTarget compose --project-name $projectName restart public-sync-gateway *> $null
+            $null = Invoke-WatchdogAction ('restart ' + $gateway) {
+                & docker @dockerTarget @activeCompose restart $gateway *> $null
                 if ($LASTEXITCODE -ne 0) { throw 'restart gateway failed' }
             }
         }

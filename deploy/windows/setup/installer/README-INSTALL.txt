@@ -71,12 +71,11 @@ Docker 官方链接：
   - “安装说明”“Docker Desktop 许可说明”：离线文档
 - 安装完成后会自动打开“清衡设置”向导并打开浏览器，表示安装成功；
   如果浏览器没有自动打开，可从开始菜单点“清衡设置”。
-- 向导服务器以管理员权限运行（复用安装器的一次 UAC），这样配置 Docker、
-  Tailscale 和 URL ACL 时不再反复提权；浏览器通过 explorer.exe 以当前普通用户
-  打开，不会变成管理员浏览器。向导只监听 127.0.0.1，并使用一次性 token。
+- 向导从安装发起者的 Windows 会话启动。首次配置目录访问和本机监听端口时，
+  系统会要求管理员确认。浏览器以原用户身份打开。向导只监听 127.0.0.1，并要求 token。
 - 自动化/无人值守安装可给 `OpenMargin-Setup.exe` 加 `/NOAUTOSTART`，安装后不自动
-  启动向导；加 `/NOELEVATE` 则按旧方式以当前用户权限启动向导（后续依赖安装
-  可能再次弹 UAC）。
+  启动向导；加 `/NOELEVATE` 则在完成首次访问授权后，以当前用户权限启动向导。
+  安装系统依赖时仍需管理员确认。
 - 安装器会记住上一次的安装目录（UsePreviousAppDir），升级/修复时优先沿用。
 - 安装器不会覆盖已有的 secrets 目录或 Docker 数据卷。
 - 如果你已经在别处安装过 Open Margin（例如 D:\OpenMargin\app），再装到
@@ -130,8 +129,8 @@ Docker 官方链接：
 国内网络拉取 Docker 镜像失败时，可另外下载 Release 中的离线镜像包。
 它是独立资产，不在安装器内。打开“清衡设置” → 环境检查 → “Docker 下载失败？
 使用离线镜像包”，点“我已下载，导入”并选择 .tar.gz 即可。向导会校验 SHA256、
-安全解压并执行 docker load；成功后自动记录 offlineImported，下一次部署自动
-使用 --no-build。也可手动：
+安全解压并执行 docker load。部署前再次核验版本和本机镜像，匹配时无需联网拉取
+或重新构建。也可手动：
 
   Get-FileHash .\OpenMargin-Offline-<版本>.tar.gz -Algorithm SHA256
   tar -xzf .\OpenMargin-Offline-<版本>.tar.gz

@@ -1,6 +1,6 @@
 ﻿; Open Margin / 清衡 Windows one-click installer.
 ;
-; Build with Inno Setup 6.3 or newer (ISCC.exe). No code-signing certificate is
+; Build with Build-Installer.ps1 and Inno Setup 6.3 or newer. No code-signing certificate is
 ; used in v1; the release page must publish the SHA256 and SmartScreen guidance.
 ;
 ; The installer bundles the deterministic setup engine, backend build context,
@@ -19,7 +19,7 @@
   #define VersionInfoVersion "1.3.1.0"
 #endif
 #ifndef AppRevision
-  #define AppRevision "source"
+  #error Use Build-Installer.ps1 to generate the release revision.
 #endif
 
 #define RepoRoot "..\..\..\.."
@@ -144,13 +144,10 @@ Name: "{autodesktop}\清衡设置"; Filename: "{sys}\WindowsPowerShell\v1.0\powe
 [Run]
 ; Apply deterministic ACLs: app root writable for .env, code read-only,
 ; secrets restricted to the installing user/Admins/SYSTEM.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\setup\installer\Set-AppAcl.ps1"" -AppRoot ""{app}"" -OriginalUser ""{username}"""; StatusMsg: "正在配置安装目录权限..."; Flags: runhidden waituntilterminated
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\setup\installer\Set-AppAcl.ps1"" -AppRoot ""{app}"""; StatusMsg: "正在配置安装目录权限..."; Flags: runhidden waituntilterminated; Check: ShouldApplyBootstrapAcl
 ; Normalize installed scripts to UTF-8 with BOM so Windows PowerShell 5.1
 ; reads the Chinese literals correctly. This is idempotent.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\setup\installer\Fix-ScriptEncoding.ps1"" -Root ""{app}"""; StatusMsg: "正在准备本机脚本..."; Flags: runhidden waituntilterminated
-; NOELEVATE provisions the first acceptable port. The ordinary elevated
-; launcher reserves only its selected port.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\setup\installer\Install-UrlAcl.ps1"" -AppRoot ""{app}"" -OriginalUser ""{username}"" -ChoosePort"; Flags: runhidden waituntilterminated; Check: ShouldRunUnelevatedWizard
 ; Start as the original user so the launcher can preserve its SID and state path
 ; across UAC elevation, including elevation with a different administrator.
 ; /NOELEVATE selects the original user-level wizard instead; /NOAUTOSTART
@@ -210,6 +207,11 @@ end;
 function ShouldRunUnelevatedWizard(): Boolean;
 begin
   Result := NoAutoStart() and HasCmdLineParam('/NOELEVATE');
+end;
+
+function ShouldApplyBootstrapAcl(): Boolean;
+begin
+  Result := not WasInPlaceUpgrade;
 end;
 
 function NormalizeDir(const Dir: String): String;

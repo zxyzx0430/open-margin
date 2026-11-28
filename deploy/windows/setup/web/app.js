@@ -860,11 +860,16 @@ function applyOfflineInfo(info) {
 function renderOfflineState(state) {
   if (!state) return;
   if (state.offlineImported) {
-    offlineSetPill('已导入', 'om-pill-ok');
     const version = state.offlineBundleVersion ? (' ' + state.offlineBundleVersion) : '';
-    offlineSetStatus('离线镜像包' + version + '已导入；下一次部署会使用 --no-build，不再重新构建镜像。');
+    if (state.offlineBundleCurrent) {
+      offlineSetPill('已导入', 'om-pill-ok');
+      offlineSetStatus('离线镜像包' + version + '与当前版本匹配。部署时会核验本机镜像。');
+    } else {
+      offlineSetPill('版本需更新', 'om-pill-idle');
+      offlineSetStatus('已导入的离线镜像包' + version + '与当前版本不匹配。请导入当前版本的离线包或联网部署。');
+    }
     const button = $('btn-offline-import');
-    if (button) button.textContent = '重新导入';
+    if (button) button.textContent = state.offlineBundleCurrent ? '重新导入' : '导入当前版本';
   }
 }
 

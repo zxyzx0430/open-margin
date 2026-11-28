@@ -6,7 +6,7 @@ on:
       - 'v*'
   pull_request:
     paths:
-      - 'deploy/windows/setup/**'
+      - 'deploy/windows/**'
       - 'backend/**'
       - 'deploy/wallos-extension/**'
       - 'compose.yaml'
@@ -87,7 +87,8 @@ jobs:
           }
           $revision = (Get-Content (Join-Path $root 'windows-release.txt'))[1]
           . ./deploy/windows/setup/lib/ReleaseIdentity.ps1
-          if ($revision -cne (Get-OmBuildRevision -RepoRoot $PWD.Path)) { throw 'Release revision mismatch' }
+          if ($revision -cne (Get-OmBuildRevision -RepoRoot $PWD.Path) -or
+              $revision -cne (Get-OmBuildRevision -RepoRoot $root)) { throw 'Release revision mismatch' }
           tar.exe -cf (Join-Path $env:RUNNER_TEMP 'installed-payload.tar') -C $root .dockerignore compose.yaml windows-release.txt backend deploy
           if ($LASTEXITCODE -ne 0) { throw 'Failed to archive installed payload' }
 
@@ -136,13 +137,17 @@ jobs:
           cd "$root"
           python3 scripts/init-config.py --url https://finance.example.com/finance --owner-id 1
           revision=$(sed -n '2{s/\r//g;p;}' windows-release.txt)
-          printf 'FINANCE_API_PORT=28767\nWALLOS_PORT=28082\nOPENMARGIN_RELEASE_REVISION=%s\n' "$revision" > .env
-          trap 'docker compose -p windows-installed-payload down --volumes' EXIT
-          docker compose -p windows-installed-payload up --build --wait -d
+          printf 'FINANCE_API_PORT=28767\nWALLOS_PORT=28082\nGATEWAY_PORT=28768\nOPENMARGIN_RELEASE_REVISION=%s\n' "$revision" > .env
+          compose=(docker compose -p windows-installed-payload --profile windows-public-sync)
+          trap '"${compose[@]}" down --volumes' EXIT
+          "${compose[@]}" up --build --wait -d
           for service in finance-api wallos; do
-            container=$(docker compose -p windows-installed-payload ps -q "$service")
+            container=$("${compose[@]}" ps -q "$service")
             test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$container")" = "$revision"
           done
+          gateway=$("${compose[@]}" ps -q public-sync-gateway)
+          test "$(docker inspect --format '{{index .Config.Labels "org.openmargin.release-revision"}}' "$gateway")" = "$revision"
+          curl --fail --silent --show-error --retry 4 http://127.0.0.1:28768/finance/health >/dev/null
           python3 -m venv "$root/test-tools"
           "$root/test-tools/bin/pip" install requests
           "$root/test-tools/bin/python" scripts/smoke_clean_install.py
