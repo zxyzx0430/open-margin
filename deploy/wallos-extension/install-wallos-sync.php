@@ -1,10 +1,30 @@
 <?php
-/** Apply small native API hooks to the pinned image. Fail the build on upstream drift. */
+/** Patch the pinned Wallos image and fail the build on upstream drift. */
 function replace_once(string $needle, string $replacement, string $source): string {
     if (substr_count($source, $needle) !== 1) {
-        throw new RuntimeException('Wallos bridge hook no longer matches the pinned API: ' . $needle);
+        throw new RuntimeException('Wallos patch no longer matches the pinned source: ' . $needle);
     }
     return str_replace($needle, $replacement, $source);
+}
+
+$startupPath = '/var/www/html/startup.sh';
+$startup = str_replace("\r\n", "\n", file_get_contents($startupPath));
+$databaseSetup = <<<'SH'
+# Create database if it does not exist
+/usr/local/bin/php /var/www/html/endpoints/cronjobs/createdatabase.php
+
+# Perform any database migrations
+/usr/local/bin/php /var/www/html/endpoints/db/migrate.php
+
+# Change permissions on the database directory
+chmod -R 755 /var/www/html/db/
+chown -R www-data:www-data /var/www/html/db/
+SH;
+// Opening a Wallos page before initialization can create an empty DB and bypass schema creation.
+$startup = replace_once($databaseSetup . "\n\n", '', $startup);
+$startup = replace_once('# Start both PHP-FPM and Nginx', $databaseSetup . "\n\n# Start both PHP-FPM and Nginx", $startup);
+if (file_put_contents($startupPath, $startup) === false) {
+    throw new RuntimeException('Cannot write the Wallos startup script');
 }
 
 $dir = '/var/www/html/api/subscriptions';

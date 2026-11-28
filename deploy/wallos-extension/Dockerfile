@@ -7,6 +7,7 @@ COPY calendar-feed.php calendar-feed-token.php calendar-feed.js /var/www/html/
 COPY open-margin-wallos-sync.php /var/www/html/open-margin-wallos-sync.php
 COPY install-wallos-sync.php /tmp/install-wallos-sync.php
 RUN php /tmp/install-wallos-sync.php && rm -f /tmp/install-wallos-sync.php && \
+    sh -n /var/www/html/startup.sh && \
     php -l /var/www/html/api/subscriptions/set_subscriptions.php && \
     php -l /var/www/html/api/subscriptions/get_subscriptions.php && \
     php -l /var/www/html/api/subscriptions/get_ical_feed.php
