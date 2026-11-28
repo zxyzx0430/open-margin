@@ -40,6 +40,7 @@ $dailyTotals=[];
 $dailyExcludedTotals=[];
 $lastSynced=null;
 $monthCount=0;
+$pendingDuplicateCount=0;
 $budgetCny=null;
 $nextOffset=null;
 $labels=[
@@ -67,6 +68,7 @@ try {
     $dailyTotals=$result['daily_totals'] ?? [];
     $dailyExcludedTotals=$result['daily_excluded_totals'] ?? [];
     $monthCount=intval($result['month_count'] ?? count($items));
+    $pendingDuplicateCount=intval($result['pending_duplicate_count'] ?? 0);
     $budgetCny=$result['budget_cny_cents']??null;
     $nextOffset=$result['next_offset']??null;
     $lastSynced=$result['last_synced_at_utc']??null;
@@ -341,6 +343,9 @@ $notice=$_GET['notice'] ?? '';
   </section>
   <?php else: ?>
   <div class="ledger-live-state" role="status"><span class="ledger-live-dot" aria-hidden="true"></span>本月已记录 <b><?=intval($monthCount)?></b> 笔，实时更新 <a href="<?=ledger_escape(ledger_page_link($month,$filters,$offset))?>">刷新数据</a></div>
+  <?php if ($pendingDuplicateCount>0): ?>
+    <p class="ledger-live-state">本月有 <b><?=$pendingDuplicateCount?></b> 笔疑似重复，核对前暂不计入统计。</p>
+  <?php endif; ?>
   <div id="ledger-live" data-revision="<?= ledger_escape($revision) ?>">
     <section class="stats-section">
       <h2>消费概览 · <?= ledger_escape($month) ?></h2>

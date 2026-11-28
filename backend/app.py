@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from config import DB, PUBLIC_BASE
 from device_status import DEVICE_SYNC_PATHS, is_device_user_agent, read_device_seen, record_device_seen
+from wallos_ledger import ACTUAL_LEDGER_ROW
 DEVICE_TOKEN = os.getenv("FINANCE_DEVICE_TOKEN", "")
 ADMIN_TOKEN = os.getenv("FINANCE_ADMIN_TOKEN", "")
 app = FastAPI(title="Personal Finance API", version="1.5.0", docs_url=None, redoc_url=None)
@@ -366,11 +367,10 @@ def summary(start_ms: int = Query(...), end_ms: int = Query(...)):
     if end_ms <= start_ms:
         raise HTTPException(422, "End must be later than start")
     with db_connection() as db:
-        rows = db.execute("""SELECT currency,direction,category,COUNT(*) AS tx_count,
+        rows = db.execute(f"""SELECT currency,direction,category,COUNT(*) AS tx_count,
                   SUM(amount_cents) AS total_cents FROM transactions
                   WHERE timestamp_ms>=? AND timestamp_ms<?
-                  AND review_status NOT IN ('excluded','refund')
-                  AND (direction='INCOME' OR (category<>'TRANSFER' AND review_status<>'transfer'))
+                  AND {ACTUAL_LEDGER_ROW}
                   GROUP BY currency,direction,category ORDER BY currency,direction,category""",
                   (start_ms,end_ms)).fetchall()
     # Different currencies must never be added together without an FX rate.

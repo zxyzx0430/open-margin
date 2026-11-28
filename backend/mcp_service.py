@@ -5,6 +5,7 @@ from mcp.types import ToolAnnotations
 from mcp.server.transport_security import TransportSecuritySettings
 from config import PUBLIC_HOST, PUBLIC_ORIGIN, LOCAL_TIMEZONE
 from mcp_access import include_read_details
+from wallos_ledger import ACTUAL_LEDGER_ROW
 
 mcp = FastMCP("Personal Finance", stateless_http=True, json_response=True, streamable_http_path="/",
     transport_security=TransportSecuritySettings(
@@ -54,10 +55,9 @@ def spending_summary(start_ms:int,end_ms:int) -> dict:
     import app as core
     if end_ms<=start_ms or end_ms-start_ms>366*86400000: return {"error":"invalid time range"}
     with core.db_connection() as db:
-        rows=db.execute("""SELECT currency,direction,category,COUNT(*) AS count,
+        rows=db.execute(f"""SELECT currency,direction,category,COUNT(*) AS count,
           SUM(amount_cents) AS amount_cents FROM transactions WHERE timestamp_ms >=?
-          AND timestamp_ms <? AND review_status NOT IN ('excluded','refund')
-          AND (direction='INCOME' OR (category<>'TRANSFER' AND review_status<>'transfer'))
+          AND timestamp_ms <? AND {ACTUAL_LEDGER_ROW}
           GROUP BY currency,direction,category ORDER BY currency,category""",(start_ms,end_ms)).fetchall()
     return {"start_ms":start_ms,"end_ms":end_ms,"groups":[dict(r) for r in rows],
       "caveat":"Captured transactions may be incomplete or duplicated until verified against exports."}

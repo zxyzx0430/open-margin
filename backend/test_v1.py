@@ -35,7 +35,11 @@ class TestV1(unittest.TestCase):
         self.assertEqual(len(rows),2)
         self.assertTrue(all(r["review_status"]=="possible_duplicate" for r in rows))
         self.assertEqual(self.client.patch(f"/api/v1/transactions/{rows[0]['id']}/review",json={"status":"excluded"},headers=self.admin).status_code,200)
-        s=self.client.get("/api/v1/summary",params={"start_ms":self.now-1000,"end_ms":self.now+1000},headers=self.admin).json()
+        interval={"start_ms":self.now-1000,"end_ms":self.now+1000}
+        pending=self.client.get("/api/v1/summary",params=interval,headers=self.admin).json()
+        self.assertEqual(pending["groups"],[])
+        self.assertEqual(self.client.patch(f"/api/v1/transactions/{rows[1]['id']}/review",json={"status":"confirmed"},headers=self.admin).status_code,200)
+        s=self.client.get("/api/v1/summary",params=interval,headers=self.admin).json()
         self.assertEqual(s["groups"][0]["total_cents"],1990)
         self.assertEqual(self.client.post(url,json={"events":[self.event("WECHAT","x:22222222")]},headers={"X-Device-Token":"wrong"}).status_code,401)
 

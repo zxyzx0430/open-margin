@@ -47,6 +47,13 @@ function finance_subscription_months(int $cycle,int $frequency):?float {
         default=>null
     };
 }
+
+function finance_shift_due_date(DateTimeImmutable $date, DateInterval $interval, int $months, int $anchorDay, bool $backward=false): DateTimeImmutable {
+    if ($months===0) return $backward ? $date->sub($interval) : $date->add($interval);
+    $offset=$backward ? -$months : $months;
+    $target=$date->modify('first day of this month')->modify(sprintf('%+d months',$offset));
+    return $target->setDate((int)$target->format('Y'),(int)$target->format('m'),min($anchorDay,(int)$target->format('t')));
+}
 function finance_plan_month(SQLite3 $db,int $uid,string $month):array {
     finance_month($month);
     $zone=ledger_timezone();
@@ -99,39 +106,37 @@ function finance_plan_month(SQLite3 $db,int $uid,string $month):array {
             default=>null
         };
         if($cycle!==5&&$interval===null)continue;
+        $monthsPerCycle=match($cycle) {3=>$frequency,4=>$frequency*12,default=>0};
+        $begin=null;
+        if (!empty($r['start_date'])) {
+            try {$begin=new DateTimeImmutable((string)$r['start_date'],$zone);}
+            catch (Throwable $e) {}
+        }
+        $anchorDay=(int)($begin??$date)->format('j');
         $limit=0;
         if($interval!==null) {
             while($date >= $end && $limit++ < 600) {
-                $prev=$date->sub($interval);
+                $prev=finance_shift_due_date($date,$interval,$monthsPerCycle,$anchorDay,true);
                 if($prev >= $date)break;
                 $date=$prev;
             }
             while($date < $start && $limit++ < 1200) {
-                $next=$date->add($interval);
+                $next=finance_shift_due_date($date,$interval,$monthsPerCycle,$anchorDay);
                 if($next <= $date)break;
                 $date=$next;
             }
         }
         while($date >= $start && $date < $end && $limit++ < 1250) {
             $estimatedFirstMonth=false;
-            if(!empty($r['start_date'])) {
-                try {
-                    $begin=new DateTimeImmutable((string)$r['start_date'],$zone);
-                    if($date<$begin) {
-                        // Wallos may advance next_payment to the next cycle while
-                        // start_date is the date a subscription was entered.
-                        // Monthly/yearly plans count the entry MONTH as eligible,
-                        // not the exact entry DAY; prior months remain excluded.
-                        // This is a budget estimate, never a confirmed payment.
-                        $estimatedFirstMonth=in_array($cycle,[3,4],true)
-                            && $date->format('Y-m')===$begin->format('Y-m');
-                        if(!$estimatedFirstMonth) {
-                            if($interval===null)break;
-                            $date=$date->add($interval);
-                            continue;
-                        }
-                    }
-                }catch(Throwable $e){}
+            if($begin!==null && $date<$begin) {
+                // A projected monthly/yearly charge in the entry month is a budget estimate.
+                $estimatedFirstMonth=in_array($cycle,[3,4],true)
+                    && $date->format('Y-m')===$begin->format('Y-m');
+                if(!$estimatedFirstMonth) {
+                    if($interval===null)break;
+                    $date=finance_shift_due_date($date,$interval,$monthsPerCycle,$anchorDay);
+                    continue;
+                }
             }
             $event=['date'=>$date->format('Y-m-d'),'id'=>(int)$r['id'],
                 'name'=>(string)$r['name'],'cents'=>$originalCents,'currency'=>$currency,
@@ -141,7 +146,7 @@ function finance_plan_month(SQLite3 $db,int $uid,string $month):array {
             if($cny!==null)$dueCny+=$cny;
             else $unconverted[$currency]=($unconverted[$currency]??0)+$originalCents;
             if($interval===null)break;
-            $next=$date->add($interval);
+            $next=finance_shift_due_date($date,$interval,$monthsPerCycle,$anchorDay);
             if($next <= $date)break;
             $date=$next;
         }

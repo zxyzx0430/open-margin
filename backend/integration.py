@@ -15,13 +15,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from typing import Literal
 
-from wallos_ledger import require_wallos_token, CATEGORIES
+from wallos_ledger import require_wallos_token, CATEGORIES, ACTUAL_LEDGER_ROW as VALID
 from wallos_api import get_all, WallosError
 from config import LOCAL_TIMEZONE
 
 router=APIRouter(prefix="/api/v1/wallos-ledger",dependencies=[Depends(require_wallos_token)])
 TZ=ZoneInfo(LOCAL_TIMEZONE)
-VALID="review_status NOT IN ('excluded','refund') AND (direction='INCOME' OR (category<>'TRANSFER' AND review_status<>'transfer'))"
 
 def schema(db: sqlite3.Connection):
     db.execute("""CREATE TABLE IF NOT EXISTS tx_subscription_links(

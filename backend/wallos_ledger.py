@@ -19,6 +19,10 @@ from config import LOCAL_TIMEZONE
 
 router = APIRouter(prefix="/api/v1/wallos-ledger")
 LOCAL = ZoneInfo(LOCAL_TIMEZONE)
+ACTUAL_LEDGER_ROW = (
+    "review_status NOT IN ('excluded','refund','possible_duplicate','duplicate') "
+    "AND (direction='INCOME' OR (category<>'TRANSFER' AND review_status<>'transfer'))"
+)
 
 CATEGORIES = {
     "FOOD": "餐饮", "TRANSPORT": "交通", "SHOPPING": "购物",
@@ -122,7 +126,7 @@ def month_view(
     today_ms=int(today.timestamp()*1000)
     tomorrow_ms=int((today+timedelta(days=1)).timestamp()*1000)
     trailing_ms=int((today-timedelta(days=6)).timestamp()*1000)
-    valid="review_status NOT IN ('excluded','refund') AND (direction='INCOME' OR (category<>'TRANSFER' AND review_status<>'transfer'))"
+    valid=ACTUAL_LEDGER_ROW
     conditions=["timestamp_ms>=?","timestamp_ms<?"]
     params=[start_ms,end_ms]
     if day:
@@ -140,6 +144,7 @@ def month_view(
         params.append("%"+pattern+"%")
     where=" AND ".join(conditions)
     with core.db_connection() as db:
+        db.execute("BEGIN")  # Keep the rows, charts and totals on one WAL snapshot.
         db.create_function("local_day", 1, lambda ms: datetime.fromtimestamp(ms/1000,LOCAL).date().isoformat(),
                            deterministic=True)
         rows=db.execute(f"""SELECT id,event_id,timestamp_ms,amount_cents,currency,direction,source,category,
@@ -179,6 +184,8 @@ def month_view(
         previous_same_period_totals=period_total(int(previous_start.timestamp()*1000),
                                                  int(same_period_end.timestamp()*1000))
         monthly_count=db.execute("SELECT COUNT(*) FROM transactions WHERE timestamp_ms>=? AND timestamp_ms<?",(start_ms,end_ms)).fetchone()[0]
+        pending_duplicate_count=db.execute("""SELECT COUNT(*) FROM transactions
+            WHERE timestamp_ms>=? AND timestamp_ms<? AND review_status='possible_duplicate'""",(start_ms,end_ms)).fetchone()[0]
         last_synced=db.execute("SELECT MAX(created_at) FROM transactions").fetchone()[0]
         budget=db.execute("SELECT amount_cents FROM expense_budgets WHERE month=?",(month,)).fetchone()
     has_more=len(rows)>100
@@ -196,6 +203,7 @@ def month_view(
         "daily_excluded_totals":[dict(r) for r in daily_excluded],
         "count_in_page":min(len(rows),100),
         "month_count":monthly_count,
+        "pending_duplicate_count":pending_duplicate_count,
         "budget_cny_cents":budget[0] if budget else None,
         "offset":offset,"next_offset":offset+100 if has_more else None,
         "filters":{"day":day,"category":category,"direction":direction,"q":q},
