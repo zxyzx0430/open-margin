@@ -10,8 +10,8 @@ REQUIREMENTS.txt；Docker Desktop 的许可说明见 DockerDesktopNotice.txt，
 
 一、系统要求
 ------------
-- 64 位 Windows 10 21H2（内部版本 19044）或更高版本；推荐 Windows 10
-  22H2（19045）或 Windows 11。低于 19044 的系统会被安装器阻止。
+- Windows 10 22H2（19045）x64 或 Windows 11 23H2（22631）及以上 x64。
+  ARM64 和 32 位系统不在此安装包的支持范围内。
 - BIOS/UEFI 中开启硬件虚拟化（Intel VT-x / AMD-V）。
 - 系统盘至少 15 GB 可用空间，建议 30 GB 以上。
 - 管理员账户和一次 UAC 授权；向导安装依赖时会再请求一次 UAC。

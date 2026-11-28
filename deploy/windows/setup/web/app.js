@@ -1006,7 +1006,8 @@ async function boot() {
         return;
       }
       if (query.get('autoLedgerError') === '1') {
-        toast('升级已完成，但服务暂未恢复。请到运行状态页查看并修复。', true);
+        showStatus();
+        toast('新版服务尚未通过版本和健康检查。请在运行状态页重试，或导入与当前安装器匹配的离线镜像包。', true);
       }
       return;
     }

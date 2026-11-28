@@ -86,7 +86,7 @@ function Invoke-Docker {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $output = & $script:DockerPath @Arguments 2>&1 | Out-String
+        $output = & $script:DockerPath @dockerTarget @Arguments 2>&1 | Out-String
         if (-not [string]::IsNullOrWhiteSpace($output)) { Write-Host $output.TrimEnd() }
         if ($LASTEXITCODE -ne 0) {
             throw ('docker ' + ($Arguments -join ' ') + ' failed with exit code ' + $LASTEXITCODE)
@@ -101,7 +101,7 @@ function Test-ImagePresent {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $script:DockerPath image inspect $Image 2>$null | Out-Null
+        & $script:DockerPath @dockerTarget image inspect $Image 2>$null | Out-Null
         return ($LASTEXITCODE -eq 0)
     } catch {
         return $false
@@ -118,7 +118,7 @@ function Invoke-ComposeCommand {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $output = & $script:DockerPath @Arguments 2>&1 | Out-String
+        $output = & $script:DockerPath @dockerTarget @Arguments 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0) {
             throw ($Description + ' failed (exit ' + $LASTEXITCODE + '): ' + $output.Trim())
         }
@@ -349,13 +349,22 @@ $dockerCommand = Get-Command docker.exe -ErrorAction SilentlyContinue
 if (-not $dockerCommand) { $dockerCommand = Get-Command docker -ErrorAction SilentlyContinue }
 if (-not $dockerCommand) { throw 'docker was not found. Install Docker Desktop with Linux containers first.' }
 $script:DockerPath = $dockerCommand.Source
+$dockerTarget = @()
+if ($env:OS -eq 'Windows_NT') {
+    . (Join-Path $PSScriptRoot 'lib/DockerTarget.ps1')
+    $dockerTarget = @(Get-OmLocalDockerArguments)
+}
 
 $createdSecretFiles = New-Object System.Collections.Generic.List[string]
 $createdSecretsDir = $false
 $staging = Join-Path $OutputDir ('.staging-' + [guid]::NewGuid().ToString('N'))
 $utf8 = New-Object System.Text.UTF8Encoding($false)
+. (Join-Path $PSScriptRoot 'lib/ReleaseIdentity.ps1')
+$previousRevision = [Environment]::GetEnvironmentVariable('OPENMARGIN_RELEASE_REVISION')
+$revision = Get-OmBuildRevision -RepoRoot $repoRoot
 
 try {
+    $env:OPENMARGIN_RELEASE_REVISION = $revision
     # compose.yaml validates env_file existence even for `build`. Create
     # clearly-marked placeholders only when the real files are absent, and
     # remove them in finally. Never overwrite real secrets.
@@ -408,7 +417,7 @@ try {
 
     $previousEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    & $script:DockerPath info 2>$null | Out-Null
+    & $script:DockerPath @dockerTarget info 2>$null | Out-Null
     $dockerReady = ($LASTEXITCODE -eq 0)
     $ErrorActionPreference = $previousEap
     if (-not $dockerReady) { throw 'Docker engine is not running. Start Docker Desktop and retry.' }
@@ -461,12 +470,13 @@ try {
 
     $previousEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    $dockerVersion = (& $script:DockerPath version --format '{{.Server.Version}}' 2>$null | Select-Object -First 1)
+    $dockerVersion = (& $script:DockerPath @dockerTarget version --format '{{.Server.Version}}' 2>$null | Select-Object -First 1)
     $ErrorActionPreference = $previousEap
     $manifest = [ordered]@{
         schema = 1
         kind = 'open-margin-offline-docker-images'
         version = $Version
+        releaseRevision = $revision
         createdAt = (Get-Date).ToUniversalTime().ToString('o')
         projectName = $ProjectName
         composeProfiles = @('windows-public-sync')
@@ -520,6 +530,7 @@ try {
     Write-Output $shaPath
     Write-Output $manifestPath
 } finally {
+    [Environment]::SetEnvironmentVariable('OPENMARGIN_RELEASE_REVISION', $previousRevision)
     foreach ($path in $createdSecretFiles) {
         try {
             if (Test-Path $path) {

@@ -63,9 +63,10 @@ function Get-OmStatePath { return $script:OmStatePath }
 
 function New-OmDefaultState {
     param([string]$RepoRoot = $script:OmRepoRoot)
+    $release = if ($RepoRoot) { Get-OmWindowsRelease -RepoRoot $RepoRoot }
     return [pscustomobject]@{
         schema             = 1
-        engineVersion      = '1.3.1'
+        engineVersion      = $(if ($release) { $release.version } else { '1.3.1' })
         appRoot            = $RepoRoot
         mode               = 'remote_sync'
         step               = 'UNINITIALIZED'
@@ -90,6 +91,7 @@ function New-OmDefaultState {
         watchdogInstalled  = $false
         offlineImported    = $false
         offlineBundleVersion = $null
+        offlineBundleRevision = $null
         offlineImportedAt  = $null
         offlineBundleName  = $null
         offlineImages      = @()

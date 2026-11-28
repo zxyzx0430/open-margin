@@ -115,7 +115,11 @@ function Invoke-OmWebAction {
                     $null = Set-OmStep 'WAITING_REBOOT'
                     $resumePort = $(if ($Params.PSObject.Properties['setupPort'] -and $Params.setupPort) { [int]$Params.setupPort } else { [int]$Ports.setup })
                     $resumeScript = Join-Path $script:OmSetupRoot 'Start-OpenMarginSetupWeb.ps1'
-                    $resume = Register-OmResumeRunOnce -ScriptPath $resumeScript -Arguments @('-Port', [string]$resumePort, '-Resume')
+                    $resumeArgs = @('-Port', [string]$resumePort, '-StateRoot', $StateRoot, '-Resume')
+                    if ($env:OPENMARGIN_ORIGINAL_USER_SID) {
+                        $resumeArgs += @('-OriginalUserSid', $env:OPENMARGIN_ORIGINAL_USER_SID)
+                    }
+                    $resume = Register-OmResumeRunOnce -ScriptPath $resumeScript -Arguments $resumeArgs
                     if (-not $resume.ok) { Write-OmLog -Level WARN -Message ('RunOnce registration failed: ' + $resume.code) }
                 } else {
                     $null = Set-OmStateValue -Name pendingReboot -Value ([bool]$result.pendingReboot)
@@ -142,7 +146,7 @@ function Invoke-OmWebAction {
             # An imported offline bundle must win over the default build path.
             # The state flag also makes a later CLI deploy without --no-build
             # reuse the loaded images.
-            if (-not $noBuild -and [bool]$state.offlineImported) { $noBuild = $true }
+            if (-not $noBuild -and (Test-OmCurrentOfflineBundle -State $state -RepoRoot $RepoRoot)) { $noBuild = $true }
             if (-not $adminUser -or -not $adminPassword) {
                 return [pscustomobject]@{ ok = $false; code = 'MISSING_ADMIN'; message = '请填写管理员用户名和密码。'; retryable = $true }
             }

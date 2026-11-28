@@ -580,6 +580,9 @@ Describe 'Wizard browser handoff' -Tag 'Acceptance' {
         foreach ($name in @('Launch-Setup.ps1', 'Stop-OpenMargin.ps1', 'Lifecycle.Common.ps1')) {
             Copy-Item -Path (Join-Path $script:setupRoot ('installer\' + $name)) -Destination $installerDir -Force
         }
+        $libDir = Join-Path $setupDir 'lib'
+        New-Item -ItemType Directory -Path $libDir -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $script:setupRoot 'lib\InstallOwner.ps1') -Destination $libDir
 
         $fakeServer = @'
 param(

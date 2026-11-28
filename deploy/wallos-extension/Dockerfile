@@ -1,6 +1,8 @@
 # Pin to the exact upstream release currently deployed (avoid :latest drift).
 # Rebase header.php and index.php intentionally when upgrading Wallos.
 FROM bellamy/wallos@sha256:0006879778f31a962a3873f7682514b92a3c7665dcbc4764fcc241ad968eaccd
+ARG OPENMARGIN_RELEASE_REVISION=source
+LABEL org.opencontainers.image.revision=$OPENMARGIN_RELEASE_REVISION
 
 COPY calendar.php /var/www/html/calendar.php
 COPY calendar-feed.php calendar-feed-token.php calendar-feed.js /var/www/html/

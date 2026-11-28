@@ -305,7 +305,7 @@ function Install-OmDockerDesktop {
         if ($trust.authenticode -ne 'Valid') {
             throw ('invalid Authenticode signature: ' + $trust.authenticode)
         }
-        $process = Start-Process -FilePath $installer -ArgumentList @('install', '--quiet', '--accept-license') -PassThru
+        $process = Start-Process -FilePath $installer -ArgumentList @('install', '--backend=wsl-2', '--quiet', '--accept-license') -PassThru
         $null = $process.Handle
         $process.WaitForExit()
         if ($process.ExitCode -in @(0, 3010)) {
@@ -497,6 +497,16 @@ function Get-OmPowerShellExe {
     return 'powershell.exe'
 }
 
+function Get-OmResumeRegistryPath {
+    param([string]$OriginalUserSid = $env:OPENMARGIN_ORIGINAL_USER_SID)
+    $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if (-not $OriginalUserSid -or $OriginalUserSid -eq $currentSid) {
+        return 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+    }
+    $sid = (New-Object Security.Principal.SecurityIdentifier($OriginalUserSid)).Value
+    return ('Registry::HKEY_USERS\' + $sid + '\Software\Microsoft\Windows\CurrentVersion\RunOnce')
+}
+
 function Register-OmResumeRunOnce {
     param(
         [Parameter(Mandatory = $true)][string]$ScriptPath,
@@ -518,7 +528,13 @@ function Register-OmResumeRunOnce {
         return [pscustomobject]@{ ok = $true; code = 'DRY_RUN'; name = $Name; command = $command }
     }
     try {
-        Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name $Name -Value $command -ErrorAction Stop
+        $registryPath = Get-OmResumeRegistryPath
+        if (-not (Test-Path -LiteralPath $registryPath)) {
+            $parent = Split-Path -Parent $registryPath
+            if (-not (Test-Path -LiteralPath $parent)) { throw 'Original Windows user hive is not loaded.' }
+            New-Item -Path $registryPath -ErrorAction Stop | Out-Null
+        }
+        Set-ItemProperty -LiteralPath $registryPath -Name $Name -Value $command -ErrorAction Stop
         return [pscustomobject]@{ ok = $true; code = 'RUNONCE_SET'; name = $Name; command = $command }
     } catch {
         return [pscustomobject]@{ ok = $false; code = 'RUNONCE_FAILED'; message = $_.Exception.Message }
@@ -532,7 +548,7 @@ function Unregister-OmResumeRunOnce {
     )
     if ($DryRun) { return [pscustomobject]@{ ok = $true; code = 'DRY_RUN'; name = $Name } }
     try {
-        Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name $Name -ErrorAction SilentlyContinue
+        Remove-ItemProperty -LiteralPath (Get-OmResumeRegistryPath) -Name $Name -ErrorAction SilentlyContinue
         return [pscustomobject]@{ ok = $true; code = 'RUNONCE_REMOVED'; name = $Name }
     } catch {
         return [pscustomobject]@{ ok = $false; code = 'RUNONCE_REMOVE_FAILED'; message = $_.Exception.Message }

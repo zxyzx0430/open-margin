@@ -72,7 +72,10 @@ if (-not $AppRoot) {
     $candidate = Join-Path $PSScriptRoot '..\..\..\..'
     try { $AppRoot = (Resolve-Path $candidate).Path } catch { $AppRoot = $candidate }
 }
-if (-not $StateRoot) { $StateRoot = Join-Path $env:LOCALAPPDATA 'OpenMargin' }
+if (-not $StateRoot) {
+    $owner = Get-OmInstallOwner $AppRoot
+    $StateRoot = if ($owner.StateRoot) { $owner.StateRoot } else { Join-Path $env:LOCALAPPDATA 'OpenMargin' }
+}
 $AppRoot = Get-OmLcFullPath $AppRoot
 $StateRoot = Get-OmLcFullPath $StateRoot
 $setupRoot = Split-Path -Parent $PSScriptRoot
@@ -239,7 +242,7 @@ if ($SkipUrlAcl) {
     if (-not (Test-Path $aclScript)) {
         $actions.Add((New-OmLcAction -Name 'url acl' -Status 'skipped' -Detail 'Install-UrlAcl.ps1 not found'))
     } else {
-        $aclArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $aclScript, '-Remove')
+        $aclArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $aclScript, '-AppRoot', $AppRoot, '-Remove')
         if ($DryRun) { $aclArgs += '-DryRun' }
         try {
             $aclOutput = & $powershell @aclArgs 2>&1 | Out-String
@@ -249,7 +252,7 @@ if ($SkipUrlAcl) {
             elseif ($aclCode -ne 0) { $status = 'failed' }
             $actions.Add((New-OmLcAction -Name 'url acl' -Status $status -Detail ('exit ' + $aclCode + '; ' + $aclOutput)))
             if ($status -eq 'failed') {
-                $warnings.Add('URL ACL removal failed; the reservation is harmless but can be removed with: netsh http delete urlacl url=http://127.0.0.1:18770/')
+                $warnings.Add('An Open Margin URL reservation could not be removed. See the action details.')
             }
         } catch {
             $actions.Add((New-OmLcAction -Name 'url acl' -Status 'failed' -Detail $_.Exception.Message))

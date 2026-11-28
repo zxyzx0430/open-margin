@@ -18,6 +18,9 @@
 #ifndef VersionInfoVersion
   #define VersionInfoVersion "1.3.1.0"
 #endif
+#ifndef AppRevision
+  #define AppRevision "source"
+#endif
 
 #define RepoRoot "..\..\..\.."
 #define AppIdValue "{9D2D6B5A-7C4E-4F9A-9B3D-2E6F8A1C0D77}"
@@ -39,11 +42,9 @@ DefaultGroupName=清衡 Open Margin
 DisableProgramGroupPage=yes
 DisableDirPage=no
 PrivilegesRequired=admin
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
-; Docker Desktop requires Windows 10 21H2 (build 19044) or newer on 64-bit.
-; Windows 10 22H2 (19045) is recommended; the [Code] section warns about 21H2.
-MinVersion=10.0.19044
+ArchitecturesAllowed=x64os
+ArchitecturesInstallIn64BitMode=x64os
+MinVersion=10.0.19045
 LanguageDetectionMethod=uilanguage
 ; Shown before the Ready page: hardware, Docker/Tailscale and migration notes.
 InfoBeforeFile={#SourcePath}\REQUIREMENTS.txt
@@ -84,6 +85,8 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 ; payload first.
 Source: "{#RepoRoot}\deploy\windows\setup\installer\Lifecycle.Common.ps1"; Flags: dontcopy noencryption
 Source: "{#RepoRoot}\deploy\windows\setup\installer\Stop-OpenMargin.ps1"; Flags: dontcopy noencryption
+Source: "{#RepoRoot}\deploy\windows\setup\lib\DockerTarget.ps1"; Flags: dontcopy noencryption
+Source: "{#RepoRoot}\deploy\windows\setup\lib\InstallOwner.ps1"; Flags: dontcopy noencryption
 ; Extracted to {tmp} so the custom Docker notice page can show it before any
 ; files are installed. The same file is also installed with the setup files.
 Source: "{#SourcePath}\DockerDesktopNotice.txt"; DestDir: "{tmp}"; Flags: dontcopy
@@ -92,10 +95,31 @@ Source: "{#RepoRoot}\deploy\windows\setup\*"; DestDir: "{app}\deploy\windows\set
 ; The rest of deploy/windows (legacy CLI installers and gateway configs).
 Source: "{#RepoRoot}\deploy\windows\*"; DestDir: "{app}\deploy\windows"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "setup\*"
 ; Wallos overlay and backup helper required by compose.yaml.
-Source: "{#RepoRoot}\deploy\wallos-extension\*"; DestDir: "{app}\deploy\wallos-extension"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#RepoRoot}\deploy\wallos-extension\*"; DestDir: "{app}\deploy\wallos-extension"; Flags: ignoreversion; Excludes: ".env,.env.*,*.env,*.db,*.db-*,*.sqlite3,*.sqlite3-*,*.pem,*.key,*.p12,*.jks"
 Source: "{#RepoRoot}\deploy\backup.py"; DestDir: "{app}\deploy"; Flags: ignoreversion
 ; Backend build context.
-Source: "{#RepoRoot}\backend\*"; DestDir: "{app}\backend"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc,.pytest_cache\*"
+Source: "{#RepoRoot}\backend\Dockerfile"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\requirements.txt"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\app.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\config.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\device_status.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\features.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\integration.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\mcp_access.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\mcp_service.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\mcp_stdio.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\oauth_support.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\request_limits.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\sync_v2.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\v15_reconciliation.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\wallos_api.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\wallos_bridge.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\wallos_ledger.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\web_login.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\connections.html"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\dashboard.html"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\connections.js"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\.dockerignore"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoRoot}\compose.yaml"; DestDir: "{app}"; Flags: ignoreversion
 ; Minimal runtime/legal documentation.
 Source: "{#RepoRoot}\README.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -124,9 +148,9 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 ; Normalize installed scripts to UTF-8 with BOM so Windows PowerShell 5.1
 ; reads the Chinese literals correctly. This is idempotent.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\setup\installer\Fix-ScriptEncoding.ps1"" -Root ""{app}"""; StatusMsg: "正在准备本机脚本..."; Flags: runhidden waituntilterminated
-; A one-time URL ACL lets the un-elevated wizard bind 127.0.0.1 setup ports.
-; The reservation is narrowed to the installing user + Administrators.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\setup\installer\Install-UrlAcl.ps1"" -OriginalUser ""{username}"""; StatusMsg: "正在配置本机向导端口..."; Flags: runhidden waituntilterminated
+; NOELEVATE provisions the first acceptable port. The ordinary elevated
+; launcher reserves only its selected port.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\setup\installer\Install-UrlAcl.ps1"" -AppRoot ""{app}"" -OriginalUser ""{username}"" -ChoosePort"; Flags: runhidden waituntilterminated; Check: ShouldRunUnelevatedWizard
 ; Start as the original user so the launcher can preserve its SID and state path
 ; across UAC elevation, including elevation with a different administrator.
 ; /NOELEVATE selects the original user-level wizard instead; /NOAUTOSTART
@@ -143,7 +167,10 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 ; state. waituntilterminated is required so Inno does not delete files while
 ; cleanup is still running. RunOnceId prevents duplicate execution when several
 ; installer versions appended to the uninstall log.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\setup\installer\Uninstall-OpenMargin.ps1"" -AppRoot ""{app}"" -StateRoot ""{localappdata}\OpenMargin"""; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "OpenMarginLifecycleUninstall"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\setup\installer\Uninstall-OpenMargin.ps1"" -AppRoot ""{app}"""; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "OpenMarginLifecycleUninstall"
+
+[UninstallDelete]
+Type: files; Name: "{app}\windows-release.txt"
 
 [Code]
 var
@@ -225,16 +252,8 @@ begin
 end;
 
 function GetUpgradeLedgerArgument(Param: String): String;
-var
-  PreviousDir: String;
-  CurrentDir: String;
 begin
-  { Evaluate the selected directory at launch time as well, so silent installs
-    with /DIR cannot inherit an in-place-upgrade flag from InitializeSetup. }
-  PreviousDir := NormalizeDir(GetPreviousInstallDir());
-  CurrentDir := NormalizeDir(ExpandConstant('{app}'));
-  WasInPlaceUpgrade := (PreviousDir <> '') and DirExists(PreviousDir) and
-    (CompareText(CurrentDir, PreviousDir) = 0);
+  { PrepareToInstall captures this before Inno writes the new install record. }
   if WasInPlaceUpgrade then
     Result := '-AutoOpenLedgerAfterInstall'
   else
@@ -270,6 +289,8 @@ begin
   try
     ExtractTemporaryFile('Lifecycle.Common.ps1');
     ExtractTemporaryFile('Stop-OpenMargin.ps1');
+    ExtractTemporaryFile('DockerTarget.ps1');
+    ExtractTemporaryFile('InstallOwner.ps1');
   except
     LogLifecycle('temporary stop helper could not be extracted');
   end;
@@ -277,7 +298,7 @@ begin
   if FileExists(StopScript) then
   begin
     Parameters := '-NoProfile -ExecutionPolicy Bypass -File "' + StopScript +
-      '" -AppRoot "' + AppDir + '" -StateRoot "' + StateDir + '" -ForInstall';
+      '" -AppRoot "' + AppDir + '" -ForInstall -SkipCompose';
     if Exec(PowerShell, Parameters, AppDir, SW_HIDE, ewWaitUntilTerminated, ResultCode) then
       LogLifecycle('stop helper exit code ' + IntToStr(ResultCode))
     else
@@ -300,10 +321,8 @@ begin
     end;
 
     ComposeFile := AppDir + '\compose.yaml';
-    if FileExists(ComposeFile) then
-      Exec('docker.exe', 'compose --project-name personal-finance-system --project-directory "' +
-        AppDir + '" -f "' + ComposeFile + '" down',
-        AppDir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      if FileExists(ComposeFile) then
+        LogLifecycle('compose shutdown skipped because the verified stop helper is missing');
   end;
 end;
 
@@ -311,8 +330,14 @@ end;
   before files are replaced. Stopping the old wizard/watchdog/compose here
   prevents stale code and file locks during upgrade/repair. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  PreviousDir: String;
 begin
-  StopPreviousInstall();
+  PreviousDir := NormalizeDir(GetPreviousInstallDir());
+  WasInPlaceUpgrade := (PreviousDir <> '') and DirExists(PreviousDir) and
+    (CompareText(NormalizeDir(ExpandConstant('{app}')), PreviousDir) = 0);
+  if WasInPlaceUpgrade then
+    StopPreviousInstall();
   Result := '';
 end;
 
@@ -379,23 +404,15 @@ begin
     Exit;
   end;
 
-  if (Version.Major < 10) or ((Version.Major = 10) and (Version.Build < 19044)) then
+  if (Version.Build < 19045) or ((Version.Build >= 22000) and (Version.Build < 22631)) then
   begin
-    MsgBox('清衡需要 64 位 Windows 10 21H2（内部版本 19044）或更高版本。' + #13#10#13#10 +
+    MsgBox('清衡需要 x64 Windows 10 22H2 或 Windows 11 23H2 及以上。' + #13#10#13#10 +
       '请先运行 Windows Update 升级系统，然后重新运行安装器。', mbError, MB_OK);
     Result := False;
     Exit;
   end;
 
-  if (Version.Major = 10) and (Version.Build < 19045) then
-  begin
-    MessageText := '检测到 Windows 10 21H2（内部版本 ' + IntToStr(Version.Build) + '）。' + #13#10#13#10 +
-      'Windows 10 22H2 已停止支持；Docker Desktop 仍可运行，但建议升级到 Windows 11。' + #13#10 +
-      '安装将继续，向导会再次检查系统环境。';
-    MsgBox(MessageText, mbInformation, MB_OK);
-  end;
-
-  if GetSpaceOnDisk64(ExpandConstant('{sd}\'), FreeBytes, TotalBytes) and
+  if (not WizardSilent) and GetSpaceOnDisk64(ExpandConstant('{sd}\'), FreeBytes, TotalBytes) and
      (FreeBytes < 15 * 1024 * 1024 * 1024) then
   begin
     MessageText := '系统盘可用空间不足 15 GB。Docker 镜像、容器和更新可能需要更多空间。' + #13#10#13#10 +
@@ -460,7 +477,7 @@ begin
       end;
     end;
 
-    if GetSpaceOnDisk64(ExtractFileDrive(ChosenDir) + '\', FreeBytes, TotalBytes) and
+    if (not WizardSilent) and GetSpaceOnDisk64(ExtractFileDrive(ChosenDir) + '\', FreeBytes, TotalBytes) and
        (FreeBytes < 15 * 1024 * 1024 * 1024) then
     begin
       MessageText := '所选安装盘可用空间不足 15 GB。Docker 镜像和容器通常存放在系统盘；' + #13#10 +
@@ -476,6 +493,10 @@ var
   AckPath: String;
   AckText: String;
 begin
+  if CurStep = ssPostInstall then
+    if not SaveStringToFile(ExpandConstant('{app}\windows-release.txt'),
+      '{#AppVersion}' + #13#10 + '{#AppRevision}' + #13#10, False) then
+      RaiseException('Could not write the Open Margin release identity');
   if (CurStep = ssPostInstall) and DockerNoticeAccepted then
   begin
     { The web wizard's Install-OmDockerDesktop refuses --accept-license unless

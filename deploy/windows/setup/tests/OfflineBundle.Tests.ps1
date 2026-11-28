@@ -62,8 +62,8 @@ BeforeAll {
         $body = @(
             '@echo off',
             ('echo %*>>"' + $log + '"'),
-            'if /I "%1"=="info" exit /b 0',
-            'if /I "%1"=="load" (',
+            'if /I "%3"=="info" (echo linux& exit /b 0)',
+            'if /I "%3"=="load" (',
             '  echo Loaded image: fake-offline-image',
             '  exit /b 0',
             ')',

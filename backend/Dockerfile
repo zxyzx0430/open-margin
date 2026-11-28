@@ -1,4 +1,6 @@
 FROM python:3.11-slim
+ARG OPENMARGIN_RELEASE_REVISION=source
+LABEL org.opencontainers.image.revision=$OPENMARGIN_RELEASE_REVISION
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY backend/requirements.txt /app/requirements.txt

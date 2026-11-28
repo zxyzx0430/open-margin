@@ -54,7 +54,10 @@ if (-not $AppRoot) {
     $candidate = Join-Path $PSScriptRoot '..\..\..\..'
     try { $AppRoot = (Resolve-Path $candidate).Path } catch { $AppRoot = $candidate }
 }
-if (-not $StateRoot) { $StateRoot = Join-Path $env:LOCALAPPDATA 'OpenMargin' }
+if (-not $StateRoot) {
+    $owner = Get-OmInstallOwner $AppRoot
+    $StateRoot = if ($owner.StateRoot) { $owner.StateRoot } else { Join-Path $env:LOCALAPPDATA 'OpenMargin' }
+}
 $AppRoot = Get-OmLcFullPath $AppRoot
 $StateRoot = Get-OmLcFullPath $StateRoot
 

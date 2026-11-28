@@ -76,8 +76,8 @@ function Get-ConfigPort($Config, [string]$Name, [int]$Default) {
 function Test-DockerEngine {
     $docker = Get-Command docker -ErrorAction SilentlyContinue
     if (-not $docker) { return $false }
-    & docker info *> $null
-    return ($LASTEXITCODE -eq 0)
+    $kind = (& docker @dockerTarget info --format '{{.OSType}}' 2>$null | Out-String).Trim()
+    return ($LASTEXITCODE -eq 0 -and $kind -eq 'linux')
 }
 
 function Start-DockerDesktopIfFound {
@@ -94,7 +94,7 @@ function Start-DockerDesktopIfFound {
 }
 
 function Get-DockerContainers {
-    $output = & docker compose --project-name $projectName --profile windows-public-sync ps --format json 2>$null | Out-String
+    $output = & docker @dockerTarget compose --project-name $projectName --profile windows-public-sync ps --format json 2>$null | Out-String
     if ($LASTEXITCODE -ne 0) { return @() }
     $items = [System.Collections.Generic.List[object]]::new()
     foreach ($line in (($output -split "`r?`n"))) {
@@ -165,8 +165,16 @@ if ($config.PSObject.Properties['workingDirectory'] -and $config.workingDirector
 if ($workingDirectory -and (Test-Path $workingDirectory)) {
     Set-Location $workingDirectory
 } else {
-    Write-WatchdogLog 'working directory missing; compose may not find compose.yaml'
+    Write-WatchdogLog 'working directory missing; skipping repair'
+    exit 0
 }
+$modulePath = Join-Path $workingDirectory 'deploy\windows\setup\OpenMargin.Setup.psd1'
+if (-not (Test-Path -LiteralPath $modulePath)) {
+    Write-WatchdogLog 'installed setup module missing; skipping repair'
+    exit 0
+}
+Import-Module $modulePath -Force -DisableNameChecking -ErrorAction Stop
+$dockerTarget = @(Get-OmLocalDockerArguments)
 
 $watchdogState = Read-JsonFile $watchdogStatePath
 if (-not $watchdogState) {
@@ -232,6 +240,15 @@ function Invoke-WatchdogPass {
         }
     }
 
+    $docker = Get-Command docker -ErrorAction SilentlyContinue
+    if (-not (Test-OmDockerProjectOwner -DockerPath $docker.Source -ProjectName $projectName -AppRoot $workingDirectory)) {
+        Write-WatchdogLog 'project path does not match; skipping'
+        return
+    }
+    if (-not (Test-OmAvailableReleaseImages -RepoRoot $workingDirectory -ProjectName $projectName)) {
+        Write-WatchdogLog 'installed release images missing; user must finish upgrade in setup'
+        return
+    }
     # Containers: start the public profile if any required service is missing.
     $containers = @(Get-DockerContainers)
     $runningNames = @($containers | Where-Object { [string]$_.State -eq 'running' } | ForEach-Object { [string]$_.Service })
@@ -240,11 +257,8 @@ function Invoke-WatchdogPass {
     if ($missing.Count -gt 0) {
         if (Test-RepairAllowed) {
             $null = Invoke-WatchdogAction ('compose up (missing: ' + ($missing -join ', ') + ')') {
-                $composeArgs = @('compose', '--project-name', $projectName, '--profile', 'windows-public-sync', 'up', '-d')
-                # After an offline import, never rebuild missing images from a
-                # possibly incomplete source tree.
-                if ($state -and $state.offlineImported -eq $true) { $composeArgs += '--no-build' }
-                & docker @composeArgs *> $null
+                $composeArgs = @('compose', '--project-name', $projectName, '--profile', 'windows-public-sync', 'up', '-d', '--no-build')
+                & docker @dockerTarget @composeArgs *> $null
                 if ($LASTEXITCODE -ne 0) { throw 'compose up failed' }
             }
             $null = Record-Failure
@@ -263,7 +277,7 @@ function Invoke-WatchdogPass {
     } catch { $healthy = $false }
     if (-not $healthy -and (Test-RepairAllowed)) {
         $null = Invoke-WatchdogAction 'restart finance-api' {
-            & docker compose --project-name $projectName restart finance-api *> $null
+            & docker @dockerTarget compose --project-name $projectName restart finance-api *> $null
             if ($LASTEXITCODE -ne 0) { throw 'restart finance-api failed' }
         }
         Start-Sleep -Seconds 8
@@ -273,7 +287,7 @@ function Invoke-WatchdogPass {
         } catch { }
         if (-not $healthy) {
             $null = Invoke-WatchdogAction 'restart public-sync-gateway' {
-                & docker compose --project-name $projectName restart public-sync-gateway *> $null
+                & docker @dockerTarget compose --project-name $projectName restart public-sync-gateway *> $null
                 if ($LASTEXITCODE -ne 0) { throw 'restart gateway failed' }
             }
         }

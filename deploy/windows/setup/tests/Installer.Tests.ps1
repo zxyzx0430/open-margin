@@ -75,8 +75,9 @@ Describe 'Installer custom path and autostart' {
 }
 
 Describe 'Installer compliance and lifecycle hooks' {
-    It 'requires Windows 10 21H2 and ships the Chinese language first' {
-        $script:iss | Should -Match '(?m)^MinVersion=10\.0\.19044\s*$'
+    It 'requires Windows 10 22H2 x64 and ships the Chinese language first' {
+        $script:iss | Should -Match '(?m)^MinVersion=10\.0\.19045\s*$'
+        $script:iss | Should -Match '(?m)^ArchitecturesAllowed=x64os\s*$'
         $script:iss | Should -Match '(?m)^Name:\s*"chinesesimplified";\s*MessagesFile:.*ChineseSimplified\.isl'
         $chinese = $script:iss.IndexOf('Name: "chinesesimplified"')
         $english = $script:iss.IndexOf('Name: "english"')
@@ -121,8 +122,7 @@ Describe 'Installer compliance and lifecycle hooks' {
         $script:iss | Should -Match 'CompareText\(ChosenDir, PreviousDir\) = 0'
         $script:iss | Should -Match 'GetUpgradeLedgerArgument'
         $script:iss | Should -Match '\-AutoOpenLedgerAfterInstall'
-        $script:iss | Should -Match "CurrentDir := NormalizeDir\(ExpandConstant\('\{app\}'\)\)"
-        $script:iss | Should -Match 'CompareText\(CurrentDir, PreviousDir\) = 0'
+        $script:iss | Should -Match "CompareText\(NormalizeDir\(ExpandConstant\('\{app\}'\)\), PreviousDir\) = 0"
     }
 }
 

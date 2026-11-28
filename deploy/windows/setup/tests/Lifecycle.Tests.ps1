@@ -176,7 +176,7 @@ Describe 'OpenMargin.iss lifecycle wiring' {
         $script:uninstallRunBlock | Should -Match 'RunOnceId'
         $script:uninstallRunBlock | Should -Match 'skipifdoesntexist'
         $script:uninstallRunBlock | Should -Match '-AppRoot'
-        $script:uninstallRunBlock | Should -Match '-StateRoot'
+        $script:uninstallRunBlock | Should -Not -Match '-StateRoot'
     }
 
     It 'stops the previous install before files are replaced' {
@@ -544,19 +544,18 @@ Describe 'ACL hardening' {
             ($command.arguments -join ' ') | Should -Not -Match 'S-1-5-32-545'
             ($command.arguments -join ' ') | Should -Not -Match 'S-1-1-0'
         }
-        $fallback = @($plan.fallbackCommands)[0]
-        ($fallback.arguments -join ' ') | Should -Match ('user=\*' + [regex]::Escape($script:testSid))
+        @($commands | Where-Object { $_.arguments -contains 'delete' }).Count | Should -Be 0
     }
 
-    It 'removes URL ACLs without adding new grants' {
+    It 'does not plan deletions when the installation has no recorded reservations' {
         $result = Invoke-PsFile $script:urlAclScript @(
-            '-Ports', '18770', '-Remove', '-OriginalUserSid', $script:testSid, '-DryRun'
+            '-Ports', '18770', '-AppRoot', (Join-Path $TestDrive 'never-installed'), '-Remove', '-OriginalUserSid', $script:testSid, '-DryRun'
         )
         $result.ExitCode | Should -Be 0
         $plan = Get-JsonPlan -Output $result.Output -Prefix 'OPENMARGIN_URLACL_PLAN='
         $commands = @($plan.commands)
         @($commands | Where-Object { $_.arguments -contains 'add' }).Count | Should -Be 0
-        @($commands | Where-Object { $_.arguments -contains 'delete' }).Count | Should -Be 1
+        @($commands | Where-Object { $_.arguments -contains 'delete' }).Count | Should -Be 0
     }
 
     It 'rejects an invalid SID for URL ACLs' {
