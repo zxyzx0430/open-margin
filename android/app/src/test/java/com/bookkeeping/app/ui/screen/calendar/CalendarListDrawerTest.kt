@@ -10,12 +10,13 @@ import org.junit.Test
 class CalendarListDrawerTest {
     private fun transaction(
         id: Long,
+        amountCents: Long = 1_000L,
         syncDeleted: Boolean = false,
         duplicateOfId: Long? = null,
         remoteReviewStatus: String = "unverified",
     ) = TransactionEntity(
         id = id,
-        amountCents = 1_000L,
+        amountCents = amountCents,
         type = "EXPENSE",
         category = "FOOD",
         source = "MANUAL",
@@ -87,51 +88,35 @@ class CalendarListDrawerTest {
     }
 
     @Test
-    fun drawerTitleAddsNotCountedHintInChineseOnlyWhenNeeded() {
-        assertEquals(
-            "11月15日 · 1 笔 · 支出 ¥13.00 · 另有 1 笔不计入",
-            calendarDrawerTitle(
-                "11月15日",
-                itemCount = 1,
-                english = false,
-                singleDaySummary = "支出 ¥13.00",
-                notCountedCount = 1,
-            ),
+    fun drawerTitleUsesIncludedCountWhenPossibleDuplicatesArePresent() {
+        val included = transaction(id = 1L, amountCents = 1_300L)
+        val possibleDuplicate = transaction(
+            id = 2L,
+            amountCents = 1_300L,
+            remoteReviewStatus = CaptureMergePolicy.STATUS_POSSIBLE_DUPLICATE,
         )
-        assertEquals(
-            "11月15日 · 1 笔 · 支出 ¥13.00",
-            calendarDrawerTitle(
-                "11月15日",
-                itemCount = 1,
-                english = false,
-                singleDaySummary = "支出 ¥13.00",
-                notCountedCount = 0,
-            ),
-        )
-    }
+        val transactions = listOf(included, possibleDuplicate)
+        val includedCount = calendarSelectionTotals(transactions).includedCount
+        assertEquals(2, transactions.size)
+        assertEquals(1, includedCount)
 
-    @Test
-    fun drawerTitleAddsNotCountedHintInEnglishOnlyWhenNeeded() {
-        assertEquals(
-            "Nov 15 · 1 item · Expense ¥13.00 · 1 not counted",
-            calendarDrawerTitle(
-                "Nov 15",
-                itemCount = 1,
-                english = true,
-                singleDaySummary = "Expense ¥13.00",
-                notCountedCount = 1,
-            ),
+        val title = calendarDrawerTitle(
+            "11月15日",
+            itemCount = includedCount,
+            english = false,
+            singleDaySummary = "支出 ¥13.00",
         )
-        assertEquals(
-            "Nov 15 · 1 item · Expense ¥13.00",
-            calendarDrawerTitle(
-                "Nov 15",
-                itemCount = 1,
-                english = true,
-                singleDaySummary = "Expense ¥13.00",
-                notCountedCount = 0,
-            ),
+        assertEquals("11月15日 · 1 笔 · 支出 ¥13.00", title)
+        assertFalse(title.contains("不计入"))
+
+        val titleWithoutSummary = calendarDrawerTitle(
+            "11月15日",
+            itemCount = includedCount,
+            english = false,
+            singleDaySummary = null,
         )
+        assertEquals("11月15日 · 1 笔", titleWithoutSummary)
+        assertFalse(titleWithoutSummary.contains("不计入"))
     }
 
     @Test

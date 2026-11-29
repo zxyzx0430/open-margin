@@ -312,7 +312,6 @@ internal fun calendarDrawerTitle(
     itemCount: Int,
     english: Boolean,
     singleDaySummary: String? = null,
-    notCountedCount: Int = 0,
 ): String {
     val countLabel = if (english) {
         "$itemCount ${if (itemCount == 1) "item" else "items"}"
@@ -320,10 +319,7 @@ internal fun calendarDrawerTitle(
         "$itemCount 笔"
     }
     val title = "$dateLabel · $countLabel"
-    val withSummary = if (singleDaySummary.isNullOrBlank()) title else "$title · $singleDaySummary"
-    if (notCountedCount <= 0) return withSummary
-    val notCountedLabel = if (english) "$notCountedCount not counted" else "另有 $notCountedCount 笔不计入"
-    return "$withSummary · $notCountedLabel"
+    return if (singleDaySummary.isNullOrBlank()) title else "$title · $singleDaySummary"
 }
 
 internal fun calendarDrawerEmptyLabel(isRange: Boolean, english: Boolean): String = when {
@@ -1568,13 +1564,11 @@ private fun CalendarListDrawer(
         "$typeLabel ${formatCny(it.amountCents)}"
     }
     val rangeTotals = remember(transactions) { calendarSelectionTotals(transactions) }
-    val notCountedCount = (transactions.size - rangeTotals.includedCount).coerceAtLeast(0)
     val title = calendarDrawerTitle(
         calendarDateRangeLabel(start, end, english),
         rangeTotals.includedCount,
         english,
         singleDaySummary = dayAmountLabel,
-        notCountedCount = notCountedCount,
     )
 
     val drawerShape = RoundedCornerShape(22.dp)
@@ -1990,7 +1984,7 @@ private fun CalendarTransactionRow(transaction: TransactionEntity, onClick: () -
                 transaction.duplicateOfId != null -> tr("待确认重复") to StatusTone.WARNING
             transaction.remoteReviewStatus == "transfer" ||
                 (expense && transaction.category == "TRANSFER") -> tr("转账") to StatusTone.NEUTRAL
-            else -> tr("不计入") to StatusTone.NEUTRAL
+            else -> (if (CalendarDateText.isEnglish()) "Excluded" else "已排除") to StatusTone.NEUTRAL
         }
     }
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
