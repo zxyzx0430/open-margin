@@ -124,8 +124,15 @@ jobs:
           $uninstallLog = Join-Path $env:RUNNER_TEMP 'openmargin-uninstall.log'
           $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
           Write-Host 'Running uninstall after successful repair'
-          $result = Start-Process $uninstaller.FullName -ArgumentList $args -Wait -PassThru -WindowStyle Hidden
-          if ($result.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker)) {
+          $result = Start-Process $uninstaller.FullName -ArgumentList $args -PassThru -WindowStyle Hidden
+          $programFile = Join-Path $root 'backend/app.py'
+          $deadline = [DateTime]::UtcNow.AddSeconds(45)
+          while ((Test-Path -LiteralPath $programFile) -and [DateTime]::UtcNow -lt $deadline) {
+            if ($result.HasExited -and $result.ExitCode -ne 0) { break }
+            Start-Sleep -Seconds 1
+          }
+          if ((-not $result.WaitForExit(15000)) -or $result.ExitCode -ne 0 -or
+              (Test-Path -LiteralPath $programFile) -or -not (Test-Path -LiteralPath $marker)) {
             throw 'Uninstall failed or removed the preserved fixture'
           }
 
