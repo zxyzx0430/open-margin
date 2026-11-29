@@ -92,12 +92,14 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.bookkeeping.app.data.local.entity.SubscriptionEntity
 import com.bookkeeping.app.data.subscription.RecurringCandidate
 import com.bookkeeping.app.data.subscription.SubscriptionProjection
+import com.bookkeeping.app.sync.SubscriptionSyncValidation
 import com.bookkeeping.app.i18n.tr
 import com.bookkeeping.app.ui.components.LedgerFilterChip
 import com.bookkeeping.app.ui.components.SoftBadge
 import com.bookkeeping.app.ui.components.StatusTone
 import com.bookkeeping.app.ui.components.formatCny
 import com.bookkeeping.app.ui.theme.QingBackground
+import com.bookkeeping.app.ui.theme.QingExpense
 import com.bookkeeping.app.ui.theme.QingMintSoft
 import com.bookkeeping.app.ui.theme.QingOutline
 import com.bookkeeping.app.ui.theme.QingPrimary
@@ -132,6 +134,8 @@ fun SubscriptionsManageScreen(
     val selectedFilter by viewModel.selectedFilter.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val dirtyCount by viewModel.dirtyCount.collectAsState()
+    val syncConflicts by viewModel.syncConflicts.collectAsState()
+    val syncStatus by viewModel.subscriptionSyncStatus.collectAsState()
     val recurringCandidates by viewModel.recurringCandidates.collectAsState()
     val historyStatsById by viewModel.historyStatsBySubscriptionId.collectAsState()
     val fxRates by viewModel.fxRates.collectAsState()
@@ -218,6 +222,19 @@ fun SubscriptionsManageScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (dirtyCount > 0) {
+                item(key = "dirty_sync_banner") {
+                    DirtySyncBanner(dirtyCount = dirtyCount, syncStatus = syncStatus)
+                }
+            }
+
+            items(syncConflicts, key = { "sync-conflict-${it.id}" }) { row ->
+                val remote = remember(row) { viewModel.conflictServerCopy(row) }
+                SubscriptionConflictCard(row, remote) { keepLocal ->
+                    viewModel.resolveSyncConflict(row, keepLocal)
+                }
+            }
+
             if (revealSearch) {
             item(key = "search_bar") {
                 LaunchedEffect(searchVisible) { if (searchVisible) searchRequester.requestFocus() }
@@ -293,12 +310,9 @@ fun SubscriptionsManageScreen(
                 Column(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(tr("月均 %s · %d 项在用").format(formatCny(monthlyFixedCents), activeSubs.size),
                         style = MaterialTheme.typography.bodySmall, color = QingTextSecondary)
-                    if (dirtyCount > 0 || dueSoonCount > 0) {
-                        val status = listOfNotNull(
-                            if (dueSoonCount > 0) tr("%d 项即将到期").format(dueSoonCount) else null,
-                            if (dirtyCount > 0) tr("%d 项待同步，联网后自动同步").format(dirtyCount) else null
-                        ).joinToString(" · ")
-                        Text(status, style = MaterialTheme.typography.labelSmall, color = QingTextSecondary)
+                    if (dueSoonCount > 0) {
+                        Text(tr("%d 项即将到期").format(dueSoonCount),
+                            style = MaterialTheme.typography.labelSmall, color = QingTextSecondary)
                     }
                 }
             }
@@ -658,6 +672,77 @@ private fun RecurringCandidatesSheet(
 }
 
 @Composable
+private fun SubscriptionConflictCard(
+    local: SubscriptionEntity,
+    remote: SubscriptionEntity?,
+    onResolve: (Boolean) -> Unit,
+) {
+    val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = QingWarningContainer),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("订阅有冲突"), fontWeight = FontWeight.SemiBold)
+            Text(tr("手机版本"))
+            if (local.deletedAtMs != null) Text(tr("此订阅已删除"))
+            Text("${local.name} · ${formatSubscriptionOriginalCurrency(local.amountCents, local.currency)}")
+            Text(dateFormat.format(Date(local.nextDueMs)))
+            if (local.note.isNotBlank()) Text(local.note)
+            Text(tr("服务器版本"))
+            if (remote == null || remote.deletedAtMs != null) {
+                Text(tr("服务器上没有这条订阅"))
+            } else {
+                Text("${remote.name} · ${formatSubscriptionOriginalCurrency(remote.amountCents, remote.currency)}")
+                Text(dateFormat.format(Date(remote.nextDueMs)))
+                if (remote.note.isNotBlank()) Text(remote.note)
+            }
+            OutlinedButton(onClick = { onResolve(true) }, modifier = Modifier.fillMaxWidth()) {
+                Text(tr("保留手机版本"))
+            }
+            OutlinedButton(onClick = { onResolve(false) }, modifier = Modifier.fillMaxWidth()) {
+                Text(tr("保留服务器版本"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DirtySyncBanner(dirtyCount: Int, syncStatus: String?) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = QingWarningContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.CloudUpload,
+                contentDescription = null,
+                tint = QingWarning,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = when (syncStatus) {
+                    "unsupported" -> tr("当前服务器未开放订阅同步")
+                    "identity" -> tr("订阅同步已暂停，请核对服务器账本")
+                    "conflict" -> tr("服务器拒绝旧订阅版本，请更新后重试")
+                    "retry" -> tr("订阅同步暂不可用，将保留修改并重试")
+                    "invalid" -> tr("有订阅待修正，其他订阅会继续同步")
+                    else -> tr("%d 项订阅待同步").format(dirtyCount)
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = QingWarning,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SubscriptionCompactCard(
     subscription: SubscriptionEntity,
     fxRates: Map<String, Double>,
@@ -729,6 +814,11 @@ private fun SubscriptionCompactCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (subscription.dirty) {
+                    SubscriptionSyncValidation.problem(subscription)?.let { message ->
+                        Text(tr(message), style = MaterialTheme.typography.labelSmall, color = QingExpense)
+                    }
+                }
             }
 
             Column(

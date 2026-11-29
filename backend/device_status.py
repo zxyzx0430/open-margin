@@ -1,7 +1,7 @@
 """Tracks the last authenticated device sync for the setup wizard.
 
 A marker file is written only after a sync request that authenticated with
-X-Device-Token returns 200. It never contains the token; the wizard reads the
+X-Device-Token returns a successful acknowledgement. It never contains the token; the wizard reads the
 marker over loopback via GET /api/v1/device-status using X-Admin-Token.
 """
 from __future__ import annotations

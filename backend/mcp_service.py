@@ -4,6 +4,8 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from mcp.server.transport_security import TransportSecuritySettings
 from config import PUBLIC_HOST, PUBLIC_ORIGIN, LOCAL_TIMEZONE
+from mcp_access import include_read_details
+from wallos_ledger import ACTUAL_LEDGER_ROW
 
 mcp = FastMCP("Personal Finance", stateless_http=True, json_response=True, streamable_http_path="/",
     transport_security=TransportSecuritySettings(
@@ -53,10 +55,9 @@ def spending_summary(start_ms:int,end_ms:int) -> dict:
     import app as core
     if end_ms<=start_ms or end_ms-start_ms>366*86400000: return {"error":"invalid time range"}
     with core.db_connection() as db:
-        rows=db.execute("""SELECT currency,direction,category,COUNT(*) AS count,
+        rows=db.execute(f"""SELECT currency,direction,category,COUNT(*) AS count,
           SUM(amount_cents) AS amount_cents FROM transactions WHERE timestamp_ms >=?
-          AND timestamp_ms <? AND review_status NOT IN ('excluded','refund')
-          AND (direction='INCOME' OR (category<>'TRANSFER' AND review_status<>'transfer'))
+          AND timestamp_ms <? AND {ACTUAL_LEDGER_ROW}
           GROUP BY currency,direction,category ORDER BY currency,category""",(start_ms,end_ms)).fetchall()
     return {"start_ms":start_ms,"end_ms":end_ms,"groups":[dict(r) for r in rows],
       "caveat":"Captured transactions may be incomplete or duplicated until verified against exports."}
@@ -141,8 +142,11 @@ def add_subscription(name:str, amount_cents:int, currency:str, cadence:str, next
                 if notify is not None and sub.get("notify",False)!=notify:conflicts.append("notify")
                 if notify_days_before is not None and sub.get("notify_days_before")!=notify_days_before:conflicts.append("notify_days_before")
                 if conflicts:
-                    return {"error":"subscription already exists but specified fields differ; use edit_subscription",
-                            "subscription_id":sub["id"],"conflicting_fields":conflicts}
+                    result = {"error":"subscription already exists but specified fields differ; use edit_subscription",
+                              "subscription_id":sub["id"]}
+                    if include_read_details.get():
+                        result["conflicting_fields"] = conflicts
+                    return result
                 return {"created":False,"already_exists":True,"subscription_id":sub["id"],"source":"Wallos"}
         sid=add(name,amount_cents,currency,cadence,next_due_ms,payment_channel,
                 start_date=start_date,auto_renew=True if auto_renew is None else auto_renew,
@@ -151,8 +155,10 @@ def add_subscription(name:str, amount_cents:int, currency:str, cadence:str, next
         created=next((s for s in get_all() if s["id"]==sid),None)
         verified=bool(created and (first is None or
             (created.get("start_ms") is not None and _subscription_due(created["start_ms"])==first)))
-        return {"created":True,"subscription_id":sid,"source":"Wallos",
-                "verified":verified,"subscription":created}
+        result = {"created":True,"subscription_id":sid,"source":"Wallos","verified":verified}
+        if include_read_details.get():
+            result["subscription"] = created
+        return result
     except (WallosError,ValueError,OverflowError) as exc:
         return {"error":str(exc)}
 
@@ -166,7 +172,7 @@ def edit_subscription(subscription_id:int,name:str|None=None,amount_cents:int|No
     """Edit an existing Wallos subscription by ID; only supplied fields change.
     start_date is YYYY-MM-DD in the configured Finance timezone.
     """
-    from wallos_api import edit,get_all,WallosError
+    from wallos_api import edit,get_all,subscription_precondition,WallosError
     try:
         if not isinstance(subscription_id,int) or subscription_id<1:raise ValueError("bad subscription ID")
         changes={k:v for k,v in locals().items()
@@ -183,7 +189,7 @@ def edit_subscription(subscription_id:int,name:str|None=None,amount_cents:int|No
             _subscription_due(original["start_ms"]) if original.get("start_ms") else None)
         due=_subscription_due(next_due_ms if next_due_ms is not None else original["next_due_ms"])
         if first and first>due:raise ValueError("start_date cannot be later than next due date")
-        edit(subscription_id,**changes)
+        edit(subscription_id,**subscription_precondition(original),**changes)
         updated=next((s for s in get_all() if s["id"]==subscription_id),None)
         if updated is None:return {"updated":True,"verified":False,"error":"Wallos edit succeeded but readback missing"}
         expected={"name":"name","amount_cents":"amount_cents","currency":"currency",
@@ -199,8 +205,11 @@ def edit_subscription(subscription_id:int,name:str|None=None,amount_cents:int|No
                 if updated.get(key) is None or _subscription_due(updated[key])!=_subscription_due(value):mismatches.append(key)
             elif key in expected and updated.get(expected[key])!=value:
                 mismatches.append(key)
-        return {"updated":True,"subscription_id":subscription_id,"verified":not mismatches,
-                "mismatches":mismatches,"subscription":updated,"source":"Wallos"}
+        result = {"updated":True,"subscription_id":subscription_id,"verified":not mismatches,
+                  "mismatches":mismatches,"source":"Wallos"}
+        if include_read_details.get():
+            result["subscription"] = updated
+        return result
     except (WallosError,ValueError,OverflowError) as exc:
         return {"error":str(exc)}
 
@@ -210,35 +219,40 @@ def delete_subscription(subscription_id:int,confirm:bool=False) -> dict:
     This is not the same as edit_subscription(active=false), which keeps history and only
     stops renewal. Requires confirm=true. Does not initiate or refund any payment.
     """
-    from wallos_api import delete,get_all,WallosError
+    from wallos_api import delete,get_all,subscription_precondition,WallosError,SubscriptionChanged
+    from sync_v2 import subscription_write_guard
+    from fastapi import HTTPException
     attempted=False
     try:
         if not isinstance(subscription_id,int) or subscription_id<1:raise ValueError("bad subscription ID")
         if confirm is not True:raise ValueError("confirm=true is required for permanent subscription deletion")
         original=next((s for s in get_all() if s["id"]==subscription_id),None)
         if original is None:raise ValueError("Subscription not found")
-        attempted=True
-        delete(subscription_id)
-        remaining=next((s for s in get_all() if s["id"]==subscription_id),None)
         links_removed=None;cleanup_error=None
-        try:
-            import app as core
-            with core.db_connection() as db:
-                links_removed=db.execute("DELETE FROM tx_subscription_links WHERE sub_id=?",
-                                         (subscription_id,)).rowcount
-        except Exception as exc:
-            # Wallos deletion already happened; report the local cleanup failure
-            # instead of pretending the operation was fully atomic.
-            cleanup_error=str(exc)[:150]
+        with subscription_write_guard():
+            attempted=True
+            delete(subscription_id,**subscription_precondition(original))
+            try:
+                import app as core
+                with core.db_connection() as db:
+                    links_removed=db.execute("DELETE FROM tx_subscription_links WHERE sub_id=?",
+                                             (subscription_id,)).rowcount
+            except Exception:
+                cleanup_error="Wallos deleted the subscription, but its Finance links could not be removed"
+        remaining=next((s for s in get_all() if s["id"]==subscription_id),None)
         result={"deleted":remaining is None,"verified":remaining is None,
-                "subscription_id":subscription_id,"deleted_subscription":original,
+                "subscription_id":subscription_id,
                 "finance_links_removed":links_removed,"cleanup_error":cleanup_error,
                 "source":"Wallos"}
+        if include_read_details.get():
+            result["deleted_subscription"] = original
         if remaining is not None:
             result["error"]="Wallos delete reported success but readback still shows the subscription"
         return result
-    except (WallosError,ValueError,OverflowError) as exc:
-        result={"error":str(exc)}
+    except SubscriptionChanged as exc:
+        return {"error":str(exc),"deleted":False,"subscription_id":subscription_id}
+    except (WallosError,ValueError,OverflowError,HTTPException) as exc:
+        result={"error":_error_detail(exc)}
         if attempted:
             # A timeout after the POST is indistinguishable from a failed send.
             # Never let the caller assume the subscription still exists.
@@ -298,19 +312,12 @@ def add_record(request_id:str,timestamp_ms:int,amount_cents:int,direction:str="E
     import app as core
     from fastapi import HTTPException
     from pydantic import ValidationError
-    from sync_v2 import latest,schema as sync_schema
     from wallos_ledger import NewEntry,add_manual
     try:
         entry=NewEntry(idempotency_key=request_id,timestamp_ms=timestamp_ms,
                        amount_cents=amount_cents,currency=currency,direction=direction,
                        category=category,merchant=merchant)
         event_id="wallos:manual:"+request_id.lower()
-        with core.db_connection() as db:
-            sync_schema(db)
-            tombstone=latest(db,event_id)
-        if tombstone is not None and tombstone["action"]=="delete":
-            return {"error":"request_id refers to a deleted record; use a new request_id",
-                    "request_id":request_id.lower()}
         result=add_manual(entry)
         if result.get("created"):
             return {**result,"request_id":request_id.lower()}
@@ -322,8 +329,10 @@ def add_record(request_id:str,timestamp_ms:int,amount_cents:int,direction:str="E
                 and row["amount_cents"]==entry.amount_cents and row["currency"]==entry.currency
                 and row["direction"]==entry.direction and row["category"]==entry.category
                 and row["merchant"]==entry.merchant)
-        return {**result,"request_id":request_id.lower(),"idempotent_replay":True,
-                "current_record_differs":not same}
+        reply = {**result,"request_id":request_id.lower(),"idempotent_replay":True}
+        if include_read_details.get():
+            reply["current_record_differs"] = not same
+        return reply
     except (ValidationError,HTTPException,ValueError) as exc:
         return {"error":_error_detail(exc)}
 
@@ -350,12 +359,12 @@ def delete_record(tx_id:int,confirm:bool=False) -> dict:
     """
     import app as core
     from fastapi import HTTPException
-    from sync_v2 import latest,schema as sync_schema
+    from sync_v2 import latest
     try:
         if not isinstance(tx_id,int) or tx_id<1:raise ValueError("bad transaction ID")
         if confirm is not True:raise ValueError("confirm=true is required for permanent record deletion")
         with core.db_connection() as db:
-            sync_schema(db)
+            db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT event_id FROM transactions WHERE id=?",(tx_id,)).fetchone()
             if row is None:raise ValueError("Transaction not found")
             if db.execute("SELECT 1 FROM refund_links WHERE original_tx_id=? OR refund_tx_id=? LIMIT 1",

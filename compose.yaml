@@ -5,6 +5,8 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+      args:
+        OPENMARGIN_RELEASE_REVISION: ${OPENMARGIN_RELEASE_REVISION:-source}
     restart: unless-stopped
     env_file: ./secrets/backend.env
     environment:
@@ -29,6 +31,8 @@ services:
   wallos:
     build:
       context: deploy/wallos-extension
+      args:
+        OPENMARGIN_RELEASE_REVISION: ${OPENMARGIN_RELEASE_REVISION:-source}
     restart: unless-stopped
     environment:
       TZ: ${FINANCE_TIMEZONE:-Asia/Shanghai}
@@ -48,6 +52,8 @@ services:
   private-sync-gateway:
     image: nginx:1.28-alpine
     profiles: [windows-private-sync]
+    labels:
+      org.openmargin.release-revision: ${OPENMARGIN_RELEASE_REVISION:-source}
     restart: unless-stopped
     depends_on: [finance-api]
     volumes:
@@ -64,6 +70,8 @@ services:
   public-sync-gateway:
     image: nginx:1.28-alpine
     profiles: [windows-public-sync]
+    labels:
+      org.openmargin.release-revision: ${OPENMARGIN_RELEASE_REVISION:-source}
     restart: unless-stopped
     depends_on: [finance-api]
     volumes:

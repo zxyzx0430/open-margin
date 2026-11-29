@@ -50,6 +50,7 @@ Describe 'Image pull preflight' {
         Mock -ModuleName OpenMargin.Setup New-OmSecrets { return [pscustomobject]@{} }
         Mock -ModuleName OpenMargin.Setup Get-OmCommandPath { return 'docker.exe' }
         Mock -ModuleName OpenMargin.Setup Invoke-OmDockerCompose { return [pscustomobject]@{ exitCode = 0; output = 'ok' } }
+        Mock -ModuleName OpenMargin.Setup Test-OmLocalImagePresent { $false }
     }
     It 'stops before compose and suggests offline import after a registry failure' {
         Mock -ModuleName OpenMargin.Setup Invoke-OmDependencyCommand { return [pscustomobject]@{ exitCode = 1; output = 'registry unreachable' } }
@@ -70,6 +71,19 @@ Describe 'Image pull preflight' {
         $result.ok | Should -BeFalse
         Should -Invoke Wait-OmDockerReady -ModuleName OpenMargin.Setup -Times 1 -Exactly
         Should -Invoke Invoke-OmDependencyCommand -ModuleName OpenMargin.Setup -Times 2 -Exactly
+    }
+    It 'can build the new app when the registry is down and the base images are cached' {
+        Mock -ModuleName OpenMargin.Setup Invoke-OmDependencyCommand { [pscustomobject]@{ exitCode = 1; output = 'registry unavailable' } }
+        Mock -ModuleName OpenMargin.Setup Test-OmLocalImagePresent { $true }
+        (Invoke-OmComposeUp -RepoRoot $script:repoRoot -SkipHealth).ok | Should -BeTrue
+        Should -Invoke Invoke-OmDockerCompose -ModuleName OpenMargin.Setup -ParameterFilter { $Arguments -contains '--build' }
+    }
+
+    It 'does not report a fresh deployment ready while Wallos is starting' {
+        Mock -ModuleName OpenMargin.Setup Wait-OmHttpOk { $Url -notlike '*/login.php' }
+        $result = Invoke-OmComposeUp -RepoRoot $script:repoRoot -SkipBuild
+        $result.ok | Should -BeFalse
+        $result.step | Should -Be 'wallos'
     }
 }
 

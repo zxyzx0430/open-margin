@@ -1,7 +1,7 @@
 # Never commit live customer or payment data, credentials, or signing identities.
 /secrets/*
 !/secrets/*.example
-/.env
+.env
 /data/
 /backups/
 /releases/
@@ -11,6 +11,7 @@
 *.pem
 *.key
 *.db
+*.db-*
 *.sqlite3
 *.sqlite3-*
 /**/local.properties

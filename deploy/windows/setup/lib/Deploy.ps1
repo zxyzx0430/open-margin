@@ -91,7 +91,7 @@ function Invoke-OmRemoteDeploy {
         [switch]$DryRun
     )
     $state = Read-OmState
-    if (-not $NoBuild -and [bool]$state.offlineImported) {
+    if (-not $NoBuild -and (Test-OmCurrentOfflineBundle -State $state -RepoRoot $RepoRoot)) {
         # Images were loaded by Import-OmOfflineBundle. Rebuilding from a
         # possibly incomplete source tree would defeat the offline import.
         $NoBuild = $true
@@ -124,10 +124,7 @@ function Invoke-OmRemoteDeploy {
     }
 
     try {
-        $secrets = New-OmSecrets -RepoRoot $RepoRoot -Ports $Ports -FinancePublicUrl $state.financePublicUrl
-        Write-OmLog -Level INFO -Message ('secrets ready: created=' + $secrets.created)
-
-        $compose = Invoke-OmComposeUp -RepoRoot $RepoRoot -Ports $Ports -ProjectName $ProjectName -NoBuild:$NoBuild
+        $compose = Invoke-OmComposeUp -RepoRoot $RepoRoot -Ports $Ports -ProjectName $ProjectName -FinancePublicUrl $state.financePublicUrl -NoBuild:$NoBuild
         if (-not $compose.ok) {
             return (New-OmDeployFailure -Step 'compose' -Code 'COMPOSE_FAILED' -Message $(if ($compose.step -eq 'pull') { '镜像拉取失败，请在依赖检查页面导入离线镜像包后重试。' } else { '启动清衡服务失败。' }) -Detail $compose.output -Retryable)
         }
@@ -322,7 +319,8 @@ function Invoke-OmEnableRemote {
         $null = Set-OmStep 'READY' -Force
         return [pscustomobject]@{ ok = $true; dryRun = $true; code = 'DRY_RUN'; message = '演练完成，没有重新开启 Funnel。' }
     }
-    $compose = Invoke-OmComposeUp -RepoRoot $RepoRoot -Ports $Ports -ProjectName $ProjectName -NoBuild
+    $hasImages = Test-OmAvailableReleaseImages -RepoRoot $RepoRoot -ProjectName $ProjectName
+    $compose = Invoke-OmComposeUp -RepoRoot $RepoRoot -Ports $Ports -ProjectName $ProjectName -NoBuild:$hasImages
     if (-not $compose.ok) {
         return (New-OmDeployFailure -Step 'compose' -Code 'COMPOSE_FAILED' -Message '服务没有恢复运行。' -Detail $compose.output -Retryable)
     }
@@ -368,7 +366,8 @@ function Invoke-OmRepairRemote {
         return [pscustomobject]@{ ok = $true; dryRun = $true; code = 'DRY_RUN'; message = 'DRY RUN: repair skipped'; checks = @() }
     }
     $null = Set-OmProgress -Stage 'repair' -Percent 10 -Message '重新检查并启动服务'
-    $compose = Invoke-OmComposeUp -RepoRoot $RepoRoot -Ports $Ports -ProjectName $ProjectName -NoBuild
+    $hasImages = Test-OmAvailableReleaseImages -RepoRoot $RepoRoot -ProjectName $ProjectName
+    $compose = Invoke-OmComposeUp -RepoRoot $RepoRoot -Ports $Ports -ProjectName $ProjectName -NoBuild:$hasImages
     $state = Read-OmState
     $verify = $null
     if ($state.publicSyncUrl) {

@@ -302,8 +302,8 @@ function Test-OmOfflineDockerReady {
     if (-not $DockerPath -or -not (Test-Path -LiteralPath $DockerPath -PathType Leaf)) {
         return [pscustomobject]@{ installed = $false; running = $false; path = $null; output = 'docker not found' }
     }
-    $command = Invoke-OmDependencyCommand -FilePath $DockerPath -Arguments @('info')
-    $running = ($command.exitCode -eq 0)
+    $command = Invoke-OmDependencyCommand -FilePath $DockerPath -Arguments (@(Get-OmLocalDockerArguments) + @('info', '--format', '{{.OSType}}'))
+    $running = ($command.exitCode -eq 0 -and $command.output.Trim() -eq 'linux')
     $output = $command.output
     return [pscustomobject]@{ installed = $true; running = $running; path = $DockerPath; output = (Protect-OmText $output) }
 }
@@ -321,7 +321,7 @@ function Invoke-OmOfflineDockerLoad {
         [string]$DockerPath = '',
         [switch]$DryRun
     )
-    $arguments = @('load', '-i', $ImagesTar)
+    $arguments = @(Get-OmLocalDockerArguments) + @('load', '-i', $ImagesTar)
     if (-not $DockerPath) { $DockerPath = Get-OmCommandPath 'docker' }
     if ($DryRun) {
         return [pscustomobject]@{ ok = $true; code = 'DRY_RUN'; exitCode = 0; output = ''; arguments = @($arguments); dockerPath = $DockerPath }
@@ -462,6 +462,11 @@ function Import-OmOfflineBundle {
         if (-not $manifestCheck.ok) {
             return (New-OmOfflineFailure -Code $manifestCheck.code -Message $manifestCheck.message -File $leaf -Extra ([pscustomobject]@{ version = $manifestCheck.version }))
         }
+        $release = Get-OmWindowsRelease -RepoRoot (Get-OmRepoRoot)
+        if ($release -and ($manifestCheck.version -cne $release.version -or
+            [string]$manifest.releaseRevision -cne $release.revision)) {
+            return (New-OmOfflineFailure -Code 'OFFLINE_RELEASE_MISMATCH' -Message '请选择与当前安装器版本和构建一致的离线镜像包。' -File $leaf)
+        }
         $imagesInfo = Get-Item -LiteralPath $imagesTar -ErrorAction SilentlyContinue
         if (-not $imagesInfo -or $imagesInfo.Length -le 0) {
             return (New-OmOfflineFailure -Code 'IMAGES_TAR_INVALID' -Message 'images.tar 为空，离线镜像包可能损坏。' -File $leaf)
@@ -472,10 +477,14 @@ function Import-OmOfflineBundle {
         if (-not $load.ok) {
             return (New-OmOfflineFailure -Code $load.code -Message 'docker load 失败。Docker 可能在加载过程中停止或磁盘空间不足。' -Detail $load.output -File $leaf)
         }
+        if ($release -and -not (Test-OmAvailableReleaseImages -RepoRoot (Get-OmRepoRoot) -DockerPath $DockerPath)) {
+            return (New-OmOfflineFailure -Code 'OFFLINE_IMAGES_MISMATCH' -Message '加载的 Finance 和 Wallos 镜像与当前安装器不一致。' -File $leaf)
+        }
 
         $state = Read-OmState
         $state | Add-Member -NotePropertyName offlineImported -NotePropertyValue $true -Force
         $state | Add-Member -NotePropertyName offlineBundleVersion -NotePropertyValue $manifestCheck.version -Force
+        $state | Add-Member -NotePropertyName offlineBundleRevision -NotePropertyValue ([string]$manifest.releaseRevision) -Force
         $state | Add-Member -NotePropertyName offlineImportedAt -NotePropertyValue ((Get-Date).ToString('o')) -Force
         $state | Add-Member -NotePropertyName offlineBundleName -NotePropertyValue $leaf -Force
         $state | Add-Member -NotePropertyName offlineImages -NotePropertyValue @($manifestCheck.images) -Force

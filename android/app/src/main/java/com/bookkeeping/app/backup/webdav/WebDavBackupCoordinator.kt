@@ -97,7 +97,7 @@ class WebDavBackupCoordinator(
 
     private suspend fun saveLocalSafetySnapshot() {
         runCatching {
-            val dir = File(context.filesDir, "safety_backups").apply { mkdirs() }
+            val dir = File(context.noBackupFilesDir, "safety_backups").apply { mkdirs() }
             val safetyFile = File(dir, "pre-restore-${System.currentTimeMillis()}.zip")
             safetyFile.outputStream().use { stream ->
                 backupManager.exportToZip(stream, includeEvidence = false)

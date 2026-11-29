@@ -6,6 +6,12 @@ function ledger_escape($value): string {
     return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+function ledger_timezone(): DateTimeZone {
+    $config = @parse_ini_file('/run/secrets/wallos-ledger.env', false, INI_SCANNER_RAW);
+    $name = $config['FINANCE_TIMEZONE'] ?? (getenv('TZ') ?: 'Asia/Shanghai');
+    return new DateTimeZone($name);
+}
+
 function ledger_request(string $method, string $path, ?array $body = null): array {
     if (!preg_match('#^(month\?month=\d{4}-\d{2}(?:&(day|category|direction|q|offset)=[A-Za-z0-9._%~-]*){0,5}|manual|review/[0-9]+|budget/\d{4}-\d{2}|integration/rules(?:/[0-9]+)?|pairing|integration/transaction/[0-9]+|integration/refund(?:/[0-9]+)?|integration/duplicate/[0-9]+)$#', $path)) {
         throw new RuntimeException('Invalid ledger route');
@@ -62,7 +68,7 @@ function ledger_request(string $method, string $path, ?array $body = null): arra
         (strpos($path,'integration')===0?'integration':'ledger').
         ' http='.$http.' curl_errno='.$curlCode.
         ' response_invalid='.($raw!==false && $http===200?'yes':'no'));
-    throw new RuntimeException('Ledger request failed ('.$http.')');
+    throw new RuntimeException('Ledger request failed ('.$http.')', (int)$http);
 }
 function ledger_require_owner(): void {
     $settings = @parse_ini_file('/run/secrets/wallos-ledger.env', false, INI_SCANNER_RAW);

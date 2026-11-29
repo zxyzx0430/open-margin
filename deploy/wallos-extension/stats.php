@@ -2,6 +2,7 @@
 require_once 'includes/header.php';
 require_once 'includes/logo_theme_variant.php';
 require_once 'includes/default_names.php';
+require_once 'ledger-common.php';
 
 
 // Get code of main currency to display on statistics
@@ -20,7 +21,7 @@ require_once 'includes/stats_extra_calculations.php';
 // Wallos uses "MMM yy" labels (e.g. "5月 27"), which mobile users can read
 // as May 27. The underlying 12-month forecast remains next Nov through Oct;
 // make the calendar year explicit in the summary and the plotted categories.
-$financeForecastStart = new DateTimeImmutable('first day of next month', new DateTimeZone('Asia/Shanghai'));
+$financeForecastStart = new DateTimeImmutable('first day of next month', ledger_timezone());
 $financeForecastPeakIndex = null;
 foreach ($projectionDataPoints as $financeForecastIndex => &$financeForecastPoint) {
     $financeForecastDate = $financeForecastStart->modify('+'.(int)$financeForecastIndex.' months');

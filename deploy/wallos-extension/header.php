@@ -146,14 +146,6 @@ $mobileNavigation = $settings['mobile_nav'] ? "mobile-navigation" : "";
   <script type="text/javascript" src="scripts/i18n/<?= $lang ?>.js?<?= $version ?>"></script>
   <script type="text/javascript" src="scripts/i18n/getlang.js?<?= $version ?>"></script>
   <script type="text/javascript" src="scripts/password-toggle.js?<?= $version ?>"></script>
-  <script>
-    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-      if (!sessionStorage.getItem('sw_prefetched')) {
-        navigator.serviceWorker.controller.postMessage({ type: 'PREFETCH_PAGES' });
-        sessionStorage.setItem('sw_prefetched', '1');
-      }
-    }
-  </script>
   <link rel="stylesheet" href="ui-unified.css?v=<?=filemtime(dirname(__DIR__).'/ui-unified.css')?>">
   <script defer src="ui-unified.js?v=<?=filemtime(dirname(__DIR__).'/ui-unified.js')?>"></script>
 </head>
@@ -220,6 +212,10 @@ $profileClass = $page === 'profile.php' ? 'active' : '';
               <?= translate('profile', $i18n) ?></a>
             <?php if ($isLedgerOwner): ?>
               <a href="pairing.php">手机配对</a>
+              <?php if (($_SERVER['HTTP_X_FORWARDED_PREFIX'] ?? '') === '/finance/wallos'): ?>
+              <a href="/finance/auth/connections">AI 连接</a>
+              <a href="/finance/ledger-tools">账单导入与对账</a>
+              <?php endif; ?>
             <?php endif; ?>
             <?php if ($isAdmin): ?>
               <a href="admin.php">

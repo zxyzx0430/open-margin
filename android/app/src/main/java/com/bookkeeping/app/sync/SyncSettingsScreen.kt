@@ -86,6 +86,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     var copyFeedback by remember { mutableStateOf("") }
     var serverScanMessage by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
+    var confirmRecovery by remember { mutableStateOf(false) }
     var showConflictDetails by remember { mutableStateOf(false) }
     var wizardOpen by remember { mutableStateOf(false) }
     var wizardPayload by remember { mutableStateOf<PairingPayload?>(null) }
@@ -211,6 +212,13 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                         onOpenConflictDetails = { showConflictDetails = true },
                     )
                 }
+                if (snapshot.recoveryCandidate != null) {
+                    item {
+                        OutlinedButton(onClick = { confirmRecovery = true }, enabled = !syncing) {
+                            Text(tr("核对恢复后的服务器账本"))
+                        }
+                    }
+                }
                 item { SyncSectionTitle(tr("服务器")) }
                 item {
                     SyncServerCard(
@@ -250,6 +258,24 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (confirmRecovery) {
+        AlertDialog(
+            onDismissRequest = { confirmRecovery = false },
+            title = { Text(tr("核对恢复后的服务器账本")) },
+            text = { Text(tr("确认服务器确实恢复了已核对的备份。重新下载时会保留未上传的手机修改，冲突由你逐笔选择。")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRecovery = false
+                    snapshot.recoveryCandidate?.let { candidate ->
+                        prefs.edit().putString("sync_recovery_approved_server", candidate).apply()
+                        TransactionSyncWorker.requestImmediate(context)
+                    }
+                }) { Text(tr("已核对，继续同步")) }
+            },
+            dismissButton = { TextButton(onClick = { confirmRecovery = false }) { Text(tr("取消")) } },
+        )
     }
 
     if (confirmReset) {
@@ -660,6 +686,7 @@ private data class SyncSettingsSnapshot(
     val lastSuccessMs: Long,
     val uploads: Int,
     val conflicts: Int,
+    val recoveryCandidate: String?,
 )
 
 private fun readSettingsSnapshot(prefs: SharedPreferences): SyncSettingsSnapshot {
@@ -684,6 +711,7 @@ private fun readSettingsSnapshot(prefs: SharedPreferences): SyncSettingsSnapshot
         lastSuccessMs = lastSuccessMs,
         uploads = counts.uploads,
         conflicts = counts.conflicts,
+        recoveryCandidate = prefs.getString("sync_recovery_candidate", null),
     )
 }
 

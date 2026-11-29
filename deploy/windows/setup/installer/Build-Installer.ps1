@@ -139,8 +139,11 @@ Write-Step ('version: ' + $Version)
 Write-Step ('output: ' + $OutputDir)
 
 $numericVersion = ConvertTo-NumericVersion $Version
+. (Join-Path $installerRoot '../lib/ReleaseIdentity.ps1')
+$revision = Get-OmBuildRevision -RepoRoot $repoRoot
 $arguments = @(
     ('/DAppVersion=' + $Version),
+    ('/DAppRevision=' + $revision),
     ('/DVersionInfoVersion=' + $numericVersion),
     ('/DBuildOutputDir=' + $OutputDir),
     $issPath

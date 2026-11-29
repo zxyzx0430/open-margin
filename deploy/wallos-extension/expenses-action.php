@@ -33,7 +33,7 @@ try {
             throw new InvalidArgumentException('Amount out of bounds');
         }
         $date=(string)($_POST['spent_at'] ?? '');
-        $parsed=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$date,new DateTimeZone('Asia/Shanghai'));
+        $parsed=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$date,ledger_timezone());
         if (!$parsed || $parsed->format('Y-m-d\TH:i')!==$date) {
             throw new InvalidArgumentException('Invalid transaction time');
         }
@@ -75,6 +75,9 @@ try {
         $editPayload=[
             'amount_cents'=>$amount,'merchant'=>mb_substr((string)($_POST['merchant']??''),0,140),
             'category'=>(string)($_POST['category']??'OTHER')];
+        if (is_string($_POST['event_id'] ?? null) && $_POST['event_id'] !== '') {
+            $editPayload['event_id'] = $_POST['event_id'];
+        }
         if (isset($_POST['spent_at']) || isset($_POST['original_spent_at'])) {
             $spentAt=$_POST['spent_at']??null;
             $originalSpentAt=$_POST['original_spent_at']??null;
@@ -82,7 +85,7 @@ try {
                 throw new InvalidArgumentException('Invalid transaction time');
             }
             if ($spentAt!==$originalSpentAt) {
-                $parsed=DateTimeImmutable::createFromFormat('!Y-m-d\\TH:i',$spentAt,new DateTimeZone('Asia/Shanghai'));
+                $parsed=DateTimeImmutable::createFromFormat('!Y-m-d\\TH:i',$spentAt,ledger_timezone());
                 if (!$parsed || $parsed->format('Y-m-d\\TH:i')!==$spentAt) {
                     throw new InvalidArgumentException('Invalid transaction time');
                 }
@@ -94,7 +97,9 @@ try {
     } elseif ($action==='duplicate') {
         $tx=filter_var($_POST['entry_id']??'',FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if(!$tx)throw new InvalidArgumentException('Invalid entry');
-        ledger_request('POST','integration/duplicate/'.$tx);
+        $eventId = $_POST['event_id'] ?? null;
+        ledger_request('POST','integration/duplicate/'.$tx,
+            is_string($eventId) && $eventId !== '' ? ['event_id'=>$eventId] : null);
         $notice='saved';
     } elseif ($action==='review') {
         $entry=(string)($_POST['entry_id'] ?? '');
@@ -103,14 +108,18 @@ try {
           ['confirmed','unverified','excluded','transfer','refund'],true)) {
             throw new InvalidArgumentException('Invalid review details');
         }
-        ledger_request('PATCH','review/'.intval($entry),['status'=>$status]);
+        $payload = ['status'=>$status];
+        if (is_string($_POST['event_id'] ?? null) && $_POST['event_id'] !== '') {
+            $payload['event_id'] = $_POST['event_id'];
+        }
+        ledger_request('PATCH','review/'.intval($entry),$payload);
         $notice='reviewed';
     } else {
         throw new InvalidArgumentException('Unknown operation');
     }
 } catch (Throwable $e) {
     error_log('[Wallos daily-ledger] Failed expense action '.get_class($e));
-    $notice='failed';
+    $notice=$e->getCode()===409?'conflict':'failed';
 }
 $query=['month'=>$month,'notice'=>$notice];
 if ($action!=='add') {

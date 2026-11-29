@@ -5,13 +5,15 @@ param(
 $ErrorActionPreference="Stop"
 $root=(Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $installer=Join-Path $PSScriptRoot "Install-OpenMargin.ps1"
+. (Join-Path $PSScriptRoot 'setup/lib/DockerTarget.ps1')
+$dockerTarget = @(Get-OmLocalDockerArguments)
 
 Write-Host "Open Margin | Windows first connection" -ForegroundColor Cyan
 Write-Host "Mode: $ExposureMode (ApiOnly keeps Wallos on localhost)"
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
   throw "Docker Desktop is required: https://www.docker.com/products/docker-desktop/"
 }
-& docker info *> $null
+& docker @dockerTarget info *> $null
 if ($LASTEXITCODE -ne 0) {
   throw "Start Docker Desktop and enable Linux containers / WSL2."
 }

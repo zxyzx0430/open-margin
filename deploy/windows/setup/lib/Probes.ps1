@@ -21,11 +21,13 @@ function Get-OmWindowsInfo {
     $os = $null
     try { $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop } catch { }
     $build = [Environment]::OSVersion.Version.Build
+    $architecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     return [pscustomobject]@{
         caption     = if ($os) { $os.Caption } else { 'Windows' }
         version     = [Environment]::OSVersion.Version.ToString()
         build       = $build
         is64Bit     = [Environment]::Is64BitOperatingSystem
+        architecture = $architecture
         isWin10     = ($build -ge 10240 -and $build -lt 22000)
         isWin11     = ($build -ge 22000)
         isAdmin     = (Test-OmAdmin)
@@ -122,6 +124,13 @@ function Get-OmCommandPath {
     param([Parameter(Mandatory = $true)][string]$Name)
     $cmd = Get-Command $Name -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
+    if ($Name -eq 'docker') {
+        foreach ($candidate in @(
+            (Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin\docker.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin\docker.exe'))) {
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+        }
+    }
     return $null
 }
 
@@ -137,14 +146,19 @@ function Get-OmDockerInfo {
     $running = $false
     $errorText = $null
     try {
-        $version = (& $docker version --format '{{.Server.Version}}' 2>$null | Out-String).Trim()
-        if ($LASTEXITCODE -eq 0 -and $version) { $running = $true }
+        $target = @(Get-OmLocalDockerArguments)
+        $server = (& $docker @target info --format '{{.OSType}} {{.ServerVersion}}' 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $server -match '^linux\s+(\S+)$') {
+            $running = $true
+            $version = $matches[1]
+        }
     } catch {
         $errorText = $_.Exception.Message
     }
     $compose = $false
     try {
-        & $docker compose version *> $null
+        $target = @(Get-OmLocalDockerArguments)
+        & $docker @target compose version *> $null
         $compose = ($LASTEXITCODE -eq 0)
     } catch { }
     return [pscustomobject]@{
@@ -266,8 +280,10 @@ function Get-OmEnvironmentChecks {
     $win = Get-OmWindowsInfo
     if (-not $win.is64Bit) {
         $checks.Add((New-OmCheck 'windows' '操作系统' 'fail' ($win.caption + ' 不是 64 位。') '需要 64 位 Windows 10 22H2 或 Windows 11。' 'WINDOWS_NOT_64BIT'))
-    } elseif ($win.build -lt 19044) {
-        $checks.Add((New-OmCheck 'windows' '操作系统' 'fail' ($win.caption + ' 版本过旧（build ' + $win.build + '）。') '升级到 Windows 10 22H2 或 Windows 11。' 'WINDOWS_TOO_OLD'))
+    } elseif ($win.architecture -and $win.architecture -ne 'AMD64') {
+        $checks.Add((New-OmCheck 'windows' '操作系统' 'fail' '此安装包需要 Windows x64。' '请使用符合要求的 x64 电脑。' 'WINDOWS_ARCH_UNSUPPORTED'))
+    } elseif ($win.build -lt 19045 -or ($win.build -ge 22000 -and $win.build -lt 22631)) {
+        $checks.Add((New-OmCheck 'windows' '操作系统' 'fail' ($win.caption + ' 版本过旧（build ' + $win.build + '）。') '升级到 Windows 10 22H2 或 Windows 11 23H2 及以上。' 'WINDOWS_TOO_OLD'))
     } elseif ($win.isWin10) {
         $checks.Add((New-OmCheck 'windows' '操作系统' 'warn' ($win.caption + ' build ' + $win.build + '，Windows 10 已停止支持。') '仍可尝试，建议升级 Windows 11。' 'WINDOWS_10_EOL'))
     } else {
@@ -326,7 +342,7 @@ function Get-OmEnvironmentChecks {
     if (-not $docker.installed) {
         $checks.Add((New-OmCheck 'docker' 'Docker Desktop' 'fail' '未安装。' '点“一键安装依赖”自动安装。' 'DOCKER_MISSING'))
     } elseif (-not $docker.running) {
-        $checks.Add((New-OmCheck 'docker' 'Docker Desktop' 'fail' '已安装但未运行。' '启动 Docker Desktop，等待图标变绿后重试。' 'DOCKER_NOT_RUNNING'))
+        $checks.Add((New-OmCheck 'docker' 'Docker Desktop' 'fail' '本机 Docker Desktop 的 Linux 引擎尚不可用。' '用当前登录的 Windows 用户启动 Docker Desktop，切换到 Linux 容器并重试。' 'DOCKER_NOT_RUNNING'))
     } elseif (-not $docker.compose) {
         $checks.Add((New-OmCheck 'docker' 'Docker Desktop' 'fail' 'Docker Compose v2 不可用。' '更新 Docker Desktop。' 'COMPOSE_MISSING'))
     } else {

@@ -977,9 +977,9 @@ private fun BackupRestorePreviewDialog(
                     },
                 )
 
-                if (preview.warnings.isNotEmpty()) {
+                for (warning in preview.warnings) {
                     Text(
-                        text = preview.warnings.joinToString("\n"),
+                        text = tr(warning),
                         style = MaterialTheme.typography.bodySmall,
                         color = QingWarning,
                     )

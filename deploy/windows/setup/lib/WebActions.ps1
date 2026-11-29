@@ -115,8 +115,17 @@ function Invoke-OmWebAction {
                     $null = Set-OmStep 'WAITING_REBOOT'
                     $resumePort = $(if ($Params.PSObject.Properties['setupPort'] -and $Params.setupPort) { [int]$Params.setupPort } else { [int]$Ports.setup })
                     $resumeScript = Join-Path $script:OmSetupRoot 'Start-OpenMarginSetupWeb.ps1'
-                    $resume = Register-OmResumeRunOnce -ScriptPath $resumeScript -Arguments @('-Port', [string]$resumePort, '-Resume')
-                    if (-not $resume.ok) { Write-OmLog -Level WARN -Message ('RunOnce registration failed: ' + $resume.code) }
+                    $resumeArgs = @('-Port', [string]$resumePort, '-Resume')
+                    $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+                    if (($env:OPENMARGIN_ORIGINAL_USER_SID -and $env:OPENMARGIN_ORIGINAL_USER_SID -ne $currentSid) -or
+                        $StateRoot -ne (Join-Path $env:LOCALAPPDATA 'OpenMargin')) {
+                        $resumeArgs += @('-StateRoot', $StateRoot)
+                    }
+                    $resume = Register-OmResumeRunOnce -ScriptPath $resumeScript -Arguments $resumeArgs
+                    if (-not $resume.ok) {
+                        Write-OmLog -Level WARN -Message ('Reboot continuation registration failed: ' + $resume.code)
+                        $result.message += '。请在重启后登录原 Windows 用户，并从开始菜单打开清衡设置。'
+                    }
                 } else {
                     $null = Set-OmStateValue -Name pendingReboot -Value ([bool]$result.pendingReboot)
                     $null = Set-OmStep 'READY' -Force
@@ -142,7 +151,7 @@ function Invoke-OmWebAction {
             # An imported offline bundle must win over the default build path.
             # The state flag also makes a later CLI deploy without --no-build
             # reuse the loaded images.
-            if (-not $noBuild -and [bool]$state.offlineImported) { $noBuild = $true }
+            if (-not $noBuild -and (Test-OmCurrentOfflineBundle -State $state -RepoRoot $RepoRoot)) { $noBuild = $true }
             if (-not $adminUser -or -not $adminPassword) {
                 return [pscustomobject]@{ ok = $false; code = 'MISSING_ADMIN'; message = '请填写管理员用户名和密码。'; retryable = $true }
             }

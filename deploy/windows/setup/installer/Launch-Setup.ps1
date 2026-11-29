@@ -14,12 +14,13 @@
     a visible error if the host exits immediately.
 #>
 param(
-    [int[]]$Ports = @(18770, 18771, 18772, 18773, 18774, 18775, 18776, 18777, 18778, 18779),
+    [int[]]$Ports = @(18770..18799),
     [string]$StateRoot = (Join-Path $env:LOCALAPPDATA 'OpenMargin'),
     [string]$AppRoot = '',
     [string]$OriginalUserSid = '',
     [string]$CredentialPipeName = '',
     [switch]$ProvisionOriginalUser,
+    [switch]$ProvisionOnly,
     [switch]$AutoOpenLedgerAfterInstall,
     [switch]$NoBrowser,
     [switch]$NoElevate
@@ -31,6 +32,7 @@ $OriginalUserSid = (New-Object Security.Principal.SecurityIdentifier($OriginalUs
 $env:OPENMARGIN_ORIGINAL_USER_SID = $OriginalUserSid
 
 $setupRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $setupRoot 'lib\InstallOwner.ps1')
 $setupScript = Join-Path $setupRoot 'Start-OpenMarginSetupWeb.ps1'
 if (-not $AppRoot) {
     $AppRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
@@ -156,7 +158,7 @@ function Test-CompletedDeployment {
     if (-not (Test-Path -LiteralPath $statePath)) { return $false }
     try {
         $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
-        return ([string]$state.step -in @('COMPLETE', 'PHONE_VERIFIED'))
+        return ([string]$state.step -in @('COMPLETE', 'PHONE_VERIFIED') -and $state.appRoot -eq $AppRoot)
     } catch { return $false }
 }
 
@@ -173,6 +175,26 @@ function Wait-UpgradeServices {
         } catch { }
     }
     try {
+        Import-Module (Join-Path $setupRoot 'OpenMargin.Setup.psd1') -Force -DisableNameChecking
+        Initialize-OmPaths -StateRoot $StateRoot -RepoRoot $AppRoot
+        $setupState = Read-OmState
+        if (-not (Test-OmRunningRelease -RepoRoot $AppRoot)) {
+            $cached = Test-OmAvailableReleaseImages -RepoRoot $AppRoot
+            $activation = Invoke-OmComposeUp -RepoRoot $AppRoot -Ports $setupState.ports -NoBuild:$cached -AdoptExistingVolumes
+            if (-not $activation.ok) {
+                Write-LaunchLog ('release activation failed at ' + $activation.step)
+                return $false
+            }
+        }
+        if ($setupState.watchdogInstalled -and (Test-LaunchElevated)) {
+            $updated = Install-OmWatchdog -StateRoot $StateRoot -RepoRoot $AppRoot -Ports $setupState.ports
+            if (-not $updated.ok) { Write-LaunchLog 'could not renew the installed watchdog' }
+        }
+    } catch {
+        Write-LaunchLog ('release activation failed: ' + $_.Exception.Message)
+        return $false
+    }
+    try {
         Start-ScheduledTask -TaskName 'OpenMarginWatchdog' -ErrorAction Stop
         Write-LaunchLog 'started OpenMarginWatchdog after installer upgrade'
     } catch {
@@ -186,7 +208,7 @@ function Wait-UpgradeServices {
         $wallosReady = $false
         try { $apiReady = ([int](Invoke-WebRequest -Uri $apiUrl -UseBasicParsing -TimeoutSec 4 -ErrorAction Stop).StatusCode -eq 200) } catch { }
         try { $wallosReady = ([int](Invoke-WebRequest -Uri $wallosUrl -UseBasicParsing -TimeoutSec 4 -ErrorAction Stop).StatusCode -eq 200) } catch { }
-        if ($apiReady -and $wallosReady) { return $true }
+        if ($apiReady -and $wallosReady -and (Test-OmRunningRelease -RepoRoot $AppRoot)) { return $true }
         Start-Sleep -Seconds 3
     } while ((Get-Date) -lt $deadline)
     return $false
@@ -267,8 +289,22 @@ if (-not $isElevated -and -not $NoElevate) {
 }
 
 try {
-    if ($ProvisionOriginalUser -and $isElevated) {
-        foreach ($helper in @('Set-AppAcl.ps1', 'Install-UrlAcl.ps1')) {
+    $isInstalled = Test-Path -LiteralPath (Join-Path $AppRoot 'windows-release.txt')
+    if ($ProvisionOnly -and -not $isElevated) { throw 'Provisioning requires an administrator.' }
+    if ($isInstalled -and -not $isElevated -and $NoElevate) {
+        $owner = Get-OmInstallOwner $AppRoot
+        if (-not $owner -or $owner.OwnerSid -ne $OriginalUserSid) {
+            $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            $args = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -AppRoot "{1}" -StateRoot "{2}" -OriginalUserSid "{3}" -ProvisionOnly -NoElevate' -f $PSCommandPath, $AppRoot, $StateRoot, $OriginalUserSid
+            $grant = Start-Process -FilePath $exe -ArgumentList $args -Verb RunAs -Wait -PassThru -ErrorAction Stop
+            if ($grant.ExitCode -ne 0) { throw '无法为原始 Windows 用户配置向导端口。' }
+        }
+    }
+    if ($isElevated -and $isInstalled) {
+        Register-OmInstallOwner -AppRoot $AppRoot -OriginalUserSid $OriginalUserSid -StateRoot $StateRoot
+    }
+    if (($ProvisionOriginalUser -or $ProvisionOnly) -and $isElevated) {
+        foreach ($helper in @('Set-AppAcl.ps1')) {
             $helperPath = Join-Path $PSScriptRoot $helper
             $helperArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $helperPath + '"'), '-OriginalUserSid', $OriginalUserSid)
             if ($helper -eq 'Set-AppAcl.ps1') { $helperArgs += @('-AppRoot', ('"' + $AppRoot + '"')) }
@@ -277,6 +313,12 @@ try {
             $process.WaitForExit()
             if ($process.ExitCode -ne 0) { throw ($helper + ' failed with exit code ' + $process.ExitCode) }
         }
+    }
+    if ($ProvisionOnly) {
+        $acl = Join-Path $PSScriptRoot 'Install-UrlAcl.ps1'
+        $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        & $exe -NoProfile -ExecutionPolicy Bypass -File $acl -AppRoot $AppRoot -OriginalUserSid $OriginalUserSid -ChoosePort
+        exit $LASTEXITCODE
     }
     if (-not (Test-Path $setupScript)) {
         throw ('找不到向导脚本：' + $setupScript)
@@ -329,12 +371,25 @@ try {
     $port = 0
     foreach ($candidate in $Ports) {
         if (Test-LoopbackPortFree -Port $candidate) {
+            if ($isInstalled) {
+                if ($isElevated) {
+                    $acl = Join-Path $PSScriptRoot 'Install-UrlAcl.ps1'
+                    $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+                    $null = & $exe -NoProfile -ExecutionPolicy Bypass -File $acl -AppRoot $AppRoot -OriginalUserSid $OriginalUserSid -Ports $candidate
+                    if ($LASTEXITCODE -ne 0) { continue }
+                } else {
+                    $recordsKey = Join-Path (Get-OmInstallKey $AppRoot) 'UrlReservations'
+                    $name = 'Port' + $candidate
+                    $record = Get-ItemProperty -LiteralPath $recordsKey -Name $name -ErrorAction SilentlyContinue
+                    if (-not $record -or $record.$name -notlike ('*;;;' + $OriginalUserSid + ')*')) { continue }
+                }
+            }
             $port = $candidate
             break
         }
     }
     if ($port -eq 0) {
-        throw '本机向导端口 18770-18779 都被占用。请关闭旧的“清衡设置”窗口后重试，或重启电脑。'
+        throw '找不到可使用的本机向导端口。请关闭已有的清衡向导或联系管理员检查端口预留。'
     }
 
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'

@@ -357,6 +357,9 @@ fun WebDavBackupSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = QingTextSecondary,
                     )
+                    for (warning in preview.warnings) {
+                        Text(tr(warning), style = MaterialTheme.typography.bodySmall, color = QingTextSecondary)
+                    }
                 }
             },
             confirmButton = {

@@ -21,12 +21,14 @@ try {
         http_response_code(403);echo '{"ok":false,"message":"会话已失效，请刷新页面"}';exit;
     }
     $operation=(string)($body['action']??'');
+    $identity = isset($body['event_id']) && is_string($body['event_id']) && $body['event_id'] !== ''
+        ? ['event_id' => $body['event_id']] : [];
     if($operation==='review') {
         $id=filter_var($body['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         $status=(string)($body['status']??'');
         if(!$id||!in_array($status,['confirmed','unverified','excluded','transfer','possible_duplicate'],true))
             throw new InvalidArgumentException('Invalid review');
-        ledger_request('PATCH','review/'.$id,['status'=>$status]);
+        ledger_request('PATCH','review/'.$id,['status'=>$status]+$identity);
     } elseif($operation==='edit') {
         $id=filter_var($body['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         $cents=filter_var($body['amount_cents']??null,FILTER_VALIDATE_INT,
@@ -36,7 +38,7 @@ try {
         if(!$id||$cents===false||!array_key_exists($category,finance_categories())||mb_strlen($merchant)>140)
             throw new InvalidArgumentException('Invalid transaction');
         ledger_request('PATCH','integration/transaction/'.$id,
-            ['amount_cents'=>$cents,'merchant'=>$merchant,'category'=>$category]);
+            ['amount_cents'=>$cents,'merchant'=>$merchant,'category'=>$category]+$identity);
     } elseif($operation==='budget') {
         $month=finance_month((string)($body['month']??''));
         $cents=filter_var($body['amount_cents']??null,FILTER_VALIDATE_INT,
@@ -50,6 +52,9 @@ try {
 } catch(InvalidArgumentException|JsonException $e) {
     http_response_code(422);echo '{"ok":false,"message":"提交数据格式不正确"}';
 } catch(Throwable $e) {
+    if ($e->getCode() === 409) {
+        http_response_code(409);echo '{"ok":false,"message":"交易或关联状态已变化，请刷新后核对。"}';exit;
+    }
     error_log('[Finance unified] update failed '.get_class($e));
     http_response_code(503);echo '{"ok":false,"message":"保存未成功，请重试"}';
 }

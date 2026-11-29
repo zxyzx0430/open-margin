@@ -8,6 +8,7 @@ import com.bookkeeping.app.data.local.entity.TransactionEntity
 import com.bookkeeping.app.data.local.entity.TransactionSource
 import com.bookkeeping.app.data.local.entity.TransactionType
 import com.bookkeeping.app.data.merchant.MerchantRules
+import com.bookkeeping.app.sync.UploadPayload
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,7 +51,11 @@ class FullBackupManagerTest {
                     note = "生椰拿铁",
                     source = TransactionSource.WECHAT.name,
                     account = "微信",
-                    timestamp = 1_732_420_000_000L,
+                    timestamp = 1_732_420_000_123L,
+                    currency = "USD",
+                    remoteReviewStatus = "excluded",
+                    remoteEventId = "previous-ledger:123",
+                    remoteRevision = 999L,
                     evidenceImageName = evidenceName,
                 ),
                 TransactionEntity(
@@ -117,7 +122,7 @@ class FullBackupManagerTest {
         val manifest = exporter.exportToZip(zipOut, includeEvidence = true)
         val zipBytes = zipOut.toByteArray()
 
-        assertEquals(1, manifest.schemaVersion)
+        assertEquals(2, manifest.schemaVersion)
         assertEquals("1.46", manifest.appVersion)
         assertTrue(manifest.includesEvidence)
         assertEquals(2, manifest.transactionCount)
@@ -162,6 +167,13 @@ class FullBackupManagerTest {
         assertEquals(TransactionCategory.FOOD.name, coffeeTx.category)
         assertEquals("微信", coffeeTx.account)
         assertEquals(evidenceName, coffeeTx.evidenceImageName)
+        assertEquals("USD", coffeeTx.currency)
+        assertEquals(1_732_420_000_123L, coffeeTx.timestamp)
+        assertEquals("excluded", coffeeTx.remoteReviewStatus)
+        assertTrue(coffeeTx.syncDirty)
+        assertEquals("excluded", UploadPayload.v2Record(coffeeTx).reviewStatus)
+        assertEquals(null, coffeeTx.remoteEventId)
+        assertEquals(0L, coffeeTx.remoteRevision)
 
         val restoredSub = targetStorage.subscriptions.single()
         assertEquals("sub-uuid-1", restoredSub.syncUuid)
@@ -174,6 +186,44 @@ class FullBackupManagerTest {
         assertEquals(TransactionCategory.FOOD.name, targetStorage.merchantRules.rules["瑞幸咖啡"])
         assertEquals(true, targetStorage.settings[FullBackupManager.SETTING_KEEP_ALIVE])
         assertTrue(File(targetEvidenceDir, evidenceName).isFile)
+    }
+
+    @Test
+    fun oldCsvArchiveCanBeRestoredWithAWarning() = runBlocking {
+        val storage = FakeBackupStorage(evidenceDir = tempFolder.newFolder("old_backup"))
+        val manager = FullBackupManager(storage, "1.47.9", tz)
+        val bytes = buildRawZip(mapOf(
+            FullBackupManager.ENTRY_MANIFEST to """{"schemaVersion":1,"counts":{"transactions":1}}""".toByteArray(),
+            FullBackupManager.ENTRY_TRANSACTIONS to ("时间,类型,金额（元）,分类,商户,账户,来源,备注\n" +
+                "2026-11-10 09:00:00,支出,10.00,餐饮,样例,,手动,\n").toByteArray(),
+        ))
+
+        val preview = manager.inspectZip(ByteArrayInputStream(bytes))
+        assertEquals(1, preview.newTransactionCount)
+        assertTrue(preview.warnings.any { "旧版备份" in it })
+        assertEquals(1, manager.restoreFromZip(ByteArrayInputStream(bytes)).insertedTransactions)
+        assertEquals("CNY", storage.transactions.single().currency)
+    }
+
+    @Test
+    fun nextRestoreKeepsTwoIdenticalTransactionsWithoutCreatingAdditionalCopies() = runBlocking {
+        val tx = TransactionEntity(
+            amountCents = 1000L, type = "EXPENSE", category = "FOOD", merchant = "Coffee",
+            source = "MANUAL", timestamp = 1_732_420_000_123L,
+        )
+        val source = FakeBackupStorage(evidenceDir = tempFolder.newFolder("identical_source"))
+        source.transactions += listOf(tx.copy(id = 1), tx.copy(id = 2))
+        val archive = ByteArrayOutputStream().also {
+            FullBackupManager(source, "1.47.9", tz).exportToZip(it, includeEvidence = false)
+        }.toByteArray()
+        val destination = FakeBackupStorage(evidenceDir = tempFolder.newFolder("identical_destination"))
+        destination.transactions += tx.copy(id = 1)
+        val manager = FullBackupManager(destination, "1.47.9", tz)
+
+        assertEquals(1, manager.inspectZip(ByteArrayInputStream(archive)).newTransactionCount)
+        assertEquals(1, manager.restoreFromZip(ByteArrayInputStream(archive)).insertedTransactions)
+        assertEquals(0, manager.restoreFromZip(ByteArrayInputStream(archive)).insertedTransactions)
+        assertEquals(2, destination.transactions.size)
     }
 
     @Test

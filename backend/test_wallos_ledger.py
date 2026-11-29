@@ -1,10 +1,13 @@
 """Isolated Wallos extension tests: authentication and manual ledger integration."""
 import os
+import sqlite3
 import tempfile
 import time
 import uuid
 import unittest
+from contextlib import closing, contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 import app as core
 from fastapi.testclient import TestClient
@@ -80,6 +83,62 @@ class WallosLedgerTests(unittest.TestCase):
         self.assertEqual(actual+excluded,9200)
         self.assertEqual(sum(x["total_cents"] for x in output["totals"]),7800)
         self.assertEqual(len(output["items"]),3)
+
+    def test_pending_duplicate_stays_visible_without_adding_to_actual_spending(self):
+        from datetime import datetime
+        from mcp_service import spending_summary
+        from wallos_ledger import LOCAL
+
+        month = datetime.fromtimestamp(self.timestamp / 1000, LOCAL).strftime("%Y-%m")
+        self.client.post(self.url+"manual",headers=self.headers,json=self.payload()).raise_for_status()
+        candidate = self.client.post(self.url+"manual",headers=self.headers,
+                                     json={**self.payload(), "amount_cents": 200}).json()["id"]
+        self.client.patch(self.url+f"review/{candidate}",headers=self.headers,
+                          json={"status": "possible_duplicate"}).raise_for_status()
+
+        snapshot = self.client.get(self.url+"month",params={"month": month},headers=self.headers).json()
+        self.assertEqual(snapshot["count_in_page"], 2)
+        self.assertEqual(snapshot["pending_duplicate_count"], 1)
+        self.assertEqual(snapshot["totals"][0]["total_cents"], 100)
+        self.assertEqual(spending_summary(self.timestamp, self.timestamp + 1)["groups"][0]["amount_cents"], 100)
+
+        self.client.patch(self.url+f"review/{candidate}",headers=self.headers,
+                          json={"status": "confirmed"}).raise_for_status()
+        confirmed = self.client.get(self.url+"month",params={"month": month},headers=self.headers).json()
+        self.assertEqual(confirmed["pending_duplicate_count"], 0)
+        self.assertEqual(confirmed["totals"][0]["total_cents"], 300)
+
+    def test_month_reads_a_consistent_snapshot_during_sync(self):
+        from datetime import datetime
+        from wallos_ledger import LOCAL
+
+        month = datetime.fromtimestamp(self.timestamp / 1000, LOCAL).strftime("%Y-%m")
+        self.client.post(self.url+"manual",headers=self.headers,json=self.payload()).raise_for_status()
+        db_connection = core.db_connection
+        wrote_during_read = False
+
+        @contextmanager
+        def interleaved_connection():
+            with db_connection() as db:
+                def write_after_page_read(query):
+                    nonlocal wrote_during_read
+                    if not wrote_during_read and query.lstrip().startswith("SELECT currency,direction,category,COUNT"):
+                        with closing(sqlite3.connect(core.DB)) as writer, writer:
+                            writer.execute("""INSERT INTO transactions
+                                (event_id,timestamp_ms,amount_cents,currency,direction,source,category,merchant)
+                                VALUES ('test-concurrent-entry',?,200,'CNY','EXPENSE','MANUAL','FOOD','Test')""",
+                                (self.timestamp,))
+                        wrote_during_read = True
+
+                db.set_trace_callback(write_after_page_read)
+                yield db
+
+        with patch.object(core, "db_connection", interleaved_connection):
+            response = self.client.get(self.url+"month",params={"month": month},headers=self.headers).json()
+        self.assertTrue(wrote_during_read)
+        self.assertEqual((response["count_in_page"], response["month_count"], response["totals"][0]["total_cents"]), (1, 1, 100))
+        fresh = self.client.get(self.url+"month",params={"month": month},headers=self.headers).json()
+        self.assertEqual((fresh["count_in_page"], fresh["month_count"], fresh["totals"][0]["total_cents"]), (2, 2, 300))
 
     def test_incoming_transfer_counts_as_inflow_but_outgoing_transfer_does_not_count(self):
         from datetime import datetime

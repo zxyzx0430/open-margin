@@ -120,6 +120,9 @@ class FullBackupManager(
 
         val payloadEntries = linkedMapOf<String, ByteArray>().apply {
             put(ENTRY_TRANSACTIONS, txCsvBytes)
+            put(ENTRY_TRANSACTION_RECORDS, BackupTransactionRecords.encode(transactions) { name ->
+                "${EVIDENCE_DIR_PREFIX}$name" in evidenceEntries
+            })
             put(ENTRY_SUBSCRIPTIONS, subscriptionsBytes)
             put(ENTRY_BUDGETS, budgetsBytes)
             put(ENTRY_MERCHANT_RULES, merchantRulesBytes)
@@ -146,6 +149,9 @@ class FullBackupManager(
             evidenceLinks = evidenceLinks,
         )
         val manifestBytes = encodeManifest(manifest).toByteArray(Charsets.UTF_8)
+        val entrySizes = payloadEntries.values.map { it.size.toLong() } + manifestBytes.size.toLong()
+        require(entrySizes.size <= MAX_ENTRIES && entrySizes.all { it <= MAX_ENTRY_BYTES } &&
+            entrySizes.sum() <= MAX_TOTAL_BYTES) { "备份过大，请减少票据附件后重试" }
 
         ZipOutputStream(BufferedOutputStream(outputStream)).use { zos ->
             writeZipEntry(zos, ENTRY_MANIFEST, manifestBytes)
@@ -168,10 +174,14 @@ class FullBackupManager(
         }
 
         val existingTransactions = storage.readTransactions()
-        val txPreview = parseTransactionsPreview(
-            csvBytes = archive.entries[ENTRY_TRANSACTIONS],
-            existingTransactions = existingTransactions,
-        )
+        val records = readTransactionRecords(archive, manifest)
+        val matches = records?.let { BackupTransactionRecords.match(it, existingTransactions) }
+        val txPreview = if (records == null) {
+            if (manifest.transactionCount > 0) {
+                warnings += "旧版备份未保存原始币种、审核状态和毫秒时间。恢复时使用人民币和原有的分类默认状态，请核对账目。"
+            }
+            parseTransactionsPreview(archive.entries[ENTRY_TRANSACTIONS], existingTransactions)
+        } else null
         val errorCount = if (txPreview == null) {
             0
         } else if (isEmptyHeaderOnlyPreview(txPreview)) {
@@ -212,8 +222,8 @@ class FullBackupManager(
 
         return BackupPreview(
             manifest = manifest,
-            newTransactionCount = txPreview?.validRows?.size ?: 0,
-            duplicateTransactionCount = txPreview?.duplicateRows?.size ?: 0,
+            newTransactionCount = matches?.count { it.existing == null } ?: txPreview?.validRows?.size ?: 0,
+            duplicateTransactionCount = matches?.count { it.existing != null } ?: txPreview?.duplicateRows?.size ?: 0,
             skippedTransactionCount = txPreview?.skippedRows?.size ?: 0,
             errorTransactionCount = errorCount,
             newSubscriptionCount = newSubs,
@@ -236,6 +246,7 @@ class FullBackupManager(
         val archive = readZipArchive(inputStream)
         val manifest = parseManifest(archive)
         verifyChecksums(manifest, archive.entries)
+        val records = readTransactionRecords(archive, manifest)
 
         val evidenceDir = storage.evidenceTargetDir()
         var restoredEvidence = 0
@@ -264,7 +275,24 @@ class FullBackupManager(
         var skippedDupTx = 0
         if (options.restoreTransactions) {
             val csvBytes = archive.entries[ENTRY_TRANSACTIONS]
-            if (csvBytes != null) {
+            if (records != null) {
+                val matches = BackupTransactionRecords.match(records, storage.readTransactions())
+                val inserts = mutableListOf<TransactionEntity>()
+                val evidenceUpdates = mutableListOf<TransactionEntity>()
+                for ((restored, existing) in matches) {
+                    val evidence = restored.evidenceImageName?.takeIf { it in availableEvidenceNames }
+                    if (existing == null) {
+                        inserts += restored.copy(evidenceImageName = evidence)
+                    } else {
+                        skippedDupTx++
+                        if (evidence != null && existing.evidenceImageName.isNullOrBlank()) {
+                            evidenceUpdates += existing.copy(evidenceImageName = evidence)
+                        }
+                    }
+                }
+                if (inserts.isNotEmpty()) insertedTx = storage.insertTransactions(inserts)
+                if (evidenceUpdates.isNotEmpty()) storage.updateTransactions(evidenceUpdates)
+            } else if (csvBytes != null) {
                 val existingTransactions = storage.readTransactions()
                 val existingKeys = BillImportMapping.existingRowKeys(existingTransactions)
                 val marked = parseTransactionsPreview(csvBytes, existingTransactions)
@@ -449,6 +477,13 @@ class FullBackupManager(
         )
     }
 
+    private fun readTransactionRecords(archive: ZipArchiveContents, manifest: BackupManifest): List<TransactionEntity>? {
+        if (manifest.schemaVersion == 1) return null
+        require(ENTRY_TRANSACTION_RECORDS in manifest.checksums) { "备份缺少交易文件校验值" }
+        val bytes = requireNotNull(archive.entries[ENTRY_TRANSACTION_RECORDS]) { "备份缺少交易文件" }
+        return BackupTransactionRecords.decode(bytes, manifest.transactionCount)
+    }
+
     private fun isEmptyHeaderOnlyPreview(preview: BillImportPreview): Boolean =
         preview.validRows.isEmpty() &&
             preview.duplicateRows.isEmpty() &&
@@ -545,7 +580,7 @@ class FullBackupManager(
         val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }
             .getOrElse { throw IllegalArgumentException("无法解析 manifest.json") }
         val schemaVersion = json.optInt("schemaVersion", -1)
-        require(schemaVersion == BackupManifest.CURRENT_SCHEMA_VERSION) {
+        require(schemaVersion in 1..BackupManifest.CURRENT_SCHEMA_VERSION) {
             "不支持的备份版本（schemaVersion=$schemaVersion）"
         }
         val countsJson = json.optJSONObject("counts") ?: JSONObject()
@@ -851,6 +886,7 @@ class FullBackupManager(
     companion object {
         const val ENTRY_MANIFEST = "manifest.json"
         const val ENTRY_TRANSACTIONS = "transactions.csv"
+        const val ENTRY_TRANSACTION_RECORDS = "transactions.json"
         const val ENTRY_SUBSCRIPTIONS = "subscriptions.json"
         const val ENTRY_BUDGETS = "budgets.json"
         const val ENTRY_MERCHANT_RULES = "merchant_rules.json"

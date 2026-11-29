@@ -17,6 +17,7 @@ class FakeWallos:
     def __init__(self, initial=None):
         self._next_id = 100
         self.rows = {}
+        self.creations = {}
         for row in initial or []:
             self.rows[int(row["id"])] = dict(row)
             self._next_id = max(self._next_id, int(row["id"]) + 1)
@@ -43,7 +44,12 @@ class FakeWallos:
         notify=False,
         notify_days_before=None,
         note="",
+        active=True,
+        sync_uuid=None,
+        creation_key=None,
     ):
+        if creation_key in self.creations:
+            return self.creations[creation_key]
         self.add_calls.append(
             {
                 "name": name,
@@ -80,12 +86,16 @@ class FakeWallos:
             "auto_renew": int(auto_renew),
             "notify": int(notify),
             "notify_days_before": notify_days_before,
-            "inactive": 0,
+            "inactive": int(not active),
             "notes": wallos_api.format_wallos_notes(payment_channel, note),
+            "open_margin_sync_uuid": sync_uuid,
+            "open_margin_version": 0,
         }
+        if creation_key is not None:
+            self.creations[creation_key] = wid
         return wid
 
-    def edit(self, subscription_id, **changes):
+    def edit(self, subscription_id, *, expected_version=None, expected_identity=None, **changes):
         self.edit_calls.append((subscription_id, dict(changes)))
         row = self.rows[subscription_id]
         if "name" in changes:
@@ -117,9 +127,10 @@ class FakeWallos:
             row["inactive"] = int(not changes["active"])
         if "note" in changes:
             row["notes"] = changes["note"]
+        row["open_margin_version"] = (row.get("open_margin_version") or 0) + 1
         return subscription_id
 
-    def delete(self, subscription_id):
+    def delete(self, subscription_id, *, expected_version=None, expected_identity=None):
         self.delete_calls.append(subscription_id)
         self.rows.pop(subscription_id, None)
         return subscription_id
@@ -278,6 +289,7 @@ class SubscriptionSyncTests(unittest.TestCase):
                             "active": True,
                             "note": "已升级",
                             "updated_at_ms": 1763950010000,
+                            "base_revision": pulled["items"][0]["revision"],
                         }
                     ]
                 },
@@ -305,6 +317,7 @@ class SubscriptionSyncTests(unittest.TestCase):
                             "next_due_ms": due_ms,
                             "updated_at_ms": 1763950020000,
                             "deleted_at_ms": 1763950020000,
+                            "base_revision": ebody["items"][0]["revision"],
                         }
                     ]
                 },
@@ -316,7 +329,7 @@ class SubscriptionSyncTests(unittest.TestCase):
             self.assertEqual(dbody["items"], [])
             self.assertEqual(len(dbody["tombstones"]), 1)
 
-    def test_lww_conflict_resolution(self):
+    def test_conflict_resolution_uses_server_revision_not_client_clock(self):
         fake = FakeWallos(
             initial=[
                 {
@@ -348,11 +361,12 @@ class SubscriptionSyncTests(unittest.TestCase):
             server_ts = pulled["items"][0]["updated_at_ms"]
             self.assertEqual(server_ts, 2_000_000)
 
-            # Stale client edit (updated_at_ms < server_ts) -> server wins!
+            fake.rows[21]["notes"] = "Changed on the web"
             stale_push = self.client.post(
                 "/api/v2/sync/subscriptions/push",
                 headers=self.headers,
                 json={
+                    "protocol_version": 2,
                     "items": [
                         {
                             "sync_uuid": sync_uuid,
@@ -362,16 +376,18 @@ class SubscriptionSyncTests(unittest.TestCase):
                             "currency": "CNY",
                             "cadence": "monthly",
                             "next_due_ms": 1796054400000,
-                            "updated_at_ms": server_ts - 1000,
+                            "updated_at_ms": server_ts + 1000,
+                            "base_revision": pulled["items"][0]["revision"],
                         }
                     ]
                 },
             ).json()
-            self.assertEqual(stale_push["results"][0]["status"], "server_wins")
+            self.assertEqual(stale_push["results"][0]["status"], "conflict")
+            self.assertEqual(stale_push["results"][0]["current"]["note"], "Changed on the web")
             self.assertEqual(stale_push["items"][0]["name"], "iCloud+")
             self.assertEqual(fake.edit_calls, [])
 
-            # Newer client edit (updated_at_ms > server_ts) -> client wins!
+            # The owner chooses the phone copy against the exact version reviewed.
             newer_push = self.client.post(
                 "/api/v2/sync/subscriptions/push",
                 headers=self.headers,
@@ -386,7 +402,8 @@ class SubscriptionSyncTests(unittest.TestCase):
                             "cadence": "monthly",
                             "next_due_ms": 1796054400000,
                             "payment_channel": "Apple Pay",
-                            "updated_at_ms": server_ts + 5000,
+                            "updated_at_ms": server_ts - 5000,
+                            "base_revision": stale_push["results"][0]["revision"],
                         }
                     ]
                 },
@@ -447,6 +464,36 @@ class SubscriptionSyncTests(unittest.TestCase):
                 self.assertEqual(payload["payment_method_id"], 13)
                 self.assertIn("Payment channel: 招行储蓄卡", payload["notes"])
                 self.assertIn("淘宝会员", payload["notes"])
+
+    def test_failed_readback_does_not_repeat_a_remote_create(self):
+        fake = FakeWallos()
+        item = {"sync_uuid": "fixture-creation", "base_revision": 0, "name": "Fixture",
+                "amount_cents": 500, "cadence": "monthly", "active": False,
+                "next_due_ms": 1797264000000, "updated_at_ms": 1763950000000}
+        path = "/api/v2/sync/subscriptions/push"
+        body = {"protocol_version": 2, "items": [item]}
+        with patch("wallos_api.add", side_effect=fake.add):
+            with patch("wallos_api.get_all", side_effect=[[], wallos_api.WallosError("readback failure")]):
+                self.assertEqual(self.client.post(path, headers=self.headers, json=body).status_code, 503)
+            with patch("wallos_api.get_all", side_effect=fake.get_all):
+                reply = self.client.post(path, headers=self.headers, json=body)
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(len(fake.add_calls), 1)
+        self.assertEqual(len(reply.json()["items"]), 1)
+        self.assertFalse(reply.json()["items"][0]["active"])
+
+    def test_reused_native_id_keeps_old_tombstone_and_adds_new_identity(self):
+        native = {"id": 7, "name": "First", "amount_cents": 123, "currency": "CNY",
+                  "cadence": "monthly", "next_due_ms": 1797264000000, "sync_uuid": "wallos:first"}
+        path = "/api/v2/sync/subscriptions"
+        with patch("wallos_api.get_all", side_effect=[[native], [], [
+            {**native, "name": "Replacement", "sync_uuid": "wallos:replacement"},
+        ]]):
+            self.assertEqual(self.client.get(path, headers=self.headers).json()["items"][0]["name"], "First")
+            self.assertEqual(len(self.client.get(path, headers=self.headers).json()["tombstones"]), 1)
+            current = self.client.get(path, headers=self.headers).json()
+        self.assertEqual([row["sync_uuid"] for row in current["items"]], ["wallos:replacement"])
+        self.assertEqual([row["sync_uuid"] for row in current["tombstones"]], ["wallos:first"])
 
 
 if __name__ == "__main__":

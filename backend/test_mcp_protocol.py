@@ -32,10 +32,13 @@ class MCPProtocolTest(unittest.TestCase):
         self.original_db = core.DB
         oauth.OAUTH_DB = Path(self.temp.name) / "oauth.sqlite3"
         core.DB = Path(self.temp.name) / "transactions.sqlite3"
+        owner = patch.object(oauth, "owner_credential_version", return_value="test-owner-version")
+        owner.start()
+        self.addCleanup(owner.stop)
         with oauth.store() as db:
-            self.read = oauth.new_tokens(db, "readonly-client", "finance:read", oauth.RESOURCE)["access_token"]
-            self.write = oauth.new_tokens(db, "writeonly-client", "finance:write", oauth.RESOURCE)["access_token"]
-            self.both = oauth.new_tokens(db, "full-client", "finance:read finance:write", oauth.RESOURCE)["access_token"]
+            self.read = oauth.new_tokens(db, "readonly-client", "finance:read", oauth.RESOURCE, "test-owner-version")["access_token"]
+            self.write = oauth.new_tokens(db, "writeonly-client", "finance:write", oauth.RESOURCE, "test-owner-version")["access_token"]
+            self.both = oauth.new_tokens(db, "full-client", "finance:read finance:write", oauth.RESOURCE, "test-owner-version")["access_token"]
         self.admin_patch = patch.object(core, "ADMIN_TOKEN", "isolated-test-admin-key")
         self.admin_patch.start()
 
@@ -253,8 +256,8 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertFalse(replay["created"])
         self.assertEqual(replay["id"], tx_id)
         self.assertTrue(replay["idempotent_replay"])
-        self.assertFalse(replay["current_record_differs"])
-        reused = self.result(self.post(self.write, self.call(
+        self.assertNotIn("current_record_differs", replay)
+        reused = self.result(self.post(self.both, self.call(
             "add_record", request_id=request_id, timestamp_ms=1791756000000,
             amount_cents=3001, category="FOOD", merchant="crud shop")))
         self.assertFalse(reused["created"])
@@ -412,7 +415,7 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertTrue(deleted["deleted"])
         self.assertTrue(deleted["verified"])
         self.assertEqual(deleted["finance_links_removed"], 1)
-        self.assertEqual(deleted["deleted_subscription"]["id"], 8)
+        self.assertNotIn("deleted_subscription", deleted)
         remover.assert_called_once_with(8)
         with patch("wallos_api.get_all", return_value=[before]), \
              patch("wallos_api.delete", side_effect=WallosError("Wallos API request failed")):

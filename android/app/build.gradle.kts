@@ -14,11 +14,8 @@ android {
         applicationId = "com.bookkeeping.app"
         minSdk = 24
         targetSdk = 35
-        // Stable v1.2.0: all capture/import/classification/UI work plus the
-        // rc.13 startup and duplicate-notification fixes.
-        // Keep in sync with UpdateVersionPolicy.CURRENT_TAG (v1.3.0).
-        versionCode = 61
-        versionName = "1.48.0"
+        versionCode = 62
+        versionName = "1.48.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["openMarginProfileable"] = "false"

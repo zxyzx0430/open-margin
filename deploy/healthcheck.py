@@ -74,11 +74,14 @@ def main():
         except Exception as exc:
             ERR.append(name+" database unavailable: "+type(exc).__name__)
 
-        backups=sorted(BACKUP_DIR.glob(f"{name}-*.sqlite3"),reverse=True)
+        backups=list(BACKUP_DIR.glob(f"{name}-*.sqlite3"))
+        backups.extend(batch/f"{name}.sqlite3" for batch in BACKUP_DIR.glob("snapshot-*")
+                       if not batch.is_symlink() and (batch/"manifest.json").is_file()
+                       and (batch/f"{name}.sqlite3").is_file())
         if not backups:
             ERR.append(name+" backup missing")
         else:
-            age=(datetime.now(timezone.utc).timestamp()-backups[0].stat().st_mtime)/3600
+            age=(datetime.now(timezone.utc).timestamp()-max(path.stat().st_mtime for path in backups))/3600
             check(age<BACKUP_MAX_AGE_HOURS,name+" backup older than configured threshold")
 
     if CHECK_SYSTEMD:

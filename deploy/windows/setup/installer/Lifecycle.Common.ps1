@@ -10,6 +10,12 @@
 # command line points at a script inside the Open Margin app root or at the
 # per-user watchdog directory, so unrelated PowerShell windows are left alone.
 
+foreach ($helper in @('DockerTarget.ps1', 'InstallOwner.ps1')) {
+    $candidate = Join-Path $PSScriptRoot $helper
+    if (-not (Test-Path -LiteralPath $candidate)) { $candidate = Join-Path $PSScriptRoot ('..\lib\' + $helper) }
+    if (Test-Path -LiteralPath $candidate) { . $candidate }
+}
+
 function Get-OmLcFullPath {
     param([string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
@@ -302,6 +308,8 @@ function Get-OmLcComposeDownArguments {
         '--project-name', $ProjectName,
         '--project-directory', $AppRoot,
         '-f', $composeFile,
+        '--profile', 'windows-private-sync',
+        '--profile', 'windows-public-sync',
         'down'
     )
 }
@@ -320,10 +328,13 @@ function Invoke-OmLcComposeDown {
     if (-not $docker) {
         return (New-OmLcAction -Name 'compose down' -Status 'skipped' -Detail 'docker not found')
     }
-    $arguments = Get-OmLcComposeDownArguments -AppRoot $AppRoot -ProjectName $ProjectName
+    $arguments = @(Get-OmLocalDockerArguments) + @(Get-OmLcComposeDownArguments -AppRoot $AppRoot -ProjectName $ProjectName)
     $display = 'docker ' + ($arguments -join ' ')
     if ($DryRun) {
         return (New-OmLcAction -Name 'compose down' -Status 'planned' -Detail $display)
+    }
+    if (-not (Test-OmDockerProjectOwner -DockerPath $docker -ProjectName $ProjectName -AppRoot $AppRoot)) {
+        return (New-OmLcAction -Name 'compose down' -Status 'failed' -Detail 'Local Linux Docker engine unavailable or project path does not match.')
     }
     try {
         $output = & $docker @arguments 2>&1 | Out-String

@@ -9,6 +9,8 @@ param(
 $ErrorActionPreference="Stop"
 $root=(Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 Set-Location $root
+Import-Module (Join-Path $PSScriptRoot 'setup/OpenMargin.Setup.psd1') -Force -DisableNameChecking
+$dockerTarget = @(Get-OmLocalDockerArguments)
 if ($PublicBase -notmatch '^https://[a-zA-Z0-9.-]+/finance/?$') {
   throw "PublicBase must look like https://windows-pc.example.ts.net/finance"
 }
@@ -24,10 +26,13 @@ if ($OwnerId -lt 1) { throw "OwnerId must be positive" }
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
   throw "Install Docker Desktop, enable Linux containers and start Docker Desktop."
 }
-& docker info *> $null
+& docker @dockerTarget info *> $null
 if ($LASTEXITCODE -ne 0) { throw "Docker Desktop is not running." }
-& docker compose version *> $null
+& docker @dockerTarget compose version *> $null
 if ($LASTEXITCODE -ne 0) { throw "Docker Compose v2 is required." }
+if (-not (Test-OmDockerProjectOwner -DockerPath (Get-Command docker).Source -ProjectName 'personal-finance-system' -AppRoot $root)) {
+  throw 'The local Compose project belongs to a different installation.'
+}
 
 $secretPath=Join-Path $root "secrets"
 New-Item -ItemType Directory -Force $secretPath | Out-Null
@@ -104,15 +109,15 @@ if (-not (Test-Path $envFile)) {
   [IO.File]::WriteAllText($envFile,
     ("FINANCE_API_PORT=8767","WALLOS_PORT=18082","FINANCE_TIMEZONE=Asia/Shanghai" -join $nl)+$nl,$utf8)
 }
-& docker compose config --quiet
+& docker @dockerTarget compose -p personal-finance-system config --quiet
 if ($LASTEXITCODE -ne 0) { throw "Compose configuration invalid" }
 if ($ExposureMode -eq "ApiOnly") {
-  & docker compose --profile windows-private-sync up -d --build
+  & docker @dockerTarget compose -p personal-finance-system --profile windows-private-sync up -d --build
 } else {
-  & docker compose up -d --build
+  & docker @dockerTarget compose -p personal-finance-system up -d --build
 }
 if ($LASTEXITCODE -ne 0) { throw "Docker Compose failed" }
-& docker compose ps
+& docker @dockerTarget compose -p personal-finance-system ps
 Write-Host "Windows local dashboard: http://127.0.0.1:18082/"
 Write-Host "Android HTTPS upload and download: $PublicBase"
 Write-Host "Use FINANCE_DEVICE_TOKEN from secrets/backend.env as the Android sync token."
@@ -126,7 +131,7 @@ if ($ConfigureTailscale) {
   }
   if (-not $ts) { throw "Install and sign in to Tailscale on Windows and Android first." }
   # The first user must be registered over localhost, before sharing on the tailnet.
-  & docker compose exec -T wallos php -r '$db=new SQLite3("/var/www/html/db/wallos.db");$count=$db->querySingle("SELECT COUNT(*) FROM user");exit(($count>=1)?0:1);'
+  & docker @dockerTarget compose -p personal-finance-system exec -T wallos php -r '$db=new SQLite3("/var/www/html/db/wallos.db");$count=$db->querySingle("SELECT COUNT(*) FROM user");exit(($count>=1)?0:1);'
   if ($LASTEXITCODE -ne 0) {
     throw "Register the first Wallos owner on http://127.0.0.1:18082/ before enabling Tailscale."
   }

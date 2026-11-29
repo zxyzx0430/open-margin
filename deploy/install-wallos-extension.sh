@@ -8,7 +8,15 @@ FILES="${FINANCE_WALLOS_SOURCE_DIR:-$ROOT/project/deploy/wallos-extension}"
 NAME=finance-wallos
 TOKEN="${FINANCE_WALLOS_SECRET_FILE:?Set path to secret file}"
 STAMP="$(date +%Y%m%d%H%M%S)"
-for f in Dockerfile expenses.php daily-spend-chart-v2.js expenses-action.php expenses-export.php ledger-common.php header.php index.php manifest.php service-worker.php mobile-menu-expenses.php calendar.php stats.php finance-unified-common.php finance-unified-data.php finance-unified-action.php finance-unified.js finance-unified.css; do
+overlay_files=(
+    Dockerfile about.php calendar.php calendar-feed.php calendar-feed-token.php calendar-feed.js
+    dashboard-carousel.js dashboard-refresh.css daily-spend-chart-v2.js expenses.php expenses-action.php
+    expenses-export.php finance-unified-common.php finance-unified-data.php finance-unified-action.php
+    finance-unified.js finance-unified.css header.php index.php install-wallos-sync.php ledger-common.php
+    manifest.php mobile-menu-expenses.php open-margin-wallos-sync.php pairing.php pairing-action.php
+    pairing-qrcode.min.js service-worker.php stats.php ui-unified.css ui-unified.js
+)
+for f in "${overlay_files[@]}"; do
     test -r "$FILES/$f"
 done
 test -r "$TOKEN"
@@ -17,28 +25,10 @@ test -r "$TOKEN"
 # unnecessary image rebuilds or container restarts.
 overlay_hash="$(
   cd "$FILES"
-  sha256sum Dockerfile expenses.php daily-spend-chart-v2.js expenses-action.php expenses-export.php ledger-common.php header.php index.php manifest.php service-worker.php mobile-menu-expenses.php calendar.php stats.php finance-unified-common.php finance-unified-data.php finance-unified-action.php finance-unified.js finance-unified.css | sha256sum | cut -c1-16
+  sha256sum "${overlay_files[@]}" | sha256sum | cut -c1-16
 )"
 IMAGE="finance-wallos-extension:$overlay_hash"
 running_id="$(docker inspect "$NAME" --format '{{.Image}}' 2>/dev/null || true)"
-running_image_name="$(docker inspect "$NAME" --format '{{.Config.Image}}' 2>/dev/null || true)"
-
-# Safe one-time migration from the older :local tag if its baked code
-# exactly matches what is in source control (never trust a writable bind).
-if ! docker image inspect "$IMAGE" >/dev/null 2>&1 &&
-   [[ "$running_image_name" == "finance-wallos-extension:local" ]] &&
-   ! docker inspect "$NAME" --format '{{range .Mounts}}{{.Destination}}{{println}}{{end}}' | grep -qE '^/var/www/html/(expenses.php|index.php|includes/header.php)$'; then
-    matches=1
-    for mapping in "daily-spend-chart-v2.js:daily-spend-chart-v2.js" "expenses.php:expenses.php" "expenses-action.php:expenses-action.php" \
-                   "expenses-export.php:expenses-export.php"                    "ledger-common.php:ledger-common.php" "header.php:includes/header.php"                    "index.php:index.php" "service-worker.php:service-worker.php"; do
-        source="${mapping%%:*}"
-        target="${mapping#*:}"
-        ours="$(sha256sum "$FILES/$source" | cut -d' ' -f1)"
-        theirs="$(docker exec "$NAME" sha256sum "/var/www/html/$target" 2>/dev/null | cut -d' ' -f1 || true)"
-        if [ "$ours" != "$theirs" ]; then matches=0; break; fi
-    done
-    if [ "$matches" -eq 1 ]; then docker tag "$running_id" "$IMAGE"; fi
-fi
 
 # Never rely on a mutable vendor :latest; the Dockerfile pins the upstream digest.
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
@@ -48,7 +38,7 @@ fi
 # This guards against a stale image accidentally carrying a new hash tag.
 # Verify access as the real nginx user rather than root.
 verify_static_asset_access() {
-    for asset in finance-unified.css finance-unified.js daily-spend-chart-v2.js; do
+    for asset in finance-unified.css finance-unified.js daily-spend-chart-v2.js calendar-feed.js; do
         docker exec --user nginx "$NAME" test -r "/var/www/html/$asset" || {
             echo "Nginx static asset unreadable: $asset" >&2
             return 1
@@ -56,7 +46,7 @@ verify_static_asset_access() {
     done
 }
 verify_baked_assets() {
-    for asset in expenses.php daily-spend-chart-v2.js service-worker.php images/siteicons/svg/mobile-menu/expenses.php includes/header.php manifest.php calendar.php stats.php finance-unified-common.php finance-unified-data.php finance-unified-action.php finance-unified.js finance-unified.css; do
+    for asset in expenses.php daily-spend-chart-v2.js service-worker.php images/siteicons/svg/mobile-menu/expenses.php includes/header.php manifest.php calendar.php calendar-feed.php calendar-feed-token.php calendar-feed.js open-margin-wallos-sync.php stats.php finance-unified-common.php finance-unified-data.php finance-unified-action.php finance-unified.js finance-unified.css; do
         local expected actual
         local source="$FILES/$asset"
         if [[ "$asset" == "includes/header.php" ]]; then source="$FILES/header.php"; fi
@@ -135,7 +125,7 @@ if [ "$ready" -ne 1 ]; then
     echo "Health check failed" >&2
     exit 6
 fi
-for php in expenses.php expenses-action.php expenses-export.php ledger-common.php includes/header.php index.php manifest.php service-worker.php images/siteicons/svg/mobile-menu/expenses.php calendar.php stats.php finance-unified-common.php finance-unified-data.php finance-unified-action.php; do
+for php in expenses.php expenses-action.php expenses-export.php ledger-common.php includes/header.php index.php manifest.php service-worker.php images/siteicons/svg/mobile-menu/expenses.php calendar.php calendar-feed.php calendar-feed-token.php open-margin-wallos-sync.php stats.php finance-unified-common.php finance-unified-data.php finance-unified-action.php; do
     docker exec "$NAME" php -l "/var/www/html/$php" >/dev/null
 done
 verify_baked_assets

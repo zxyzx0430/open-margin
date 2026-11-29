@@ -10,13 +10,24 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, UploadFile, File
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from config import DB, PUBLIC_BASE
 from device_status import DEVICE_SYNC_PATHS, is_device_user_agent, read_device_seen, record_device_seen
+from wallos_ledger import ACTUAL_LEDGER_ROW
 DEVICE_TOKEN = os.getenv("FINANCE_DEVICE_TOKEN", "")
 ADMIN_TOKEN = os.getenv("FINANCE_ADMIN_TOKEN", "")
 app = FastAPI(title="Personal Finance API", version="1.5.0", docs_url=None, redoc_url=None)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, exc: RequestValidationError):
+    return JSONResponse({"detail": [
+        {"loc": error["loc"], "type": error["type"], "msg": "Invalid input"}
+        for error in exc.errors()
+    ]}, status_code=422, headers={"Cache-Control": "no-store"})
 
 class Event(BaseModel):
     event_id: str = Field(min_length=8, max_length=130, pattern=r"^[a-zA-Z0-9_.:-]+$")
@@ -34,7 +45,7 @@ class Batch(BaseModel):
     events: list[Event] = Field(min_length=1, max_length=100)
 
 def auth(expected: str, supplied: str | None) -> None:
-    if not expected or not supplied or not hmac.compare_digest(expected, supplied):
+    if not expected or not supplied or not hmac.compare_digest(expected.encode(), supplied.encode()):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 def device_auth(x_device_token: str | None = Header(default=None)):
@@ -65,8 +76,9 @@ def _initialize_database(db: sqlite3.Connection) -> None:
         mode = db.execute("PRAGMA journal_mode").fetchone()
         if not mode or str(mode[0]).lower() != "wal":
             raise
-    db.execute("""CREATE TABLE IF NOT EXISTS transactions (
-        id INTEGER PRIMARY KEY,
+    db.execute("BEGIN IMMEDIATE")
+    transaction_schema = """(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         event_id TEXT NOT NULL UNIQUE,
         timestamp_ms INTEGER NOT NULL,
         amount_cents INTEGER NOT NULL,
@@ -78,11 +90,30 @@ def _initialize_database(db: sqlite3.Connection) -> None:
         event_time_needs_confirmation INTEGER NOT NULL DEFAULT 0
           CHECK(event_time_needs_confirmation IN (0,1)),
         review_status TEXT NOT NULL DEFAULT 'unverified',
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"""
+    db.execute("CREATE TABLE IF NOT EXISTS transactions " + transaction_schema)
     if not any(row["name"]=="event_time_needs_confirmation"
                for row in db.execute("PRAGMA table_info(transactions)")):
         db.execute("""ALTER TABLE transactions ADD COLUMN event_time_needs_confirmation
           INTEGER NOT NULL DEFAULT 0 CHECK(event_time_needs_confirmation IN (0,1))""")
+    original_schema = db.execute("SELECT sql FROM sqlite_master WHERE name='transactions'").fetchone()[0]
+    if "AUTOINCREMENT" not in original_schema.upper():
+        columns = ("id,event_id,timestamp_ms,amount_cents,currency,direction,source,category,merchant,"
+                   "event_time_needs_confirmation,review_status,created_at")
+        triggers = db.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name='transactions' "
+                              "AND name<>'transactions_start_date_guard'").fetchall()
+        indexes = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='transactions' "
+                             "AND sql IS NOT NULL").fetchall()
+        db.execute("CREATE TABLE transactions_upgrade " + transaction_schema)
+        db.execute(f"INSERT INTO transactions_upgrade({columns}) SELECT {columns} FROM transactions")
+        db.execute("DROP TABLE transactions")
+        db.execute("ALTER TABLE transactions_upgrade RENAME TO transactions")
+        for row in [*indexes, *triggers]:
+            db.execute(row["sql"])
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='sync_journal'").fetchone():
+            head = db.execute("SELECT COALESCE(MAX(revision),0) FROM sync_journal").fetchone()[0]
+            if not db.execute("UPDATE sqlite_sequence SET seq=MAX(seq,?) WHERE name='transactions'", (head,)).rowcount:
+                db.execute("INSERT INTO sqlite_sequence VALUES('transactions',?)", (head,))
     db.execute("CREATE INDEX IF NOT EXISTS tx_timestamp ON transactions(timestamp_ms)")
     # Upload de-duplication filters by amount/currency/direction and a
     # +/-90s timestamp window. Without this composite index every event
@@ -100,6 +131,10 @@ def _initialize_database(db: sqlite3.Connection) -> None:
     db.execute("""CREATE TABLE IF NOT EXISTS expense_budgets (
         month TEXT PRIMARY KEY, amount_cents INTEGER NOT NULL
         CHECK(amount_cents>0))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS browser_sessions (
+        token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, owner_version TEXT)""")
+    if not any(column["name"] == "owner_version" for column in db.execute("PRAGMA table_info(browser_sessions)")):
+        db.execute("ALTER TABLE browser_sessions ADD COLUMN owner_version TEXT")
     from integration import schema as integration_schema
     from v15_reconciliation import schema as v15_schema
     integration_schema(db)
@@ -124,6 +159,7 @@ def db_connection():
                 if key not in _DB_INITIALIZED:
                     _initialize_database(db)
                     _DB_INITIALIZED.add(key)
+        db.execute("PRAGMA foreign_keys=ON")
         yield db
         db.commit()
     finally:
@@ -151,15 +187,59 @@ from v15_reconciliation import import_standard_csv, reconcile
 
 @app.post("/api/v1/reconciliation/import-csv", dependencies=[Depends(admin_auth)])
 async def reconciliation_import(file: UploadFile = File(...)):
-    content=(await file.read()).decode("utf-8")
-    with db_connection() as db:
-        sid,count=import_standard_csv(db,content,"CSV",file.filename)
+    data = await file.read(3_000_001)
+    if len(data) > 3_000_000:
+        raise HTTPException(413, "CSV too large")
+    try:
+        content = data.decode("utf-8-sig")
+        with db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            sid,count=import_standard_csv(db,content,"CSV",file.filename or "statement.csv")
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid statement CSV") from exc
     return {"statement_id":sid,"imported_rows":count}
 
 @app.get("/api/v1/reconciliation/review", dependencies=[Depends(admin_auth)])
-def reconciliation_review():
+def reconciliation_review(after_id: int = Query(0, ge=0), limit: int = Query(100,ge=1,le=500)):
     with db_connection() as db:
-        return {"items":reconcile(db)}
+        items = reconcile(db, after_id, limit + 1)
+        return {"items": items[:limit], "next_after_id": items[limit - 1]["statement_row_id"] if len(items) > limit else None}
+
+
+class StatementMatch(BaseModel):
+    transaction_id: int = Field(gt=0)
+
+
+@app.put("/api/v1/reconciliation/{statement_row_id}/match", dependencies=[Depends(admin_auth)])
+def reconciliation_match(statement_row_id: int, match: StatementMatch):
+    with db_connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        statement = db.execute("SELECT * FROM statement_rows WHERE id=?", (statement_row_id,)).fetchone()
+        if not statement:
+            raise HTTPException(404, "Statement row not found")
+        if statement["matched_tx_id"] == match.transaction_id:
+            return {"ok": True}
+        if statement["matched_tx_id"] is not None or db.execute(
+            "SELECT 1 FROM statement_rows WHERE matched_tx_id=?", (match.transaction_id,)
+        ).fetchone():
+            raise HTTPException(409, "Transaction or statement row already matched")
+        event = db.execute("""SELECT id FROM transactions WHERE id=? AND amount_cents=? AND currency=?
+            AND direction=? AND timestamp_ms BETWEEN ? AND ?
+            AND review_status NOT IN ('excluded','transfer','refund') AND category<>'TRANSFER'""",
+            (match.transaction_id,statement["amount_cents"],statement["currency"],statement["direction"],
+             statement["timestamp_ms"]-86400000,statement["timestamp_ms"]+86400000)).fetchone()
+        if not event:
+            raise HTTPException(409, "Candidate changed. Refresh reconciliation.")
+        db.execute("UPDATE statement_rows SET matched_tx_id=? WHERE id=?",
+                   (match.transaction_id,statement_row_id))
+    return {"ok": True}
+
+
+@app.delete("/api/v1/reconciliation/{statement_row_id}/match", dependencies=[Depends(admin_auth)])
+def reconciliation_unmatch(statement_row_id: int):
+    with db_connection() as db:
+        db.execute("UPDATE statement_rows SET matched_tx_id=NULL WHERE id=?", (statement_row_id,))
+    return {"ok": True}
 
 @app.post("/api/v1/merchant-alias", dependencies=[Depends(admin_auth)])
 def merchant_alias(item: dict):
@@ -287,11 +367,10 @@ def summary(start_ms: int = Query(...), end_ms: int = Query(...)):
     if end_ms <= start_ms:
         raise HTTPException(422, "End must be later than start")
     with db_connection() as db:
-        rows = db.execute("""SELECT currency,direction,category,COUNT(*) AS tx_count,
+        rows = db.execute(f"""SELECT currency,direction,category,COUNT(*) AS tx_count,
                   SUM(amount_cents) AS total_cents FROM transactions
                   WHERE timestamp_ms>=? AND timestamp_ms<?
-                  AND review_status NOT IN ('excluded','refund')
-                  AND (direction='INCOME' OR (category<>'TRANSFER' AND review_status<>'transfer'))
+                  AND {ACTUAL_LEDGER_ROW}
                   GROUP BY currency,direction,category ORDER BY currency,direction,category""",
                   (start_ms,end_ms)).fetchall()
     # Different currencies must never be added together without an FX rate.
@@ -310,12 +389,23 @@ app.include_router(integration_router)
 from contextlib import asynccontextmanager
 from fastapi import Request
 from mcp_service import mcp
-from mcp_access import InvalidMCPCall, required_scope
-from oauth_support import router as oauth_router, verify_access_token
+from mcp_access import (
+    InvalidMCPCall, required_scope, include_read_details,
+)
+from oauth_support import router as oauth_router, access_scopes
+from config import PUBLIC_HOST
+from starlette.concurrency import run_in_threadpool
+from request_limits import read_bounded_body, replay_body, LimitOAuthRequests
 app.include_router(oauth_router)
+app.add_middleware(LimitOAuthRequests)
 
 @asynccontextmanager
 async def finance_lifespan(application):
+    with db_connection():
+        pass
+    # The backup worker uses this independent lock to wait for a full
+    # subscription operation without blocking writes to the Finance ledger.
+    DB.with_suffix(".subscription-operations.sqlite3").touch(mode=0o600, exist_ok=True)
     async with mcp.session_manager.run():
         yield
 
@@ -325,7 +415,7 @@ app.router.lifespan_context = finance_lifespan
 async def record_device_sync(request: Request, call_next):
     response = await call_next(request)
     if (
-        response.status_code == 200
+        response.status_code in (200, 201)
         and request.url.path in DEVICE_SYNC_PATHS
         and request.headers.get("x-device-token")
         and is_device_user_agent(request.headers.get("user-agent"))
@@ -333,34 +423,55 @@ async def record_device_sync(request: Request, call_next):
         record_device_seen(request.headers.get("user-agent"))
     return response
 
-@app.middleware("http")
-async def mcp_authentication(request: Request, call_next):
-    if request.url.path.startswith("/mcp"):
-        header=request.headers.get("authorization","")
-        token=header[len("Bearer "):] if header.startswith("Bearer ") else ""
-        admin_ok = bool(ADMIN_TOKEN and token and hmac.compare_digest(ADMIN_TOKEN, token))
-        oauth_ok = bool(token and verify_access_token(token))
-        if not (admin_ok or oauth_ok):
-            from fastapi.responses import JSONResponse
-            return JSONResponse(status_code=401,content={"detail":"OAuth authorization required"},
-              headers={"WWW-Authenticate": f'Bearer resource_metadata="{PUBLIC_BASE}/.well-known/oauth-protected-resource"'})
-        if oauth_ok and not admin_ok and request.method == "POST":
-            # Scope the specific tool call; never assume an unknown tool is read-only.
-            # MCP uses individual JSON-RPC messages (not batches).
-            from fastapi.responses import JSONResponse
-            try:
-                payload = await request.json()
-                scope = required_scope(payload)
-            except (ValueError, TypeError):
-                return JSONResponse(status_code=400, content={"detail": "Invalid MCP request"})
-            if scope is not None and not verify_access_token(token, scope):
-                return JSONResponse(
-                    status_code=403,
-                    content={"detail": f"{scope} scope required"},
-                )
-    return await call_next(request)
+_mcp_app = mcp.streamable_http_app()
 
-app.mount("/mcp", mcp.streamable_http_app())
+
+async def mcp_authentication(scope, receive, send):
+    """Authorize every HTTP request that reaches the MCP mount."""
+    request = Request(scope, receive)
+    hosts = request.headers.getlist("host")
+    host, separator, port = (hosts[0].lower() if len(hosts) == 1 else "").partition(":")
+    if host not in {PUBLIC_HOST, "localhost", "127.0.0.1", "finance-api"} or (
+        separator and (not port.isascii() or not port.isdecimal() or len(port) > 5 or not 0 < int(port) < 65536)
+    ):
+        return await JSONResponse({"detail": "Invalid Host"}, status_code=421)(scope, receive, send)
+    header = request.headers.get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer":
+        token = ""
+    admin_ok = bool(ADMIN_TOKEN and token and hmac.compare_digest(ADMIN_TOKEN.encode(), token.encode()))
+    scopes = await run_in_threadpool(access_scopes, token) if token and not admin_ok else None
+    if not admin_ok and scopes is None:
+        return await JSONResponse(
+            {"detail": "OAuth authorization required"}, status_code=401,
+            headers={"WWW-Authenticate": f'Bearer resource_metadata="{PUBLIC_BASE}/.well-known/oauth-protected-resource"'},
+        )(scope, receive, send)
+
+    if request.method == "POST":
+        try:
+            body = await read_bounded_body(request, 4 * 1024 * 1024)
+        except HTTPException as exc:
+            return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
+        if not admin_ok:
+            import json
+            try:
+                tool_scope = required_scope(json.loads(body))
+            except (ValueError, TypeError):
+                return await JSONResponse({"detail": "Invalid MCP request"}, status_code=400)(scope, receive, send)
+            if tool_scope is not None and tool_scope not in scopes:
+                return await JSONResponse(
+                    {"detail": f"{tool_scope} scope required"}, status_code=403,
+                )(scope, receive, send)
+        receive = replay_body(body, receive)
+
+    context = include_read_details.set(admin_ok or bool(scopes and "finance:read" in scopes))
+    try:
+        await _mcp_app(scope, receive, send)
+    finally:
+        include_read_details.reset(context)
+
+
+app.mount("/mcp", mcp_authentication)
 
 from fastapi.responses import RedirectResponse
 @app.get("/", include_in_schema=False)
@@ -368,3 +479,11 @@ def finance_dashboard():
     # One portal: Wallos native subscription pages plus the integrated
     # daily transaction page under the same Wallos login.
     return RedirectResponse("/finance/wallos/expenses.php",status_code=302)
+
+
+@app.get("/ledger-tools", include_in_schema=False)
+def ledger_tools():
+    return FileResponse(Path(__file__).with_name("dashboard.html"), headers={
+        "Cache-Control":"no-store",
+        "Content-Security-Policy":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    })

@@ -51,10 +51,12 @@ content_ledger="\n".join([
   f"FINANCE_WALLOS_OWNER_ID={args.owner_id}",
   "FINANCE_TIMEZONE=Asia/Shanghai",
 ])+"\n"
+created = []
 try:
     # Exclusive, restrictive create. These files are git-ignored.
     for path,content in ((backend,content_backend),(wallos,content_ledger)):
         fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+        created.append(path)
         with os.fdopen(fd,"w") as f:
             f.write(content)
         # Compose bind-mounted file secrets keep host file permissions.
@@ -63,8 +65,8 @@ try:
         # traverse to the 0644 file. Backend credentials stay root-only 0600.
         os.chmod(path,0o644 if path == wallos else 0o600)
 except BaseException:
-    backend.unlink(missing_ok=True)
-    wallos.unlink(missing_ok=True)
+    for path in created:
+        path.unlink(missing_ok=True)
     raise
 print("Created ignored backend.env (0600) and Wallos ledger file (0644 inside a 0700 directory).")
 print("No token was printed. Do not copy secrets into issues, commits, or support chats.")

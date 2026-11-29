@@ -26,7 +26,7 @@ Describe 'Installer custom path and autostart' {
         $script:iss | Should -Match '\{app\}\\deploy\\windows\\setup\\installer\\Launch-Setup\.ps1'
         $script:iss | Should -Match '\{app\}\\deploy\\windows\\setup\\installer\\Launch-Ledger\.ps1'
         $script:iss | Should -Match '\{app\}\\deploy\\windows\\setup\\installer\\Set-AppAcl\.ps1'
-        $script:iss | Should -Match '\{app\}\\deploy\\windows\\setup\\installer\\Install-UrlAcl\.ps1'
+        $script:iss | Should -Not -Match '(?m)^Filename:.*Install-UrlAcl\.ps1'
     }
 
     It 'starts the wizard after a normal or silent install as the original user' {
@@ -60,8 +60,8 @@ Describe 'Installer custom path and autostart' {
         $launch | Should -Match 'NoElevate'
         $server = Get-Content -Path (Join-Path $script:setupRoot 'Start-OpenMarginSetupWeb.ps1') -Raw -Encoding UTF8
         $server | Should -Match 'setup-web-url\.txt'
-        $server | Should -Match 'icacls'
-        $server | Should -Match "currentUser \+ ':M'"
+        $server | Should -Match 'Set-OmFileAcl -Path \$launchUrlPath'
+        $server | Should -Match 'OPENMARGIN_ORIGINAL_USER_SID'
         $script:iss | Should -Not -Match ' -Dev\b'
     }
 
@@ -75,8 +75,9 @@ Describe 'Installer custom path and autostart' {
 }
 
 Describe 'Installer compliance and lifecycle hooks' {
-    It 'requires Windows 10 21H2 and ships the Chinese language first' {
-        $script:iss | Should -Match '(?m)^MinVersion=10\.0\.19044\s*$'
+    It 'requires Windows 10 22H2 x64 and ships the Chinese language first' {
+        $script:iss | Should -Match '(?m)^MinVersion=10\.0\.19045\s*$'
+        $script:iss | Should -Match '(?m)^ArchitecturesAllowed=x64os\s*$'
         $script:iss | Should -Match '(?m)^Name:\s*"chinesesimplified";\s*MessagesFile:.*ChineseSimplified\.isl'
         $chinese = $script:iss.IndexOf('Name: "chinesesimplified"')
         $english = $script:iss.IndexOf('Name: "english"')
@@ -112,8 +113,10 @@ Describe 'Installer compliance and lifecycle hooks' {
     }
 
     It 'passes the original user to the ACL helpers' {
-        $script:iss | Should -Match 'Set-AppAcl\.ps1.*-OriginalUser ""\{username\}""'
-        $script:iss | Should -Match 'Install-UrlAcl\.ps1.*-OriginalUser ""\{username\}""'
+        $launcher = Get-Content -LiteralPath (Join-Path $script:setupRoot 'installer\Launch-Setup.ps1') -Raw -Encoding UTF8
+        $script:iss | Should -Not -Match '-OriginalUser ""\{username\}""'
+        $launcher | Should -Match 'Register-OmInstallOwner .* -OriginalUserSid \$OriginalUserSid'
+        $launcher | Should -Match '-File \$acl -AppRoot \$AppRoot -OriginalUserSid \$OriginalUserSid'
     }
 
     It 'marks only an in-place upgrade for automatic ledger opening' {
@@ -121,8 +124,7 @@ Describe 'Installer compliance and lifecycle hooks' {
         $script:iss | Should -Match 'CompareText\(ChosenDir, PreviousDir\) = 0'
         $script:iss | Should -Match 'GetUpgradeLedgerArgument'
         $script:iss | Should -Match '\-AutoOpenLedgerAfterInstall'
-        $script:iss | Should -Match "CurrentDir := NormalizeDir\(ExpandConstant\('\{app\}'\)\)"
-        $script:iss | Should -Match 'CompareText\(CurrentDir, PreviousDir\) = 0'
+        $script:iss | Should -Match "CompareText\(NormalizeDir\(ExpandConstant\('\{app\}'\)\), PreviousDir\) = 0"
     }
 }
 

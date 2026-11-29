@@ -3,8 +3,8 @@
 
 一、系统要求
 ------------
-- 64 位 Windows 10 21H2（内部版本 19044）或更高版本；推荐 Windows 10
-  22H2（内部版本 19045）或 Windows 11。低于 19044 的系统会被安装器阻止。
+- Windows 10 22H2（19045）x64 或 Windows 11 23H2（22631）及以上 x64。
+  ARM64 和 32 位系统不在此安装包的支持范围内。
 - Windows 10 22H2 已停止支持：仍可安装，但建议升级 Windows 11。
 - 在 BIOS/UEFI 中开启硬件虚拟化（Intel VT-x / AMD-V）。Docker Desktop
   需要 WSL2 和虚拟化；向导会检测并给出图文提示。
@@ -35,7 +35,7 @@
 
 四、安装位置与迁移
 ------------------
-- 默认安装到 C:\ProgramData\OpenMargin\app。
+- 默认优先 D:\OpenMargin\app，其次 E:\OpenMargin\app，最后使用系统盘。
 - 安装器会记住上一次的安装目录（UsePreviousAppDir），升级/修复时优先
   沿用；你也可以在“选择目标位置”页改成 D:/E: 等自定义路径。
 - 如果你已经在别处安装过 Open Margin（例如 D:\OpenMargin\app），再装到

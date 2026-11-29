@@ -7,11 +7,12 @@ from __future__ import annotations
 import hashlib
 import secrets
 import time
-from fastapi import APIRouter, Cookie, HTTPException, Request
-from fastapi.responses import JSONResponse
+from pathlib import Path
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from oauth_support import owner_ok
+from oauth_support import authorized_clients, owner_credential_version, revoke_client, verify_owner_login
 from config import PUBLIC_BASE, PUBLIC_ORIGIN, URL_PREFIX
 
 router = APIRouter()
@@ -34,25 +35,23 @@ def valid_session(value: str | None) -> bool:
     from app import db_connection
     digest=hashlib.sha256(value.encode()).hexdigest()
     with db_connection() as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS browser_sessions (
-           token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)""")
-        row=db.execute("SELECT expires_at FROM browser_sessions WHERE token_hash=?",(digest,)).fetchone()
-    return bool(row and row["expires_at"]>int(time.time()))
+        row=db.execute("SELECT expires_at,owner_version FROM browser_sessions WHERE token_hash=?",(digest,)).fetchone()
+    return bool(row and row["owner_version"] and row["expires_at"]>int(time.time())
+                and row["owner_version"] == owner_credential_version())
 
 @router.post("/auth/login")
 def login(req: LoginRequest, request: Request):
     if not origin_ok(request):
         raise HTTPException(403,"Origin not allowed")
-    if not owner_ok(req.username, req.password):
+    owner_version = verify_owner_login(request, req.username, req.password)
+    if not owner_version:
         raise HTTPException(401,"Wallos 用户名或密码错误")
     from app import db_connection
     session_id=secrets.token_urlsafe(40)
     with db_connection() as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS browser_sessions (
-           token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)""")
         db.execute("DELETE FROM browser_sessions WHERE expires_at<?",(int(time.time()),))
-        db.execute("INSERT INTO browser_sessions VALUES (?,?)",
-          (hashlib.sha256(session_id.encode()).hexdigest(), int(time.time())+SESSION_DURATION))
+        db.execute("INSERT INTO browser_sessions VALUES (?,?,?)",
+          (hashlib.sha256(session_id.encode()).hexdigest(), int(time.time())+SESSION_DURATION, owner_version))
     response=JSONResponse({"ok":True})
     response.set_cookie(COOKIE_NAME,session_id,path=URL_PREFIX or "/",secure=True,
                         httponly=True,samesite="strict",max_age=SESSION_DURATION)
@@ -67,8 +66,6 @@ def logout(request: Request):
     if old:
         from app import db_connection
         with db_connection() as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS browser_sessions (
-               token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)""")
             db.execute("DELETE FROM browser_sessions WHERE token_hash=?",
                        (hashlib.sha256(old.encode()).hexdigest(),))
     resp=JSONResponse({"ok":True})
@@ -77,4 +74,33 @@ def logout(request: Request):
 
 @router.get("/auth/status")
 def status(request: Request):
-    return {"authenticated":valid_session(request.cookies.get(COOKIE_NAME))}
+    return JSONResponse({"authenticated":valid_session(request.cookies.get(COOKIE_NAME))},
+                        headers={"Cache-Control":"no-store"})
+
+
+@router.get("/auth/connections", include_in_schema=False)
+def connections_page():
+    return FileResponse(Path(__file__).with_name("connections.html"), headers={
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": "default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    })
+
+
+@router.get("/auth/connections.js", include_in_schema=False)
+def connections_script():
+    return FileResponse(Path(__file__).with_name("connections.js"))
+
+
+@router.get("/auth/oauth-clients")
+def connections(request: Request):
+    from app import admin_auth
+    admin_auth(request, request.headers.get("x-admin-token"))
+    return JSONResponse({"items": authorized_clients()}, headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/auth/oauth-clients/{client_id}")
+def delete_connection(client_id: str, request: Request):
+    from app import admin_auth
+    admin_auth(request, request.headers.get("x-admin-token"))
+    revoke_client(client_id)
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})

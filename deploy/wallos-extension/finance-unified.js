@@ -112,7 +112,8 @@
       const statusOptions=Object.entries(labels).filter(([k])=>k!=="refund").map(([k,v])=>
         '<option value="'+esc(k)+'"'+(k===status?' selected':'')+'>'+esc(v)+'</option>').join("");
       const excluded=["excluded","transfer","refund"].includes(status)||(category==="TRANSFER"&&tx.direction==="EXPENSE");
-      return '<section class="finance-day-entry" data-finance-transaction="'+Number(tx.id)+'">'+
+      return '<section class="finance-day-entry" data-finance-transaction="'+Number(tx.id)+
+        '" data-finance-event-id="'+esc(tx.event_id||"")+'">'+
         '<div class="finance-day-entry-title"><div class="finance-day-entry-meta"><b>'+
         esc(tx.merchant||"未填写商户")+'</b><span class="finance-entry-badge'+
         (excluded?' is-excluded':'')+'">'+esc(["excluded","transfer","refund"].includes(status)?"不计入":category==="TRANSFER"?(tx.direction==="INCOME"?"转账入账 · 已计入":"转账 · 不计入"):labels[status]||"待核对")+
@@ -194,7 +195,7 @@
     const button=form.querySelector('button[type="submit"]');
     button.disabled=true;feedback("正在保存…");
     try {
-      await mutate({action:"edit",id,amount_cents:cents,
+      await mutate({action:"edit",id,event_id:form.closest("[data-finance-event-id]")?.dataset.financeEventId,amount_cents:cents,
         category:form.elements.category.value,merchant:form.elements.merchant.value});
       await refreshAll();
       await openTransactions({...currentRequest,offset:0});
@@ -209,19 +210,18 @@
     const status=modal.querySelector('[data-finance-status="'+id+'"]').value;
     button.disabled=true;feedback("正在保存状态…");
     try {
-      await mutate({action:"review",id,status});
+      await mutate({action:"review",id,status,event_id:button.closest("[data-finance-event-id]")?.dataset.financeEventId});
       await refreshAll();
       await openTransactions({...currentRequest,offset:0});
       feedback("核对状态已更新");
     }catch(error){feedback(error.message,true);}
     finally{button.disabled=false;}
   });
-  // Current month means the seven calendar days ending TODAY (Beijing time),
+  // Current month means the seven calendar days ending today in the ledger timezone,
   // not the last seven entries of the 31-day array, many of which are future.
   // For historic months, end at the last day of that month.
-  const beijingToday=()=>new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Shanghai"});
   const daysForRange=(model,range)=>{
-    const today=beijingToday();
+    const today=new Date().toLocaleDateString("sv-SE",{timeZone:model.timezone||"Asia/Shanghai"});
     const last=model.month===today.slice(0,7)?today:model.month<today.slice(0,7)
       ?model.days[model.days.length-1].date:null;
     const available=last?model.days.filter(row=>row.date<=last):[];

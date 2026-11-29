@@ -1,20 +1,26 @@
 package com.bookkeeping.app.data.subscription
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.bookkeeping.app.data.local.dao.SubscriptionDao
 import com.bookkeeping.app.data.local.dao.TransactionDao
 import com.bookkeeping.app.data.local.entity.SubscriptionEntity
 import com.bookkeeping.app.data.local.entity.TransactionEntity
+import com.bookkeeping.app.sync.TransactionSyncWorker
+import com.bookkeeping.app.sync.subscriptionFromServer
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
 import java.util.TimeZone
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import org.json.JSONObject
 
 data class SubscriptionMonthOccurrence(
     val subscription: SubscriptionEntity,
@@ -56,6 +62,44 @@ class SubscriptionRepository @Inject constructor(
     fun observeAll(): Flow<List<SubscriptionEntity>> = subscriptionDao.observeAllNonDeleted()
 
     fun observeDirtyCount(): Flow<Int> = subscriptionDao.observeDirtyCount()
+
+    fun observeSyncConflicts(): Flow<List<SubscriptionEntity>> = subscriptionDao.observeSyncConflicts()
+
+    fun observeSubscriptionSyncStatus(): Flow<String?> = callbackFlow {
+        val prefs = context.getSharedPreferences(TransactionSyncWorker.PREFS, Context.MODE_PRIVATE)
+        val key = "subscription_sync_status"
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { shared, changed ->
+            if (changed == key) trySend(shared.getString(key, null))
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        trySend(prefs.getString(key, null))
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    fun conflictServerCopy(local: SubscriptionEntity): SubscriptionEntity? =
+        local.syncConflict?.let { subscriptionFromServer(JSONObject(it), local, fxRates.currentRates()) }
+
+    suspend fun resolveSyncConflict(local: SubscriptionEntity, keepLocal: Boolean) {
+        val remote = conflictServerCopy(local)
+        val resolved = if (keepLocal) {
+            local.copy(
+                syncUuid = remote?.syncUuid ?: local.syncUuid,
+                wallosId = remote?.wallosId,
+                serverRevision = remote?.serverRevision ?: 0,
+                updatedAtMs = maxOf(System.currentTimeMillis(), local.updatedAtMs + 1),
+                restoreOnSync = remote?.deletedAtMs != null && local.deletedAtMs == null,
+                syncConflict = null,
+            )
+        } else {
+            remote ?: local.copy(
+                deletedAtMs = local.deletedAtMs ?: System.currentTimeMillis(),
+                dirty = false, syncConflict = null, restoreOnSync = false,
+            )
+        }
+        if (subscriptionDao.resolveConflict(local, resolved) && resolved.dirty) {
+            TransactionSyncWorker.requestImmediate(context)
+        }
+    }
 
     suspend fun getAll(): List<SubscriptionEntity> = subscriptionDao.getAllNonDeleted()
 

@@ -81,6 +81,7 @@ import com.bookkeeping.app.data.local.entity.SubscriptionEntity
 import com.bookkeeping.app.data.subscription.RecurringCandidate
 import com.bookkeeping.app.data.subscription.SubscriptionFxRatesCalculator
 import com.bookkeeping.app.data.subscription.SubscriptionProjection
+import com.bookkeeping.app.sync.SubscriptionSyncValidation
 import com.bookkeeping.app.i18n.AppLanguage
 import com.bookkeeping.app.i18n.CalendarDateText
 import com.bookkeeping.app.i18n.tr
@@ -204,6 +205,7 @@ fun EditSubscriptionSheet(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf<String?>(null) }
     var amountError by remember { mutableStateOf<String?>(null) }
+    var syncValidationError by remember(existing?.id) { mutableStateOf<String?>(null) }
 
     val parsedAmountCents = remember(amountText) { MoneyAmount.cents(amountText) }
     val previewCnyCents = remember(parsedAmountCents, currency, fxRates) {
@@ -606,13 +608,20 @@ fun EditSubscriptionSheet(
                     }
                     BasicTextField(
                         value = note,
-                        onValueChange = { note = it },
+                        onValueChange = {
+                            note = it
+                            syncValidationError = null
+                        },
                         maxLines = 3,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = QingText),
                         cursorBrush = SolidColor(QingPrimary),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+            }
+
+            syncValidationError?.let { message ->
+                Text(tr(message), color = QingExpense, style = MaterialTheme.typography.labelSmall)
             }
 
             // Save button
@@ -656,6 +665,11 @@ fun EditSubscriptionSheet(
                         updatedAtMs = nowMs,
                         dirty = true,
                     )
+                    val problem = SubscriptionSyncValidation.problem(entity)
+                    if (problem != null) {
+                        syncValidationError = problem
+                        return@Button
+                    }
                     onSave(entity)
                     onDismiss()
                 },

@@ -5,6 +5,9 @@ Unregistered tools and malformed tool calls fail closed instead of obtaining
 implicit read privileges. A write grant is not automatically a read grant.
 """
 from __future__ import annotations
+from contextvars import ContextVar
+
+include_read_details = ContextVar("mcp_include_read_details", default=True)
 
 READ_TOOLS = frozenset({
     "list_recent_transactions",

@@ -25,7 +25,7 @@ import com.bookkeeping.app.data.local.entity.TransactionEntity
         TransactionDiagnosticEventEntity::class,
         SubscriptionEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = false  // 不导出 schema 文件；正式上线建议开
 )
 abstract class BookkeepingDatabase : RoomDatabase() {
@@ -62,8 +62,17 @@ abstract class BookkeepingDatabase : RoomDatabase() {
                     MIGRATION_11_12,
                     MIGRATION_12_13,
                     MIGRATION_13_14,
+                    MIGRATION_14_15,
                 )
                 .build()
+
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN serverRevision INTEGER")
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN syncConflict TEXT")
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN restoreOnSync INTEGER NOT NULL DEFAULT 0")
+            }
+        }
 
         // v14: recurring subscriptions table for local scheduling, notifications, and Wallos bidirectional sync.
         val MIGRATION_13_14 = object : Migration(13, 14) {

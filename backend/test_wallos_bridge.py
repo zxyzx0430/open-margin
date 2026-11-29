@@ -16,8 +16,8 @@ class DummyReply(io.BytesIO):
 class WallosMirrorTest(unittest.TestCase):
     def test_add_idempotent_edit(self):
         with tempfile.TemporaryDirectory() as tmp:
-            previous=(bridge.DB,bridge.API_KEY)
-            bridge.DB=Path(tmp)/"finance.sqlite3";bridge.API_KEY="test-only"
+            previous=bridge.DB
+            bridge.DB=Path(tmp)/"finance.sqlite3"
             with sqlite_connect(bridge.DB) as db:
                 db.execute("""CREATE TABLE subscriptions(
                     id INTEGER PRIMARY KEY,name TEXT,amount_cents INTEGER,currency TEXT,cadence TEXT,
@@ -30,7 +30,8 @@ class WallosMirrorTest(unittest.TestCase):
                 observed.append(params)
                 return DummyReply({"success":True,"subscriptionId":1234})
             try:
-                with patch.object(bridge.urllib.request,"urlopen",side_effect=fake_open):
+                with patch.object(bridge.urllib.request,"urlopen",side_effect=fake_open), \
+                     patch.object(bridge,"get_api_key",return_value="test-only"):
                     a=bridge.sync()
                     self.assertEqual(a["synced"],1)
                     self.assertEqual(observed[-1]["action"],["add"])
@@ -43,6 +44,6 @@ class WallosMirrorTest(unittest.TestCase):
                     self.assertEqual(observed[-1]["action"],["edit"])
                     self.assertEqual(observed[-1]["id"],["1234"])
             finally:
-                bridge.DB,bridge.API_KEY=previous
+                bridge.DB=previous
 
 if __name__=="__main__": unittest.main()

@@ -397,9 +397,11 @@ $launchUrlPath = Join-Path $StateRoot 'setup-web-url.txt'
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($launchUrlPath, $url, $utf8NoBom)
 try {
-    $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    & icacls.exe $launchUrlPath /inheritance:r /grant:r ($currentUser + ':M') '*S-1-5-32-544:(F)' '*S-1-5-18:(F)' *> $null
-} catch { }
+    Set-OmFileAcl -Path $launchUrlPath
+} catch {
+    Remove-Item -LiteralPath $launchUrlPath -Force -ErrorAction SilentlyContinue
+    throw 'Could not protect the local setup handoff file.'
+}
 Write-Output ('Open Margin setup wizard: ' + $url)
 Write-OmLog -Level INFO -Message ('setup server elevated=' + [bool](Test-OmAdmin) + ' port=' + $Port + ' stateRoot=' + $StateRoot)
 if (-not $NoBrowser) {
@@ -525,6 +527,7 @@ try {
                         break
                     }
                     $state = Read-OmState
+                    $state | Add-Member -NotePropertyName offlineBundleCurrent -NotePropertyValue (Test-OmCurrentOfflineBundle -State $state -RepoRoot $RepoRoot) -Force
                     $payload = [ordered]@{
                         ok = $true; state = $state; drift = @(Test-OmStateDrift $state);
                         setupPort = $Port; webPort = $Port

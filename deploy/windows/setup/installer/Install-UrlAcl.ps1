@@ -16,11 +16,9 @@
       - The user is resolved from -OriginalUserSid, then -OriginalUser, then
         the current WindowsIdentity. The current identity is a safe fallback
         under normal UAC elevation (same user SID).
-      - If no identity can be resolved, the documented last-resort fallback is
-        the legacy BUILTIN\Users grant; a warning is printed.
+      - An unresolved account aborts provisioning.
 
-    The script is idempotent: it removes a stale reservation for the same
-    loopback URL before adding it again.
+    The script records ownership for each reservation before lifecycle cleanup.
 
 .PARAMETER DryRun
     Print the exact netsh argument vectors (and a machine-readable plan line)
@@ -30,7 +28,9 @@
     Delete the reservations for the given ports instead of adding them.
 #>
 param(
-    [int[]]$Ports = @(18770, 18771, 18772, 18773, 18774, 18775, 18776, 18777, 18778, 18779),
+    [int[]]$Ports = @(18770),
+    [switch]$ChoosePort,
+    [string]$AppRoot = (Join-Path $PSScriptRoot '..\..\..\..'),
     [switch]$Remove,
     [string]$OriginalUser = '',
     [string]$OriginalUserSid = '',
@@ -38,6 +38,8 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+. (Join-Path $PSScriptRoot '../lib/InstallOwner.ps1')
+if ($ChoosePort) { $Ports = @(18770..18799) }
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
 $netsh = Join-Path $env:SystemRoot 'System32\netsh.exe'
@@ -105,46 +107,37 @@ if (-not $userSidValue) {
 
 $adminsSid = 'S-1-5-32-544'
 # SDDL DACL: generic execute (listen) for the installing user and Administrators.
-$sddl = 'D:(A;;GX;;;' + $userSidValue + ')(A;;GX;;;' + $adminsSid + ')'
+function ConvertTo-OmCanonicalSddl([string]$Value) {
+    if (-not $Value) { return '' }
+    try {
+        $descriptor = New-Object Security.AccessControl.RawSecurityDescriptor($Value)
+        return $descriptor.GetSddlForm([Security.AccessControl.AccessControlSections]::Access)
+    } catch { return '' }
+}
+$sddl = ConvertTo-OmCanonicalSddl ('D:(A;;GX;;;' + $userSidValue + ')(A;;GX;;;' + $adminsSid + ')')
 
-$plan = New-Object System.Collections.Generic.List[object]
-$fallbackPlans = New-Object System.Collections.Generic.List[object]
-foreach ($port in $Ports) {
+$installKey = Get-OmInstallKey $AppRoot
+$recordsKey = Join-Path $installKey 'UrlReservations'
+$records = Get-ItemProperty -LiteralPath $recordsKey -ErrorAction SilentlyContinue
+if ($Remove) {
+    $Ports = @($records.PSObject.Properties | Where-Object { $_.Name -match '^Port[0-9]{1,5}$' } |
+        ForEach-Object { [int]$_.Name.Substring(4) })
+}
+
+$plan = foreach ($port in $Ports) {
     if ($port -lt 1 -or $port -gt 65535) { continue }
     $url = 'http://127.0.0.1:' + $port + '/'
-    $plan.Add([pscustomobject]@{
-        tool      = 'netsh'
-        arguments = @('http', 'delete', 'urlacl', ('url=' + $url))
-        reason    = ('remove any previous reservation for ' + $url)
-    })
-    if ($Remove) { continue }
-    $plan.Add([pscustomobject]@{
-        tool      = 'netsh'
-        arguments = @('http', 'add', 'urlacl', ('url=' + $url), ('sddl=' + $sddl))
-        reason    = ('reserve ' + $url + ' for installing user and Administrators')
-    })
-    $fallbackPlans.Add([pscustomobject]@{
-        tool      = 'netsh'
-        arguments = @('http', 'add', 'urlacl', ('url=' + $url), ('user=*' + $userSidValue))
-        reason    = ('fallback reservation for ' + $url + ' when the SDDL form is rejected')
-    })
+    $verb = if ($Remove) { 'delete' } else { 'add' }
+    $arguments = @('http', $verb, 'urlacl', ('url=' + $url))
+    if (-not $Remove) { $arguments += ('sddl=' + $sddl) }
+    [pscustomobject]@{ tool = 'netsh'; arguments = $arguments }
 }
 
 if ($DryRun) {
-    foreach ($item in $plan) {
-        Write-Host ('[dry-run] ' + $item.tool + ' ' + ($item.arguments -join ' '))
-    }
     $payload = [ordered]@{
-        ok              = $true
-        dryRun          = $true
-        remove          = [bool]$Remove
-        ports           = @($Ports)
-        originalUserSid = $userSidValue
-        administratorsSid = $adminsSid
-        sddl            = $sddl
-        fallbackToUsers = $fallbackToUsers
-        commands        = @($plan.ToArray())
-        fallbackCommands = @($fallbackPlans.ToArray())
+        ok = $true; dryRun = $true; remove = [bool]$Remove; ports = @($Ports)
+        originalUserSid = $userSidValue; administratorsSid = $adminsSid
+        sddl = $sddl; fallbackToUsers = $false; commands = @($plan)
     }
     Write-Output ('OPENMARGIN_URLACL_PLAN=' + ($payload | ConvertTo-Json -Depth 8 -Compress))
     exit 0
@@ -154,27 +147,43 @@ $failures = 0
 foreach ($port in $Ports) {
     if ($port -lt 1 -or $port -gt 65535) { continue }
     $url = 'http://127.0.0.1:' + $port + '/'
-    $null = & $netsh http delete urlacl ('url=' + $url) 2>&1
+    $keyName = 'Port' + $port
+    $property = if ($records) { $records.PSObject.Properties[$keyName] } else { $null }
+    $recorded = if ($property) { ConvertTo-OmCanonicalSddl ([string]$property.Value) } else { '' }
+    $current = & $netsh http show urlacl ('url=' + $url) 2>&1 | Out-String
+    $match = [regex]::Match($current, '(?im)^\s*[^:\r\n]+:\s*(D:[^\r\n]+)\s*$')
+    $currentSddl = if ($match.Success) { ConvertTo-OmCanonicalSddl $match.Groups[1].Value.Trim() } else { '' }
+
     if ($Remove) {
-        Write-Host ('removed URL ACL ' + $url)
+        if (-not $currentSddl) { continue }
+        if ($recorded -and $currentSddl -ceq $recorded) {
+            $null = & $netsh http delete urlacl ('url=' + $url) 2>&1
+            if ($LASTEXITCODE -ne 0) { $failures++; continue }
+        }
+        Remove-ItemProperty -LiteralPath $recordsKey -Name $keyName -ErrorAction SilentlyContinue
         continue
     }
-
-    $output = & $netsh http add urlacl ('url=' + $url) ('sddl=' + $sddl) 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host ('reserved ' + $url + ' for ' + $userSidValue + ' and ' + $adminsSid)
-        continue
+    if ($ChoosePort) {
+        $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, $port)
+        try { $listener.Start() } catch { $failures++; continue } finally { $listener.Stop() }
     }
-
-    # Fallback: single-principal reservation for the installing user. This is
-    # narrower than the old Users grant and still lets the wizard bind.
-    $fallbackOutput = & $netsh http add urlacl ('url=' + $url) ('user=*' + $userSidValue) 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) {
-        Write-Warning ('SDDL reservation failed for ' + $url + '; granted the installing user only. ' + $output.Trim())
-        continue
+    if ($recorded -ceq $sddl -and $currentSddl -ceq $sddl) { exit 0 }
+    if ($currentSddl) { $failures++; continue }
+    # Add is atomic. If another application owns the URL this fails without
+    # replacing its reservation, including when it wins between show and add.
+    if (-not (Test-Path -LiteralPath $recordsKey)) {
+        New-Item -Path $recordsKey -Force -ErrorAction Stop | Out-Null
     }
-    $failures++
-    Write-Warning ('无法为 ' + $url + ' 添加 URL ACL。请以管理员运行: netsh http add urlacl url=' + $url + ' user=*' + $userSidValue + ' ; sddl error: ' + $output.Trim() + ' ; user error: ' + $fallbackOutput.Trim())
+    $null = & $netsh http add urlacl ('url=' + $url) ('sddl=' + $sddl) 2>&1
+    if ($LASTEXITCODE -ne 0) { $failures++; continue }
+    try {
+        Set-ItemProperty -LiteralPath $recordsKey -Name $keyName -Value $sddl -ErrorAction Stop
+    } catch {
+        Write-Warning 'URL reservation was created, but ownership could not be recorded.'
+        exit 1
+    }
+    Write-Output ('Reserved setup port ' + $port)
+    exit 0
 }
 
 if ($failures -gt 0) { exit 1 }

@@ -4,8 +4,10 @@ import importlib.util
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from testutil import connect as sqlite_connect
 from pathlib import Path
+from unittest.mock import patch
 
 BACKUP_CODE=Path(__file__).parent.parent/"deploy/backup.py"
 spec=importlib.util.spec_from_file_location("finance_deploy_backup",BACKUP_CODE)
@@ -47,13 +49,13 @@ class BackupRegressionTests(unittest.TestCase):
             backup.BACKUPS=self.root/"backups"
             self.assertNotIn("oauth",backup.sources_for_backup())
             backup.run()
-            self.assertEqual(len(list(backup.BACKUPS.glob("*.sqlite3"))),2)
+            self.assertEqual(len(list(backup.BACKUPS.glob("snapshot-*/*.sqlite3"))),2)
             with sqlite_connect(oauth) as db:
                 db.execute("CREATE TABLE grants(token TEXT)")
                 db.execute("INSERT INTO grants VALUES ('synthetic-grant')")
             self.assertIn("oauth",backup.sources_for_backup())
             backup.run()
-            snapshots=list(backup.BACKUPS.glob("oauth-*.sqlite3"))
+            snapshots=list(backup.BACKUPS.glob("snapshot-*/oauth.sqlite3"))
             self.assertEqual(len(snapshots),1)
             with sqlite_connect(snapshots[0]) as db:
                 self.assertEqual(db.execute("SELECT token FROM grants").fetchone()[0],"synthetic-grant")
@@ -89,6 +91,60 @@ class BackupRegressionTests(unittest.TestCase):
         dates={p.name.split("-")[1] for p in self.root.glob("wallos-*.sqlite3")}
         self.assertIn((now-timedelta(days=3)).strftime("%Y%m%d"),dates)
         self.assertNotIn((now-timedelta(days=31)).strftime("%Y%m%d"),dates)
+
+    def test_failed_backup_preserves_a_completed_set_and_marks_its_copy_only(self):
+        finance = self.root / "finance.sqlite3"
+        wallos = self.root / "wallos.db"
+        with sqlite_connect(finance) as db:
+            db.execute("CREATE TABLE ledger_settings(key TEXT PRIMARY KEY, value TEXT)")
+        with sqlite_connect(wallos) as db:
+            db.execute("CREATE TABLE open_margin_calendar_feeds(owner_id INTEGER, token_hash TEXT)")
+            db.execute("INSERT INTO open_margin_calendar_feeds VALUES(1,'synthetic_hash')")
+        folder = self.root / "backups"
+        with patch.multiple(backup, SOURCES={"transactions": finance, "wallos": wallos},
+                            OAUTH_DB=self.root / "missing-oauth.sqlite3", BACKUPS=folder):
+            backup.run()
+            completed, = folder.glob("snapshot-*")
+            snapshot = backup.snapshot_one
+
+            def fail_second(src, dest, **kwargs):
+                if src == wallos:
+                    raise RuntimeError("synthetic snapshot failure")
+                return snapshot(src, dest, **kwargs)
+
+            with patch.object(backup, "snapshot_one", side_effect=fail_second):
+                with self.assertRaisesRegex(RuntimeError, "synthetic snapshot failure"):
+                    backup.run()
+            self.assertEqual(list(folder.iterdir()), [completed])
+            key = "SELECT value FROM ledger_settings WHERE key='restore_requires_new_sync_id'"
+            with sqlite_connect(completed / "transactions.sqlite3") as restored:
+                self.assertEqual(restored.execute(key).fetchone(), ("1",))
+            with sqlite_connect(finance) as original:
+                self.assertIsNone(original.execute(key).fetchone())
+            with sqlite_connect(completed / "wallos.sqlite3") as restored:
+                self.assertEqual(restored.execute("SELECT count(*) FROM open_margin_calendar_feeds").fetchone(), (0,))
+            with sqlite_connect(wallos) as original:
+                self.assertEqual(original.execute("SELECT count(*) FROM open_margin_calendar_feeds").fetchone(), (1,))
+
+    def test_backup_waits_for_subscription_write_to_finish(self):
+        finance = self.root / "finance.sqlite3"
+        wallos = self.root / "wallos.db"
+        gate = finance.with_suffix(".subscription-operations.sqlite3")
+        folder = self.root / "backups"
+        for database in (finance, wallos):
+            with sqlite_connect(database) as db:
+                db.execute("CREATE TABLE fixture(value TEXT)")
+        with patch.multiple(backup, SOURCES={"transactions": finance, "wallos": wallos},
+                            OAUTH_DB=self.root / "missing.sqlite3", BACKUPS=folder):
+            with ThreadPoolExecutor(max_workers=1) as executor, sqlite_connect(gate) as writer:
+                writer.execute("BEGIN IMMEDIATE")
+                task = executor.submit(backup.run)
+                with self.assertRaises(FutureTimeout):
+                    task.result(timeout=0.25)
+                self.assertFalse(list(folder.glob("snapshot-*")))
+                writer.rollback()
+                task.result(timeout=5)
+        self.assertEqual(len(list(folder.glob("snapshot-*/manifest.json"))), 1)
 
 if __name__=="__main__":
     unittest.main()

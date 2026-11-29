@@ -118,7 +118,7 @@ winget install --id JRSoftware.InnoSetup --exact
 
 `Build-Installer.ps1` locates `ISCC.exe` in Program Files, the registry, PATH or the winget package cache. It writes `OpenMargin-Setup.exe` and `OpenMargin-Setup.exe.sha256` under `installer/Output` by default. The installer is unsigned by design for v1; publish the SHA256 and SmartScreen guidance with every Release.
 
-The Inno Setup script shows the directory page and defaults to `D:\OpenMargin\app` (then `E:\OpenMargin\app`, then `<system drive>\OpenMargin\app`); users can install on any drive. It creates the start-menu shortcuts “清衡设置” and “清衡账本”, reserves the loopback wizard ports, and never ships `secrets/` or `.env`. After a normal or silent install it starts the wizard elevated (reusing the installer's one UAC) and opens the browser through `explorer.exe` at the original user's integrity level; `/NOELEVATE` runs the wizard user-level and `/NOAUTOSTART` skips it. The wizard remains loopback-only and token-authenticated; the token URL file is ACL-restricted and deleted after the handoff. The environment check measures the actual install drive and the Docker Desktop WSL data drive separately (install: fail <2GB / warn <5GB; Docker data: fail <3GB / warn <5GB).
+The Inno Setup script shows the directory page and defaults to `D:\OpenMargin\app` (then `E:\OpenMargin\app`, then `<system drive>\OpenMargin\app`). It creates the start-menu shortcuts “清衡设置” and “清衡账本” and excludes `secrets/` and `.env`. After a normal or silent install, the launcher starts from the original user's session and can show a UAC prompt to configure that user's access. It reserves one loopback port and opens the browser through `explorer.exe`. `/NOELEVATE` runs the wizard at user level after access has been provisioned, and `/NOAUTOSTART` skips the launcher. The wizard listens on loopback, requires a token, and restricts its handoff file to the original account and local administrators. The environment check measures the actual install drive and the Docker Desktop WSL data drive separately (install: fail <2GB / warn <5GB; Docker data: fail <3GB / warn <5GB).
 
 ## 离线镜像包 / Offline Docker bundle
 
@@ -157,8 +157,8 @@ version-matched Release asset, prints the expected SHA256, and offers “我已�
   absolute/traversal/ADS names plus symlink and hardlink entries before extracting to
   a private temp directory. It then validates `manifest.json` (`kind`, `schema`,
   `version`, non-empty `images`) and `images.tar`, runs `docker load -i images.tar`,
-  and records `offlineImported=true`. The next `deploy` automatically passes
-  `--no-build`; the downloaded archive is never deleted.
+  and records `offlineImported=true`. An installed release checks the bundle version,
+  revision and local images before deploying without building or pulling. The downloaded archive remains available.
 - A failed import returns `action_required` with a specific code (`DOCKER_MISSING`,
   `DOCKER_NOT_RUNNING`, `SHA256_MISMATCH`, `ARCHIVE_UNSAFE`, `MANIFEST_INVALID`,
   `VERSION_MISMATCH`, `DOCKER_LOAD_FAILED`, ...). No file contents are logged.

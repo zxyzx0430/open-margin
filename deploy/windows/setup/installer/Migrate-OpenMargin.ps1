@@ -14,7 +14,7 @@
       -CopySecrets  copy old secrets/ into the new app root (skips existing files)
 
     Every action requires -Yes. The script never deletes files or Docker
-    volumes, never runs the compose down command, and never uninstalls anything.
+    volumes and never uninstalls anything.
 
 .PARAMETER OldAppRoot
     Previous install root. Auto-detected from the Inno Setup uninstall entry and
@@ -60,6 +60,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../lib/DockerTarget.ps1')
+$dockerTarget = @(Get-OmLocalDockerArguments)
 $AppId = '{9D2D6B5A-7C4E-4F9A-9B3D-2E6F8A1C0D77}'
 $ProjectName = 'personal-finance-system'
 $WatchdogTask = 'OpenMarginWatchdog'
@@ -176,7 +178,7 @@ function Get-DockerLines {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $output = & $DockerPath @Arguments 2>&1
+        $output = & $DockerPath @dockerTarget @Arguments 2>&1
         if ($LASTEXITCODE -ne 0) { return @() }
         return @($output | Where-Object { $_ -ne $null -and ([string]$_).Trim() -ne '' })
     } catch {
@@ -368,20 +370,30 @@ function Stop-OldInstall {
     if (-not $DockerPath) {
         throw '未找到 docker 命令。请先安装/启动 Docker Desktop。'
     }
+    if (-not (Test-OmDockerProjectOwner -DockerPath $DockerPath -ProjectName $ProjectName -AppRoot $SourceRoot)) {
+        throw '旧项目不在本机 Linux 引擎上，或运行目录与此次迁移目标不匹配。'
+    }
 
-    Write-Section '停止旧 compose 项目（保留容器、镜像和数据卷）'
+    Write-Section '停止并移除旧项目的容器（保留镜像和数据卷）'
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $DockerPath compose --project-directory $SourceRoot --project-name $ProjectName -f $compose stop 2>&1 | Out-Null
+        & $DockerPath @dockerTarget compose --project-directory $SourceRoot --project-name $ProjectName -f $compose --profile windows-private-sync --profile windows-public-sync down 2>&1 | Out-Null
         $stopExitCode = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $previous
     }
     if ($stopExitCode -ne 0) {
-        Write-WarnLine ('docker compose stop 返回退出码 ' + $stopExitCode + '；请手动检查 docker compose ps。')
+        throw ('停止旧项目失败。退出码：' + $stopExitCode)
     } else {
         Write-InfoLine '旧容器已停止；数据卷和 secrets 均未删除。'
+        if (Get-OmDockerRecordedRoot $DockerPath $ProjectName) {
+            $null = & $DockerPath @dockerTarget volume rm (Get-OmDockerOwnerVolume $ProjectName) 2>&1
+            if ($LASTEXITCODE -ne 0) { throw '无法转移安装目录登记。' }
+        }
+        if (-not (Register-OmDockerProjectRoot $DockerPath $ProjectName $NewAppRoot)) {
+            throw '无法登记新目录。账本卷仍保留，请从迁移助手重试。'
+        }
     }
 
     $watchdog = Invoke-Schtasks -Arguments @('/Query', '/TN', $WatchdogTask)

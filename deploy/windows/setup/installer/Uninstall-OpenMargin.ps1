@@ -8,8 +8,7 @@
     Called from [UninstallRun], which Inno Setup executes as the first uninstall
     step while the installed scripts still exist. The script:
       - stops the hidden wizard server belonging to this app root,
-      - stops the watchdog process and uninstalls the OpenMarginWatchdog task
-        through `open-margin-setup.ps1 uninstall-watchdog`,
+      - stops the watchdog process and uninstalls the OpenMarginWatchdog task,
       - removes only this project's Tailscale Funnel/Serve route (the engine
         module refuses to touch foreign routes),
       - stops the compose project with `docker compose ... down` (never -v,
@@ -68,22 +67,30 @@ $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 . (Join-Path $PSScriptRoot 'Lifecycle.Common.ps1')
 
+function Trace-Uninstall([string]$Step) {
+    if ($env:OPENMARGIN_UNINSTALL_TRACE -eq '1') { Write-Host $Step }
+}
+
+Trace-Uninstall 'Locate installation state'
 if (-not $AppRoot) {
     $candidate = Join-Path $PSScriptRoot '..\..\..\..'
     try { $AppRoot = (Resolve-Path $candidate).Path } catch { $AppRoot = $candidate }
 }
-if (-not $StateRoot) { $StateRoot = Join-Path $env:LOCALAPPDATA 'OpenMargin' }
+if (-not $StateRoot) {
+    $owner = Get-OmInstallOwner $AppRoot
+    $StateRoot = if ($owner.StateRoot) { $owner.StateRoot } else { Join-Path $env:LOCALAPPDATA 'OpenMargin' }
+}
 $AppRoot = Get-OmLcFullPath $AppRoot
 $StateRoot = Get-OmLcFullPath $StateRoot
 $setupRoot = Split-Path -Parent $PSScriptRoot
-$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-if (-not (Test-Path $powershell)) { $powershell = 'powershell.exe' }
+$modulePath = Join-Path $setupRoot 'OpenMargin.Setup.psd1'
 
 $actions = [System.Collections.Generic.List[object]]::new()
 $warnings = [System.Collections.Generic.List[string]]::new()
 
 # 1. Hidden wizard server. Only the process whose command line points at this
 # app root is stopped; unrelated PowerShell windows are never touched.
+Trace-Uninstall 'Check wizard process'
 $wizardStatus = Get-OmLcWizardStatus -AppRoot $AppRoot -StateRoot $StateRoot
 $wizardProcesses = @(Get-OmLcWizardProcesses -AppRoot $AppRoot)
 if ($wizardProcesses.Count -gt 0) {
@@ -124,6 +131,7 @@ if ($null -ne $wizardStatus.state) {
 }
 
 # 2. Watchdog process and scheduled task.
+Trace-Uninstall 'Check watchdog process'
 if (-not $SkipWatchdog) {
     $watchdogProcesses = @(Get-OmLcWatchdogProcesses -StateRoot $StateRoot -AppRoot $AppRoot)
     if ($watchdogProcesses.Count -gt 0) {
@@ -138,32 +146,22 @@ if (-not $SkipWatchdog) {
 if ($SkipWatchdogTask) {
     $actions.Add((New-OmLcAction -Name 'watchdog task' -Status 'skipped' -Detail 'skipped by -SkipWatchdogTask'))
 } else {
-    # Prefer the documented CLI entry point; it also clears watchdog state.
-    $cli = Join-Path $setupRoot 'open-margin-setup.ps1'
-    if (Test-Path $cli) {
-        $cliArgs = @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $cli,
-            'uninstall-watchdog', '--state-root', $StateRoot, '--repo-root', $AppRoot, '--json'
-        )
-        if ($DryRun) { $cliArgs += '--dry-run' }
+    Trace-Uninstall 'Remove watchdog task'
+    if (Test-Path -LiteralPath $modulePath) {
         try {
-            $cliOutput = & $powershell @cliArgs 2>&1 | Out-String
-            $cliCode = $LASTEXITCODE
-            $code = $null
-            try {
-                $parsed = $cliOutput.Trim() | ConvertFrom-Json
-                if ($parsed.PSObject.Properties['code']) { $code = [string]$parsed.code }
-            } catch { }
-            $status = 'done'
-            if ($cliCode -ne 0 -or $code -eq 'WATCHDOG_REMOVE_FAILED') { $status = 'failed' }
-            if ($DryRun) { $status = 'planned' }
-            $actions.Add((New-OmLcAction -Name 'watchdog task' -Status $status -Detail ('open-margin-setup.ps1 uninstall-watchdog exit ' + $cliCode + ' ' + [string]$code)))
-            if ($status -eq 'failed') {
+            Import-Module $modulePath -DisableNameChecking -ErrorAction Stop
+            $watchdog = Uninstall-OmWatchdog -TaskName $TaskName -StateRoot $StateRoot -DryRun:$DryRun
+            $status = if ($DryRun) { 'planned' } elseif ($watchdog.ok) { 'done' } else { 'failed' }
+            $actions.Add((New-OmLcAction -Name 'watchdog task' -Status $status -Detail ([string]$watchdog.code + ' ' + [string]$watchdog.message)))
+            if (-not $watchdog.ok) {
                 $warnings.Add('watchdog task removal failed; remove OpenMarginWatchdog in Task Scheduler manually')
+            } elseif (-not $DryRun -and (Test-Path -LiteralPath (Join-Path $StateRoot 'setup-state.json'))) {
+                Initialize-OmPaths -StateRoot $StateRoot -RepoRoot $AppRoot
+                $null = Set-OmStateValue -Name watchdogInstalled -Value $false
             }
         } catch {
             $actions.Add((New-OmLcAction -Name 'watchdog task' -Status 'failed' -Detail $_.Exception.Message))
-            $warnings.Add('watchdog CLI failed: ' + $_.Exception.Message)
+            $warnings.Add('watchdog cleanup failed: ' + $_.Exception.Message)
         }
     } else {
         $actions.Add((Remove-OmLcScheduledTask -TaskName $TaskName -DryRun:$DryRun))
@@ -172,15 +170,15 @@ if ($SkipWatchdogTask) {
 
 # 3. Tailscale Funnel/Serve route. The engine module only removes our own route
 # and returns FOREIGN_* instead of touching somebody else's Serve/Funnel.
+Trace-Uninstall 'Check Tailscale routes'
 if ($SkipFunnel) {
     $actions.Add((New-OmLcAction -Name 'funnel' -Status 'skipped' -Detail 'skipped by -SkipFunnel'))
 } else {
-    $modulePath = Join-Path $setupRoot 'OpenMargin.Setup.psd1'
     if (-not (Test-Path $modulePath)) {
         $actions.Add((New-OmLcAction -Name 'funnel' -Status 'skipped' -Detail 'setup engine module not found'))
     } else {
         try {
-            Import-Module $modulePath -Force -DisableNameChecking
+            Import-Module $modulePath -DisableNameChecking -ErrorAction Stop
             Initialize-OmPaths -StateRoot $StateRoot -RepoRoot $AppRoot
             $gatewayPort = 18768
             try {
@@ -224,6 +222,7 @@ if ($SkipFunnel) {
 }
 
 # 4. Compose project. `down` without -v: named volumes keep ledger data.
+Trace-Uninstall 'Check Docker project'
 if ($SkipCompose) {
     $actions.Add((New-OmLcAction -Name 'compose down' -Status 'skipped' -Detail 'skipped by -SkipCompose'))
 } else {
@@ -232,6 +231,7 @@ if ($SkipCompose) {
 
 # 5. Loopback URL ACL reservations. The narrow installer reservation is only
 # needed for the un-elevated wizard path; removing it does not affect data.
+Trace-Uninstall 'Remove URL reservations'
 if ($SkipUrlAcl) {
     $actions.Add((New-OmLcAction -Name 'url acl' -Status 'skipped' -Detail 'skipped by -SkipUrlAcl'))
 } else {
@@ -239,17 +239,15 @@ if ($SkipUrlAcl) {
     if (-not (Test-Path $aclScript)) {
         $actions.Add((New-OmLcAction -Name 'url acl' -Status 'skipped' -Detail 'Install-UrlAcl.ps1 not found'))
     } else {
-        $aclArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $aclScript, '-Remove')
-        if ($DryRun) { $aclArgs += '-DryRun' }
         try {
-            $aclOutput = & $powershell @aclArgs 2>&1 | Out-String
+            $aclOutput = & $aclScript -AppRoot $AppRoot -Remove -DryRun:$DryRun 2>&1 | Out-String
             $aclCode = $LASTEXITCODE
             $status = 'done'
             if ($DryRun) { $status = 'planned' }
             elseif ($aclCode -ne 0) { $status = 'failed' }
             $actions.Add((New-OmLcAction -Name 'url acl' -Status $status -Detail ('exit ' + $aclCode + '; ' + $aclOutput)))
             if ($status -eq 'failed') {
-                $warnings.Add('URL ACL removal failed; the reservation is harmless but can be removed with: netsh http delete urlacl url=http://127.0.0.1:18770/')
+                $warnings.Add('An Open Margin URL reservation could not be removed. See the action details.')
             }
         } catch {
             $actions.Add((New-OmLcAction -Name 'url acl' -Status 'failed' -Detail $_.Exception.Message))
@@ -259,6 +257,7 @@ if ($SkipUrlAcl) {
 }
 
 # 6. Summary: what was done, what remains, and how to remove it manually.
+Trace-Uninstall 'Write uninstall summary'
 $secretsPath = Join-Path $AppRoot 'secrets'
 $envPath = Join-Path $AppRoot '.env'
 $composePath = Join-Path $AppRoot 'compose.yaml'
