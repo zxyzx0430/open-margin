@@ -1563,13 +1563,13 @@ private fun CalendarListDrawer(
         )
         "$typeLabel ${formatCny(it.amountCents)}"
     }
+    val rangeTotals = remember(transactions) { calendarSelectionTotals(transactions) }
     val title = calendarDrawerTitle(
         calendarDateRangeLabel(start, end, english),
-        transactions.size,
+        rangeTotals.includedCount,
         english,
         singleDaySummary = dayAmountLabel,
     )
-    val rangeTotals = remember(transactions) { calendarSelectionTotals(transactions) }
 
     val drawerShape = RoundedCornerShape(22.dp)
 

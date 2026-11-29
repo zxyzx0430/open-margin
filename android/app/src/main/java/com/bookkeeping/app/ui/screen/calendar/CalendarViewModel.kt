@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.bookkeeping.app.data.budget.BudgetMonth
 import com.bookkeeping.app.data.local.entity.SubscriptionEntity
 import com.bookkeeping.app.data.local.entity.TransactionEntity
+import com.bookkeeping.app.data.repository.CaptureMergePolicy
 import com.bookkeeping.app.data.repository.TransactionRepository
 import com.bookkeeping.app.data.subscription.RecurringCandidateDetector
 import com.bookkeeping.app.data.subscription.SubscriptionFxRates
@@ -40,6 +41,9 @@ data class MonthlyRenewalSummary(
     val remainingUnpaidCnyCents: Long = 0L,
 )
 
+internal fun calendarIndexableTransactions(rows: List<TransactionEntity>): List<TransactionEntity> =
+    rows.filterNot { it.syncDeleted || CaptureMergePolicy.isAutoMergedDuplicate(it) }
+
 @HiltViewModel
 class CalendarViewModel @Inject constructor(
     repository: TransactionRepository,
@@ -54,7 +58,8 @@ class CalendarViewModel @Inject constructor(
 
     internal val indexedTransactions: StateFlow<CalendarLedgerSnapshot> = transactions
         .map { rows ->
-            CalendarLedgerSnapshot(rows, rows.asSequence().filterNot { it.syncDeleted }.groupBy { dateOf(it.timestamp) })
+            val indexableRows = calendarIndexableTransactions(rows)
+            CalendarLedgerSnapshot(indexableRows, indexableRows.groupBy { dateOf(it.timestamp) })
         }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), CalendarLedgerSnapshot())
 
