@@ -155,6 +155,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: windows-installed-payload-${{ github.run_number }}
+      - name: Match the Windows installer and Linux build identities
+        shell: pwsh
+        run: |
+          $identity = @(tar -xOf installed-payload.tar windows-release.txt)
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read installed release identity' }
+          . ./deploy/windows/setup/lib/ReleaseIdentity.ps1
+          if ($identity.Count -ne 2 -or $identity[1].Trim() -cne (Get-OmBuildRevision -RepoRoot $PWD.Path)) {
+            throw 'The Windows installer revision must match the Linux offline bundle revision'
+          }
       - name: Build and smoke-test the exact payload installed on Windows
         run: |
           set -euo pipefail

@@ -46,6 +46,22 @@ Describe 'Windows release activation and ownership' {
         }
     }
 
+    It 'uses the same release identity for LF and CRLF builds' {
+        foreach ($directory in @('backend', 'deploy/windows', 'deploy/wallos-extension')) {
+            $null = New-Item -ItemType Directory -Path (Join-Path $script:root $directory) -Force
+        }
+        $files = @('compose.yaml', '.dockerignore', 'deploy/windows/private-sync-gateway.conf',
+            'deploy/windows/public-sync-gateway.conf', 'backend/app.py', 'deploy/wallos-extension/Dockerfile')
+        foreach ($file in $files) {
+            [IO.File]::WriteAllText((Join-Path $script:root $file), "first`nsecond`n")
+        }
+        $revision = Get-OmBuildRevision -RepoRoot $script:root
+        foreach ($file in $files) {
+            [IO.File]::WriteAllText((Join-Path $script:root $file), "first`r`nsecond`r`n")
+        }
+        Get-OmBuildRevision -RepoRoot $script:root | Should -BeExactly $revision
+    }
+
     It 'retains an existing private gateway profile during release activation' {
         Mock -ModuleName OpenMargin.Setup Invoke-OmDockerCompose { [pscustomobject]@{exitCode=0; output='0123456789ab'} }
         (Get-OmWindowsGatewayProfile -RepoRoot $script:root -ProjectName 'synthetic-project') | Should -Be 'windows-private-sync'

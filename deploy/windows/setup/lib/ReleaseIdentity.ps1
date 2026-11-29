@@ -25,7 +25,7 @@ function Get-OmBuildRevision {
         $names = [string[]]$parts
         [Array]::Sort($names, [StringComparer]::Ordinal)
         $manifest = foreach ($name in $names) {
-            $body = [IO.File]::ReadAllText((Join-Path $RepoRoot $name)) -replace "\r\n", "\n"
+            $body = [IO.File]::ReadAllText((Join-Path $RepoRoot $name)).Replace("`r`n", "`n")
             $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($body))).Replace('-', '')
             $name + '=' + $hash
         }
