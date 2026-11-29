@@ -67,6 +67,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.bookkeeping.app.notification.CaptureNotificationOpenRequest
 import com.bookkeeping.app.notification.NotificationListenerHelper
 import com.bookkeeping.app.i18n.AppLanguage
 import com.bookkeeping.app.onboarding.OnboardingViewModel
@@ -145,7 +146,11 @@ import com.bookkeeping.app.ui.screen.transactions.VoiceEntryRequest
 // 根 NavHost：底部 tab 切换
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
-fun RootNavigation(onOnboardingVisibilityChanged: (Boolean) -> Unit = {}) {
+fun RootNavigation(
+    onOnboardingVisibilityChanged: (Boolean) -> Unit = {},
+    notificationTransactionOpen: CaptureNotificationOpenRequest? = null,
+    onNotificationTransactionOpenConsumed: (Long) -> Unit = {},
+) {
     val navController = rememberNavController()
     var pendingLedgerDrilldown by remember { mutableStateOf<StatsLedgerDrilldown?>(null) }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -226,6 +231,14 @@ fun RootNavigation(onOnboardingVisibilityChanged: (Boolean) -> Unit = {}) {
     var activeDetailId by rememberSaveable { mutableStateOf<Long?>(null) }
     fun openTransaction(id: Long) {
         activeDetailId = id
+    }
+    LaunchedEffect(notificationTransactionOpen, tour) {
+        val request = notificationTransactionOpen ?: return@LaunchedEffect
+        if (tour == TourState.Loading) return@LaunchedEffect
+
+        // Drop notification opens during onboarding; do not replay them after the tour.
+        if (tour != TourState.Showing) openTransaction(request.transactionId)
+        onNotificationTransactionOpenConsumed(request.sequence)
     }
     // 长按 FAB 达到录音阈值就打开面板；开着的时候禁掉 FAB 的新按压。
     var voiceSheetOpen by remember { mutableStateOf(false) }
