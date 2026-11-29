@@ -68,6 +68,11 @@ $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 . (Join-Path $PSScriptRoot 'Lifecycle.Common.ps1')
 
+function Trace-Uninstall([string]$Step) {
+    if ($env:OPENMARGIN_UNINSTALL_TRACE -eq '1') { Write-Host $Step }
+}
+
+Trace-Uninstall 'Locate installation state'
 if (-not $AppRoot) {
     $candidate = Join-Path $PSScriptRoot '..\..\..\..'
     try { $AppRoot = (Resolve-Path $candidate).Path } catch { $AppRoot = $candidate }
@@ -87,6 +92,7 @@ $warnings = [System.Collections.Generic.List[string]]::new()
 
 # 1. Hidden wizard server. Only the process whose command line points at this
 # app root is stopped; unrelated PowerShell windows are never touched.
+Trace-Uninstall 'Check wizard process'
 $wizardStatus = Get-OmLcWizardStatus -AppRoot $AppRoot -StateRoot $StateRoot
 $wizardProcesses = @(Get-OmLcWizardProcesses -AppRoot $AppRoot)
 if ($wizardProcesses.Count -gt 0) {
@@ -127,6 +133,7 @@ if ($null -ne $wizardStatus.state) {
 }
 
 # 2. Watchdog process and scheduled task.
+Trace-Uninstall 'Check watchdog process'
 if (-not $SkipWatchdog) {
     $watchdogProcesses = @(Get-OmLcWatchdogProcesses -StateRoot $StateRoot -AppRoot $AppRoot)
     if ($watchdogProcesses.Count -gt 0) {
@@ -141,11 +148,12 @@ if (-not $SkipWatchdog) {
 if ($SkipWatchdogTask) {
     $actions.Add((New-OmLcAction -Name 'watchdog task' -Status 'skipped' -Detail 'skipped by -SkipWatchdogTask'))
 } else {
+    Trace-Uninstall 'Remove watchdog task'
     # Prefer the documented CLI entry point; it also clears watchdog state.
     $cli = Join-Path $setupRoot 'open-margin-setup.ps1'
     if (Test-Path $cli) {
         $cliArgs = @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $cli,
+            '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $cli,
             'uninstall-watchdog', '--state-root', $StateRoot, '--repo-root', $AppRoot, '--json'
         )
         if ($DryRun) { $cliArgs += '--dry-run' }
@@ -175,6 +183,7 @@ if ($SkipWatchdogTask) {
 
 # 3. Tailscale Funnel/Serve route. The engine module only removes our own route
 # and returns FOREIGN_* instead of touching somebody else's Serve/Funnel.
+Trace-Uninstall 'Check Tailscale routes'
 if ($SkipFunnel) {
     $actions.Add((New-OmLcAction -Name 'funnel' -Status 'skipped' -Detail 'skipped by -SkipFunnel'))
 } else {
@@ -227,6 +236,7 @@ if ($SkipFunnel) {
 }
 
 # 4. Compose project. `down` without -v: named volumes keep ledger data.
+Trace-Uninstall 'Check Docker project'
 if ($SkipCompose) {
     $actions.Add((New-OmLcAction -Name 'compose down' -Status 'skipped' -Detail 'skipped by -SkipCompose'))
 } else {
@@ -235,6 +245,7 @@ if ($SkipCompose) {
 
 # 5. Loopback URL ACL reservations. The narrow installer reservation is only
 # needed for the un-elevated wizard path; removing it does not affect data.
+Trace-Uninstall 'Remove URL reservations'
 if ($SkipUrlAcl) {
     $actions.Add((New-OmLcAction -Name 'url acl' -Status 'skipped' -Detail 'skipped by -SkipUrlAcl'))
 } else {
@@ -242,7 +253,7 @@ if ($SkipUrlAcl) {
     if (-not (Test-Path $aclScript)) {
         $actions.Add((New-OmLcAction -Name 'url acl' -Status 'skipped' -Detail 'Install-UrlAcl.ps1 not found'))
     } else {
-        $aclArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $aclScript, '-AppRoot', $AppRoot, '-Remove')
+        $aclArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $aclScript, '-AppRoot', $AppRoot, '-Remove')
         if ($DryRun) { $aclArgs += '-DryRun' }
         try {
             $aclOutput = & $powershell @aclArgs 2>&1 | Out-String
@@ -262,6 +273,7 @@ if ($SkipUrlAcl) {
 }
 
 # 6. Summary: what was done, what remains, and how to remove it manually.
+Trace-Uninstall 'Write uninstall summary'
 $secretsPath = Join-Path $AppRoot 'secrets'
 $envPath = Join-Path $AppRoot '.env'
 $composePath = Join-Path $AppRoot 'compose.yaml'

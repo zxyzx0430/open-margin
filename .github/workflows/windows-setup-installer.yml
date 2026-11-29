@@ -122,6 +122,7 @@ jobs:
           $uninstaller = Get-ChildItem -LiteralPath $root -Filter 'unins*.exe' | Select-Object -First 1
           if (-not $uninstaller) { throw 'Uninstaller missing' }
           $uninstallLog = Join-Path $env:RUNNER_TEMP 'openmargin-uninstall.log'
+          $env:OPENMARGIN_UNINSTALL_TRACE = '1'
           $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
           Write-Host 'Running uninstall after successful repair'
           $result = Start-Process $uninstaller.FullName -ArgumentList $args -PassThru -WindowStyle Hidden

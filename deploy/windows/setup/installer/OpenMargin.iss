@@ -164,7 +164,7 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 ; state. waituntilterminated is required so Inno does not delete files while
 ; cleanup is still running. RunOnceId prevents duplicate execution when several
 ; installer versions appended to the uninstall log.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\setup\installer\Uninstall-OpenMargin.ps1"" -AppRoot ""{app}"""; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "OpenMarginLifecycleUninstall"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\deploy\windows\setup\installer\Uninstall-OpenMargin.ps1"" -AppRoot ""{app}"""; Flags: runhidden waituntilterminated skipifdoesntexist logoutput; RunOnceId: "OpenMarginLifecycleUninstall"
 
 [UninstallDelete]
 Type: files; Name: "{app}\windows-release.txt"
