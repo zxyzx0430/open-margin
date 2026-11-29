@@ -1,11 +1,30 @@
 package com.bookkeeping.app.ui.screen.calendar
 
+import com.bookkeeping.app.data.local.entity.TransactionEntity
+import com.bookkeeping.app.data.repository.CaptureMergePolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CalendarListDrawerTest {
+    private fun transaction(
+        id: Long,
+        syncDeleted: Boolean = false,
+        duplicateOfId: Long? = null,
+        remoteReviewStatus: String = "unverified",
+    ) = TransactionEntity(
+        id = id,
+        amountCents = 1_000L,
+        type = "EXPENSE",
+        category = "FOOD",
+        source = "MANUAL",
+        timestamp = id * 1_000L,
+        syncDeleted = syncDeleted,
+        duplicateOfId = duplicateOfId,
+        remoteReviewStatus = remoteReviewStatus,
+    )
+
     @Test
     fun drawerUsesTheRequestedTwoHeightAnchors() {
         assertEquals(0.40f, CALENDAR_DRAWER_COLLAPSED_FRACTION, 0f)
@@ -64,6 +83,75 @@ class CalendarListDrawerTest {
         assertEquals(
             "Nov 15 · 2 items · Expense ¥2.50",
             calendarDrawerTitle("Nov 15", 2, english = true, singleDaySummary = "Expense ¥2.50"),
+        )
+    }
+
+    @Test
+    fun drawerTitleAddsNotCountedHintInChineseOnlyWhenNeeded() {
+        assertEquals(
+            "11月15日 · 1 笔 · 支出 ¥13.00 · 另有 1 笔不计入",
+            calendarDrawerTitle(
+                "11月15日",
+                itemCount = 1,
+                english = false,
+                singleDaySummary = "支出 ¥13.00",
+                notCountedCount = 1,
+            ),
+        )
+        assertEquals(
+            "11月15日 · 1 笔 · 支出 ¥13.00",
+            calendarDrawerTitle(
+                "11月15日",
+                itemCount = 1,
+                english = false,
+                singleDaySummary = "支出 ¥13.00",
+                notCountedCount = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun drawerTitleAddsNotCountedHintInEnglishOnlyWhenNeeded() {
+        assertEquals(
+            "Nov 15 · 1 item · Expense ¥13.00 · 1 not counted",
+            calendarDrawerTitle(
+                "Nov 15",
+                itemCount = 1,
+                english = true,
+                singleDaySummary = "Expense ¥13.00",
+                notCountedCount = 1,
+            ),
+        )
+        assertEquals(
+            "Nov 15 · 1 item · Expense ¥13.00",
+            calendarDrawerTitle(
+                "Nov 15",
+                itemCount = 1,
+                english = true,
+                singleDaySummary = "Expense ¥13.00",
+                notCountedCount = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun calendarIndexOmitsDeletedAndAutoMergedRowsButKeepsPossibleDuplicates() {
+        val kept = transaction(id = 1L)
+        val possibleDuplicate = transaction(
+            id = 2L,
+            duplicateOfId = kept.id,
+            remoteReviewStatus = CaptureMergePolicy.STATUS_POSSIBLE_DUPLICATE,
+        )
+        val autoMergedDuplicate = transaction(
+            id = 3L,
+            duplicateOfId = kept.id,
+            remoteReviewStatus = CaptureMergePolicy.STATUS_MERGED_DUPLICATE,
+        )
+        val deleted = transaction(id = 4L, syncDeleted = true)
+
+        assertEquals(
+            listOf(kept, possibleDuplicate),
+            calendarIndexableTransactions(listOf(kept, possibleDuplicate, autoMergedDuplicate, deleted)),
         )
     }
 

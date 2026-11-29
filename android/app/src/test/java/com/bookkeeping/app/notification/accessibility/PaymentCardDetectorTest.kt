@@ -56,6 +56,35 @@ class PaymentCardDetectorTest {
     }
 
     @Test
+    fun merchantCandidatesIgnoreButtonAndRelativeTimeLabelsButKeepRealMerchant() {
+        val card = wechatLines(
+            "更多 按钮" to 80,
+            "刚刚" to 120,
+            "3分钟前" to 160,
+            "杭州游卡" to 220,
+            "使用零钱支付" to 280,
+            "¥13.00" to 340,
+            "支付成功" to 400,
+            "账单详情" to 460,
+        ).single()
+
+        assertEquals(listOf("杭州游卡"), card.merchantCandidates)
+    }
+
+    @Test
+    fun merchantCandidatesAreEmptyWhenOnlyTwoUiTextRowsCouldBeMerchants() {
+        val card = wechatLines(
+            "更多 按钮" to 80,
+            "刚刚" to 140,
+            "使用零钱支付" to 220,
+            "¥13.00" to 300,
+            "支付成功" to 380,
+        ).single()
+
+        assertTrue(card.merchantCandidates.isEmpty())
+    }
+
+    @Test
     fun parsesWechatBankCardPaymentCard() {
         val card = wechatLines(
             "今天 12:05" to 100,

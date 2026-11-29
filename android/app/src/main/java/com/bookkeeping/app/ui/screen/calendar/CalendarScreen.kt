@@ -312,6 +312,7 @@ internal fun calendarDrawerTitle(
     itemCount: Int,
     english: Boolean,
     singleDaySummary: String? = null,
+    notCountedCount: Int = 0,
 ): String {
     val countLabel = if (english) {
         "$itemCount ${if (itemCount == 1) "item" else "items"}"
@@ -319,7 +320,10 @@ internal fun calendarDrawerTitle(
         "$itemCount 笔"
     }
     val title = "$dateLabel · $countLabel"
-    return if (singleDaySummary.isNullOrBlank()) title else "$title · $singleDaySummary"
+    val withSummary = if (singleDaySummary.isNullOrBlank()) title else "$title · $singleDaySummary"
+    if (notCountedCount <= 0) return withSummary
+    val notCountedLabel = if (english) "$notCountedCount not counted" else "另有 $notCountedCount 笔不计入"
+    return "$withSummary · $notCountedLabel"
 }
 
 internal fun calendarDrawerEmptyLabel(isRange: Boolean, english: Boolean): String = when {
@@ -1563,13 +1567,15 @@ private fun CalendarListDrawer(
         )
         "$typeLabel ${formatCny(it.amountCents)}"
     }
+    val rangeTotals = remember(transactions) { calendarSelectionTotals(transactions) }
+    val notCountedCount = (transactions.size - rangeTotals.includedCount).coerceAtLeast(0)
     val title = calendarDrawerTitle(
         calendarDateRangeLabel(start, end, english),
-        transactions.size,
+        rangeTotals.includedCount,
         english,
         singleDaySummary = dayAmountLabel,
+        notCountedCount = notCountedCount,
     )
-    val rangeTotals = remember(transactions) { calendarSelectionTotals(transactions) }
 
     val drawerShape = RoundedCornerShape(22.dp)
 
