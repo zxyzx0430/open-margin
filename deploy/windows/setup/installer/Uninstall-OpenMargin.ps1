@@ -8,8 +8,7 @@
     Called from [UninstallRun], which Inno Setup executes as the first uninstall
     step while the installed scripts still exist. The script:
       - stops the hidden wizard server belonging to this app root,
-      - stops the watchdog process and uninstalls the OpenMarginWatchdog task
-        through `open-margin-setup.ps1 uninstall-watchdog`,
+      - stops the watchdog process and uninstalls the OpenMarginWatchdog task,
       - removes only this project's Tailscale Funnel/Serve route (the engine
         module refuses to touch foreign routes),
       - stops the compose project with `docker compose ... down` (never -v,
@@ -84,8 +83,7 @@ if (-not $StateRoot) {
 $AppRoot = Get-OmLcFullPath $AppRoot
 $StateRoot = Get-OmLcFullPath $StateRoot
 $setupRoot = Split-Path -Parent $PSScriptRoot
-$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-if (-not (Test-Path $powershell)) { $powershell = 'powershell.exe' }
+$modulePath = Join-Path $setupRoot 'OpenMargin.Setup.psd1'
 
 $actions = [System.Collections.Generic.List[object]]::new()
 $warnings = [System.Collections.Generic.List[string]]::new()
@@ -149,32 +147,21 @@ if ($SkipWatchdogTask) {
     $actions.Add((New-OmLcAction -Name 'watchdog task' -Status 'skipped' -Detail 'skipped by -SkipWatchdogTask'))
 } else {
     Trace-Uninstall 'Remove watchdog task'
-    # Prefer the documented CLI entry point; it also clears watchdog state.
-    $cli = Join-Path $setupRoot 'open-margin-setup.ps1'
-    if (Test-Path $cli) {
-        $cliArgs = @(
-            '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $cli,
-            'uninstall-watchdog', '--state-root', $StateRoot, '--repo-root', $AppRoot, '--json'
-        )
-        if ($DryRun) { $cliArgs += '--dry-run' }
+    if (Test-Path -LiteralPath $modulePath) {
         try {
-            $cliOutput = & $powershell @cliArgs 2>&1 | Out-String
-            $cliCode = $LASTEXITCODE
-            $code = $null
-            try {
-                $parsed = $cliOutput.Trim() | ConvertFrom-Json
-                if ($parsed.PSObject.Properties['code']) { $code = [string]$parsed.code }
-            } catch { }
-            $status = 'done'
-            if ($cliCode -ne 0 -or $code -eq 'WATCHDOG_REMOVE_FAILED') { $status = 'failed' }
-            if ($DryRun) { $status = 'planned' }
-            $actions.Add((New-OmLcAction -Name 'watchdog task' -Status $status -Detail ('open-margin-setup.ps1 uninstall-watchdog exit ' + $cliCode + ' ' + [string]$code)))
-            if ($status -eq 'failed') {
+            Import-Module $modulePath -DisableNameChecking -ErrorAction Stop
+            $watchdog = Uninstall-OmWatchdog -TaskName $TaskName -StateRoot $StateRoot -DryRun:$DryRun
+            $status = if ($DryRun) { 'planned' } elseif ($watchdog.ok) { 'done' } else { 'failed' }
+            $actions.Add((New-OmLcAction -Name 'watchdog task' -Status $status -Detail ([string]$watchdog.code + ' ' + [string]$watchdog.message)))
+            if (-not $watchdog.ok) {
                 $warnings.Add('watchdog task removal failed; remove OpenMarginWatchdog in Task Scheduler manually')
+            } elseif (-not $DryRun -and (Test-Path -LiteralPath (Join-Path $StateRoot 'setup-state.json'))) {
+                Initialize-OmPaths -StateRoot $StateRoot -RepoRoot $AppRoot
+                $null = Set-OmStateValue -Name watchdogInstalled -Value $false
             }
         } catch {
             $actions.Add((New-OmLcAction -Name 'watchdog task' -Status 'failed' -Detail $_.Exception.Message))
-            $warnings.Add('watchdog CLI failed: ' + $_.Exception.Message)
+            $warnings.Add('watchdog cleanup failed: ' + $_.Exception.Message)
         }
     } else {
         $actions.Add((Remove-OmLcScheduledTask -TaskName $TaskName -DryRun:$DryRun))
@@ -187,12 +174,11 @@ Trace-Uninstall 'Check Tailscale routes'
 if ($SkipFunnel) {
     $actions.Add((New-OmLcAction -Name 'funnel' -Status 'skipped' -Detail 'skipped by -SkipFunnel'))
 } else {
-    $modulePath = Join-Path $setupRoot 'OpenMargin.Setup.psd1'
     if (-not (Test-Path $modulePath)) {
         $actions.Add((New-OmLcAction -Name 'funnel' -Status 'skipped' -Detail 'setup engine module not found'))
     } else {
         try {
-            Import-Module $modulePath -Force -DisableNameChecking
+            Import-Module $modulePath -DisableNameChecking -ErrorAction Stop
             Initialize-OmPaths -StateRoot $StateRoot -RepoRoot $AppRoot
             $gatewayPort = 18768
             try {
@@ -253,10 +239,8 @@ if ($SkipUrlAcl) {
     if (-not (Test-Path $aclScript)) {
         $actions.Add((New-OmLcAction -Name 'url acl' -Status 'skipped' -Detail 'Install-UrlAcl.ps1 not found'))
     } else {
-        $aclArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $aclScript, '-AppRoot', $AppRoot, '-Remove')
-        if ($DryRun) { $aclArgs += '-DryRun' }
         try {
-            $aclOutput = & $powershell @aclArgs 2>&1 | Out-String
+            $aclOutput = & $aclScript -AppRoot $AppRoot -Remove -DryRun:$DryRun 2>&1 | Out-String
             $aclCode = $LASTEXITCODE
             $status = 'done'
             if ($DryRun) { $status = 'planned' }
