@@ -89,8 +89,13 @@ jobs:
           . ./deploy/windows/setup/lib/ReleaseIdentity.ps1
           if ($revision -cne (Get-OmBuildRevision -RepoRoot $PWD.Path) -or
               $revision -cne (Get-OmBuildRevision -RepoRoot $root)) { throw 'Release revision mismatch' }
-          tar.exe -cf (Join-Path $env:RUNNER_TEMP 'installed-payload.tar') -C $root .dockerignore compose.yaml windows-release.txt backend deploy
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to archive installed payload' }
+          Push-Location -LiteralPath $root
+          try {
+            tar.exe -cf (Join-Path $env:RUNNER_TEMP 'installed-payload.tar') .dockerignore compose.yaml windows-release.txt backend deploy
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to archive installed payload' }
+          } finally {
+            Pop-Location
+          }
 
       - name: Upload installed payload
         uses: actions/upload-artifact@v4

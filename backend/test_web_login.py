@@ -2,6 +2,7 @@
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from testutil import connect as sqlite_connect
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from config import PUBLIC_ORIGIN
 class WebLoginTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        self.enterContext(patch.object(oauth, "OAUTH_DB", Path(self.temp.name) / "oauth.sqlite3"))
         self.original_db,self.original_user_db=core.DB,oauth.WALLOS_DB
         core.DB=Path(self.temp.name)/"finance.sqlite3"
         oauth.WALLOS_DB=Path(self.temp.name)/"wallos.sqlite3"
@@ -53,7 +55,6 @@ class WebLoginTests(unittest.TestCase):
         safe=self.client.post("/api/v1/subscriptions",json=subscription,
                         headers=self.headers,cookies=session)
         self.assertEqual(safe.status_code,410,safe.text)
-        from unittest.mock import patch
         with patch("wallos_api.get_all",return_value=[]):
             self.assertEqual(self.client.get("/api/v1/subscriptions",cookies=session).json()["items"],[])
         signout=self.client.post("/auth/logout",headers=self.headers,cookies=session)
