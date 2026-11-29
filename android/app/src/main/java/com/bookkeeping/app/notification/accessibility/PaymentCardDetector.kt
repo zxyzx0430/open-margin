@@ -219,6 +219,12 @@ object PaymentCardDetector {
         "记账日报", "Transactions", "Payment Services", "Coupon",
         "切换到发消息", "查看明细", "日报设置", "留言复购", "咨询", "客服",
     )
+    private val MERCHANT_UI_ACTIONS = setOf(
+        "更多", "按钮", "查看", "展开", "收起", "分享", "刷新", "上一步", "下一步", "确定", "取消",
+    )
+    private val MERCHANT_RELATIVE_TIME = Regex(
+        """^(?:刚刚|[\d零〇一二三四五六七八九十百两]+\s*(?:秒|分钟|小时|天)前)$""",
+    )
     private val KIND_MARKERS = listOf(
         "支付成功", "付款成功", "交易成功", "支付完成", "付款完成", "已支付", "已付款",
         "消费成功", "扣款成功", "使用零钱支付", "使用银行卡支付", "通过零钱扣款",
@@ -1251,6 +1257,9 @@ object PaymentCardDetector {
 
     private fun isMerchantCandidate(text: String): Boolean {
         if (text.length !in 2..40) return false
+        val trimmedText = text.trim()
+        if (trimmedText in MERCHANT_UI_ACTIONS || trimmedText.endsWith("按钮")) return false
+        if (MERCHANT_RELATIVE_TIME.matches(trimmedText)) return false
         if (parseAmount(text) != null) return false
         if (ONLY_PUNCT_OR_NUMBERS.matches(text)) return false
         if (MONTH_HEADER.matches(text)) return false

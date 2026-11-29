@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -20,7 +21,7 @@ import java.util.Locale
 object CaptureNotifier {
     private const val CHANNEL_ID = "capture_success_channel"
     private const val BASE_NOTIFICATION_ID = 2000
-    private const val OPEN_APP_REQUEST_CODE = 2000
+    internal const val EXTRA_TRANSACTION_ID = CaptureNotificationOpenContract.EXTRA_TRANSACTION_ID
 
     fun notifySaved(
         context: Context,
@@ -44,11 +45,17 @@ object CaptureNotifier {
         }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            // Intent data is part of PendingIntent identity; it keeps this family
+            // isolated from other MainActivity notifications that use fixed codes.
+            data = Uri.parse("open-margin://capture-transaction/${transaction.id}")
+            putExtra(EXTRA_TRANSACTION_ID, transaction.id)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
-            OPEN_APP_REQUEST_CODE,
+            CaptureNotificationOpenContract.requestCode(transaction.id),
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

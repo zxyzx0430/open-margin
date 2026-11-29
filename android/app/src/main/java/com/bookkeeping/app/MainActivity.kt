@@ -1,6 +1,7 @@
 package com.bookkeeping.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
@@ -15,6 +16,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,17 +25,24 @@ import com.bookkeeping.app.capture.screenshot.ScreenshotWatchController
 import com.bookkeeping.app.data.diagnostics.ServiceHealthLog
 import com.bookkeeping.app.data.settings.SettingsPreferences
 import com.bookkeeping.app.i18n.tr
+import com.bookkeeping.app.notification.CaptureNotificationOpenContract
+import com.bookkeeping.app.notification.CaptureNotificationOpenRequest
 import com.bookkeeping.app.notification.KeepAliveService
 import com.bookkeeping.app.ui.navigation.RootNavigation
 import com.bookkeeping.app.ui.theme.BookkeepingAppTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
 
 // @AndroidEntryPoint = 让 Hilt 能给这个 Activity 及其下属 Composable 注入依赖
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
 
     @Inject lateinit var settings: SettingsPreferences
+
+    // The sequence distinguishes repeated taps on the same transaction notification.
+    private val pendingTransactionId = MutableStateFlow<CaptureNotificationOpenRequest?>(null)
+    private var transactionOpenSequence = 0L
 
     // Android 13+ 必须运行时申请 POST_NOTIFICATIONS，否则前台服务的常驻通知不可见
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -42,6 +51,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        updatePendingTransactionId(intent)
         val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val transparent = Color.TRANSPARENT
@@ -58,6 +68,10 @@ class MainActivity : AppCompatActivity() {
             },
         )
 
+        // Preserve edge-to-edge navigation; avoid the OS contrast scrim turning
+        // the gesture area into a separate gray pedestal.
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+
         val showNotificationPermissionIntro = shouldShowNotificationPermissionIntro()
 
         // 如果用户开了「常驻通知保活」就启动前台服务。
@@ -67,15 +81,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         setContent {
+            val notificationTransactionOpen by pendingTransactionId.collectAsState()
             BookkeepingAppTheme {
                 var showPermissionIntro by remember {
                     mutableStateOf(showNotificationPermissionIntro)
                 }
                 var onboardingResolved by remember { mutableStateOf(false) }
-                RootNavigation(onOnboardingVisibilityChanged = { visible ->
-                    onboardingResolved = true
-                    if (visible) showPermissionIntro = false
-                })
+                RootNavigation(
+                    onOnboardingVisibilityChanged = { visible ->
+                        onboardingResolved = true
+                        if (visible) showPermissionIntro = false
+                    },
+                    notificationTransactionOpen = notificationTransactionOpen,
+                    onNotificationTransactionOpenConsumed = ::consumeNotificationTransactionOpen,
+                )
                 if (onboardingResolved && showPermissionIntro) {
                     AlertDialog(
                         onDismissRequest = { showPermissionIntro = false },
@@ -106,6 +125,39 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        updatePendingTransactionId(intent)
+    }
+
+    private fun updatePendingTransactionId(intent: Intent) {
+        val transactionId = CaptureNotificationOpenContract.transactionIdFromExtra(
+            hasExtra = intent.hasExtra(CaptureNotificationOpenContract.EXTRA_TRANSACTION_ID),
+            getLongExtra = {
+                intent.getLongExtra(CaptureNotificationOpenContract.EXTRA_TRANSACTION_ID, 0L)
+            },
+        )
+        if (transactionId == null) {
+            pendingTransactionId.value = null
+            return
+        }
+        transactionOpenSequence += 1L
+        pendingTransactionId.value = CaptureNotificationOpenRequest(
+            transactionId = transactionId,
+            sequence = transactionOpenSequence,
+        )
+    }
+
+    private fun consumeNotificationTransactionOpen(sequence: Long) {
+        val pending = pendingTransactionId.value ?: return
+        if (pending.sequence != sequence) return
+
+        pendingTransactionId.value = null
+        // Prevent Activity recreation from replaying an already-consumed launch intent.
+        intent?.removeExtra(CaptureNotificationOpenContract.EXTRA_TRANSACTION_ID)
     }
 
     override fun onStart() {
