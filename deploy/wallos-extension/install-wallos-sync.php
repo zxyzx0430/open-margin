@@ -1,6 +1,9 @@
 <?php
 /** Patch the pinned Wallos image and fail the build on upstream drift. */
 function replace_once(string $needle, string $replacement, string $source): string {
+    // Windows checkouts can put CRLF in the nowdoc patch literals.
+    $needle = str_replace("\r\n", "\n", $needle);
+    $replacement = str_replace("\r\n", "\n", $replacement);
     if (substr_count($source, $needle) !== 1) {
         throw new RuntimeException('Wallos patch no longer matches the pinned source: ' . $needle);
     }
