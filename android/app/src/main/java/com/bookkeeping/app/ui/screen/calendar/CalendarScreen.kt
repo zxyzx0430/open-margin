@@ -1984,7 +1984,7 @@ private fun CalendarTransactionRow(transaction: TransactionEntity, onClick: () -
                 transaction.duplicateOfId != null -> tr("待确认重复") to StatusTone.WARNING
             transaction.remoteReviewStatus == "transfer" ||
                 (expense && transaction.category == "TRANSFER") -> tr("转账") to StatusTone.NEUTRAL
-            else -> (if (CalendarDateText.isEnglish()) "Excluded" else "已排除") to StatusTone.NEUTRAL
+            else -> tr("不计入") to StatusTone.NEUTRAL
         }
     }
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
