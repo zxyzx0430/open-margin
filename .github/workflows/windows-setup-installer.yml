@@ -106,21 +106,36 @@ jobs:
 
       - name: Verify in-place repair and uninstall preserve data files
         shell: pwsh
+        timeout-minutes: 4
         run: |
           $root = Join-Path $env:RUNNER_TEMP '清衡 clean install'
           $marker = Join-Path $root 'secrets/ci-preserved-marker'
           Set-Content -LiteralPath $marker -Value 'synthetic uninstall fixture'
           $installer = Join-Path $env:RUNNER_TEMP 'openmargin-installer/OpenMargin-Setup.exe'
-          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOAUTOSTART /DIR="' + $root + '"'
+          $repairLog = Join-Path $env:RUNNER_TEMP 'openmargin-repair.log'
+          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOAUTOSTART /DIR="' + $root + '" /LOG="' + $repairLog + '"'
+          Write-Host 'Running in-place repair'
           $repair = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru -WindowStyle Hidden
           if ($repair.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker)) {
             throw 'In-place repair failed or removed the preserved fixture'
           }
           $uninstaller = Get-ChildItem -LiteralPath $root -Filter 'unins*.exe' | Select-Object -First 1
           if (-not $uninstaller) { throw 'Uninstaller missing' }
-          $result = Start-Process $uninstaller.FullName -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru -WindowStyle Hidden
+          $uninstallLog = Join-Path $env:RUNNER_TEMP 'openmargin-uninstall.log'
+          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
+          Write-Host 'Running uninstall after successful repair'
+          $result = Start-Process $uninstaller.FullName -ArgumentList $args -Wait -PassThru -WindowStyle Hidden
           if ($result.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker)) {
             throw 'Uninstall failed or removed the preserved fixture'
+          }
+
+      - name: Show installer lifecycle diagnostics on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          foreach ($log in @('openmargin-repair.log', 'openmargin-uninstall.log')) {
+            $path = Join-Path $env:RUNNER_TEMP $log
+            if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Tail 45 }
           }
 
   installed-payload:
