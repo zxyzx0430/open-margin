@@ -842,6 +842,7 @@ object ScreenshotPageInterpreter {
         val consumed = fields.map { it.first }.toSet()
         val others = blocks.filterNot { it in consumed }.filter { amountOf(it.text) != null }
         if (others.size > 1 || others.any { amountOf(it.text) != amount ||
+                !isAttachedToAmount(it, net.first) || isDetachedFromAmount(it, net.first) ||
                 !isPlainCurrencyLine(it.text) || (outgoing && it.text.trim().startsWith("+")) ||
                 (!outgoing && it.text.trim().startsWith("-")) }) return blocks
         if (blocks.filterNot { it in consumed || it in others }.any {
@@ -874,7 +875,8 @@ object ScreenshotPageInterpreter {
             !isBoundStatus(completed.single(), net.first)) return blocks
         val labelled = setOf(gross.first, discount.first, net.first)
         val other = blocks.filterNot { it in labelled }.filter { amountOf(it.text) != null }
-        if (other.size > 1 || other.any { amountOf(it.text) != net.second.cents || !isPlainCurrencyLine(it.text) }) return blocks
+        if (other.size > 1 || other.any { amountOf(it.text) != net.second.cents || !isPlainCurrencyLine(it.text) ||
+                !isAttachedToAmount(it, net.first) || isDetachedFromAmount(it, net.first) }) return blocks
         // Raw currency-shaped tokens that were not recognized as amount fields
         // are also evidence; do not accidentally hide a second transaction.
         if (blocks.filterNot { it in labelled || it in other }.any {

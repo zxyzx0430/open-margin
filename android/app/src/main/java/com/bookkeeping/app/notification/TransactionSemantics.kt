@@ -56,7 +56,16 @@ data class ReceiptAmountField(val role: ReceiptAmountRole, val cents: Long) {
         private val field = Regex("""^([^¥￥\d:：]{1,24})\s*[:：]?\s*([¥￥]?)\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*(元?)$""")
         fun labelRole(line: String): ReceiptAmountRole? {
             val label = line.trim().trimEnd('：', ':').trim()
-            return labels[label] ?: roleShapes.firstOrNull { it.first.matches(label) }?.second
+            val direct = labels[label] ?: roleShapes.firstOrNull { it.first.matches(label) }?.second
+            if (direct != null) return direct
+            val historical = Regex("^(?:原订单|原交易|原消费|上次|此前|历史|原)(?:的)?(.+)$").matchEntire(label)
+            if (historical != null) {
+                val tail = historical.groupValues[1]
+                val base = labels[tail] ?: roleShapes.firstOrNull { it.first.matches(tail) }?.second
+                if (base in setOf(ReceiptAmountRole.PAID, ReceiptAmountRole.RECEIVED, ReceiptAmountRole.REFUNDED))
+                    return ReceiptAmountRole.ORIGINAL_PAYMENT
+            }
+            return null
         }
         // Interpret a terminal label immediately before a monetary token in text channels.
         fun roleBefore(prefix: String): ReceiptAmountRole? {

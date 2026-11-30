@@ -199,7 +199,7 @@ object NotificationParser {
         if (AGGREGATE_SUMMARY.containsMatchIn(combined)) return null
         // A chat message such as "张三: 支付成功 ¥12.30" is not a payment
         // notification. WeChat/Alipay payment notices have a service title.
-        if (!title.isNullOrBlank() && !isPaymentTitle(source, title)) return null
+        if (title.isNullOrBlank() || !isPaymentTitle(source, title)) return null
         return parseCore(
             full = "${title.orEmpty()} ${text.orEmpty()}".trim(),
             source = source,
@@ -211,13 +211,13 @@ object NotificationParser {
         when (source) {
             TransactionSource.WECHAT -> listOf(
                 "微信支付", "微信收款", "服务通知", "支付通知", "收款通知", "收款到账通知", "退款到账",
-                "微信红包", "账单通知", "动账提醒", "扣款通知", "转账通知",
+                "微信红包", "退款通知", "退款成功", "微信支付通知", "微信支付凭证", "账单通知", "动账提醒", "扣款通知", "转账通知",
                 "Weixin Pay", "WeChat Pay",
-            ).any { title.contains(it, ignoreCase = true) }
+            ).any { title.trim().equals(it, ignoreCase = true) }
             TransactionSource.ALIPAY -> listOf(
-                "支付宝", "付款成功", "收款成功", "支付助手", "交易提醒", "支付提醒",
+                "支付宝", "支付宝支付", "支付宝助手", "支付宝服务通知", "支付宝支付通知", "付款成功", "收款成功", "退款成功", "退款通知", "退款到账", "支付助手", "交易提醒", "支付提醒",
                 "到账通知", "收款到账", "退款", "账单通知", "动账提醒", "收支提醒", "扣款通知", "转账通知", "Alipay Payment Service", "Alipay · Refund received", "Alipay",
-            ).any { title.contains(it, ignoreCase = true) }
+            ).any { title.trim().equals(it, ignoreCase = true) }
             else -> false
         }
 
@@ -363,7 +363,10 @@ object NotificationParser {
                     ReceiptAmountField.isAncillary(it.second) || MoneyAmount.cents(it.first.groupValues[1]) == settled
                 }) return settled
         }
-        for (match in matches) {
+        // An explicitly historical or ancillary amount is never the current
+        // settlement, including when the message has no other monetary token.
+        for ((match, role) in roles) {
+            if (ReceiptAmountField.isAncillary(role)) continue
             val before = cleaned.substring((match.range.first - 18).coerceAtLeast(0), match.range.first)
             val after = cleaned.substring(match.range.last + 1, (match.range.last + 13).coerceAtMost(cleaned.length))
             val isConfirmed = TRANSACTION_AMOUNT_BEFORE.containsMatchIn(before)
