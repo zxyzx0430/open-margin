@@ -111,7 +111,8 @@ object SmsParser {
         val cardCharge = Regex("信用卡.{0,30}(?:消费|年费)").containsMatchIn(eventText)
         val type = when {
             refund -> TransactionType.INCOME
-            selfTransfer || cardCharge || (eventText.contains("手续费") && eventText.contains("扣收")) -> TransactionType.EXPENSE
+            selfTransfer || cardCharge || (eventText.contains("手续费") && eventText.contains("扣收")) ||
+                Regex("(?:从本卡|从本账户|从您的账户|从您账户)扣(?:出|款|除)").containsMatchIn(eventText) -> TransactionType.EXPENSE
             else -> directionNearAmount(eventText, amount.range.first) ?: return null
         }
         if (!TransactionSemantics.validMovement(amountCents, TransactionSemantics.direction(type.name))) return null
@@ -162,7 +163,7 @@ object SmsParser {
     )
 
     private val NON_MOVEMENT_PATTERN = Regex(
-        """(?:支付限额|交易限额|消费限额|限额调整|额度已调整|最低还款|还款提醒|应还金额|待还金额|账单日|还款日|验证码|动态口令|试算额度|贷款试算|消费贷额度|预估额度|额度测算)"""
+        """(?:支付限额|交易限额|消费限额|限额调整|额度已调整|最低还款|还款提醒|应还金额|待还金额|账单日|还款日|验证码|动态口令|试算额度|贷款试算|消费贷额度|预估额度|额度测算|消费贷款额度|最高.{0,24}贷款额度)"""
     )
 
     private fun detectBank(body: String): String? {

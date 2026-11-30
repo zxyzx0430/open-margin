@@ -35,7 +35,7 @@ object NotificationParser {
 
     // 收入关键词
     private val INCOME_KEYWORDS = listOf(
-        "成功收款", "收款成功", "已收款", "您已收款", "收款到账", "收款入账", "收钱到账", "收入到账", "收入已到账",
+        "成功收款", "收款成功", "已收款", "您已收款", "收款到账", "收款入账", "收钱到账", "收入到账", "收入已到账", "货款到账",
         "已到账", "到账成功", "已存入零钱", "转入成功", "入账成功", "已入账",
         "收到转账", "转账到账",
         "向你付款", "向您付款",  // 别人付给你（微信）
@@ -67,7 +67,7 @@ object NotificationParser {
         "你有一笔", "您有一笔",
     )
     private val COMPLETED_INCOME_HINTS = listOf(
-        "成功收款", "收款成功", "已收款", "您已收款", "收款到账", "收款入账", "收钱到账", "收入到账", "收入已到账",
+        "成功收款", "收款成功", "已收款", "您已收款", "收款到账", "收款入账", "收钱到账", "收入到账", "收入已到账", "货款到账",
         "已到账", "到账成功", "收到转账", "转账到账", "向你付款", "向您付款",
         "收到退款", "退款到账", "退款成功", "退款已到账", "退回成功", "已退回", "退还到账",
         "已存入零钱", "转入成功", "入账成功", "已入账",
@@ -216,7 +216,7 @@ object NotificationParser {
             ).any { title.contains(it, ignoreCase = true) }
             TransactionSource.ALIPAY -> listOf(
                 "支付宝", "付款成功", "收款成功", "支付助手", "交易提醒", "支付提醒",
-                "到账通知", "收款到账", "退款", "账单通知", "动账提醒", "收支提醒", "扣款通知", "转账通知", "Alipay Payment Service", "Alipay · Refund received",
+                "到账通知", "收款到账", "退款", "账单通知", "动账提醒", "收支提醒", "扣款通知", "转账通知", "Alipay Payment Service", "Alipay · Refund received", "Alipay",
             ).any { title.contains(it, ignoreCase = true) }
             else -> false
         }
@@ -349,7 +349,20 @@ object NotificationParser {
             withSymbol.any { symbol -> yuan.range.first in symbol.range }
         }
         val matches = (withSymbol.asSequence() + withoutSymbolOverlap)
-            .sortedBy { it.range.first }
+            .sortedBy { it.range.first }.toList()
+        // Same monetary role model as receipts. A unique explicit settlement
+        // value wins over known quote/discount/balance values, never over a
+        // second independently indicated settled amount.
+        val roles = matches.map { m ->
+            m to ReceiptAmountField.roleBefore(cleaned.substring((m.range.first - 24).coerceAtLeast(0), m.range.first))
+        }
+        val actual = roles.filter { ReceiptAmountField.isSettled(it.second) }
+        if (actual.size == 1 && roles.size > 1) {
+            val settled = MoneyAmount.cents(actual.single().first.groupValues[1])
+            if (settled != null && roles.filterNot { it == actual.single() }.all {
+                    ReceiptAmountField.isAncillary(it.second) || MoneyAmount.cents(it.first.groupValues[1]) == settled
+                }) return settled
+        }
         for (match in matches) {
             val before = cleaned.substring((match.range.first - 18).coerceAtLeast(0), match.range.first)
             val after = cleaned.substring(match.range.last + 1, (match.range.last + 13).coerceAtMost(cleaned.length))

@@ -78,7 +78,7 @@ object ScreenshotPageInterpreter {
     private val COMPLETED_MARKERS = listOf(
         "交易成功", "支付成功", "付款成功", "转账成功", "交易完成", "已到账",
         "已存入零钱", "已收款", "收款成功", "支付完成", "自动扣款成功", "扣款成功", "Payment successful",
-        "零钱提现已到账", "缴费成功", "已缴清", "免密支付扣款成功", "扣费成功",
+        "零钱提现已到账", "缴费成功", "已缴清", "免密支付扣款成功", "扣费成功", "自动续费扣费成功",
     )
     /** A refund that arrived is finished money, even though 已退回 reads like a cancellation. */
     private val REFUND_COMPLETED_MARKERS = listOf(
@@ -1127,10 +1127,13 @@ object ScreenshotPageInterpreter {
             bubbleDirectionOf(segmentText, bubble.direction, side)
         }
         val kind = kindOf(segmentText, direction)
+        val coherentReceipt = bubble == null && supportedReceiptStructure(segment, amountBlock)
         val completion = if (bubble != null) {
             bubble.completionStatus to bubble.completionExplicit
         } else {
-            completionOf(segment)
+            val nearby = completionOf(segment)
+            if (nearby.first == CaptureCandidate.COMPLETION_UNKNOWN && coherentReceipt)
+                CaptureCandidate.COMPLETION_COMPLETED to true else nearby
         }
         val merchant = merchantOf(segment, amountBlock)
         val account = accountOf(segment)
@@ -1160,9 +1163,9 @@ object ScreenshotPageInterpreter {
             receiptEvidence = ReceiptEvidence(
                 boundCompletedStatus = completion.first == CaptureCandidate.COMPLETION_COMPLETED &&
                     segment.any { block -> isCompletionMarker(block.text) &&
-                        isBoundStatus(block, amountBlock) && COMPLETED_MARKERS.any(block.text::contains) },
+                        (isBoundStatus(block, amountBlock) || coherentReceipt) && COMPLETED_MARKERS.any(block.text::contains) },
                 explicitTransactionTime = eventTime != null && segment.any { block ->
-                    listOf("交易时间", "支付时间", "付款时间", "扣款时间", "收款时间").any(block.text::startsWith)
+                    listOf("交易时间", "支付时间", "付款时间", "扣款时间", "收款时间", "缴费完成时间").any(block.text::startsWith)
                 },
                 structuredPaymentAccount = !account.isNullOrBlank() && segment.any { block ->
                     listOf("付款方式", "支付方式", "扣款方式", "扣款账户", "Payment method").any(block.text::startsWith) ||
@@ -1175,6 +1178,21 @@ object ScreenshotPageInterpreter {
                 else -> "supported payment page"
             },
         )
+    }
+
+    private fun supportedReceiptStructure(segment: List<TextBlock>, amount: TextBlock): Boolean {
+        if (!ReceiptAmountField.isSettled(ReceiptAmountField.parse(amount.text)?.role)) return false
+        if (segment.count { amountOf(it.text) != null } != 1) return false
+        if (carriesAny(segment, NON_FINAL_MARKERS + listOf("退款", "转账", "提现"))) return false
+        val status = segment.filter { isCompletionMarker(it.text) && COMPLETED_MARKERS.any(it.text::contains) }
+        if (status.size != 1 || !hasGeometry(amount) || !hasGeometry(status.single()) ||
+            isDetachedFromAmount(status.single(), amount)) return false
+        val hasCounterparty = segment.any {
+            Regex("^(?:商户(?:名称|全称)?|收款(?:单位|商户|方)|缴费单位)(?:\\s*[:：]\\s*|\\s+).+").matches(it.text.trim())
+        }
+        val hasAccount = accountOf(segment) != null
+        val hasTime = segment.any { Regex("^(?:交易|支付|付款|扣款|缴费完成)时间\\s*[:：]?\\s*\\d").containsMatchIn(it.text.trim()) }
+        return hasCounterparty && hasAccount && hasTime
     }
 
     private fun directionOf(text: String, amountLine: String, pageType: String): String {
@@ -1436,7 +1454,7 @@ object ScreenshotPageInterpreter {
         segment.forEachIndexed { index, block ->
             // The generic label must have an explicit delimiter: a merchant
             // whose actual name starts with 商户 is not a field label.
-            Regex("^商户\\s*[:：]\\s*(.+)$").matchEntire(block.text.trim())
+            Regex("^商户(?:\\s*[:：]\\s*|\\s+)(.+)$").matchEntire(block.text.trim())
                 ?.groupValues?.get(1)?.let { merchantName(it, allowDigit = true) }
                 ?.let { return listOf(it) }
             labels.forEach { label ->
