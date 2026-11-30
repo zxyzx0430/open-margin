@@ -77,25 +77,35 @@ object SmsParser {
         // amount or direction matching so "1,234.56元" is not read as 234.56.
         val normalized = body.replace(Regex("""(?<=\d),(?=\d)"""), "")
 
-        // Promotions, failed/reversed transactions and pending authorizations
-        // are not actual money movement. Prefer a miss over a false entry.
-        if (PROMOTION_PATTERN.containsMatchIn(normalized)) return null
+        // An explicit completed event in its own sentence is still real money
+        // even if a separate sentence advertises an offer or reminds about a bill.
+        // Failure and pending evidence remain a hard veto until independently
+        // attributable; no relaxed global "success" override.
         if (FAILURE_HINTS.any { normalized.contains(it) }) return null
         if (PENDING_HINTS.any { normalized.contains(it) }) return null
-        // A statement, authorization request, or limit change is not settlement.
-        if (NON_MOVEMENT_PATTERN.containsMatchIn(normalized)) return null
-        if (INCOME_KEYWORDS.none(normalized::contains) && EXPENSE_KEYWORDS.none(normalized::contains)) return null
+        val eventText = if (PROMOTION_PATTERN.containsMatchIn(normalized) ||
+            NON_MOVEMENT_PATTERN.containsMatchIn(normalized)) {
+            normalized.split(Regex("[。；;！!\\n]")).filter { clause ->
+                EXPLICIT_MOVEMENT.containsMatchIn(clause) &&
+                    !CONDITIONAL_MOVEMENT.containsMatchIn(clause) &&
+                    !PROMOTION_PATTERN.containsMatchIn(clause) &&
+                    !NON_MOVEMENT_PATTERN.containsMatchIn(clause) &&
+                    findTransactionAmount(clause) != null
+            }.singleOrNull() ?: return null
+        } else normalized
+        if (INCOME_KEYWORDS.none(eventText::contains) && EXPENSE_KEYWORDS.none(eventText::contains)) return null
 
         // 1. 识别银行（不是银行短信直接返回 null）
         val bank = detectBank(normalized) ?: return null
 
         // 2. 提金额
-        val amount = findTransactionAmount(normalized) ?: return null
+        val amount = findTransactionAmount(eventText) ?: return null
         val amountCents = MoneyAmount.cents(amount.groupValues[1].ifBlank { amount.groupValues[2] }) ?: return null
 
         // 3. 银行短信常同时含“转入”和“转出”（以及余额、历史交易等）。
         // 先看交易金额之前最近的动词；只有单方向关键词时才保留原兜底。
-        val type = directionNearAmount(normalized, amount.range.first) ?: return null
+        val type = directionNearAmount(eventText, amount.range.first) ?: return null
+        if (!TransactionSemantics.validMovement(amountCents, TransactionSemantics.direction(type.name))) return null
 
         // 4. 提卡尾号，组装账户名
         val cardLast4 = CARD_NO_REGEX.find(normalized)?.groupValues?.get(1).orEmpty()
@@ -105,12 +115,8 @@ object SmsParser {
         val category = CategoryClassifier.classify(
             ClassificationInput(
                 merchantRaw = "",
-                contextText = normalized,
-                direction = if (type == TransactionType.INCOME) {
-                    ClassificationDirection.INCOME
-                } else {
-                    ClassificationDirection.EXPENSE
-                },
+                contextText = eventText,
+                direction = TransactionSemantics.direction(type.name),
                 source = ClassificationSource.BANK_SMS,
                 kind = ClassificationKind.PAYMENT,
                 status = ClassificationStatus.COMPLETED,
@@ -129,6 +135,12 @@ object SmsParser {
         )
     }
 
+    private val CONDITIONAL_MOVEMENT = Regex(
+        "如果|假如|若您|若已|如您|如已|是否|示例|例如|预计|请确认|成功后|完成后"
+    )
+    private val EXPLICIT_MOVEMENT = Regex(
+        "已消费|消费成功|成功消费|已入账|退款到账|已扣款|扣款成功|支付成功|已支付|转入成功|转出成功|已转入|已转出|工资到账"
+    )
     private val PROMOTION_PATTERN = Regex(
         """(?:满\s*\d+(?:\.\d+)?\s*元?\s*(?:返|减|送|赠)|抽奖|积分兑换|活动详情|点击(?:查看|领取)|优惠券|代金券|立减|返现)"""
     )

@@ -256,6 +256,7 @@ object NotificationParser {
             isOutgoingTransfer(full) -> TransactionType.EXPENSE
             else -> TransactionType.EXPENSE
         }
+        if (!TransactionSemantics.validMovement(amountCents, TransactionSemantics.direction(type.name))) return null
         val transferLike = isWithdrawal(full) || isOutgoingTransfer(full) ||
             isOutgoingRedPacket(full)
 
@@ -283,11 +284,7 @@ object NotificationParser {
                 ClassificationInput(
                     merchantRaw = merchant,
                     contextText = full,
-                    direction = if (type == TransactionType.INCOME) {
-                        ClassificationDirection.INCOME
-                    } else {
-                        ClassificationDirection.EXPENSE
-                    },
+                    direction = TransactionSemantics.direction(type.name),
                     source = if (source == TransactionSource.WECHAT) {
                         ClassificationSource.WECHAT
                     } else {

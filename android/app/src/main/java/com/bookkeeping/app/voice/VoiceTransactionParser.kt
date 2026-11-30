@@ -4,7 +4,7 @@ import com.bookkeeping.app.data.local.entity.TransactionCategory
 import com.bookkeeping.app.notification.CategoryClassifier
 import com.bookkeeping.app.notification.ClassificationInput
 import com.bookkeeping.app.notification.ClassificationKind
-import com.bookkeeping.app.notification.ClassificationDirection
+import com.bookkeeping.app.notification.TransactionSemantics
 import com.bookkeeping.app.notification.ClassificationSource
 import java.util.Calendar
 import java.util.TimeZone
@@ -1021,8 +1021,8 @@ object VoiceTransactionParser {
         return CategoryClassifier.classify(ClassificationInput(
             merchantRaw = merchant.orEmpty(),
             contextText = text,
-            direction = if (type == VoiceType.INCOME || type == VoiceType.REFUND)
-                ClassificationDirection.INCOME else ClassificationDirection.EXPENSE,
+            direction = TransactionSemantics.direction(
+                if (type == VoiceType.REFUND) VoiceType.INCOME.name else type.name),
             source = ClassificationSource.MANUAL,
             kind = kind,
         )).category
