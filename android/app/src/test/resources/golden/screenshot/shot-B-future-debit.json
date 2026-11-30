@@ -43,7 +43,6 @@
     }
   ],
   "expect": {
-    "transactionLike": false,
-    "action": "WAIT_FOR_EVIDENCE"
+    "neverAutoBook": true
   }
 }

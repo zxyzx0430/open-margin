@@ -60,6 +60,7 @@
     "transactionLike": true,
     "drafts": 1,
     "amountCents": 1500,
-    "direction": "INCOME"
+    "direction": "INCOME",
+    "knownDefect": "部分退款页同时产出 2 个草稿（退款 15.00 + 订单 50.00），一页可能记成两笔。"
   }
 }

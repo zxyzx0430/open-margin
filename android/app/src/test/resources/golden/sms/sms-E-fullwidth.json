@@ -10,6 +10,7 @@
   "timestampMs": 1795064400000,
   "expect": {
     "isNull": false,
-    "amountCents": 2500
+    "amountCents": 2500,
+    "knownDefect": "全角数字 `２５.００` 的银行短信解析不出金额，会漏账。"
   }
 }

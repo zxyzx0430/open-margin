@@ -9,6 +9,7 @@
   "content": "时间,类型,金额（元）,分类,商户,账户,来源,备注\n",
   "expect": {
     "totalRows": 0,
-    "valid": 0
+    "valid": 0,
+    "knownDefect": "只有表头的 CSV 被算成 1 行，导入预览会显示一条空数据。"
   }
 }

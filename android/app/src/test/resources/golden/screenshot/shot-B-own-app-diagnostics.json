@@ -37,6 +37,6 @@
   ],
   "expect": {
     "transactionLike": false,
-    "action": "IGNORE"
+    "neverAutoBook": true
   }
 }

@@ -40,6 +40,7 @@
     "transactionLike": true,
     "drafts": 1,
     "amountCents": 10000,
-    "direction": "EXPENSE"
+    "direction": "EXPENSE",
+    "knownDefect": "转账「已被接收 + 转账给某某人」被判成 INCOME，钱明明是我付出去的。方向反了会让支出变收入，账本净额直接错两倍。"
   }
 }

@@ -46,6 +46,7 @@
     "transactionLike": true,
     "drafts": 1,
     "amountCents": 1000,
-    "timeSourceNotFabricated": true
+    "timeSourceNotFabricated": true,
+    "knownDefect": "页面只有「周一 20:35」没有日历日期时，解析层编出了一个具体时间戳（1794832500000），而不是保留采集时间并标 provenance。"
   }
 }

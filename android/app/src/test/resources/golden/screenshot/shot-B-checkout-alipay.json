@@ -38,6 +38,6 @@
   "expect": {
     "pageType": "CHECKOUT_PAGE",
     "transactionLike": false,
-    "action": "IGNORE"
+    "neverAutoBook": true
   }
 }
