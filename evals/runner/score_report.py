@@ -217,10 +217,10 @@ def gates(rows, overall, thresholds, issues):
     missing = 0
     for row in single_auto:
         items = row["actual"].get("planned_bookings")
-        if not isinstance(items,list) or len(items)!=1:
+        if not isinstance(items,list) or not items:
             missing += 1
             continue
-        wrong += any(items[0].get(k)!=row["expected"][k] for k in ("amount_cents","direction"))
+        wrong += len(items)!=1 or any(items[0].get(k)!=row["expected"][k] for k in ("amount_cents","direction"))
     if wrong: failures.append(f"wrong_money_auto_book: {wrong} single-entry screenshot(s)")
     if missing: failures.append(f"auto_book_verification_missing: {missing} screenshot(s)")
     critical = [row for row in rows if {"sync", "mcp", "backup", "privacy", "self"} & set(row["tags"])]

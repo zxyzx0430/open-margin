@@ -8,7 +8,7 @@ import org.junit.Test
 /** External sealed blind manifest. No per-case evidence is written to the report or test logs. */
 class OpenMarginBlindEvalTest {
     private data class Tally(
-        var count: Int = 0, var passed: Int = 0, var errors: Int = 0,
+        var count: Int = 0, var passed: Int = 0, var errors: Int = 0, var semanticPassed: Int = 0,
         var positives: Int = 0, var negatives: Int = 0,
         var recognizedPositive: Int = 0, var falseRecognition: Int = 0,
         var autoEligible: Int = 0, var correctAuto: Int = 0,
@@ -17,7 +17,7 @@ class OpenMarginBlindEvalTest {
     ) {
         fun json() = JSONObject()
             .put("count", count).put("pass", passed).put("fail", count - passed - errors)
-            .put("error", errors).put("positives", positives).put("negatives", negatives)
+            .put("error", errors).put("semantic_pass", semanticPassed).put("positives", positives).put("negatives", negatives)
             .put("recognized_positive", recognizedPositive).put("false_recognition", falseRecognition)
             .put("auto_eligible", autoEligible).put("correct_auto", correctAuto)
             .put("wrong_money_auto", wrongMoneyAuto).put("verified_auto", verifiedAuto)
@@ -65,17 +65,32 @@ class OpenMarginBlindEvalTest {
                 val v = actual.opt(key)
                 if (e is Number && v is Number) e.toLong() == v.toLong() else e == v
             }
+            // The independent author used REFUND/TRANSFER in a direction field.
+            // Preserve raw exact-match scores, additionally score those values
+            // as transaction kinds (not cash-flow direction) when observable.
+            val semanticMatch = expected.keys().asSequence().all { key ->
+                val e = expected.get(key)
+                val v = actual.opt(key)
+                if (key == "direction" && op != "voice" && e == "REFUND")
+                    actual.optString("semantic_kind") == "REFUND"
+                else if (key == "direction" && op != "voice" && e == "TRANSFER")
+                    actual.optString("semantic_kind") in setOf("TRANSFER", "WITHDRAWAL")
+                else if (e is Number && v is Number) e.toLong() == v.toLong()
+                else e == v
+            }
             val auto = op == "screenshot" && (actual.optInt("booking_count") > 0 ||
                 actual.optJSONArray("observed_routes")?.strings()?.contains("AUTO_BOOK") == true)
             val bookings = actual.optJSONArray("planned_bookings")?.objects().orEmpty()
             val moneyVerified = shouldAuto && expected.optInt("booking_count") == 1 &&
-                expected.has("amount_cents") && expected.has("direction") && bookings.size == 1
-            val wrongMoney = moneyVerified && (bookings.single().optLong("amount_cents", -1L) !=
-                expected.getLong("amount_cents") || bookings.single().optString("direction") != expected.getString("direction"))
+                expected.has("amount_cents") && expected.has("direction") && bookings.isNotEmpty()
+            val wrongMoney = moneyVerified && (bookings.size != 1 ||
+                bookings.single().optLong("amount_cents", -1L) != expected.getLong("amount_cents") ||
+                bookings.single().optString("direction") != expected.getString("direction"))
             for (t in tallies) {
                 if (moneyVerified) t.verifiedAuto++
                 if (wrongMoney) t.wrongMoneyAuto++
                 if (match) t.passed++
+                if (semanticMatch) t.semanticPassed++
                 if (positive && actual.optBoolean("is_bill")) t.recognizedPositive++
                 if (!positive && actual.optBoolean("is_bill")) t.falseRecognition++
                 if (shouldAuto && match && auto) t.correctAuto++

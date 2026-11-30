@@ -117,7 +117,7 @@ internal object CaptureEval {
         val action = first?.action?.name ?: "IGNORE"
         return JSONObject().put("is_bill", plan.decisions.any { it.action.name != "IGNORE" })
             .put("expected_action", action).put("amount_cents", first?.draft?.amountCents)
-            .put("direction", first?.draft?.direction).put("merchant", first?.draft?.merchantCandidates?.firstOrNull())
+            .put("direction", first?.draft?.direction).put("semantic_kind", first?.draft?.kind).put("merchant", first?.draft?.merchantCandidates?.firstOrNull())
             .put("account", first?.draft?.account).put("duplicate_hint", first?.duplicateHint?.name)
             .put("page_type", evidence.pageType).put("conflicting_fields", evidence.conflictingFields)
             .put("decision_count", plan.decisions.size).put("booking_count", plan.bookings.size)

@@ -43,7 +43,7 @@ internal object LedgerEval {
             else NotificationParser.parse(input.getString("pkg"), input.getString("title"), text, EVAL_TIME)
         val review = tx?.let { NotificationReviewCandidateFactory.create(it, EVAL_TIME, "Evaluation candidate") }
         return JSONObject().put("is_bill", tx != null).put("review_candidate", review != null)
-            .put("amount_cents", tx?.amountCents).put("direction", tx?.type).put("category", tx?.category)
+            .put("amount_cents", tx?.amountCents).put("direction", tx?.type).put("semantic_kind", tx?.captureKind).put("category", tx?.category)
             .put("merchant", tx?.merchant).put("account", tx?.account)
     }
 
