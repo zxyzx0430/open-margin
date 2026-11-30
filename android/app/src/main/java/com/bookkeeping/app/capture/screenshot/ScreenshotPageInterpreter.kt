@@ -328,7 +328,20 @@ object ScreenshotPageInterpreter {
         val classificationText = if (chatShell) {
             content.filterNot { LIST_MARKERS.any(it.text::contains) }.joinToString("\n") { it.text }
         } else allText
-        val pageType = detectPageType(classificationText, content.any { amountOf(it.text) != null })
+        // Home conversation-list previews and monthly history aggregates are
+        // not individual receipts. Require multiple independent navigation
+        // labels, not a lone keyword that may occur on an actual payment.
+        val labels = ordered.map { it.text.trim().replace(" ", "") }.toSet()
+        val homeTitle = labels.any { Regex("微信(?:[（(]\\d+[）)])?").matches(it) }
+        val homeNavigation = listOf("通讯录", "发现", "我").all { it in labels }
+        val croppedHome = listOf("公众号", "服务号", "微信支付").all { it in labels } &&
+            labels.count { Regex("""^[\[【（(]?\d+条(?:通知)?[\]】）)]?.*""").matches(it) } >= 1
+        val wechatHome = homeTitle && (homeNavigation || croppedHome)
+        val alipayHistory = labels.any { it.contains("搜索交易记录") } &&
+            listOf("全部", "支出", "转账", "退款", "订单", "筛选").count { it in labels } >= 4 &&
+            labels.any { it.contains("收支分析") || it == "列表" || it == "分析" }
+        val pageType = if (wechatHome || alipayHistory) PAGE_LIST else
+            detectPageType(classificationText, content.any { amountOf(it.text) != null })
         if (pageType == PAGE_LIST) {
             return ScreenshotPageEvidence(
                 platform = platform,
@@ -1128,7 +1141,10 @@ object ScreenshotPageInterpreter {
             // evidence. Left 已被接收 = INCOME, Right 已被接收 = EXPENSE.
             bubbleDirectionOf(segmentText, bubble.direction, side)
         }
-        val kind = kindOf(segmentText, direction)
+        // A transfer bubble is itself explicit evidence of a transfer. A nearby
+        // red-packet greeting/claim without its own amount cannot retype it.
+        val kind = if (bubble != null && segmentText.contains("转账"))
+            CaptureCandidate.KIND_TRANSFER else kindOf(segmentText, direction)
         val coherentReceipt = bubble == null && supportedReceiptStructure(segment, amountBlock)
         val completion = if (bubble != null) {
             bubble.completionStatus to bubble.completionExplicit

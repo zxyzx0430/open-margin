@@ -210,6 +210,32 @@ class RoiCaptureRegressionTest {
             existing.copy(source=TransactionSource.ALIPAY,sourceTransactionId=" PAY00123456 "))).decision)
     }
 
+    @Test fun navigationShellsAreNotReceiptPages() {
+        for (lines in listOf(
+            listOf("微信(12)", "微信支付", "已扣费￥9.65", "通讯录", "发现", "我"),
+            listOf("微信(26)", "公众号", "[2条通知] 快讯", "服务号", "[59条通知] 消息",
+                "微信支付", "已扣费￥9.65", "普通聊天"),
+            listOf("搜索交易记录","全部","支出","转账","退款","订单","筛选",
+                "支出￥125.21","收入￥0.00","收支分析","已全额退款","列表","分析")
+        )) {
+            val evidence = ScreenshotPageInterpreter.interpret(lines.mapIndexed { i, t ->
+                TextBlock(t, 30, 40+i*52, 460, 64+i*52)
+            }, time, TimeZone.getTimeZone("Asia/Shanghai"))
+            assertFalse(evidence.transactionLike)
+            assertTrue(evidence.drafts.isEmpty())
+        }
+    }
+
+    @Test fun transferAmountCannotBeBorrowedByNearbyRedPacketGreeting() {
+        val lines = listOf("微信","联系人甲","昨天 20:30","￥0.01","已被接收","转账",
+            "恭喜发财，大吉大利","微信红包","联系人甲领取了你的红包","按住说话")
+        val evidence = ScreenshotPageInterpreter.interpret(lines.mapIndexed { i, t ->
+            TextBlock(t,30,40+i*52,460,64+i*52)
+        },time,TimeZone.getTimeZone("Asia/Shanghai"))
+        assertTrue(evidence.drafts.isNotEmpty())
+        assertTrue(evidence.drafts.none { it.kind == com.bookkeeping.app.notification.capture.CaptureCandidate.KIND_RED_PACKET })
+    }
+
     @Test fun malformedDecimalNeverBecomesRoundedOrTruncatedMoney() {
         for (s in listOf("￥12.345","支付金额 ¥12.345","￥12.3.4")) {
             assertNull(s,ScreenshotPageInterpreter.amountOf(s))

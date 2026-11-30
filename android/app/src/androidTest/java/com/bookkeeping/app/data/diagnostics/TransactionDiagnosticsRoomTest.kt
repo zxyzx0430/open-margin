@@ -62,7 +62,7 @@ class TransactionDiagnosticsRoomTest {
         get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test fun candidateStorageOverflowWarningPersistsUntilAcknowledged() {
-        val testContext = InstrumentationRegistry.getInstrumentation().context
+        val testContext = InstrumentationRegistry.getInstrumentation().targetContext
         CandidateStorageWarningQueue.acknowledge(testContext)
         try {
             assertTrue(CandidateStorageWarningQueue.markPending(testContext, CandidateStorageIntakeKind.SCREENSHOT_PAGE))
@@ -111,7 +111,7 @@ class TransactionDiagnosticsRoomTest {
     }
 
     @Test fun backgroundScreenshotFailureNoticePersistsOnlyIntakeAndReasonCodes() {
-        val testContext = InstrumentationRegistry.getInstrumentation().context
+        val testContext = InstrumentationRegistry.getInstrumentation().targetContext
         ScreenshotIntakeFailureNoticeQueue.acknowledge(testContext)
         try {
             assertTrue(
@@ -292,7 +292,8 @@ class TransactionDiagnosticsRoomTest {
             assertTrue(duplicate is LedgerInsertResult.Duplicate)
             assertEquals(DuplicateReason.SOURCE_ORDER_ID, (duplicate as LedgerInsertResult.Duplicate).reason)
             val linkedEvent = diagnosticDao.observeEvents(0L, matchedId, "", 100, 0).first().single {
-                it.attemptId == "exact-order-id-room-attempt"
+                it.attemptId == "exact-order-id-room-attempt" &&
+                    it.details == "Existing source transaction ID; candidate not inserted"
             }
             assertEquals("Existing source transaction ID; candidate not inserted", linkedEvent.details)
             assertEquals("exact-order-id-room-attempt", linkedEvent.attemptId)
@@ -1238,7 +1239,7 @@ class TransactionDiagnosticsRoomTest {
         }
 
         val database = Room.databaseBuilder(context, BookkeepingDatabase::class.java, databaseName)
-            .addMigrations(BookkeepingDatabase.MIGRATION_8_9)
+            .addMigrations(BookkeepingDatabase.MIGRATION_8_9, BookkeepingDatabase.MIGRATION_9_10, BookkeepingDatabase.MIGRATION_10_11, BookkeepingDatabase.MIGRATION_11_12, BookkeepingDatabase.MIGRATION_12_13, BookkeepingDatabase.MIGRATION_13_14, BookkeepingDatabase.MIGRATION_14_15)
             .build()
         try {
             val transaction = database.transactionDao().getById(501L)
