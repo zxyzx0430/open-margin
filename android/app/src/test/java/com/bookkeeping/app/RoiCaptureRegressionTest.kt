@@ -101,6 +101,33 @@ class RoiCaptureRegressionTest {
         }
     }
 
+    @Test fun netAmountAndAncillaryMoneyRemainOneAutomaticPayment() {
+        for (i in 1..24) {
+            val cents = 600 + i * 23
+            val amount = (cents/100).toString()+"."+(cents%100).toString().padStart(2,'0')
+            val label = listOf("实付金额", "实际付款", "实际支付金额")[i % 3]
+            val lines = listOf("支付宝", "山间书屋", "支付成功", "$label：￥$amount",
+                "账户余额 ￥912.30", "应付金额 ￥99.00")
+            val result = plan(lines)
+            assertEquals(1,result.bookings.size)
+            assertEquals(cents.toLong(),result.bookings.single().draft.amountCents)
+            assertEquals("EXPENSE",result.bookings.single().draft.direction)
+        }
+    }
+
+    @Test fun receivedNetKeepsIncomeDirectionDespiteAccountBalance() {
+        val p = plan(listOf("微信支付","云溪花屋","收款成功","实收金额 ￥38.20","账户余额 ￥460.00"))
+        assertEquals(1,p.bookings.size)
+        assertEquals(3820L,p.bookings.single().draft.amountCents)
+        assertEquals("INCOME",p.bookings.single().draft.direction)
+    }
+
+    @Test fun independentReceiptsWithDifferentOrdersAreNotCollapsed() {
+        val p = plan(listOf("微信支付","云溪花屋","支付成功","-￥21.00","订单号 ABCDE12345",
+            "山间书屋","支付成功","-￥31.00","订单号 ABCDE12346"))
+        assertEquals(setOf(2100L,3100L),p.bookings.map { it.draft.amountCents }.toSet())
+    }
+
     @Test fun malformedDecimalNeverBecomesRoundedOrTruncatedMoney() {
         for (s in listOf("￥12.345","支付金额 ¥12.345","￥12.3.4")) {
             assertNull(s,ScreenshotPageInterpreter.amountOf(s))

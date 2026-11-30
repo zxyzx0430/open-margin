@@ -296,7 +296,7 @@ object ScreenshotPageInterpreter {
             platform = detectPlatform(allText),
             blocks = rawContent,
         )
-        val content = if (serviceStream) normalizedContent else reconcileReceiptBreakdown(normalizedContent)
+        val content = if (serviceStream) normalizedContent else reconcileReceiptBreakdown(reconcileExplicitReceipt(normalizedContent))
         val effectiveAllText = content.joinToString("\n") { it.text }
         if (isOwnAppUiPage(effectiveAllText)) {
             return ScreenshotPageEvidence(
@@ -743,6 +743,51 @@ object ScreenshotPageInterpreter {
      * A matching unlabelled receipt header may repeat net; distinct extra money
      * preserves the original interpreter and its conflict checks.
      */
+    /**
+     * An explicit net field is settlement evidence, not merely another amount
+     * anchor. Reconcile only one completed receipt with no unknown money fields.
+     * Never infer a direction from a balance, and never collapse multiple receipts.
+     */
+    private fun reconcileExplicitReceipt(blocks: List<TextBlock>): List<TextBlock> {
+        val text = blocks.joinToString("\n") { it.text }
+        if (detectPlatform(text) == CaptureCandidate.PLATFORM_UNKNOWN ||
+            detectPageType(text, true) !in setOf(PAGE_SUCCESS, PAGE_DETAIL) ||
+            carriesAny(blocks, REFUND_PAGE_MARKERS + FUTURE_DEBIT_MARKERS +
+                NON_FINAL_MARKERS + listOf("转账", "红包", "提现")) ||
+            ORDER_ID_REGEX.findAll(text).map { it.groupValues[1] }.distinct().count() > 1) return blocks
+        val status = blocks.filter { isCompletionMarker(it.text) && COMPLETED_MARKERS.any(it.text::contains) }
+        if (status.size != 1) return blocks
+        val fields = blocks.mapNotNull { b -> ReceiptAmountField.parse(b.text)?.let { b to it } }
+        val netFields = fields.filter { it.second.role in setOf(ReceiptAmountRole.PAID, ReceiptAmountRole.RECEIVED) }
+        val net = netFields.singleOrNull() ?: return blocks
+        if (fields.size < 2 || !isBoundStatus(status.single(), net.first)) return blocks
+        val outgoing = net.second.role == ReceiptAmountRole.PAID
+        val statusText = status.single().text
+        if (outgoing && listOf("收款成功", "已收款", "已到账", "已存入零钱").any(statusText::contains)) return blocks
+        if (!outgoing && listOf("支付成功", "付款成功", "支付完成", "扣款成功").any(statusText::contains)) return blocks
+        val gross = fields.filter { it.second.role == ReceiptAmountRole.GROSS }
+        val discounts = fields.filter { it.second.role == ReceiptAmountRole.DISCOUNT }
+        if (gross.size > 1 || discounts.size > 1) return blocks
+        val amount = net.second.cents
+        if (gross.singleOrNull()?.second?.cents?.let { it < amount } == true) return blocks
+        if (gross.size == 1 && discounts.size == 1 &&
+            gross.single().second.cents - discounts.single().second.cents != amount) return blocks
+        val consumed = fields.map { it.first }.toSet()
+        val others = blocks.filterNot { it in consumed }.filter { amountOf(it.text) != null }
+        if (others.size > 1 || others.any { amountOf(it.text) != amount ||
+                !isPlainCurrencyLine(it.text) || (outgoing && it.text.trim().startsWith("+")) ||
+                (!outgoing && it.text.trim().startsWith("-")) }) return blocks
+        if (blocks.filterNot { it in consumed || it in others }.any {
+                Regex("""[¥￥]\s*\d|\d\s*元""").containsMatchIn(it.text)
+            }) return blocks
+        // Preserve all non-money identity, status and time rows. Only explicitly
+        // labelled ancillary values and an equal header are removed.
+        val sign = if (outgoing) "-" else "+"
+        val canonical = "$sign¥${amount / 100}.${(amount % 100).toString().padStart(2, '0')}"
+        return blocks.filterNot { (it in consumed && it != net.first) || it in others }
+            .map { if (it == net.first) it.copy(text = canonical) else it }
+    }
+
     private fun reconcileReceiptBreakdown(blocks: List<TextBlock>): List<TextBlock> {
         val text = blocks.joinToString("\n") { it.text }
         if (detectPlatform(text) == CaptureCandidate.PLATFORM_UNKNOWN ||

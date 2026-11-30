@@ -1,0 +1,11 @@
+# Receipt semantics and strict regression acceptance
+
+Frozen previous candidate: b3323fb (public CI merge 7664ba90f604758b4525799e5bc0c493f68f65a7), 472/564 passes. Keep original frozen dataset, labels and 24 metrics. The strict regression gate checks every previously passing case (hashed tokens, aggregate output only), all 24 metric values on Dev, Holdout and overall, and the previous automatic recognition baseline. Existing safety gate remains unchanged; a new single-entry monetary verification gate checks planned ledger entities where the frozen oracle explicitly specifies one automatic entry and both amount and direction. Multi-entry or missing oracle fields require richer independent annotations rather than extrapolation.
+
+Receipt parsing now distinguishes paid, received, balance, gross and discount fields. A single completed receipt with an explicit net amount can normalize known ancillary fields without creating new payments or forcing review. Preserve unknown amounts, conflicting signs, multiple independent orders, pending status, service streams, and approved transfer/refund confirmation behavior. Legacy reconciliation remains available. No threshold increase and no broad auto-to-review downgrade.
+
+Public scoring retains legacy first-draft fields for comparability. Additional planned_bookings observations use ScreenshotCandidateFactory and CaptureReviewMapping.toTransactionEntity with the production category mapping. This is the actual ledger entity construction path, not physical DB insertion, OCR or ADB validation. Blind evaluator separately records monetary mismatches in verifiable single-entry auto cases, now a safety gate. Unverified cases cannot be claimed correct ledger writes.
+
+Local Dev: 345/395 unchanged, 24 metrics unchanged, zero previous pass losses and zero negative screenshot auto bookings. Local relevant JVM suite 677 tests, same nine Windows persistence failures as previous baseline; new positive and independent receipt tests passed. Python eval contract suite: 15 passed. No original dataset or baseline changes. Policy disagreements (historical list, terminal waiting, timing) are documented, not silently relabelled.
+
+No private media, no individual Holdout or blind case inspection; true device validation deferred. Do not merge if hard gates fail.
