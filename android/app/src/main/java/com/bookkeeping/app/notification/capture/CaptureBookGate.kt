@@ -1,5 +1,8 @@
 package com.bookkeeping.app.notification.capture
 
+import com.bookkeeping.app.notification.ClassificationDirection
+import com.bookkeeping.app.notification.TransactionSemantics
+
 /**
  * Single decision point for whether a capture pass may write the ledger.
  *
@@ -25,9 +28,6 @@ object CaptureBookGate {
     /** User confirmation is not permission to turn a preview into a ledger write. */
     fun mayConfirm(candidate: CaptureCandidate): Boolean =
         candidate.ledgerWriteAllowed &&
-            candidate.completionStatus !in ScreenshotCapturePolicy.NON_FINAL_STATUSES &&
-            candidate.direction in setOf(
-                CaptureCandidate.DIRECTION_INCOME,
-                CaptureCandidate.DIRECTION_EXPENSE,
-            )
+            !TransactionSemantics.isNonFinal(candidate.completionStatus) &&
+            TransactionSemantics.direction(candidate.direction) != ClassificationDirection.NEUTRAL
 }

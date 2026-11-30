@@ -15,7 +15,7 @@ object CategoryClassifier {
     // 分类顺序只在关键词等长时兜底。
     private val RULES: List<Pair<List<String>, TransactionCategory>> = listOf(
         // 工资 / 收入相关（优先匹配，避免被其他分类抢走）
-        listOf("工资", "薪资", "薪水", "代发", "津贴", "年终") to TransactionCategory.SALARY,
+        listOf("工资", "薪资", "薪水", "月薪", "底薪", "代发", "津贴") to TransactionCategory.SALARY,
 
         // 餐饮（咖啡 / 茶饮 / 快餐 / 中餐 / 外卖）
         listOf(
@@ -33,7 +33,7 @@ object CategoryClassifier {
             "小龙坎", "巴奴", "太二酸菜鱼", "木屋烧烤", "阿香米线",
             "库迪咖啡", "Manner", "幸运咖", "挪瓦咖啡", "M Stand", "Seesaw",
             "美团外卖", "美团", "饿了么", "盒马", "叮咚", "朴朴超市", "小象超市",
-            "餐厅", "酒楼", "饭店", "茶饮", "烧烤", "火锅", "面馆", "餐饮",
+            "餐厅", "酒楼", "饭店", "茶饮", "烧烤", "火锅", "面馆", "餐饮", "晚餐", "午餐", "豆浆", "包子", "厨房",
             "小炒", "饭堂", "鸡饭", "果捞", "饼店", "烘焙", "面包", "奶茶", "烤肉", "自助餐",
             "茶餐厅", "煲仔饭", "早茶", "点心", "肠粉", "烧腊", "烤鱼", "小龙虾", "轻食", "甜品",
             "采蝶轩", "烤鸡", "鸡腿", "炒饭", "食堂", "水果", "零食", "赵一鸣",
@@ -49,7 +49,7 @@ object CategoryClassifier {
             "12306", "高铁", "动车", "火车", "铁路", "中铁网络", "航旅纵横",
             "航空", "机票", "民航", "南航", "国航", "东航", "海航", "深航", "厦航",
             "地铁", "公交", "公共交通", "羊城通", "深圳通", "一卡通", "乘车码",
-            "ETC", "停车", "加油", "中石化", "中石油", "中海油", "壳牌", "充电站", "充电",
+            "ETC", "停车", "车位", "加油", "中石化", "中石油", "中海油", "壳牌", "充电站", "充电",
             "广东联合电子", "高速", "洗车",
             "共享单车", "哈啰", "美团单车", "青桔",
         ) to TransactionCategory.TRANSPORT,
@@ -66,7 +66,7 @@ object CategoryClassifier {
             "7-11", "7-Eleven", "全家", "FamilyMart", "罗森", "Lawson", "便利蜂", "美宜佳", "便利店",
             "永辉", "沃尔玛", "Walmart", "Costco", "山姆", "家乐福", "超市", "百货",
             "顺丰", "菜鸟", "中通", "圆通", "申通", "韵达", "极兔", "京东物流", "EMS", "快递",
-            "印象小店", "宠物用品", "快印", "生鲜", "商场", "丰巢", "售货机", "链动小铺",
+            "雨伞", "日用品", "印象小店", "宠物用品", "快印", "生鲜", "商场", "丰巢", "售货机", "链动小铺",
         ) to TransactionCategory.SHOPPING,
 
         // 水电 / 公用事业。放在娱乐的通用“充值”之前，避免“中国电信 充值”
@@ -75,7 +75,7 @@ object CategoryClassifier {
             "中国移动", "中国联通", "中国电信", "中国广电",
             "国家电网", "南方电网", "网上国网", "中国燃气", "华润燃气", "港华燃气", "新奥燃气",
             "北京燃气", "上海燃气", "深圳燃气", "北控水务", "首创环保", "深圳水务",
-            "广州自来水", "支付宝生活缴费", "微信生活缴费", "暖气费", "水务") to TransactionCategory.UTILITIES,
+            "广州自来水", "支付宝生活缴费", "微信生活缴费", "暖气费", "自来水", "水务") to TransactionCategory.UTILITIES,
 
         // 娱乐 / 数字订阅
         listOf(
@@ -89,7 +89,7 @@ object CategoryClassifier {
             "携程", "飞猪", "去哪儿", "华住", "全季", "亚朵", "汉庭", "如家", "希尔顿", "万豪",
             "B站", "bilibili", "哔哩哔哩", "抖音", "快手", "番茄小说", "微信读书",
             "KTV", "唱吧", "游戏", "氪金", "充值", "米哈游", "腾讯游戏", "网易游戏", "完美世界",
-            "王者荣耀", "和平精英", "原神", "剧本杀", "密室逃脱", "乐刻", "Keep", "健身房",
+            "王者荣耀", "和平精英", "原神", "剧本杀", "密室逃脱", "密室预约", "乐刻", "Keep", "健身房",
             "迪士尼", "环球影城", "欢乐谷", "方特", "长隆", "酒店", "民宿", "旅游", "门票",
             "游卡", "桌游", "网吧",
         ) to TransactionCategory.ENTERTAINMENT,
@@ -110,7 +110,7 @@ object CategoryClassifier {
             "医美", "保健品") to TransactionCategory.HEALTH,
 
         // 教育
-        listOf("学费", "培训", "课程", "网课", "得到", "极客时间", "教材", "书店", "当当", "Kindle", "Audible",
+        listOf("题库", "课时", "学费", "培训", "课程", "网课", "得到", "极客时间", "教材", "书店", "当当", "Kindle", "Audible",
             "大学", "背单词", "墨墨", "新东方", "好未来", "学而思", "作业帮", "猿辅导",
             "粉笔", "中公教育", "华图教育", "网易云课堂", "腾讯课堂", "慕课",
             "高途", "网易有道", "学大教育", "昂立教育", "卓越教育", "VIPKID", "51Talk",
@@ -128,7 +128,7 @@ object CategoryClassifier {
             "申万宏源", "中金公司", "中信建投", "富途牛牛", "老虎证券", "长桥",
             "盈透证券", "债券", "黄金", "存款", "股息", "分红", "定投") to
             TransactionCategory.INVESTMENT,
-        listOf("保险", "保费", "重疾险", "医疗险", "中国平安", "中国人寿", "中国人保",
+        listOf("保险", "保费", "旅行险", "附加险", "重疾险", "医疗险", "中国平安", "中国人寿", "中国人保",
             "太平洋保险", "新华保险", "泰康保险", "太平保险", "阳光保险", "众安保险",
             "水滴保", "蚂蚁保", "微保", "平安产险", "人保财险", "国寿财险",
             "车险", "意外险", "寿险", "养老保险", "好医保", "蓝医保", "惠民保", "理赔") to
@@ -140,6 +140,81 @@ object CategoryClassifier {
         // 转账 / 红包 / 提现
         listOf("转账", "转入", "转出", "汇款", "提现", "红包", "发给", "还款") to TransactionCategory.TRANSFER,
     )
+
+    private val SPOKEN_ZH_TERMS: List<Pair<List<String>, TransactionCategory>> = listOf(
+        listOf(
+            "肯德基", "KFC", "麦当劳", "瑞幸", "星巴克", "咖啡", "奶茶", "外卖", "火锅", "早餐",
+            "早饭", "午饭", "晚饭", "吃饭", "餐厅", "饭店", "食堂", "烧烤", "米线", "面包", "蛋糕",
+            "蜜雪冰城", "喜茶", "奈雪", "海底捞", "汉堡", "披萨", "小吃", "水果", "买菜", "美团外卖",
+            "饿了么", "夜宵", "下午茶", "聚餐",
+        ) to TransactionCategory.FOOD,
+        listOf(
+            "地铁", "公交", "打车", "滴滴", "加油", "停车", "高铁", "火车", "机票", "飞机",
+            "出租车", "网约车", "单车", "ETC", "过路费", "船票", "中石化", "中石油",
+        ) to TransactionCategory.TRANSPORT,
+        listOf(
+            "超市", "淘宝", "天猫", "京东", "拼多多", "商场", "便利店", "唯品会", "山姆", "盒马",
+            "永辉", "沃尔玛", "购物", "衣服", "鞋子", "日用品", "洗衣",
+        ) to TransactionCategory.SHOPPING,
+        listOf(
+            "电影", "KTV", "游戏", "会员", "唱歌", "演出", "门票", "剧本杀", "桌游", "网吧",
+            "演唱会", "视频会员", "音乐会员",
+        ) to TransactionCategory.ENTERTAINMENT,
+        listOf("房租", "物业", "租金", "房贷", "中介费", "宿舍床位") to
+            TransactionCategory.HOUSING,
+        listOf("药店", "药房", "医院", "挂号", "看病", "体检", "牙科", "诊所", "门诊", "医保", "买药") to
+            TransactionCategory.HEALTH,
+        listOf("学费", "书", "课程", "培训", "教材", "考试", "网课", "补习", "书店") to
+            TransactionCategory.EDUCATION,
+        listOf("话费", "宽带", "流量", "网费", "手机费", "水电", "水费", "电费", "燃气", "暖气费") to TransactionCategory.UTILITIES,
+        listOf("红包", "礼金", "份子钱", "随礼", "礼物", "压岁钱") to TransactionCategory.GIFT,
+    )
+
+    private val SPOKEN_EN_TERMS: List<Pair<List<String>, TransactionCategory>> = listOf(
+        listOf(
+            "starbucks", "coffee", "latte", "cafe", "café", "mcdonald", "burger", "kfc",
+            "pizza", "sushi", "noodle", "ramen", "subway", "chipotle", "domino", "taco",
+            "bakery", "dessert", "cake", "bubble tea", "milk tea", "restaurant", "lunch",
+            "dinner", "breakfast", "brunch", "doordash", "uber eats", "takeout", "food",
+            "dunkin", "costa", "luckin", "kebab", "dim sum", "hotpot", "five guys",
+        ) to TransactionCategory.FOOD,
+        listOf(
+            "uber", "lyft", "taxi", "cab", "metro", "train", "bus", "fuel", "gasoline",
+            "parking", "toll", "flight", "airline", "didi", "shell", "chevron", "petrol",
+            "oil change", "car wash", "ticket machine",
+        ) to TransactionCategory.TRANSPORT,
+        listOf(
+            "amazon", "taobao", "ebay", "walmart", "costco", "target", "ikea", "uniqlo",
+            "zara", "h&m", "nike", "adidas", "mall", "groceries", "grocery", "supermarket",
+            "clothes", "shoes", "shopping", "sephora", "apple store", "electronics",
+        ) to TransactionCategory.SHOPPING,
+        listOf(
+            "netflix", "spotify", "steam", "movie", "cinema", "theater", "theatre", "game",
+            "concert", "ticket", "disney", "youtube premium", "playstation", "xbox",
+            "nintendo", "ktv", "bowling",
+        ) to TransactionCategory.ENTERTAINMENT,
+        listOf("rent", "landlord", "mortgage", "property", "maintenance fee", "deposit for the flat") to
+            TransactionCategory.HOUSING,
+        listOf("electricity", "water bill", "internet", "wifi", "phone bill", "utility", "utilities", "gas bill") to
+            TransactionCategory.UTILITIES,
+        listOf("pharmacy", "hospital", "clinic", "doctor", "dentist", "medicine", "prescription", "cvs", "walgreens") to
+            TransactionCategory.HEALTH,
+        listOf("tuition", "course", "udemy", "coursera", "textbook", "book", "school", "class", "exam fee") to
+            TransactionCategory.EDUCATION,
+        listOf("salary", "paycheck", "payroll", "income") to TransactionCategory.SALARY,
+        listOf("bonus", "reimbursement", "commission") to TransactionCategory.BONUS,
+        listOf("gift", "present") to TransactionCategory.GIFT,
+        listOf("stock", "invest", "crypto", "fund", "dividend") to TransactionCategory.INVESTMENT,
+        listOf("insurance", "premium") to TransactionCategory.INSURANCE,
+        listOf("transfer", "sent to", "wire") to TransactionCategory.TRANSFER,
+    )
+
+    // Single vocabulary, also shared with voice merchant extraction.
+    internal val spokenCategoryTerms: Set<String> by lazy {
+        SPOKEN_ZH_TERMS.flatMap { it.first }.toSet()
+    }
+
+    private val ALL_RULES by lazy { RULES + SPOKEN_ZH_TERMS + SPOKEN_EN_TERMS }
 
     private data class Match(
         val category: TransactionCategory,
@@ -301,7 +376,24 @@ object CategoryClassifier {
         learnedClassification(input)?.let { return it }
         sourceCategoryClassification(input)?.let { return it }
         specificRuleClassification(input)?.let { return it }
+        // Explicit payment purpose is stronger than the counterparty's industry.
+        val intent = input.contextText
+        if (input.direction == ClassificationDirection.INCOME &&
+            listOf("年终奖", "绩效奖励", "项目提成", "bonus").any { intent.contains(it, ignoreCase = true) }
+        ) return ClassificationResult(TransactionCategory.BONUS, 0.95f, "intent:bonus", "explicit income purpose")
+        if ((input.direction == ClassificationDirection.INCOME || input.source == ClassificationSource.MANUAL) &&
+            intent.contains("红包") && !isPromotionalRedPacket(intent)
+        ) return ClassificationResult(TransactionCategory.GIFT, 0.95f, "intent:red-packet", "incoming gift")
+        if (Regex("转(?:到|入)自己|转出(?:到|至)本人(?:名下)?账户|从.{0,16}转.{0,16}(?:到|至).{0,12}(?:卡|余额|微信|支付宝)").containsMatchIn(intent)) {
+            return ClassificationResult(TransactionCategory.TRANSFER, 0.95f, "intent:own-transfer", "internal account movement")
+        }
 
+        if (input.direction == ClassificationDirection.INCOME &&
+            Regex("(?:固定|每月|本月).{0,12}劳务(?:报酬|月报|费)").containsMatchIn(intent))
+            return ClassificationResult(TransactionCategory.SALARY, 0.9f, "intent:regular-compensation", "explicit compensation")
+        if (input.direction == ClassificationDirection.EXPENSE &&
+            Regex("(?:住户|住宅|小区).{0,20}(?:门禁|车库).{0,12}(?:维护|摊销|管理)").containsMatchIn(intent))
+            return ClassificationResult(TransactionCategory.HOUSING, 0.9f, "intent:residential-maintenance", "explicit housing expense")
         val merchant = MerchantNormalizer.normalize(input.merchantRaw)
         val fromMerchant = bestMatch(merchant)
         val fromContext = bestMatch(input.contextText.take(4_000))
@@ -479,9 +571,12 @@ object CategoryClassifier {
     private fun bestMatch(text: String): Match? {
         if (text.isBlank()) return null
         var best: Match? = null
-        RULES.forEachIndexed { order, (keywords, category) ->
+        ALL_RULES.forEachIndexed { order, (keywords, category) ->
             for (keyword in keywords) {
-                if (!text.contains(keyword, ignoreCase = true)) continue
+                val hit = if (keyword.all { it.code < 128 } && keyword.length <= 5) {
+                    Regex("(?i)(?<![a-z])" + Regex.escape(keyword) + "(?![a-z])").containsMatchIn(text)
+                } else text.contains(keyword, ignoreCase = true)
+                if (!hit) continue
                 // A coupon mentioning "红包" is not a red packet transfer.
                 if (keyword == "红包" && isPromotionalRedPacket(text)) continue
                 // "基金会/公益基金" is a charity name, not an investment.

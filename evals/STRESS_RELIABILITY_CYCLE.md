@@ -1,0 +1,17 @@
+# Capture reliability stress cycle
+
+## Scope and evidence
+Frozen public CI 46419147592 (23f4c93 candidate): Dev 365/395, Holdout 132/169, overall 497/564, one pre-existing Holdout fatal; previous strict guard zero losses. Freeze all 497 previously passing cases in strict_regression_v3.json. Do not inspect individual Holdout or sealed blind cases; do not widen duplicate windows or relax privacy.
+
+## Deterministic development stress (not independent blind)
+40 scenario families across screenshot, notification, SMS and voice, 30 variants per family = 1,200 cases. Initial 1170/1200, 120/150 correct auto; the one failing family involved split amount labels and a completed receipt with explicit order, merchant and account. A bounded, single-receipt order-backed status association fixed the 30 misses. Final 1200/1200, 150/150 correct auto, zero wrong money and forbidden bookings. Separate 160 text-box coordinate translation/scaling/order perturbations and malformed decimals: 160/160. Grouping/historical label regression rejects malformed grouping across screenshot, notification and SMS and preserves valid 1,234.56; recognizes explicit historical paid labels.
+
+30-day simulation: 300 distinct expense screenshot receipts with strong provider order IDs; 600 exact/reshare replays; 30 cross-channel weak matches correctly routed for review; 300 independent text witnesses. Actual production screenshot planner and entity construction, simulated in-memory ledger only. Validate each entity's ID, provider, direction, currency and amount, not only the net sum. 300/300, 3,341,280 cents expected and observed; zero missing/extra/duplicate/wrong entries. Not a real database, actual device, true mixed-channel write or independent month of user activity.
+
+Local JVM 761/771 relevant tests, same ten baseline Windows storage failures; Dev 365/395 unchanged; Python eval contract 15/15; backend sync stress, journal schema race, backup regression 25/25 using disposable SQLite. JVM evaluator timings approximately 1.6ms median, 8.5ms p95 for 1200 parser/evaluator operations; not device UI/OCR/ASR performance. CI runs stress as a separate opt-in Gradle mode with hard acceptance of the frozen 1200 cases, 160 coordinate cases, monthly zero deviation and regression unit tests. No persistent user ledger touched.
+
+## Independent code reviews
+Two separate Codex read-only reviewer sessions initially blocked by sandbox directory reads; rerun with limited embedded source excerpts, no tools or data. Review reports identify risks, not verified end-to-end production failures. See STRESS_RED_TEAM_MONEY.md and STRESS_RED_TEAM_LEDGER.md.
+- Addressed malformed grouping in receipt amount parser and screenshot/text adapters, plus explicitly recognized historical paid label forms. Additional tests pass.
+- Remaining audit findings: arbitrary qualified-label suffixes and historical-only fallback; permissive payment notification title; detached equal-amount receipt reconciliation; raw cross-provider ID collision and heuristic same-source suppression in DuplicateResolver (no production call found in git grep); OTHER namespace and untrusted existing-side event time in CrossSourceDuplicatePolicy. Need focused reproduction and production call-chain audit before modifying those semantics. No claim all red-team risks fixed.
+- Actual ADB, OCR/ASR, UI and storage persistence remain deferred. Public fatal remains release blocker until full CI verifies otherwise. No main merge or release.

@@ -1,5 +1,8 @@
 package com.bookkeeping.app.notification.capture
 
+import com.bookkeeping.app.notification.ClassificationDirection
+import com.bookkeeping.app.notification.TransactionSemantics
+
 /** Deterministic, explainable gates; this does not claim empirical OCR accuracy. */
 object ScreenshotCapturePolicy {
     enum class DuplicateResult { CLEAR, EXACT_MATCH, AMBIGUOUS }
@@ -7,12 +10,12 @@ object ScreenshotCapturePolicy {
 
     /**
      * Kinds that are unconditionally held for manual confirmation regardless of
-     * confidence. Currently empty: completed refunds, red packets, and
-     * withdrawals with an explicit direction and known platform now follow the
-     * normal high-confidence auto-book gate; incomplete or ambiguous ones still
-     * wait for evidence or ask the user.
+     * confidence. Product policy requires screenshot refunds and transfers to
+     * be confirmed; ordinary completed payments keep their automatic route.
      */
-    val CONFIRM_ONLY_KINDS: Set<String> = emptySet()
+    val CONFIRM_ONLY_KINDS: Set<String> = setOf(
+        CaptureCandidate.KIND_REFUND, CaptureCandidate.KIND_TRANSFER,
+    )
 
     data class Evidence(
         val supportedPaymentPage: Boolean,
@@ -59,6 +62,8 @@ object ScreenshotCapturePolicy {
         previewOnly: Boolean = false,
     ): Assessment {
         val completion = evidence.completionStatus
+        // Contradictory page evidence cannot link, wait, or auto-book.
+        if (evidence.conflictingFields) return Assessment(CaptureCandidate.TIER_LOW, Action.IGNORE)
         if (completion in NON_FINAL_STATUSES) {
             return Assessment(CaptureCandidate.TIER_LOW, Action.WAIT_FOR_EVIDENCE)
         }
@@ -71,13 +76,11 @@ object ScreenshotCapturePolicy {
         // screenshot or a page whose two amounts disagree keeps returning
         // IGNORE — those are not transactions and must not become cards.
         val transactionShaped = evidence.transactionLike &&
-            evidence.amountCents?.let { it in 1..CaptureCandidate.MAX_CENTS } == true &&
+            TransactionSemantics.validCents(evidence.amountCents) &&
             evidence.amountUnambiguous && !evidence.conflictingFields
         if (!transactionShaped) return Assessment(CaptureCandidate.TIER_LOW, Action.IGNORE)
-        val directionReadable = evidence.direction in setOf(
-            CaptureCandidate.DIRECTION_EXPENSE,
-            CaptureCandidate.DIRECTION_INCOME,
-        ) && evidence.directionExplicit
+        val directionReadable = TransactionSemantics.direction(evidence.direction) !=
+            ClassificationDirection.NEUTRAL && evidence.directionExplicit
         if (!directionReadable) {
             // 金额、商户、平台都清楚，只是页面上没有 支出 / 收入 / 付款给 / 收款
             // 这类字样：这是识别不出方向的**交易**，不是非交易图。旧的
@@ -93,19 +96,13 @@ object ScreenshotCapturePolicy {
         }
 
         val high = evidence.supportedPaymentPage && evidence.paymentPlatformKnown &&
-            completion == CaptureCandidate.COMPLETION_COMPLETED &&
+            TransactionSemantics.isSettled(completion) &&
             evidence.completionExplicit && evidence.duplicateResult == DuplicateResult.CLEAR
         val tier = if (high) CaptureCandidate.TIER_HIGH else CaptureCandidate.TIER_MEDIUM
         val action = when {
-            // A refund / red packet / withdrawal still only describes money the
-            // page claims to have moved. Booking it automatically would turn a
-            // reversal into ordinary income or a transfer into a merchant
-            // payment, so it always asks first.
+            // Approved screenshot-only product policy; not a general veto on
+            // other channels or on ordinary payments.
             requiresConfirmation(evidence.kind) -> Action.ASK_USER
-            // Transfers are the one kind that may auto book, and only when the
-            // page itself proves a settled payment in a known direction.
-            evidence.kind == CaptureCandidate.KIND_TRANSFER &&
-                !transferAutoBookAllowed(evidence) -> Action.ASK_USER
             high && allowAuto && !previewOnly -> Action.AUTO_BOOK
             else -> Action.ASK_USER
         }
@@ -125,7 +122,8 @@ object ScreenshotCapturePolicy {
      * 已被接收 / 已收款证明；推断出来的完成态对转账证据不足，仍要用户确认。
      */
     fun transferAutoBookAllowed(evidence: Evidence): Boolean =
-        evidence.kind == CaptureCandidate.KIND_TRANSFER &&
+        !requiresConfirmation(evidence.kind) &&
+            evidence.kind == CaptureCandidate.KIND_TRANSFER &&
             evidence.completionStatus == CaptureCandidate.COMPLETION_COMPLETED &&
             evidence.completionExplicit &&
             !evidence.completionInferredFromList &&
@@ -139,10 +137,5 @@ object ScreenshotCapturePolicy {
      * Completion states that mean the money has not settled (or never will).
      * Shared with [CaptureBookGate.mayConfirm] so the two gates cannot drift.
      */
-    internal val NON_FINAL_STATUSES = setOf(
-        CaptureCandidate.COMPLETION_PENDING,
-        CaptureCandidate.COMPLETION_CREATED,
-        CaptureCandidate.COMPLETION_CANCELLED,
-        CaptureCandidate.COMPLETION_FAILED,
-    )
+    internal val NON_FINAL_STATUSES = TransactionSemantics.nonFinal.map { it.name }.toSet()
 }

@@ -35,7 +35,7 @@ object NotificationParser {
 
     // 收入关键词
     private val INCOME_KEYWORDS = listOf(
-        "成功收款", "收款成功", "已收款", "您已收款", "收款到账", "收款入账", "收钱到账",
+        "成功收款", "收款成功", "已收款", "您已收款", "收款到账", "收款入账", "收钱到账", "收入到账", "收入已到账", "货款到账",
         "已到账", "到账成功", "已存入零钱", "转入成功", "入账成功", "已入账",
         "收到转账", "转账到账",
         "向你付款", "向您付款",  // 别人付给你（微信）
@@ -45,7 +45,7 @@ object NotificationParser {
     // 支出关键词
     private val EXPENSE_KEYWORDS = listOf(
         "付款成功", "成功付款", "已付款", "您已付款",
-        "支付成功", "已支付", "您已支付", "免密支付成功",
+        "支付成功", "已支付", "您已支付", "免密支付成功", "支付完成", "付款完成",
         "扣款", "扣费", "已扣款", "已扣费", "自动扣款成功", "代扣成功", "已代扣",
         "消费", "消费成功", "已消费", "还款成功", "转出成功", "支出成功",
         "支出", "的支出",  // 支付宝："你有一笔 X 元的支出"
@@ -60,14 +60,14 @@ object NotificationParser {
     )
     private val COMPLETED_EXPENSE_HINTS = listOf(
         "付款成功", "成功付款", "已付款", "您已付款",
-        "支付成功", "已支付", "您已支付", "免密支付成功",
+        "支付成功", "已支付", "您已支付", "免密支付成功", "支付完成", "付款完成",
         "扣款成功", "已扣款", "扣费成功", "已扣费", "自动扣款成功", "代扣成功", "已代扣",
-        "消费成功", "已消费", "还款成功", "转出成功", "支出成功",
+        "消费成功", "已消费", "还款成功", "转出成功", "支出成功", "自动续费成功", "续费成功", "自动扣除", "缴费已完成",
         "付款给", "付给",
         "你有一笔", "您有一笔",
     )
     private val COMPLETED_INCOME_HINTS = listOf(
-        "成功收款", "收款成功", "已收款", "您已收款", "收款到账", "收款入账", "收钱到账",
+        "成功收款", "收款成功", "已收款", "您已收款", "收款到账", "收款入账", "收钱到账", "收入到账", "收入已到账", "货款到账",
         "已到账", "到账成功", "收到转账", "转账到账", "向你付款", "向您付款",
         "收到退款", "退款到账", "退款成功", "退款已到账", "退回成功", "已退回", "退还到账",
         "已存入零钱", "转入成功", "入账成功", "已入账",
@@ -81,11 +81,13 @@ object NotificationParser {
     private val GENERAL_EXPENSE_REGEX = Regex(
         """(?:你|您)?有一笔\s*[¥￥]?\s*[0-9]{1,12}(?:\.[0-9]{1,2})?\s*元?的?(?:支出|消费|扣款|扣费|付款|支付|转出|转账)""",
     )
+    private val ENGLISH_REFUND = Regex("""\brefund\b.{0,160}\b(?:credited|received|completed)\b""", RegexOption.IGNORE_CASE)
     private val ENGLISH_PAID = Regex("""\bpaid\b""", RegexOption.IGNORE_CASE)
     private val SENSITIVE_HINTS = listOf("验证码", "动态密码", "支付密码", "付款密码", "口令")
     private val INCOMPLETE_HINTS = listOf(
         "处理中", "待支付", "待付款", "退款中", "退款申请", "等待商家",
         "待领取", "未领取", "等待对方确认", "待对方确认", "待确认收款",
+        "支付失败", "付款失败", "扣款失败", "收款失败", "转账失败", "交易失败", "交易关闭", "支付未完成", "本次未扣款", "本次未支付",
     )
     // Transfers, withdrawals and red packets are not always phrased with a
     // payment verb. Keep these separate so the generic promotion filter does
@@ -95,7 +97,7 @@ object NotificationParser {
     )
     private val OUTGOING_TRANSFER_REGEX = Regex("""(?:转账给|已转账给)(?!\s*[你您])""")
     private val OUTGOING_TRANSFER_HINTS = listOf(
-        "你已转账", "您已转账",
+        "你已转账", "您已转账", "您的转账已被对方领取", "你的转账已被对方领取",
     )
     private val INCOMING_RED_PACKET_REGEX =
         Regex("""(?:收到|领取了|已领取)\s*\S{0,20}\s*的?红包""")
@@ -134,7 +136,7 @@ object NotificationParser {
         val payToMerchant = PAY_TO_MERCHANT_REGEX.containsMatchIn(full)
         val payToYou = PAY_TO_YOU_REGEX.containsMatchIn(full)
         val receivedTransfer = RECEIVED_TRANSFER.containsMatchIn(full)
-        val englishPaid = ENGLISH_PAID.containsMatchIn(full)
+        val englishPaid = ENGLISH_PAID.containsMatchIn(full) || ENGLISH_REFUND.containsMatchIn(full)
         val withdrawal = isWithdrawal(full)
         val outgoingTransfer = isOutgoingTransfer(full)
         val incomingRedPacket = isIncomingRedPacket(full)
@@ -197,7 +199,7 @@ object NotificationParser {
         if (AGGREGATE_SUMMARY.containsMatchIn(combined)) return null
         // A chat message such as "张三: 支付成功 ¥12.30" is not a payment
         // notification. WeChat/Alipay payment notices have a service title.
-        if (!title.isNullOrBlank() && !isPaymentTitle(source, title)) return null
+        if (title.isNullOrBlank() || !isPaymentTitle(source, title)) return null
         return parseCore(
             full = "${title.orEmpty()} ${text.orEmpty()}".trim(),
             source = source,
@@ -208,14 +210,14 @@ object NotificationParser {
     private fun isPaymentTitle(source: TransactionSource, title: String): Boolean =
         when (source) {
             TransactionSource.WECHAT -> listOf(
-                "微信支付", "微信收款", "服务通知", "支付通知", "收款通知", "退款到账",
-                "微信红包", "账单通知", "动账提醒", "扣款通知", "转账通知",
+                "微信支付", "微信收款", "服务通知", "支付通知", "收款通知", "收款到账通知", "退款到账",
+                "微信红包", "退款通知", "退款成功", "微信支付通知", "微信支付凭证", "账单通知", "动账提醒", "扣款通知", "转账通知",
                 "Weixin Pay", "WeChat Pay",
-            ).any { title.contains(it, ignoreCase = true) }
+            ).any { title.trim().equals(it, ignoreCase = true) }
             TransactionSource.ALIPAY -> listOf(
-                "支付宝", "付款成功", "收款成功", "支付助手", "交易提醒", "支付提醒",
-                "到账通知", "退款", "账单通知", "动账提醒", "收支提醒", "扣款通知", "转账通知",
-            ).any { title.contains(it, ignoreCase = true) }
+                "支付宝", "支付宝支付", "支付宝助手", "支付宝服务通知", "支付宝支付通知", "付款成功", "收款成功", "退款成功", "退款通知", "退款到账", "支付助手", "交易提醒", "支付提醒",
+                "到账通知", "收款到账", "退款", "账单通知", "动账提醒", "收支提醒", "扣款通知", "转账通知", "Alipay Payment Service", "Alipay · Refund received", "Alipay",
+            ).any { title.trim().equals(it, ignoreCase = true) }
             else -> false
         }
 
@@ -242,6 +244,8 @@ object NotificationParser {
             // A payment notification can mention a reward red packet after
             // the actual amount; the payment verb must win over the word
             // "领取...红包".
+            ENGLISH_REFUND.containsMatchIn(full) -> TransactionType.INCOME
+            isOutgoingTransfer(full) && listOf("对方已到账", "对方领取", "对方已收款").any(full::contains) -> TransactionType.EXPENSE
             INCOME_KEYWORDS.any { full.contains(it) } -> TransactionType.INCOME
             REFUND_RECEIVED_REGEX.containsMatchIn(full) -> TransactionType.INCOME
             GENERAL_INCOME_REGEX.containsMatchIn(full) -> TransactionType.INCOME
@@ -256,6 +260,7 @@ object NotificationParser {
             isOutgoingTransfer(full) -> TransactionType.EXPENSE
             else -> TransactionType.EXPENSE
         }
+        if (!TransactionSemantics.validMovement(amountCents, TransactionSemantics.direction(type.name))) return null
         val transferLike = isWithdrawal(full) || isOutgoingTransfer(full) ||
             isOutgoingRedPacket(full)
 
@@ -283,11 +288,7 @@ object NotificationParser {
                 ClassificationInput(
                     merchantRaw = merchant,
                     contextText = full,
-                    direction = if (type == TransactionType.INCOME) {
-                        ClassificationDirection.INCOME
-                    } else {
-                        ClassificationDirection.EXPENSE
-                    },
+                    direction = TransactionSemantics.direction(type.name),
                     source = if (source == TransactionSource.WECHAT) {
                         ClassificationSource.WECHAT
                     } else {
@@ -309,19 +310,26 @@ object NotificationParser {
             account = if (source == TransactionSource.ALIPAY) "支付宝" else "微信",
             timestamp = timestampMs,
             remoteReviewStatus = if (transferLike) "transfer" else "unverified",
+            captureKind = when {
+                REFUND_RECEIVED_REGEX.containsMatchIn(full) || ENGLISH_REFUND.containsMatchIn(full) ||
+                    listOf("退款到账", "退款已到账", "收到退款", "退款成功").any(full::contains) -> "REFUND"
+                isWithdrawal(full) -> "WITHDRAWAL"
+                isOutgoingTransfer(full) || RECEIVED_TRANSFER.containsMatchIn(full) -> "TRANSFER"
+                else -> null
+            },
         )
     }
 
     // 按通知的真实文本顺序遍历 ￥ 金额和“元”金额，而非一律先找 ￥。
     // 营销活动可能在付款前展示优惠券；这类金额不能代替实际成交额。
     private val NON_TRANSACTION_AMOUNT_BEFORE = Regex(
-        """(?:余额|可用余额|优惠券|红包|代金券|抵扣券|立减券|满减券|奖励|优惠金额)\s*[：:]?\s*$"""
+        """(?:余额|可用余额|优惠券|红包|代金券|抵扣券|立减券|满减券|奖励|优惠金额|原价|商品原价|订单原价|折扣金额)\s*[：:]?\s*$"""
     )
     private val NON_TRANSACTION_AMOUNT_AFTER = Regex(
         """^\s*(?:元)?\s*(?:优惠券|红包|代金券|抵扣券|立减券|满减券|优惠券红包)"""
     )
     private val TRANSACTION_AMOUNT_BEFORE = Regex(
-        """(?:付款成功|支付成功|成功付款|成功支付|已付款|已支付|成功收款|收款成功|收到退款|退款到账|到账成功|已到账|的支出|付款|收款|扣款|扣费)\s*[：:]?\s*$"""
+        """(?:付款成功|支付成功|支付完成|付款完成|成功付款|成功支付|已付款|已支付|成功收款|收款成功|收款到账|收入到账|收到退款|退款到账|到账成功|已到账|实付金额|实际扣款|的支出|付款|收款|扣款|扣费)\s*[：:]?\s*$"""
     )
 
     private fun extractAmountCents(
@@ -330,16 +338,35 @@ object NotificationParser {
     ): Long? {
         // Bank/payment texts may use thousands separators. Normalize before
         // matching, otherwise "￥1,234.56" is read as ￥1 or 234.56.
-        val cleaned = text.replace(Regex("""(?<=\d),(?=\d)"""), "")
+        val cleaned = MoneyAmount.normalizeCurrencyGrouping(text) ?: return null
         // "¥5.00元" 两个正则都会命中同一笔金额，第二条不能绕过
         // 第一条的“优惠券 / 红包”排除判断。
-        val withSymbol = AMOUNT_REGEX_SYMBOL.findAll(cleaned).toList()
+        // Explicit ISO currency code is a valid CNY amount, not a date.
+        // Only accept on a recognized completed notification.
+        val withSymbol = AMOUNT_REGEX_SYMBOL.findAll(cleaned).toList() +
+            Regex("""\bCNY\s*([0-9]{1,12}(?:\.[0-9]{1,2})?)(?![0-9.])""", RegexOption.IGNORE_CASE).findAll(cleaned).toList()
         val withoutSymbolOverlap = AMOUNT_REGEX_YUAN.findAll(cleaned).filterNot { yuan ->
             withSymbol.any { symbol -> yuan.range.first in symbol.range }
         }
         val matches = (withSymbol.asSequence() + withoutSymbolOverlap)
-            .sortedBy { it.range.first }
-        for (match in matches) {
+            .sortedBy { it.range.first }.toList()
+        // Same monetary role model as receipts. A unique explicit settlement
+        // value wins over known quote/discount/balance values, never over a
+        // second independently indicated settled amount.
+        val roles = matches.map { m ->
+            m to ReceiptAmountField.roleBefore(cleaned.substring((m.range.first - 24).coerceAtLeast(0), m.range.first))
+        }
+        val actual = roles.filter { ReceiptAmountField.isSettled(it.second) }
+        if (actual.size == 1 && roles.size > 1) {
+            val settled = MoneyAmount.cents(actual.single().first.groupValues[1])
+            if (settled != null && roles.filterNot { it == actual.single() }.all {
+                    ReceiptAmountField.isAncillary(it.second) || MoneyAmount.cents(it.first.groupValues[1]) == settled
+                }) return settled
+        }
+        // An explicitly historical or ancillary amount is never the current
+        // settlement, including when the message has no other monetary token.
+        for ((match, role) in roles) {
+            if (ReceiptAmountField.isAncillary(role)) continue
             val before = cleaned.substring((match.range.first - 18).coerceAtLeast(0), match.range.first)
             val after = cleaned.substring(match.range.last + 1, (match.range.last + 13).coerceAtMost(cleaned.length))
             val isConfirmed = TRANSACTION_AMOUNT_BEFORE.containsMatchIn(before)

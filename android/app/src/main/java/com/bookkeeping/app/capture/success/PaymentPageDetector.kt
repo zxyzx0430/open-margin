@@ -1,5 +1,7 @@
 package com.bookkeeping.app.capture.success
 
+import com.bookkeeping.app.notification.ReceiptAmountField
+
 data class PaymentPage(val packageName: String, val windowId: Int, val activity: String, val texts: List<String>, val editable: Boolean = false)
 data class PaymentMatch(val signature: String, val transactionId: String?, val packageName: String, val windowId: Int, val activity: String, val eventIdentity: String = signature)
 
@@ -48,11 +50,13 @@ object PaymentPageDetector {
         if (texts.isEmpty()) return null
         val joined = texts.joinToString("|")
         if (prohibited.any(joined::contains)) return null
+        val dedicatedTaobaoCashier = page.packageName == PaymentApps.TAOBAO &&
+            page.activity.startsWith("com.taobao.") && page.activity.endsWith(".alipay.AlipayActivity")
         val success = texts.any { value ->
             val status = value.removePrefix("当前状态").removePrefix("交易状态").trimStart(':', '：')
             status in successStatuses ||
                 dedicated && receivedStatus.matches(status) ||
-                successWithMessage.matches(status)
+                successWithMessage.matches(status) || dedicatedTaobaoCashier && status in setOf("支付宝支付成功", "支付宝付款成功")
         }
         if (!success) return null
         val actualAmounts = texts.flatMapIndexed { index, text ->
@@ -68,7 +72,9 @@ object PaymentPageDetector {
             promotionLabels.any(text::contains) && actualAmountLabels.none(text::contains)
         }.flatMap(::amounts).distinct()
         // An explicit paid total disambiguates original price/discount on a result screen.
-        val selectedAmounts = if (actualAmounts.isNotEmpty()) actualAmounts else allAmounts
+        val explicitNet = texts.mapNotNull(ReceiptAmountField::parse)
+            .filter { ReceiptAmountField.isSettled(it.role) }.map { it.cents }.distinct()
+        val selectedAmounts = if (explicitNet.isNotEmpty()) explicitNet else if (actualAmounts.isNotEmpty()) actualAmounts else allAmounts
         if (selectedAmounts.size != 1 || selectedAmounts.single() <= 0) return null
         val transaction = transactionId(texts)
         val hasTime = listOf("支付时间", "付款时间", "转账时间", "交易时间", "收款时间").any(joined::contains)
@@ -76,7 +82,11 @@ object PaymentPageDetector {
         val genericWeb = listOf("webview", "webactivity", "h5", "nebula", "browser").any(page.activity.lowercase()::contains)
         if (page.packageName == PaymentApps.TAOBAO) {
             // Product/order pages are insufficient. Require a paid total or transaction structure.
-            if (actualAmounts.size != 1 && !(transaction != null && hasTime)) return null
+            val dedicatedEvidence = dedicatedTaobaoCashier && texts.any {
+                it in setOf("查看订单", "继续购物", "完成", "返回商家") ||
+                    Regex("^(?:订单号|交易号|订单编号)[:：]?[0-9A-Za-z]{10,64}$").matches(it)
+            } && allAmounts.size == 1
+            if (actualAmounts.size != 1 && explicitNet.size != 1 && !(transaction != null && hasTime) && !dedicatedEvidence) return null
         } else if (genericWeb && !(completionControl && actualAmounts.size==1)) return null
         return match(page, texts, transaction, selectedAmounts.single(), visitId)
     }

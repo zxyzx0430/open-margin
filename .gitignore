@@ -29,3 +29,13 @@ __pycache__/
 # 模型 ~71MB + sherpa-onnx 原生库 ~36MB，进 git 会把仓库撑爆。
 /android/app/src/main/assets/asr/
 /android/app/libs/sherpa-onnx-*.aar
+
+# Evaluation task notes, private assets and generated local state
+/EVAL_TASK.local.txt
+/evals/private/
+/evals/.gradle-cache/
+/evals/.runtime/
+/evals/.eval-tmp/
+/evals/reports/local/
+/hs_err_pid*.log
+/replay_pid*.log

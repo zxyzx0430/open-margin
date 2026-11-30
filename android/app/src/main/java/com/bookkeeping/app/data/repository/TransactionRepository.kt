@@ -781,22 +781,9 @@ class TransactionRepository @Inject constructor(
             )
             throw failure
         }
-        if (DuplicateReviewPolicy.isSameSourceBurstDuplicate(similar, transaction)) {
-            diagnostics.record(
-                attemptId = diagnosticInput.attemptId,
-                stage = TransactionDiagnostics.STAGE_DEDUP,
-                result = TransactionDiagnostics.RESULT_WARNING,
-                details = "Same-source burst duplicate suppressed",
-                transactionId = similar!!.id,
-                callSite = callSite,
-                inputSummary = money,
-                outputSummary = "同来源短时重复触发，命中已有 #${similar.id}，跳过写入",
-            )
-            return LedgerInsertResult.Duplicate(
-                existingTransactionId = similar.id,
-                reason = DuplicateReason.SAME_SOURCE_BURST,
-            )
-        }
+        // Amount, merchant and a short interval do not identify an event.
+        // The exact order and notification-event gates above already handle
+        // proven replays. Keep weak same-source bursts as reviewable rows.
         val candidate = if (DuplicateReviewPolicy.shouldFlag(similar, transaction)) {
             transaction.copy(
                 duplicateOfId = similar!!.id,
@@ -1825,6 +1812,7 @@ object CrossSourceDuplicatePolicy {
             .asSequence()
             .filter { it.id != incoming.id }
             .filter { !it.syncDeleted && it.duplicateOfId == null }
+            .filter { !it.eventTimeNeedsConfirmation }
             .filter { it.remoteReviewStatus !in SKIPPED_STATUSES }
             // 对侧必须来自另一条通道（页面/截图 vs 通知/短信）；同通道重放只由精确订单号或稳定事件指纹拦截。
             .filter { (it.captureObservedAtMs != null) != incomingFromCapture }
@@ -1838,7 +1826,7 @@ object CrossSourceDuplicatePolicy {
 
         // 强证据：订单号必须两侧都存在且相等；单侧 ID 不是证据，缺 ID 更不是。
         val incomingOrderId = incoming.platformOrderId()
-        if (incomingOrderId != null) {
+        if (incomingOrderId != null && paymentPlatformOf(incoming.source) != TransactionSource.OTHER.name) {
             val strong = pool.asSequence()
                 .filter { existing ->
                     existing.platformOrderId()?.equals(incomingOrderId, ignoreCase = true) == true

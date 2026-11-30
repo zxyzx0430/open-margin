@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -340,8 +342,8 @@ fun CaptureReviewDialog(
                                         hasThumbnail = true,
                                     )
                                 },
-                                onApprove = { merchant, category, direction, timeConfirmed ->
-                                    viewModel.approve(candidate, merchant, category, direction, timeConfirmed)
+                                onApprove = { merchant, category, direction, timeConfirmed, manualAmount ->
+                                    viewModel.approve(candidate, merchant, category, direction, timeConfirmed, manualAmount)
                                 },
                                 onIgnore = { viewModel.ignore(candidate) },
                             )
@@ -367,7 +369,7 @@ private fun CaptureCandidateCard(
     candidate: CaptureCandidate,
     busy: Boolean,
     onOpenPreview: () -> Unit,
-    onApprove: (String, TransactionCategory, String?, Boolean) -> Unit,
+    onApprove: (String, TransactionCategory, String?, Boolean, String) -> Unit,
     onIgnore: () -> Unit,
 ) {
     var merchant by remember(candidate.candidateId) {
@@ -394,6 +396,9 @@ private fun CaptureCandidateCard(
     // 方向未知的候选只能由用户点选支出/收入后才能记入；默认不选中。
     val needsDirection = CaptureReviewDirection.requiresSelection(candidate)
     var directionChoice by remember(candidate.candidateId) { mutableStateOf<String?>(null) }
+    var manualAmount by remember(candidate.candidateId) { mutableStateOf("") }
+    val resolved = CaptureReviewMapping.resolveApproval(candidate, directionChoice, manualAmount)
+    val blockReason = CaptureReviewMapping.approvalBlockReason(resolved)
     val directionKnown = candidate.direction != CaptureCandidate.DIRECTION_UNKNOWN ||
         directionChoice != null
     val income = when {
@@ -479,7 +484,7 @@ private fun CaptureCandidateCard(
                             }
                         }
                     }
-                    val amountCents = candidate.amountCents
+                    val amountCents = resolved.amountCents
                     Text(
                         text = if (amountCents == null) {
                             tr("金额待补")
@@ -595,13 +600,16 @@ private fun CaptureCandidateCard(
             }
             if (needsDirection) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (directionChoice == null) QingWarningContainer else Color.Transparent)
+                        .padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (directionChoice == null) {
                         Text(
-                            text = tr("请先选择收支方向"),
+                            text = tr(CaptureReviewMapping.CHOOSE_DIRECTION),
                             style = MaterialTheme.typography.labelMedium,
                             color = QingWarning,
                             fontWeight = FontWeight.SemiBold,
@@ -623,6 +631,24 @@ private fun CaptureCandidateCard(
                     }
                 }
             }
+            if (candidate.amountCents == null && candidate.ledgerWriteAllowed &&
+                candidate.completionStatus !in ScreenshotCapturePolicy.NON_FINAL_STATUSES
+            ) {
+                OutlinedTextField(
+                    value = manualAmount,
+                    onValueChange = { manualAmount = it },
+                    label = { Text(tr("补填金额")) },
+                    supportingText = {
+                        if (resolved.amountCents == null) Text(tr(CaptureReviewMapping.ENTER_AMOUNT))
+                    },
+                    isError = manualAmount.isNotBlank() && resolved.amountCents == null,
+                    enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             OutlinedTextField(
                 value = merchant,
                 onValueChange = { merchant = it },
@@ -636,6 +662,14 @@ private fun CaptureCandidateCard(
                     text = tr("候选：") + candidate.merchantCandidates.joinToString(" / "),
                     style = MaterialTheme.typography.labelSmall,
                     color = QingTextSecondary,
+                )
+            }
+            blockReason?.takeIf { it == CaptureReviewMapping.CHOOSE_DIRECTION || it == CaptureReviewMapping.ENTER_AMOUNT }?.let { reason ->
+                Text(
+                    text = tr(reason),
+                    color = QingWarning,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
             Row(
@@ -692,9 +726,8 @@ private fun CaptureCandidateCard(
                     Text(tr("不记这笔"), color = QingTextSecondary)
                 }
                 Button(
-                    onClick = { onApprove(merchant, category, directionChoice, timeConfirmed) },
-                    enabled = !busy &&
-                        CaptureReviewDirection.canConfirm(candidate, directionChoice),
+                    onClick = { onApprove(merchant, category, directionChoice, timeConfirmed, manualAmount) },
+                    enabled = !busy && blockReason == null,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = QingPrimary),
                 ) {

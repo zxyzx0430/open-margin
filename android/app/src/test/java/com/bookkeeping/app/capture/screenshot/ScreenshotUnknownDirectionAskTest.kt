@@ -204,7 +204,7 @@ class ScreenshotUnknownDirectionAskTest {
     }
 
     @Test
-    fun `completed refund red packet and withdrawal auto book when direction is explicit`() {
+    fun `completed refund asks while red packet and withdrawal auto book`() {
         val redPacket = listOf(
             block("微信红包", 10),
             block("¥8.88", 40),
@@ -229,8 +229,8 @@ class ScreenshotUnknownDirectionAskTest {
 
         listOf(redPacket, withdrawal, refund).forEach { page ->
             val plan = plan(page)
-            assertEquals(Action.AUTO_BOOK, plan.decisions.single().action)
-            assertEquals(1, plan.bookings.size)
+            assertEquals(if (page == refund) Action.ASK_USER else Action.AUTO_BOOK, plan.decisions.single().action)
+            assertEquals(if (page == refund) 0 else 1, plan.bookings.size)
         }
     }
 

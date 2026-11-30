@@ -106,8 +106,20 @@ object ScreenshotImportPipeline {
                 allowAuto = allowAuto,
                 previewOnly = previewOnly,
             )
-            var action = assessment.action
-            if (action == Action.AUTO_BOOK && draft.reason == "paired chat transfer; time needs confirmation") {
+            var action = if (evidence.conflictingFields) Action.IGNORE else assessment.action
+            // Even if status and direction look complete, an isolated ordinary receipt
+            // lacking an independently identified payee/order or proven row
+            // cannot enter the ledger automatically. Preserve it for review.
+            if (action == Action.AUTO_BOOK && evidence.drafts.size == 1 &&
+                draft.kind in setOf(CaptureCandidate.KIND_PAYMENT, CaptureCandidate.KIND_BILL, CaptureCandidate.KIND_AUTO_PAY) &&
+                !draft.hasReceiptIdentity
+            ) {
+                action = Action.ASK_USER
+            }
+            if (action == Action.AUTO_BOOK && draft.reviewRequirement == ReviewRequirement.SETTLED_FUTURE_DEBIT) {
+                action = Action.ASK_USER
+            }
+            if (action == Action.AUTO_BOOK && draft.reviewRequirement == ReviewRequirement.TRANSFER_TIME_UNCONFIRMED) {
                 action = Action.ASK_USER
             }
             // Belt and braces: the policy already asks for these kinds, but a
@@ -165,7 +177,7 @@ object ScreenshotImportPipeline {
                         crossSource != null -> "same amount already recorded from another channel"
                         sameImageRepeat -> "same amount appears twice in this screenshot"
                         dedup.first == ScreenshotCapturePolicy.DuplicateResult.AMBIGUOUS -> "possible existing ledger transaction"
-                        draft.reason == "paired chat transfer; time needs confirmation" -> draft.reason
+                        draft.reviewRequirement == ReviewRequirement.TRANSFER_TIME_UNCONFIRMED -> draft.reason
                         !draft.completionExplicit -> "completion evidence missing; needs confirmation"
                         ScreenshotCapturePolicy.requiresConfirmation(draft.kind) ->
                             "${draft.kind.lowercase(Locale.ROOT)} needs confirmation before booking"
@@ -325,6 +337,9 @@ object ScreenshotImportPipeline {
             .asSequence()
             // 微信和支付宝同额同方也是两笔钱，不跨平台提示。
             .filter { it.platform == platform }
+            // Strong counter-evidence wins over similarity. Two provider
+            // order IDs are not one payment just because their amounts match.
+            .filter { !differentOrders(draft.orderId, it.orderId) }
             .filter { it.amountCents == amount }
             .filter { it.direction == draft.direction }
             .filter { normalizeCurrency(it.currency) == currency }
@@ -345,6 +360,7 @@ object ScreenshotImportPipeline {
         val amount = draft.amountCents?.takeIf { it > 0L } ?: return false
         if (earlier.amountCents != amount) return false
         if (earlier.direction != draft.direction) return false
+        if (differentOrders(draft.orderId, earlier.orderId)) return false
         // Explicitly different event times are evidence against the same-image
         // replay hypothesis; identical shop/amount alone must not suppress them.
         if (draft.eventTimeMs != null && earlier.eventTimeMs != null &&
@@ -367,6 +383,12 @@ object ScreenshotImportPipeline {
         if (!CaptureMergePolicy.hasMerchantInfo(draftMerchant)) return true
         if (!CaptureMergePolicy.hasMerchantInfo(ledgerMerchant)) return true
         return CrossSourceDuplicatePolicy.merchantsSame(draftMerchant, ledgerMerchant)
+    }
+
+    private fun differentOrders(first: String?, second: String?): Boolean {
+        val a = first?.trim()?.takeIf(String::isNotEmpty) ?: return false
+        val b = second?.trim()?.takeIf(String::isNotEmpty) ?: return false
+        return !a.equals(b, ignoreCase = true)
     }
 
     private fun normalize(value: String?): String =

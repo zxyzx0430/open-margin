@@ -98,18 +98,21 @@ object VoiceEnglishParser {
         val (type, typeUncertain) = detectType(masked)
 
         val merchant = merchantHit?.first
-        val category = (
-            merchant?.let { merchantRule(it) }
-                ?: categoryFor(merchant, text)
-            )
-            ?: if (type == VoiceType.TRANSFER) TransactionCategory.TRANSFER else TransactionCategory.OTHER
+        val category = VoiceTransactionParser.classifyVoice(text, merchant, type, merchantRule)
 
-        val choice = amountScan.hits.firstOrNull()
+        val correction = amountScan.hits.drop(1).filter { hit ->
+            val prior = amountScan.hits.lastOrNull { it.span.end <= hit.span.start } ?: return@filter false
+            Regex("""\b(?:sorry|make that|correction|actually paid)\b""").containsMatchIn(text.substring(prior.span.end,hit.span.start))
+        }
+        val chosenCorrection = correction.singleOrNull()?.takeIf { it == amountScan.hits.last() }
+        val reminderOnly = Regex("""^\s*remind me\b""").containsMatchIn(text) &&
+            !Regex("""[$¥￥]|\b(?:dollars?|yuan|cents?|paid|spent|bought|refund|income|amount)\b""").containsMatchIn(text)
+        val choice = if (reminderOnly) null else chosenCorrection ?: amountScan.hits.firstOrNull()
 
         val warnings = linkedSetOf<VoiceWarning>()
         if (choice == null) warnings += VoiceWarning.AMOUNT_MISSING
         if (choice?.approximate == true) warnings += VoiceWarning.AMOUNT_APPROXIMATE
-        if (amountScan.hits.size > 1) warnings += VoiceWarning.MULTI_AMOUNT
+        if (amountScan.hits.size > 1 && chosenCorrection == null && !reminderOnly) warnings += VoiceWarning.MULTI_AMOUNT
         if (amountScan.foreignCurrency != null) warnings += VoiceWarning.CURRENCY_UNSUPPORTED
         if (time?.label != null) warnings += VoiceWarning.DATE_APPROXIMATE
         if (merchant == null || category == TransactionCategory.OTHER) {
@@ -562,8 +565,9 @@ object VoiceEnglishParser {
 
     private fun detectType(masked: String): Pair<VoiceType, Boolean> {
         if (REFUND_PATTERN.containsMatchIn(masked)) return VoiceType.REFUND to false
-        if (TRANSFER_PATTERN.containsMatchIn(masked)) return VoiceType.TRANSFER to false
-        if (INCOME_PATTERN.containsMatchIn(masked)) return VoiceType.INCOME to false
+        if (TRANSFER_PATTERN.containsMatchIn(masked) ||
+            Regex("""\bmov(?:e|ed|ing)\s+(?:money\s+)?(?:from|into|to|between)\b|\bcash withdrawal\b""").containsMatchIn(masked)) return VoiceType.TRANSFER to false
+        if (INCOME_PATTERN.containsMatchIn(masked) || Regex("""\bsold\b|\bpaid me\b|\bas income\b""").containsMatchIn(masked)) return VoiceType.INCOME to false
         if (EXPENSE_PATTERN.containsMatchIn(masked)) return VoiceType.EXPENSE to false
         return VoiceType.EXPENSE to true
     }
@@ -753,69 +757,6 @@ object VoiceEnglishParser {
      * 英文关键词兜底表。只在内置 [CategoryClassifier] 没命中时使用：
      * 分类器认中文店名（星巴克/麦当劳），英文口述得先翻译成同义关键词。
      */
-    private val EN_KEYWORDS: List<Pair<List<String>, TransactionCategory>> = listOf(
-        listOf(
-            "starbucks", "coffee", "latte", "cafe", "café", "mcdonald", "burger", "kfc",
-            "pizza", "sushi", "noodle", "ramen", "subway", "chipotle", "domino", "taco",
-            "bakery", "dessert", "cake", "bubble tea", "milk tea", "restaurant", "lunch",
-            "dinner", "breakfast", "brunch", "doordash", "uber eats", "takeout", "food",
-            "dunkin", "costa", "luckin", "kebab", "dim sum", "hotpot", "five guys",
-        ) to TransactionCategory.FOOD,
-        listOf(
-            "uber", "lyft", "taxi", "cab", "metro", "train", "bus", "fuel", "gasoline",
-            "parking", "toll", "flight", "airline", "didi", "shell", "chevron", "petrol",
-            "oil change", "car wash", "ticket machine",
-        ) to TransactionCategory.TRANSPORT,
-        listOf(
-            "amazon", "taobao", "ebay", "walmart", "costco", "target", "ikea", "uniqlo",
-            "zara", "h&m", "nike", "adidas", "mall", "groceries", "grocery", "supermarket",
-            "clothes", "shoes", "shopping", "sephora", "apple store", "electronics",
-        ) to TransactionCategory.SHOPPING,
-        listOf(
-            "netflix", "spotify", "steam", "movie", "cinema", "theater", "theatre", "game",
-            "concert", "ticket", "disney", "youtube premium", "playstation", "xbox",
-            "nintendo", "ktv", "bowling",
-        ) to TransactionCategory.ENTERTAINMENT,
-        listOf("rent", "landlord", "mortgage", "property", "maintenance fee", "deposit for the flat") to
-            TransactionCategory.HOUSING,
-        listOf("electricity", "water bill", "internet", "wifi", "phone bill", "utility", "utilities", "gas bill") to
-            TransactionCategory.UTILITIES,
-        listOf("pharmacy", "hospital", "clinic", "doctor", "dentist", "medicine", "prescription", "cvs", "walgreens") to
-            TransactionCategory.HEALTH,
-        listOf("tuition", "course", "udemy", "coursera", "textbook", "book", "school", "class", "exam fee") to
-            TransactionCategory.EDUCATION,
-        listOf("salary", "paycheck", "payroll", "income") to TransactionCategory.SALARY,
-        listOf("bonus", "reimbursement", "commission") to TransactionCategory.BONUS,
-        listOf("gift", "present") to TransactionCategory.GIFT,
-        listOf("stock", "invest", "crypto", "fund", "dividend") to TransactionCategory.INVESTMENT,
-        listOf("insurance", "premium") to TransactionCategory.INSURANCE,
-        listOf("transfer", "sent to", "wire") to TransactionCategory.TRANSFER,
-    )
-
-    /**
-     * 商户 → 分类：先问 [CategoryClassifier]（用户规则 / 学习纠正 / 内置关键词），
-     * 再用英文关键词表兜底。
-     *
-     * 中文路径也复用这里：中英混合时英文片段可能是商户名
-     * （"在 Starbucks 花了 36"），中文关键词表认不出，但这里认得出。
-     */
-    fun categoryFor(merchant: String?, text: String): TransactionCategory? {
-        merchant?.let { CategoryClassifier.rememberedCategory(it, text) }?.let { return it }
-        return englishCategory(merchant, text)
-    }
-
-    private fun englishCategory(merchant: String?, text: String): TransactionCategory? {
-        if (merchant != null) {
-            for ((keywords, category) in EN_KEYWORDS) {
-                if (keywords.any { merchant.contains(it, ignoreCase = true) }) return category
-            }
-        }
-        for ((keywords, category) in EN_KEYWORDS) {
-            if (keywords.any { text.contains(it, ignoreCase = true) }) return category
-        }
-        return null
-    }
-
     // ---------------------------------------------------------------- 备注
 
     private val EXPLICIT_NOTE = Regex("\\bnotes?\\s*:?\\s*(.{1,40})")

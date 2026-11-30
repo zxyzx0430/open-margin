@@ -157,3 +157,68 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
 
+val evalReportOut = providers.gradleProperty("evalReportOut")
+val blindEvalManifest = providers.gradleProperty("blindEvalManifest")
+val blindEvalOut = providers.gradleProperty("blindEvalOut")
+val stressEvalOut = providers.gradleProperty("stressEvalOut")
+tasks.withType<Test>().configureEach {
+    val evaluator = "com.bookkeeping.app.eval.OpenMarginEvalRunnerTest"
+    val blindEvaluator = "com.bookkeeping.app.eval.OpenMarginBlindEvalTest"
+    val stressEvaluator = "com.bookkeeping.app.eval.OpenMarginStressEvalTest"
+    require(listOf(evalReportOut.isPresent, blindEvalManifest.isPresent, stressEvalOut.isPresent).count { it } <= 1) { "Evaluation modes must be separate" }
+    if (!stressEvalOut.isPresent || name != "testDebugUnitTest") filter.excludeTestsMatching(stressEvaluator)
+    if (name == "testDebugUnitTest" && evalReportOut.isPresent) {
+        filter.excludeTestsMatching(blindEvaluator)
+        val report = rootProject.file(evalReportOut.get()).absoluteFile
+        val datasets = rootProject.file("../evals/datasets")
+        val revision = providers.exec {
+            workingDir(rootProject.projectDir)
+            commandLine("git", "rev-parse", "HEAD")
+        }.standardOutput.asText.map { it.trim() }
+        filter.includeTestsMatching(evaluator)
+        inputs.dir(datasets)
+        inputs.property("evalCommit", revision)
+        outputs.file(report)
+        systemProperty("openMargin.eval.out", report.path)
+        systemProperty("openMargin.eval.datasets", datasets.absolutePath)
+        systemProperty("openMargin.eval.commit", revision.get())
+        outputs.upToDateWhen { false }
+        outputs.cacheIf { false }
+    } else if (name == "testDebugUnitTest" && blindEvalManifest.isPresent) {
+        require(blindEvalOut.isPresent) { "blindEvalOut is required" }
+        val manifest = rootProject.file(blindEvalManifest.get()).absoluteFile
+        val report = rootProject.file(blindEvalOut.get()).absoluteFile
+        val revision = providers.exec {
+            workingDir(rootProject.projectDir)
+            commandLine("git", "rev-parse", "HEAD")
+        }.standardOutput.asText.map { it.trim() }
+        filter.includeTestsMatching(blindEvaluator)
+        filter.excludeTestsMatching(evaluator)
+        inputs.file(manifest)
+        inputs.property("blindCommit", revision)
+        outputs.file(report)
+        systemProperty("openMargin.blind.manifest", manifest.path)
+        systemProperty("openMargin.blind.out", report.path)
+        systemProperty("openMargin.blind.commit", revision.get())
+        outputs.upToDateWhen { false }
+        outputs.cacheIf { false }
+    } else if (name == "testDebugUnitTest" && stressEvalOut.isPresent) {
+        val report = rootProject.file(stressEvalOut.get()).absoluteFile
+        val revision = providers.exec {
+            workingDir(rootProject.projectDir)
+            commandLine("git", "rev-parse", "HEAD")
+        }.standardOutput.asText.map { it.trim() }
+        filter.includeTestsMatching(stressEvaluator)
+        filter.excludeTestsMatching(evaluator)
+        filter.excludeTestsMatching(blindEvaluator)
+        inputs.property("stressCommit", revision)
+        outputs.file(report)
+        systemProperty("openMargin.stress.out", report.path)
+        systemProperty("openMargin.stress.commit", revision.get())
+        outputs.upToDateWhen { false }
+        outputs.cacheIf { false }
+    } else {
+        filter.excludeTestsMatching(evaluator)
+        filter.excludeTestsMatching(blindEvaluator)
+    }
+}

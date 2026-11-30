@@ -833,6 +833,10 @@ internal object EnglishUiText {
         "同一张截图里有相似记录，请核对是否重复后再决定是否记入。" to
             "This screenshot contains a similar record. Check whether it is a duplicate before recording.",
         "请先选择收支方向" to "Choose expense or income first",
+        "请先选择支出/收入" to "Choose expense or income first",
+        "补填金额" to "Enter missing amount",
+        "请填写有效的正数金额（最多两位小数）" to "Enter a positive amount (up to two decimal places)",
+        "该笔交易尚未完成（待确认/待收款），暂不可记入账本" to "This transaction is not settled and cannot be booked yet",
         "扫描截图" to "Scan screenshot",
         "查看大图" to "View full size",
         "整图" to "Fit to screen",

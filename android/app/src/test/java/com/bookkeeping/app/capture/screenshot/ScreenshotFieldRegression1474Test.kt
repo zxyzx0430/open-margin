@@ -90,7 +90,7 @@ class ScreenshotFieldRegression1474Test {
         val refund = result.decisions.single { it.draft.amountCents == 233L }
         assertEquals(CaptureCandidate.KIND_REFUND, refund.draft.kind)
         assertEquals(CaptureCandidate.DIRECTION_INCOME, refund.draft.direction)
-        assertEquals(Action.AUTO_BOOK, refund.action)
+        assertEquals(Action.ASK_USER, refund.action)
         val payment = result.decisions.single { it.draft.amountCents == 400L }
         assertEquals(CaptureCandidate.KIND_PAYMENT, payment.draft.kind)
         assertEquals(CaptureCandidate.DIRECTION_EXPENSE, payment.draft.direction)

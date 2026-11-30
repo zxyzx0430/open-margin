@@ -228,9 +228,9 @@ class ScreenshotPageInterpreterSampleShapeTest {
         val result = plan(blocks)
         assertEquals(1, result.decisions.size)
         assertTrue(result.decisions.none { it.draft.amountCents == 400L })
-        assertEquals(Action.AUTO_BOOK, result.decisions.single().action)
-        assertEquals(1, result.bookings.size)
-        assertTrue(result.needsConfirmation.isEmpty())
+        assertEquals(Action.ASK_USER, result.decisions.single().action)
+        assertTrue(result.bookings.isEmpty())
+        assertEquals(1, result.needsConfirmation.size)
     }
 
     @Test
@@ -285,11 +285,11 @@ class ScreenshotPageInterpreterSampleShapeTest {
         assertEquals(20_000L, received.draft.amountCents)
         assertEquals(Action.WAIT_FOR_EVIDENCE, cancelled.action)
         // 已收款 is a settled incoming transfer in a known direction: it is
-        // booked automatically instead of asking for a redundant confirmation.
+        // settled, but still requires confirmation.
         assertEquals(CaptureCandidate.KIND_TRANSFER, received.draft.kind)
-        assertEquals(Action.AUTO_BOOK, received.action)
-        assertEquals(listOf(20_000L), result.bookings.map { it.draft.amountCents })
-        assertTrue(result.needsConfirmation.isEmpty())
+        assertEquals(Action.ASK_USER, received.action)
+        assertTrue(result.bookings.isEmpty())
+        assertEquals(1, result.needsConfirmation.size)
     }
 
     @Test
@@ -341,9 +341,9 @@ class ScreenshotPageInterpreterSampleShapeTest {
         assertEquals(CaptureCandidate.KIND_PAYMENT, payment.draft.kind)
         assertEquals(CaptureCandidate.DIRECTION_EXPENSE, payment.draft.direction)
         assertEquals(CaptureCandidate.COMPLETION_COMPLETED, payment.draft.completionStatus)
-        assertEquals(Action.AUTO_BOOK, refund.action)
+        assertEquals(Action.ASK_USER, refund.action)
         assertEquals(Action.AUTO_BOOK, payment.action)
-        assertEquals(listOf(185L, 1800L), result.bookings.map { it.draft.amountCents })
+        assertEquals(listOf(1800L), result.bookings.map { it.draft.amountCents })
     }
 
     @Test
@@ -364,8 +364,8 @@ class ScreenshotPageInterpreterSampleShapeTest {
         assertEquals(185L, refund.draft.amountCents)
         assertEquals(CaptureCandidate.KIND_REFUND, refund.draft.kind)
         assertEquals(CaptureCandidate.COMPLETION_COMPLETED, refund.draft.completionStatus)
-        assertEquals(Action.AUTO_BOOK, refund.action)
-        assertEquals(listOf(185L), result.bookings.map { it.draft.amountCents })
+        assertEquals(Action.ASK_USER, refund.action)
+        assertTrue(result.bookings.isEmpty())
     }
 
     @Test
@@ -491,8 +491,8 @@ class ScreenshotPageInterpreterSampleShapeTest {
         val transfer = result.decisions.single()
         assertEquals(CaptureCandidate.COMPLETION_COMPLETED, transfer.draft.completionStatus)
         // The unrelated cancelled call bubble must not downgrade a settled
-        // transfer: it keeps its completed status and is booked like any other.
-        assertEquals(Action.AUTO_BOOK, transfer.action)
+        // transfer: it keeps its completed status and requires confirmation.
+        assertEquals(Action.ASK_USER, transfer.action)
         assertEquals("张三", transfer.draft.merchantCandidates.single())
     }
 
@@ -509,8 +509,8 @@ class ScreenshotPageInterpreterSampleShapeTest {
 
         assertEquals(CaptureCandidate.COMPLETION_COMPLETED, decision.draft.completionStatus)
         // Same rule as above: an isolated cancellation elsewhere on the page
-        // must not re-open the confirmation step for a settled transfer.
-        assertEquals(Action.AUTO_BOOK, decision.action)
+        // must not change settlement status; policy still asks.
+        assertEquals(Action.ASK_USER, decision.action)
     }
 
     @Test

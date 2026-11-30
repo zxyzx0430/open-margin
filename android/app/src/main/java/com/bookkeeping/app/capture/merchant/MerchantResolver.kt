@@ -115,7 +115,7 @@ object MerchantResolver {
         var value = Normalizer.normalize(raw.trim(), Normalizer.Form.NFKC)
         value = value.replace(Regex("""\s+"""), " ")
         value = value.replace(
-            Regex("""^(?:商户(?:名称)?|收款方|收款商户|付款给|Merchant)\s*[:：]\s*""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:商户(?:名称|全称)?|收款方|收款商户|付款给|交易对方|付款|Merchant)(?:\s*[:：]\s*|\s+)""", RegexOption.IGNORE_CASE),
             "",
         )
         value = value.replace(Regex("""[（(][^）)]*(?:店|门店|分店)[^）)]*[）)]$"""), "")

@@ -65,21 +65,21 @@ class ScreenshotCapturePolicyTest {
     // ---------- A：已完成转账可以自动入账 ----------
 
     @Test
-    fun `completed transfer from a known platform is auto bookable`() {
+    fun `completed transfer from a known platform requires confirmation`() {
         val completed = evidence(kind = KIND_TRANSFER, direction = DIRECTION_EXPENSE)
 
-        assertTrue(ScreenshotCapturePolicy.transferAutoBookAllowed(completed))
+        assertFalse(ScreenshotCapturePolicy.transferAutoBookAllowed(completed))
         val assessment = ScreenshotCapturePolicy.assess(completed, allowAuto = true)
         assertEquals(TIER_HIGH, assessment.tier)
-        assertEquals(Action.AUTO_BOOK, assessment.action)
+        assertEquals(Action.ASK_USER, assessment.action)
     }
 
     @Test
-    fun `completed income transfer is auto bookable too`() {
+    fun `completed income transfer requires confirmation too`() {
         val received = evidence(kind = KIND_TRANSFER, direction = DIRECTION_INCOME)
 
-        assertTrue(ScreenshotCapturePolicy.transferAutoBookAllowed(received))
-        assertEquals(Action.AUTO_BOOK, ScreenshotCapturePolicy.assess(received, allowAuto = true).action)
+        assertFalse(ScreenshotCapturePolicy.transferAutoBookAllowed(received))
+        assertEquals(Action.ASK_USER, ScreenshotCapturePolicy.assess(received, allowAuto = true).action)
     }
 
     @Test
@@ -258,22 +258,22 @@ class ScreenshotCapturePolicyTest {
     // ---------- 退款 / 红包 / 提现不再强制人工确认 ----------
 
     @Test
-    fun `completed refund red packet and withdrawal auto book at high confidence`() {
+    fun `refund requires confirmation while red packet and withdrawal can auto book`() {
         listOf(KIND_REFUND, KIND_RED_PACKET, KIND_WITHDRAWAL).forEach { kind ->
             val completed = evidence(kind = kind, direction = DIRECTION_INCOME)
-            assertFalse("$kind no longer requires unconditional confirmation", ScreenshotCapturePolicy.requiresConfirmation(kind))
+            assertEquals(kind == KIND_REFUND, ScreenshotCapturePolicy.requiresConfirmation(kind))
             assertEquals(
-                "$kind should auto book at high confidence",
-                Action.AUTO_BOOK,
+                "$kind high confidence routing policy",
+                if (kind == KIND_REFUND) Action.ASK_USER else Action.AUTO_BOOK,
                 ScreenshotCapturePolicy.assess(completed, allowAuto = true).action,
             )
         }
     }
 
     @Test
-    fun `no kind is an unconditional confirm only kind`() {
-        assertFalse(ScreenshotCapturePolicy.requiresConfirmation(KIND_TRANSFER))
-        assertFalse(ScreenshotCapturePolicy.requiresConfirmation(KIND_REFUND))
+    fun `only refund and transfer are unconditional confirm only kinds`() {
+        assertTrue(ScreenshotCapturePolicy.requiresConfirmation(KIND_TRANSFER))
+        assertTrue(ScreenshotCapturePolicy.requiresConfirmation(KIND_REFUND))
         assertFalse(ScreenshotCapturePolicy.requiresConfirmation(KIND_RED_PACKET))
         assertFalse(ScreenshotCapturePolicy.requiresConfirmation(KIND_WITHDRAWAL))
     }
