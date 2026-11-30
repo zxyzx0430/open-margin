@@ -2,16 +2,16 @@
   "id": "notif-C-english-paid",
   "chain": "notification",
   "dimension": "E",
-  "title": "英文已付款通知",
+  "title": "英文支付宝通知（真实格式：无 ￥ 前缀，靠英文标签定位金额）",
   "capturedAtMs": 1795064400000,
   "timezone": "Asia/Shanghai",
   "packageName": "com.eg.android.AlipayGphone",
   "notificationTitle": "Payment successful",
-  "text": "paid 8.80 CNY",
+  "text": "Debit amount 8.80; Trading partner Tastien",
   "timestampMs": 1795064400000,
   "expect": {
     "isNull": false,
     "amountCents": 880
   },
-  "note": "英文支付通知。修复前 isPaymentTitle() 白名单只有中文词，英文标题会在ENGLISH_PAID 正则生效前被 return null —— 漏账。修复：白名单补英文标题。note: 下游无需改动，ENGLISH_PAID / 'Debit amount' / 'Trading partner' 早已支持。"
+  "note": "修复前两处缺口：isPaymentTitle() 白名单只有中文标题；extractAmountCents 只认 ￥ 和 元，而英文通知用标签定位金额（Debit amount / Total debit / paid）。两处都补上后本条通过。"
 }

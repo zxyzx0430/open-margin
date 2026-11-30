@@ -32,6 +32,14 @@ object NotificationParser {
     // 尾部边界防止把 12.345 / 1.2.3 截成合法金额。
     private val AMOUNT_REGEX_SYMBOL = Regex("""[¥￥]\s*([0-9]{1,12}(?:\.[0-9]{1,2})?)(?![0-9.])""")
     private val AMOUNT_REGEX_YUAN = Regex("""(?<![0-9.])([0-9]{1,12}(?:\.[0-9]{1,2})?)(?![0-9.])\s*元""")
+    // Alipay's English UI labels the number instead of marking it with ￥:
+    // "Debit amount / Total debit 3.00", "paid 8.80". A bare number is never
+    // accepted — the label is the anchor, otherwise a 3.00 could equally be a
+    // date, an order id or a promo value.
+    private val AMOUNT_REGEX_ENGLISH = Regex(
+        """(?:debit\s+amount|total\s+debit|amount\s+paid|paid|amount)\s*[：:]?\s*([0-9]{1,12}(?:\.[0-9]{1,2})?)(?![0-9.])""",
+        RegexOption.IGNORE_CASE,
+    )
 
     // 收入关键词
     private val INCOME_KEYWORDS = listOf(
@@ -348,7 +356,11 @@ object NotificationParser {
         val withoutSymbolOverlap = AMOUNT_REGEX_YUAN.findAll(cleaned).filterNot { yuan ->
             withSymbol.any { symbol -> yuan.range.first in symbol.range }
         }
-        val matches = (withSymbol.asSequence() + withoutSymbolOverlap)
+        val english = AMOUNT_REGEX_ENGLISH.findAll(cleaned).filterNot { eng ->
+            withSymbol.any { it.range.first <= eng.range.first && eng.range.first <= it.range.last } ||
+                withoutSymbolOverlap.any { it.range.first <= eng.range.first && eng.range.first <= it.range.last }
+        }
+        val matches = (withSymbol.asSequence() + withoutSymbolOverlap + english)
             .sortedBy { it.range.first }
         for (match in matches) {
             val before = cleaned.substring((match.range.first - 18).coerceAtLeast(0), match.range.first)

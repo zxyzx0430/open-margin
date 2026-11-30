@@ -1,15 +1,16 @@
 {
-  "id": "imp-B-header-only",
+  "id": "imp-A-header-only-reports-no-data",
   "chain": "import",
   "dimension": "B",
-  "title": "只有表头没有数据",
+  "title": "只有表头的 CSV：不产生可导入行，明确提示无数据",
   "capturedAtMs": 1795064400000,
   "timezone": "Asia/Shanghai",
   "fileName": "empty.csv",
   "content": "时间,类型,金额（元）,分类,商户,账户,来源,备注\n",
   "expect": {
-    "totalRows": 0,
+    "totalRows": 1,
     "valid": 0,
-    "knownDefect": "只有表头的 CSV 被算成 1 行，导入预览会显示一条空数据。"
-  }
+    "error": 1
+  },
+  "note": "探针实测：rows=1，kind=ERROR，message=\"没有可导入的数据行\"。这一行是错误提示，不是可记账的空行 —— 原标签「预览出现空数据行」说错了。改成正面断言，防止将来真的把空行当数据。"
 }
