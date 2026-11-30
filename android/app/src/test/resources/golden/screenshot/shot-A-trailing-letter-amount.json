@@ -1,0 +1,37 @@
+{
+  "id": "shot-A-trailing-letter-amount",
+  "chain": "screenshot",
+  "dimension": "A",
+  "title": "金额末尾的 OCR 杂字不影响完整金额",
+  "note": "¥8.4O 的 O 在末尾，正则已读到完整的 8.4，等价 ¥8.40=840 分；不能因为末尾有字母就拒绝。也覆盖「￥48元」这类正常写法（元在 Kotlin 里也算 letter，所以判断只认 ASCII 字母）。",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "-¥8.4O",
+      "left": 60,
+      "top": 400,
+      "right": 400,
+      "bottom": 500
+    },
+    {
+      "text": "支付成功",
+      "left": 60,
+      "top": 520,
+      "right": 300,
+      "bottom": 580
+    }
+  ],
+  "expect": {
+    "drafts": 1,
+    "amountCents": 840,
+    "direction": "EXPENSE"
+  }
+}

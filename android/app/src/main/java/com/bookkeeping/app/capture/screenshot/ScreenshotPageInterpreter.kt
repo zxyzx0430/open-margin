@@ -1474,7 +1474,23 @@ object ScreenshotPageInterpreter {
         val text = line.trim()
         if (text.isEmpty()) return null
         CURRENCY_LINE_REGEX.find(text)?.let { match ->
-            return centsOf(match.groupValues[2])
+            // OCR turns 0 into O often enough to matter. A letter sitting right
+            // after the matched digits means the number may be cut short:
+            // "¥1O.50" (a misread ¥10.50) matches only "1", and booking 1.00
+            // instead of 10.50 is off by an order of magnitude. Only an integer
+            // part can be truncated this way — once a decimal point is matched
+            // the digits carry the full value, so "¥12.3O" is still 1230 and
+            // "¥8.4O" is still 840. Reject the truncated shape; the page then
+            // needs a user-confirmed amount rather than a silently wrong one.
+            val digits = match.groupValues[2]
+            val nextChar = text.getOrNull(match.range.last + 1)
+            // ASCII letters only: 「¥48元」 is a normal amount, and 元/圆 are
+            // letters to Kotlin. The OCR confusions that matter (0/O, 1/l/I,
+            // 5/S, 8/B) are all ASCII.
+            val truncatedByLetter = !digits.contains('.') && nextChar != null &&
+                (nextChar in 'A'..'Z' || nextChar in 'a'..'z')
+            if (truncatedByLetter) return null
+            return centsOf(digits)
         }
         YUAN_LINE_REGEX.matchEntire(text)?.let { match ->
             return centsOf(match.groupValues[2])

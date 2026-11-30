@@ -110,7 +110,10 @@ class GoldenProbeTest {
             println("=== PROBE imp-B-header-only")
             println("  rows=${preview.rows.size}")
             preview.rows.forEach { r ->
-                println("    kind=${r.kind} amount=${r.amountCents} note=${r.message ?: ""}")
+                println(
+                    "    kind=${r.kind} row=${r.rowNumber} " +
+                        "fields=${r.rawFields} parsed=${r.parsed} note=${r.message ?: ""}",
+                )
             }
         }
         run {
