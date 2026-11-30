@@ -1,0 +1,69 @@
+{
+  "id": "a11y-B-promo-page",
+  "chain": "accessibility",
+  "dimension": "B",
+  "title": "优惠活动页不是交易",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.eg.android.AlipayGphone",
+  "root": {
+    "text": "",
+    "contentDesc": "",
+    "windowId": 1,
+    "bounds": {
+      "left": 40,
+      "top": 0,
+      "right": 1040,
+      "bottom": 60
+    },
+    "children": [
+      {
+        "text": "支付宝",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 90,
+          "right": 1040,
+          "bottom": 150
+        }
+      },
+      {
+        "text": "满减活动",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 300,
+          "right": 1040,
+          "bottom": 360
+        }
+      },
+      {
+        "text": "¥20.00",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 400,
+          "right": 1040,
+          "bottom": 460
+        }
+      },
+      {
+        "text": "立即领取",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 500,
+          "right": 1040,
+          "bottom": 560
+        }
+      }
+    ]
+  },
+  "expect": {
+    "isEmpty": true
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "id": "a11y-E-no-bounds",
+  "chain": "accessibility",
+  "dimension": "E",
+  "title": "节点无 bounds 时不应崩溃",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "root": {
+    "text": "",
+    "contentDesc": "",
+    "windowId": 1,
+    "bounds": {
+      "left": 40,
+      "top": 0,
+      "right": 1040,
+      "bottom": 60
+    },
+    "children": [
+      {
+        "text": "转账",
+        "contentDesc": "",
+        "windowId": 1
+      },
+      {
+        "text": "-¥12.00",
+        "contentDesc": "",
+        "windowId": 1
+      }
+    ]
+  },
+  "expect": {
+    "mustNotCrash": true
+  }
+}

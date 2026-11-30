@@ -1,0 +1,15 @@
+{
+  "id": "sms-E-no-year",
+  "chain": "sms",
+  "dimension": "E",
+  "title": "无年份日期",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "sender": "95533",
+  "body": "【建设银行】您尾号5678账户 06月15日 消费人民币 66.00元",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 6600
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "id": "voice-A-cn-short",
+  "chain": "voice",
+  "dimension": "A",
+  "title": "一百二等于120元",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "text": "一百二",
+  "nowMs": 1795064400000,
+  "expect": {
+    "amountCents": 12000,
+    "type": "EXPENSE"
+  }
+}

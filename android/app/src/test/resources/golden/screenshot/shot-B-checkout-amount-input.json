@@ -1,0 +1,36 @@
+{
+  "id": "shot-B-checkout-amount-input",
+  "chain": "screenshot",
+  "dimension": "B",
+  "title": "微信输入金额页转账前",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "请输入金额",
+      "left": 60,
+      "top": 400,
+      "right": 400,
+      "bottom": 460
+    },
+    {
+      "text": "¥0.00",
+      "left": 60,
+      "top": 520,
+      "right": 400,
+      "bottom": 640
+    }
+  ],
+  "expect": {
+    "pageType": "CHECKOUT_PAGE",
+    "transactionLike": false,
+    "drafts": 0
+  }
+}

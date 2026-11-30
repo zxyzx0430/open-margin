@@ -1,0 +1,16 @@
+{
+  "id": "sms-A-psbc-consume",
+  "chain": "sms",
+  "dimension": "A",
+  "title": "邮储消费",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "sender": "95580",
+  "body": "【邮政储蓄银行】您尾号3333账户06月15日11:30消费人民币9.90元",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 990,
+    "direction": "EXPENSE"
+  }
+}

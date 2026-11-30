@@ -1,0 +1,80 @@
+{
+  "id": "a11y-A-wechat-transfer",
+  "chain": "accessibility",
+  "dimension": "A",
+  "title": "微信转账页节点树",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "root": {
+    "text": "",
+    "contentDesc": "",
+    "windowId": 1,
+    "bounds": {
+      "left": 40,
+      "top": 0,
+      "right": 1040,
+      "bottom": 60
+    },
+    "children": [
+      {
+        "text": "微信支付",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 90,
+          "right": 1040,
+          "bottom": 150
+        }
+      },
+      {
+        "text": "转账",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 300,
+          "right": 1040,
+          "bottom": 360
+        }
+      },
+      {
+        "text": "-¥100.00",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 400,
+          "right": 1040,
+          "bottom": 460
+        }
+      },
+      {
+        "text": "已被接收",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 520,
+          "right": 1040,
+          "bottom": 580
+        }
+      },
+      {
+        "text": "转账给 某某人",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 640,
+          "right": 1040,
+          "bottom": 700
+        }
+      }
+    ]
+  },
+  "expect": {
+    "isNotEmpty": true
+  }
+}

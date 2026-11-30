@@ -1,0 +1,51 @@
+{
+  "id": "shot-E-only-weekday",
+  "chain": "screenshot",
+  "dimension": "E",
+  "title": "只有周一时间没有日历日期",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "-¥10.00",
+      "left": 60,
+      "top": 400,
+      "right": 340,
+      "bottom": 470
+    },
+    {
+      "text": "某某店",
+      "left": 60,
+      "top": 490,
+      "right": 400,
+      "bottom": 550
+    },
+    {
+      "text": "周一 20:35",
+      "left": 60,
+      "top": 570,
+      "right": 400,
+      "bottom": 630
+    },
+    {
+      "text": "账单详情 >",
+      "left": 60,
+      "top": 650,
+      "right": 400,
+      "bottom": 710
+    }
+  ],
+  "expect": {
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 1000,
+    "timeSourceNotFabricated": true
+  }
+}

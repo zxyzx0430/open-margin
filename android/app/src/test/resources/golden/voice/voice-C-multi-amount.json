@@ -1,0 +1,16 @@
+{
+  "id": "voice-C-multi-amount",
+  "chain": "voice",
+  "dimension": "C",
+  "title": "一句话两个金额取第一个",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "text": "买了两个包子花了10块又买了杯咖啡25块",
+  "nowMs": 1795064400000,
+  "expect": {
+    "amountCents": 1000,
+    "warningsContain": [
+      "MULTI_AMOUNT"
+    ]
+  }
+}

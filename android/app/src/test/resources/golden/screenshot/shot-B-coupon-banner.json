@@ -1,0 +1,42 @@
+{
+  "id": "shot-B-coupon-banner",
+  "chain": "screenshot",
+  "dimension": "B",
+  "title": "优惠券面额不是交易",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "¥20.00",
+      "left": 60,
+      "top": 500,
+      "right": 380,
+      "bottom": 620
+    },
+    {
+      "text": "满减券",
+      "left": 60,
+      "top": 660,
+      "right": 300,
+      "bottom": 720
+    },
+    {
+      "text": "今晚失效",
+      "left": 60,
+      "top": 780,
+      "right": 340,
+      "bottom": 840
+    }
+  ],
+  "expect": {
+    "transactionLike": false,
+    "drafts": 0
+  }
+}

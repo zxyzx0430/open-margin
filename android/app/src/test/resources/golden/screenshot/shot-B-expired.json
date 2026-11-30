@@ -1,0 +1,35 @@
+{
+  "id": "shot-B-expired",
+  "chain": "screenshot",
+  "dimension": "B",
+  "title": "订单已过期",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "支付宝",
+      "left": 40,
+      "top": 90,
+      "right": 240,
+      "bottom": 150
+    },
+    {
+      "text": "¥38.00",
+      "left": 60,
+      "top": 500,
+      "right": 420,
+      "bottom": 620
+    },
+    {
+      "text": "已过期",
+      "left": 60,
+      "top": 660,
+      "right": 300,
+      "bottom": 720
+    }
+  ],
+  "expect": {
+    "transactionLike": false,
+    "drafts": 0
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "id": "a11y-B-chat-page",
+  "chain": "accessibility",
+  "dimension": "B",
+  "title": "聊天记录页不是交易页",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "root": {
+    "text": "",
+    "contentDesc": "",
+    "windowId": 1,
+    "bounds": {
+      "left": 40,
+      "top": 0,
+      "right": 1040,
+      "bottom": 60
+    },
+    "children": [
+      {
+        "text": "某某人",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 90,
+          "right": 1040,
+          "bottom": 150
+        }
+      },
+      {
+        "text": "在吗",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 300,
+          "right": 1040,
+          "bottom": 360
+        }
+      },
+      {
+        "text": "我上次给你转了 100",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 400,
+          "right": 1040,
+          "bottom": 460
+        }
+      }
+    ]
+  },
+  "expect": {
+    "isEmpty": true
+  }
+}

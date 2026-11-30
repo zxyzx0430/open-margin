@@ -1,0 +1,14 @@
+{
+  "id": "voice-A-arabic",
+  "chain": "voice",
+  "dimension": "A",
+  "title": "阿拉伯写法36.5",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "text": "36.5",
+  "nowMs": 1795064400000,
+  "expect": {
+    "amountCents": 3650,
+    "type": "EXPENSE"
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "id": "shot-C-same-amount-twice",
+  "chain": "screenshot",
+  "dimension": "C",
+  "title": "同页两笔同额不能串成一笔",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "我的账单",
+      "left": 60,
+      "top": 2260,
+      "right": 260,
+      "bottom": 2320
+    },
+    {
+      "text": "支付服务",
+      "left": 420,
+      "top": 2260,
+      "right": 620,
+      "bottom": 2320
+    },
+    {
+      "text": "-¥20.00",
+      "left": 60,
+      "top": 400,
+      "right": 340,
+      "bottom": 470
+    },
+    {
+      "text": "A 店",
+      "left": 60,
+      "top": 490,
+      "right": 400,
+      "bottom": 550
+    },
+    {
+      "text": "账单详情 >",
+      "left": 60,
+      "top": 570,
+      "right": 400,
+      "bottom": 630
+    },
+    {
+      "text": "-¥20.00",
+      "left": 60,
+      "top": 800,
+      "right": 340,
+      "bottom": 870
+    },
+    {
+      "text": "B 店",
+      "left": 60,
+      "top": 890,
+      "right": 400,
+      "bottom": 950
+    },
+    {
+      "text": "账单详情 >",
+      "left": 60,
+      "top": 970,
+      "right": 400,
+      "bottom": 1030
+    }
+  ],
+  "expect": {
+    "transactionLike": true,
+    "drafts": 2,
+    "amounts": [
+      2000,
+      2000
+    ]
+  }
+}

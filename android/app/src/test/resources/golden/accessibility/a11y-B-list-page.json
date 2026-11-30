@@ -1,0 +1,91 @@
+{
+  "id": "a11y-B-list-page",
+  "chain": "accessibility",
+  "dimension": "B",
+  "title": "微信流水列表页不应被当成单笔",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "root": {
+    "text": "",
+    "contentDesc": "",
+    "windowId": 1,
+    "bounds": {
+      "left": 40,
+      "top": 0,
+      "right": 1040,
+      "bottom": 60
+    },
+    "children": [
+      {
+        "text": "微信支付",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 90,
+          "right": 1040,
+          "bottom": 150
+        }
+      },
+      {
+        "text": "全部账单",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 400,
+          "top": 90,
+          "right": 1040,
+          "bottom": 150
+        }
+      },
+      {
+        "text": "-¥9.90",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 400,
+          "right": 1040,
+          "bottom": 460
+        }
+      },
+      {
+        "text": "某某早餐",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 490,
+          "right": 1040,
+          "bottom": 550
+        }
+      },
+      {
+        "text": "-¥18.00",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 620,
+          "right": 1040,
+          "bottom": 680
+        }
+      },
+      {
+        "text": "某某奶茶",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 710,
+          "right": 1040,
+          "bottom": 770
+        }
+      }
+    ]
+  },
+  "expect": {
+    "isEmpty": true
+  }
+}

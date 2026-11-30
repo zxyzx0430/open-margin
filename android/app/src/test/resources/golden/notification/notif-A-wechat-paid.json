@@ -1,0 +1,17 @@
+{
+  "id": "notif-A-wechat-paid",
+  "chain": "notification",
+  "dimension": "A",
+  "title": "微信主动付款",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "notificationTitle": "微信支付",
+  "text": "向 某某麦当劳 付款 12.30 元",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 1230,
+    "direction": "EXPENSE"
+  }
+}

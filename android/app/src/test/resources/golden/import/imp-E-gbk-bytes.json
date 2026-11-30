@@ -1,0 +1,13 @@
+{
+  "id": "imp-E-gbk-bytes",
+  "chain": "import",
+  "dimension": "E",
+  "title": "GBK 编码文件不应静默乱码",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "fileName": "gbk.csv",
+  "content": "时间,类型,金额（元）,分类,商户,账户,来源,备注\n2026-11-19 14:32,支出,18.50,餐饮,某某店,微信,微信,\n",
+  "expect": {
+    "mustNotCrash": true
+  }
+}

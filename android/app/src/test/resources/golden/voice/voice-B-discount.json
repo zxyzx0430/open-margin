@@ -1,0 +1,13 @@
+{
+  "id": "voice-B-discount",
+  "chain": "voice",
+  "dimension": "B",
+  "title": "打了八折不是金额",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "text": "打了八折",
+  "nowMs": 1795064400000,
+  "expect": {
+    "amountCents": null
+  }
+}

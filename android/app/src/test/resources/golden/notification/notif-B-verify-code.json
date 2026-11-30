@@ -1,0 +1,15 @@
+{
+  "id": "notif-B-verify-code",
+  "chain": "notification",
+  "dimension": "B",
+  "title": "验证码不是交易",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "notificationTitle": "微信支付",
+  "text": "验证码 123456，请勿泄露",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": true
+  }
+}

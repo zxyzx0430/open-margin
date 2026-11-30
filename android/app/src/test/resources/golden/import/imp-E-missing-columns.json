@@ -1,0 +1,13 @@
+{
+  "id": "imp-E-missing-columns",
+  "chain": "import",
+  "dimension": "E",
+  "title": "缺列的文件应报错不崩",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "fileName": "broken.csv",
+  "content": "时间,类型\n2026-11-19 14:32,支出\n",
+  "expect": {
+    "mustNotCrash": true
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "id": "notif-B-wrong-package",
+  "chain": "notification",
+  "dimension": "B",
+  "title": "非白名单包名必须零处理",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.example.other",
+  "notificationTitle": "付款成功",
+  "text": "付款成功￥9.90",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": true
+  }
+}

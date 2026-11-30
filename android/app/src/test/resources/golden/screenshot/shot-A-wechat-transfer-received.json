@@ -1,0 +1,45 @@
+{
+  "id": "shot-A-wechat-transfer-received",
+  "chain": "screenshot",
+  "dimension": "A",
+  "title": "微信转账已被接收支出",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "-¥100.00",
+      "left": 60,
+      "top": 400,
+      "right": 400,
+      "bottom": 500
+    },
+    {
+      "text": "已被接收",
+      "left": 60,
+      "top": 520,
+      "right": 300,
+      "bottom": 580
+    },
+    {
+      "text": "转账给 某某人",
+      "left": 60,
+      "top": 640,
+      "right": 600,
+      "bottom": 700
+    }
+  ],
+  "expect": {
+    "pageType": "SUCCESS_PAGE",
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 10000,
+    "direction": "EXPENSE"
+  }
+}

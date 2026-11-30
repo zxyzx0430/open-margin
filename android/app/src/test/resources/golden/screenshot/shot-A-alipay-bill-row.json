@@ -1,0 +1,43 @@
+{
+  "id": "shot-A-alipay-bill-row",
+  "chain": "screenshot",
+  "dimension": "A",
+  "title": "账单列表单行带详情页脚",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "支付宝",
+      "left": 40,
+      "top": 90,
+      "right": 240,
+      "bottom": 150
+    },
+    {
+      "text": "-¥9.90",
+      "left": 60,
+      "top": 400,
+      "right": 340,
+      "bottom": 470
+    },
+    {
+      "text": "某某早餐店",
+      "left": 60,
+      "top": 500,
+      "right": 600,
+      "bottom": 560
+    },
+    {
+      "text": "账单详情 >",
+      "left": 60,
+      "top": 600,
+      "right": 400,
+      "bottom": 660
+    }
+  ],
+  "expect": {
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 990
+  }
+}

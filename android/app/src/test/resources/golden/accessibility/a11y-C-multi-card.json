@@ -1,0 +1,91 @@
+{
+  "id": "a11y-C-multi-card",
+  "chain": "accessibility",
+  "dimension": "C",
+  "title": "一页多张卡片各自独立",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "root": {
+    "text": "",
+    "contentDesc": "",
+    "windowId": 1,
+    "bounds": {
+      "left": 40,
+      "top": 0,
+      "right": 1040,
+      "bottom": 60
+    },
+    "children": [
+      {
+        "text": "转账",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 100,
+          "right": 1040,
+          "bottom": 160
+        }
+      },
+      {
+        "text": "-¥20.00",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 200,
+          "right": 1040,
+          "bottom": 260
+        }
+      },
+      {
+        "text": "已被接收",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 300,
+          "right": 1040,
+          "bottom": 360
+        }
+      },
+      {
+        "text": "转账",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 600,
+          "right": 1040,
+          "bottom": 660
+        }
+      },
+      {
+        "text": "-¥30.00",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 700,
+          "right": 1040,
+          "bottom": 760
+        }
+      },
+      {
+        "text": "已被接收",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 800,
+          "right": 1040,
+          "bottom": 860
+        }
+      }
+    ]
+  },
+  "expect": {
+    "isNotEmpty": true
+  }
+}

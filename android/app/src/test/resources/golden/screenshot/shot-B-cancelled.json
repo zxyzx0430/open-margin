@@ -1,0 +1,42 @@
+{
+  "id": "shot-B-cancelled",
+  "chain": "screenshot",
+  "dimension": "B",
+  "title": "交易已关闭",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "支付宝",
+      "left": 40,
+      "top": 90,
+      "right": 240,
+      "bottom": 150
+    },
+    {
+      "text": "¥58.00",
+      "left": 60,
+      "top": 500,
+      "right": 420,
+      "bottom": 620
+    },
+    {
+      "text": "已关闭",
+      "left": 60,
+      "top": 660,
+      "right": 300,
+      "bottom": 720
+    },
+    {
+      "text": "某某商店",
+      "left": 60,
+      "top": 780,
+      "right": 500,
+      "bottom": 840
+    }
+  ],
+  "expect": {
+    "transactionLike": false,
+    "drafts": 0
+  }
+}

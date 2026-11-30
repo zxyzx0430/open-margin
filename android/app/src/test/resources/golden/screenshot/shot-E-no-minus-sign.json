@@ -1,0 +1,43 @@
+{
+  "id": "shot-E-no-minus-sign",
+  "chain": "screenshot",
+  "dimension": "E",
+  "title": "无符号裸金额列表行风格",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "支付宝",
+      "left": 40,
+      "top": 90,
+      "right": 240,
+      "bottom": 150
+    },
+    {
+      "text": "20.00",
+      "left": 60,
+      "top": 400,
+      "right": 340,
+      "bottom": 470
+    },
+    {
+      "text": "某某商店",
+      "left": 60,
+      "top": 490,
+      "right": 500,
+      "bottom": 550
+    },
+    {
+      "text": "账单详情 >",
+      "left": 60,
+      "top": 570,
+      "right": 400,
+      "bottom": 630
+    }
+  ],
+  "expect": {
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 2000
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "id": "sms-E-fullwidth",
+  "chain": "sms",
+  "dimension": "E",
+  "title": "全角数字金额",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "sender": "95588",
+  "body": "【工商银行】您尾号1234账户06月15日消费人民币２５.００元",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 2500
+  }
+}

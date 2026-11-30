@@ -1,0 +1,14 @@
+{
+  "id": "voice-A-cn-basic",
+  "chain": "voice",
+  "dimension": "A",
+  "title": "十八块五",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "text": "十八块五",
+  "nowMs": 1795064400000,
+  "expect": {
+    "amountCents": 1850,
+    "type": "EXPENSE"
+  }
+}

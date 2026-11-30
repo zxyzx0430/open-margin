@@ -1,0 +1,16 @@
+{
+  "id": "sms-A-abc-consume",
+  "chain": "sms",
+  "dimension": "A",
+  "title": "农行消费",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "sender": "95599",
+  "body": "【农业银行】您尾号1111账户06月15日09:12消费人民币38.50元",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 3850,
+    "direction": "EXPENSE"
+  }
+}

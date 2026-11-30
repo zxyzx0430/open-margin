@@ -1,0 +1,15 @@
+{
+  "id": "sms-E-short-name",
+  "chain": "sms",
+  "dimension": "E",
+  "title": "银行简称工行",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "sender": "95588",
+  "body": "【工行】您尾号1234账户06月15日消费人民币25.00元",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 2500
+  }
+}

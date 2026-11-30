@@ -1,0 +1,17 @@
+{
+  "id": "notif-A-alipay-paid",
+  "chain": "notification",
+  "dimension": "A",
+  "title": "支付宝付款成功带商户",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.eg.android.AlipayGphone",
+  "notificationTitle": "付款成功",
+  "text": "付款成功￥3.00 (AB)某某便利店",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 300,
+    "direction": "EXPENSE"
+  }
+}

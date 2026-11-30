@@ -1,0 +1,57 @@
+{
+  "id": "shot-C-list-page",
+  "chain": "screenshot",
+  "dimension": "C",
+  "title": "账单列表页归导入流不直接入账",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "支付宝",
+      "left": 40,
+      "top": 90,
+      "right": 240,
+      "bottom": 150
+    },
+    {
+      "text": "全部账单",
+      "left": 400,
+      "top": 90,
+      "right": 700,
+      "bottom": 150
+    },
+    {
+      "text": "-¥9.90",
+      "left": 60,
+      "top": 400,
+      "right": 340,
+      "bottom": 470
+    },
+    {
+      "text": "某某早餐",
+      "left": 60,
+      "top": 490,
+      "right": 500,
+      "bottom": 550
+    },
+    {
+      "text": "-¥18.00",
+      "left": 60,
+      "top": 620,
+      "right": 340,
+      "bottom": 690
+    },
+    {
+      "text": "某某奶茶",
+      "left": 60,
+      "top": 710,
+      "right": 500,
+      "bottom": 770
+    }
+  ],
+  "expect": {
+    "pageType": "BILL_LIST",
+    "transactionLike": false,
+    "drafts": 0
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "id": "sms-B-marketing",
+  "chain": "sms",
+  "dimension": "B",
+  "title": "营销短信带金额",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "sender": "95555",
+  "body": "【招商银行】最高可借 50000 元，点击申请",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": true
+  }
+}

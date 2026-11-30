@@ -1,0 +1,13 @@
+{
+  "id": "voice-B-people",
+  "chain": "voice",
+  "dimension": "B",
+  "title": "四个人不是金额",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "text": "四个人去吃饭",
+  "nowMs": 1795064400000,
+  "expect": {
+    "amountCents": null
+  }
+}

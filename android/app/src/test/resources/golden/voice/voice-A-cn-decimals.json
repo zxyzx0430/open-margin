@@ -1,0 +1,14 @@
+{
+  "id": "voice-A-cn-decimals",
+  "chain": "voice",
+  "dimension": "A",
+  "title": "三十六块零五",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "text": "三十六块零五",
+  "nowMs": 1795064400000,
+  "expect": {
+    "amountCents": 3605,
+    "type": "EXPENSE"
+  }
+}

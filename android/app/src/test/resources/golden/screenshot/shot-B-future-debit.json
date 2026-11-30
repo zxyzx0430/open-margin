@@ -1,0 +1,49 @@
+{
+  "id": "shot-B-future-debit",
+  "chain": "screenshot",
+  "dimension": "B",
+  "title": "先用后付订单已生成未扣款",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "先用后付",
+      "left": 40,
+      "top": 300,
+      "right": 300,
+      "bottom": 360
+    },
+    {
+      "text": "订单已生成",
+      "left": 60,
+      "top": 420,
+      "right": 340,
+      "bottom": 480
+    },
+    {
+      "text": "预计扣费",
+      "left": 60,
+      "top": 540,
+      "right": 300,
+      "bottom": 600
+    },
+    {
+      "text": "¥36.00",
+      "left": 60,
+      "top": 660,
+      "right": 340,
+      "bottom": 760
+    }
+  ],
+  "expect": {
+    "transactionLike": false,
+    "drafts": 0
+  }
+}

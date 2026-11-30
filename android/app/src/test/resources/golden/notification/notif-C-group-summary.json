@@ -1,0 +1,15 @@
+{
+  "id": "notif-C-group-summary",
+  "chain": "notification",
+  "dimension": "C",
+  "title": "群组摘要不能当一笔",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "notificationTitle": "微信支付",
+  "text": "[3条] 付款成功 ¥12.30",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": true
+  }
+}

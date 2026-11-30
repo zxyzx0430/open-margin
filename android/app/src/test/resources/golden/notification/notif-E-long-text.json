@@ -1,0 +1,16 @@
+{
+  "id": "notif-E-long-text",
+  "chain": "notification",
+  "dimension": "E",
+  "title": "超长正文仍能解析金额",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.eg.android.AlipayGphone",
+  "notificationTitle": "付款成功",
+  "text": "付款成功￥66.00 备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注备注",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 6600
+  }
+}

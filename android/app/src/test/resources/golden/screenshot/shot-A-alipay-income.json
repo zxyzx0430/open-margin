@@ -1,0 +1,45 @@
+{
+  "id": "shot-A-alipay-income",
+  "chain": "screenshot",
+  "dimension": "A",
+  "title": "支付宝收款成功收入方向",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "支付宝",
+      "left": 40,
+      "top": 90,
+      "right": 240,
+      "bottom": 150
+    },
+    {
+      "text": "收款成功",
+      "left": 40,
+      "top": 300,
+      "right": 300,
+      "bottom": 360
+    },
+    {
+      "text": "+¥66.00",
+      "left": 60,
+      "top": 420,
+      "right": 420,
+      "bottom": 520
+    },
+    {
+      "text": "来自 某某商户",
+      "left": 60,
+      "top": 660,
+      "right": 600,
+      "bottom": 720
+    }
+  ],
+  "expect": {
+    "pageType": "SUCCESS_PAGE",
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 6600,
+    "direction": "INCOME"
+  }
+}

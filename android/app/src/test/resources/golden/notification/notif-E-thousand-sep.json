@@ -1,0 +1,16 @@
+{
+  "id": "notif-E-thousand-sep",
+  "chain": "notification",
+  "dimension": "E",
+  "title": "千分位金额",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "notificationTitle": "微信支付",
+  "text": "向 某某电器 付款 1,234.56 元",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 123456
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "id": "shot-C-clipped-card",
+  "chain": "screenshot",
+  "dimension": "C",
+  "title": "第一张卡被裁掉上半",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "我的账单",
+      "left": 60,
+      "top": 2260,
+      "right": 260,
+      "bottom": 2320
+    },
+    {
+      "text": "支付服务",
+      "left": 420,
+      "top": 2260,
+      "right": 620,
+      "bottom": 2320
+    },
+    {
+      "text": "账单详情 >",
+      "left": 60,
+      "top": 200,
+      "right": 400,
+      "bottom": 260
+    },
+    {
+      "text": "-¥66.00",
+      "left": 60,
+      "top": 400,
+      "right": 340,
+      "bottom": 470
+    },
+    {
+      "text": "某某商店",
+      "left": 60,
+      "top": 490,
+      "right": 500,
+      "bottom": 550
+    },
+    {
+      "text": "账单详情 >",
+      "left": 60,
+      "top": 570,
+      "right": 400,
+      "bottom": 630
+    }
+  ],
+  "expect": {
+    "transactionLike": true,
+    "drafts": 1,
+    "amounts": [
+      6600
+    ]
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "id": "a11y-B-wrong-package",
+  "chain": "accessibility",
+  "dimension": "B",
+  "title": "非微信包名必须返回空",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.example.other",
+  "root": {
+    "text": "",
+    "contentDesc": "",
+    "windowId": 1,
+    "bounds": {
+      "left": 40,
+      "top": 0,
+      "right": 1040,
+      "bottom": 60
+    },
+    "children": [
+      {
+        "text": "转账",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 100,
+          "right": 1040,
+          "bottom": 160
+        }
+      },
+      {
+        "text": "-¥50.00",
+        "contentDesc": "",
+        "windowId": 1,
+        "bounds": {
+          "left": 40,
+          "top": 200,
+          "right": 1040,
+          "bottom": 260
+        }
+      }
+    ]
+  },
+  "expect": {
+    "isEmpty": true
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "id": "sms-A-boc-transfer",
+  "chain": "sms",
+  "dimension": "A",
+  "title": "中行转入",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "sender": "95566",
+  "body": "【中国银行】您尾号9876账户 06月15日 转入人民币 500.00元",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 50000,
+    "direction": "INCOME"
+  }
+}

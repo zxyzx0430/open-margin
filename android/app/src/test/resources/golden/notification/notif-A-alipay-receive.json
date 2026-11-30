@@ -1,0 +1,17 @@
+{
+  "id": "notif-A-alipay-receive",
+  "chain": "notification",
+  "dimension": "A",
+  "title": "支付宝个人收款",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.eg.android.AlipayGphone",
+  "notificationTitle": "支付宝支付",
+  "text": "成功收款 1.00 元。享免费提现等更多专属服务",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 100,
+    "direction": "INCOME"
+  }
+}

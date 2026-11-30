@@ -1,0 +1,16 @@
+{
+  "id": "voice-E-approx",
+  "chain": "voice",
+  "dimension": "E",
+  "title": "三十多是近似金额",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "text": "三十多块",
+  "nowMs": 1795064400000,
+  "expect": {
+    "amountCentsNot": null,
+    "warningsContain": [
+      "AMOUNT_APPROXIMATE"
+    ]
+  }
+}

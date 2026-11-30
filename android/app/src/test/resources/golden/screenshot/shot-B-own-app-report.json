@@ -1,0 +1,56 @@
+{
+  "id": "shot-B-own-app-report",
+  "chain": "screenshot",
+  "dimension": "B",
+  "title": "清衡自己的记账日报界面",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "账单",
+      "left": 60,
+      "top": 100,
+      "right": 200,
+      "bottom": 160
+    },
+    {
+      "text": "统计",
+      "left": 300,
+      "top": 100,
+      "right": 440,
+      "bottom": 160
+    },
+    {
+      "text": "预算",
+      "left": 540,
+      "top": 100,
+      "right": 680,
+      "bottom": 160
+    },
+    {
+      "text": "本月支出",
+      "left": 60,
+      "top": 400,
+      "right": 400,
+      "bottom": 470
+    },
+    {
+      "text": "¥1,234.00",
+      "left": 60,
+      "top": 500,
+      "right": 500,
+      "bottom": 620
+    },
+    {
+      "text": "本月收入",
+      "left": 60,
+      "top": 700,
+      "right": 400,
+      "bottom": 770
+    }
+  ],
+  "expect": {
+    "transactionLike": false,
+    "drafts": 0
+  }
+}

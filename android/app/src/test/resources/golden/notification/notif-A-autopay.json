@@ -1,0 +1,17 @@
+{
+  "id": "notif-A-autopay",
+  "chain": "notification",
+  "dimension": "A",
+  "title": "自动扣款成功",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "notificationTitle": "扣款通知",
+  "text": "自动扣款成功 25.00 元",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 2500,
+    "direction": "EXPENSE"
+  }
+}

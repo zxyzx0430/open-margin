@@ -1,0 +1,50 @@
+{
+  "id": "shot-E-fullwidth-yen",
+  "chain": "screenshot",
+  "dimension": "E",
+  "title": "全角￥与半角¥混用",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "支付宝",
+      "left": 40,
+      "top": 90,
+      "right": 240,
+      "bottom": 150
+    },
+    {
+      "text": "交易成功",
+      "left": 40,
+      "top": 300,
+      "right": 300,
+      "bottom": 360
+    },
+    {
+      "text": "￥66.60",
+      "left": 60,
+      "top": 420,
+      "right": 400,
+      "bottom": 520
+    },
+    {
+      "text": "付款方式 花呗",
+      "left": 60,
+      "top": 900,
+      "right": 500,
+      "bottom": 960
+    },
+    {
+      "text": "7.50",
+      "left": 760,
+      "top": 900,
+      "right": 900,
+      "bottom": 960
+    }
+  ],
+  "expect": {
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 6660
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "id": "voice-B-no-amount",
+  "chain": "voice",
+  "dimension": "B",
+  "title": "没有金额",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "text": "今天去超市买东西了",
+  "nowMs": 1795064400000,
+  "expect": {
+    "amountCents": null
+  }
+}

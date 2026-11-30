@@ -1,0 +1,13 @@
+{
+  "id": "voice-B-quantity-coffee",
+  "chain": "voice",
+  "dimension": "B",
+  "title": "三杯咖啡数量词不是金额",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "text": "三杯咖啡",
+  "nowMs": 1795064400000,
+  "expect": {
+    "amountCents": null
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "id": "shot-A-alipay-partial-refund",
+  "chain": "screenshot",
+  "dimension": "A",
+  "title": "部分退款到账只记退款金额",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "支付宝",
+      "left": 40,
+      "top": 90,
+      "right": 240,
+      "bottom": 150
+    },
+    {
+      "text": "退款到账",
+      "left": 40,
+      "top": 300,
+      "right": 300,
+      "bottom": 360
+    },
+    {
+      "text": "+¥15.00",
+      "left": 60,
+      "top": 420,
+      "right": 400,
+      "bottom": 520
+    },
+    {
+      "text": "退款金额",
+      "left": 60,
+      "top": 640,
+      "right": 300,
+      "bottom": 700
+    },
+    {
+      "text": "¥15.00",
+      "left": 700,
+      "top": 640,
+      "right": 900,
+      "bottom": 700
+    },
+    {
+      "text": "订单金额",
+      "left": 60,
+      "top": 760,
+      "right": 300,
+      "bottom": 820
+    },
+    {
+      "text": "¥50.00",
+      "left": 700,
+      "top": 760,
+      "right": 900,
+      "bottom": 820
+    }
+  ],
+  "expect": {
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 1500,
+    "direction": "INCOME"
+  }
+}

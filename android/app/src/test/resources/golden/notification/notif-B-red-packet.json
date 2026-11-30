@@ -1,0 +1,15 @@
+{
+  "id": "notif-B-red-packet",
+  "chain": "notification",
+  "dimension": "B",
+  "title": "红包文案带金额不是扣款",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "notificationTitle": "微信支付",
+  "text": "14元红包今晚失效，点击领取",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": true
+  }
+}

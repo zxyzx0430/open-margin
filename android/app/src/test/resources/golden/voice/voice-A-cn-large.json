@@ -1,0 +1,14 @@
+{
+  "id": "voice-A-cn-large",
+  "chain": "voice",
+  "dimension": "A",
+  "title": "一万二等于12000元",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "text": "一万二",
+  "nowMs": 1795064400000,
+  "expect": {
+    "amountCents": 1200000,
+    "type": "EXPENSE"
+  }
+}

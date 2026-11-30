@@ -1,0 +1,45 @@
+{
+  "id": "shot-A-wechat-autopay",
+  "chain": "screenshot",
+  "dimension": "A",
+  "title": "自动扣款成功订阅续费",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "-¥25.00",
+      "left": 60,
+      "top": 400,
+      "right": 400,
+      "bottom": 500
+    },
+    {
+      "text": "自动扣款成功",
+      "left": 60,
+      "top": 520,
+      "right": 400,
+      "bottom": 580
+    },
+    {
+      "text": "某某会员",
+      "left": 60,
+      "top": 640,
+      "right": 500,
+      "bottom": 700
+    }
+  ],
+  "expect": {
+    "pageType": "SUCCESS_PAGE",
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 2500,
+    "direction": "EXPENSE"
+  }
+}

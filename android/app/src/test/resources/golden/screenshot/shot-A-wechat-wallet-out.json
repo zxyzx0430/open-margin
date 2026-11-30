@@ -1,0 +1,50 @@
+{
+  "id": "shot-A-wechat-wallet-out",
+  "chain": "screenshot",
+  "dimension": "A",
+  "title": "零钱明细带符号金额行",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "零钱明细",
+      "left": 400,
+      "top": 90,
+      "right": 700,
+      "bottom": 150
+    },
+    {
+      "text": "-18.00",
+      "left": 60,
+      "top": 400,
+      "right": 300,
+      "bottom": 460
+    },
+    {
+      "text": "某某奶茶店",
+      "left": 400,
+      "top": 400,
+      "right": 900,
+      "bottom": 460
+    },
+    {
+      "text": "11-19 14:32",
+      "left": 400,
+      "top": 480,
+      "right": 900,
+      "bottom": 530
+    }
+  ],
+  "expect": {
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 1800
+  }
+}

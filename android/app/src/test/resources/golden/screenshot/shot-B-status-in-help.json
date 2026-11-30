@@ -1,0 +1,42 @@
+{
+  "id": "shot-B-status-in-help",
+  "chain": "screenshot",
+  "dimension": "B",
+  "title": "状态词只在帮助文案里不算完成",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "支付宝",
+      "left": 40,
+      "top": 90,
+      "right": 240,
+      "bottom": 150
+    },
+    {
+      "text": "-¥20.00",
+      "left": 60,
+      "top": 420,
+      "right": 400,
+      "bottom": 520
+    },
+    {
+      "text": "付款给 某某商店",
+      "left": 60,
+      "top": 660,
+      "right": 700,
+      "bottom": 720
+    },
+    {
+      "text": "支付成功但对方未收到？",
+      "left": 60,
+      "top": 1900,
+      "right": 800,
+      "bottom": 1960
+    }
+  ],
+  "expect": {
+    "drafts": 1,
+    "completionStatus": "UNKNOWN"
+  }
+}

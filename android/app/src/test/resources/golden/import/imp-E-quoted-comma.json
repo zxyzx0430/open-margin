@@ -1,0 +1,14 @@
+{
+  "id": "imp-E-quoted-comma",
+  "chain": "import",
+  "dimension": "E",
+  "title": "字段内含逗号的 RFC4180 转义",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "fileName": "quoted.csv",
+  "content": "时间,类型,金额（元）,分类,商户,账户,来源,备注\n2026-11-19 14:32,支出,18.50,餐饮,\"某某店,分店\",微信,微信,\"含逗号,的备注\"\n",
+  "expect": {
+    "totalRows": 1,
+    "valid": 1
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "id": "imp-A-alipay-export",
+  "chain": "import",
+  "dimension": "A",
+  "title": "支付宝导出 CSV",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "fileName": "alipay-20261119.csv",
+  "content": "交易号,商家订单号,交易创建时间,付款时间,最近修改时间,交易来源地,类型,交易对方,商品名称,金额（元）,收/支,交易状态\n2026111922001234567890,T200P123,2026-11-19 14:32:10,2026-11-19 14:32:15,,其他,即时到账交易,某某超市,日用品,128.50,支出,交易成功\n",
+  "expect": {
+    "totalRows": 1,
+    "valid": 1,
+    "duplicate": 0,
+    "error": 0
+  }
+}

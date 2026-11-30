@@ -1,0 +1,51 @@
+{
+  "id": "shot-A-alipay-english-success",
+  "chain": "screenshot",
+  "dimension": "A",
+  "title": "英文支付成功页",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "Alipay",
+      "left": 40,
+      "top": 90,
+      "right": 240,
+      "bottom": 150
+    },
+    {
+      "text": "Payment successful",
+      "left": 40,
+      "top": 300,
+      "right": 500,
+      "bottom": 360
+    },
+    {
+      "text": "-¥88.00",
+      "left": 60,
+      "top": 420,
+      "right": 400,
+      "bottom": 520
+    },
+    {
+      "text": "Payment method",
+      "left": 60,
+      "top": 900,
+      "right": 340,
+      "bottom": 960
+    },
+    {
+      "text": "Balance",
+      "left": 700,
+      "top": 900,
+      "right": 900,
+      "bottom": 960
+    }
+  ],
+  "expect": {
+    "pageType": "SUCCESS_PAGE",
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 8800
+  }
+}

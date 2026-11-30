@@ -1,0 +1,34 @@
+{
+  "id": "shot-E-letter-o-amount",
+  "chain": "screenshot",
+  "dimension": "E",
+  "title": "磨损小字 ¥8.4O 不应记成 8.40",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "-¥8.4O",
+      "left": 60,
+      "top": 400,
+      "right": 340,
+      "bottom": 500
+    },
+    {
+      "text": "支付成功",
+      "left": 60,
+      "top": 520,
+      "right": 300,
+      "bottom": 580
+    }
+  ],
+  "expect": {
+    "drafts": 0
+  }
+}

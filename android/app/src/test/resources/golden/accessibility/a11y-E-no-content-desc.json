@@ -1,0 +1,47 @@
+{
+  "id": "a11y-E-no-content-desc",
+  "chain": "accessibility",
+  "dimension": "E",
+  "title": "contentDesc 代替 text",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "root": {
+    "text": "",
+    "contentDesc": "",
+    "windowId": 1,
+    "bounds": {
+      "left": 40,
+      "top": 0,
+      "right": 1040,
+      "bottom": 60
+    },
+    "children": [
+      {
+        "text": "",
+        "contentDesc": "转账",
+        "windowId": 1,
+        "bounds": {
+          "left": 0,
+          "top": 100,
+          "right": 1080,
+          "bottom": 160
+        }
+      },
+      {
+        "text": "",
+        "contentDesc": "-¥88.00",
+        "windowId": 1,
+        "bounds": {
+          "left": 0,
+          "top": 200,
+          "right": 1080,
+          "bottom": 280
+        }
+      }
+    ]
+  },
+  "expect": {
+    "isNotEmpty": true
+  }
+}

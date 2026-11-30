@@ -1,0 +1,52 @@
+{
+  "id": "shot-A-wechat-refund-arrived",
+  "chain": "screenshot",
+  "dimension": "A",
+  "title": "微信退款到账收入",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "退款到账",
+      "left": 40,
+      "top": 300,
+      "right": 300,
+      "bottom": 360
+    },
+    {
+      "text": "+¥35.00",
+      "left": 60,
+      "top": 420,
+      "right": 400,
+      "bottom": 520
+    },
+    {
+      "text": "退款金额",
+      "left": 60,
+      "top": 640,
+      "right": 300,
+      "bottom": 700
+    },
+    {
+      "text": "¥35.00",
+      "left": 700,
+      "top": 640,
+      "right": 900,
+      "bottom": 700
+    }
+  ],
+  "expect": {
+    "pageType": "SUCCESS_PAGE",
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 3500,
+    "direction": "INCOME"
+  }
+}

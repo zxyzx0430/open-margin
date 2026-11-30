@@ -1,0 +1,16 @@
+{
+  "id": "notif-C-english-paid",
+  "chain": "notification",
+  "dimension": "E",
+  "title": "英文已付款通知",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.eg.android.AlipayGphone",
+  "notificationTitle": "Payment successful",
+  "text": "paid 8.80 CNY",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 880
+  }
+}

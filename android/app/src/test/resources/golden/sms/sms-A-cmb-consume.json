@@ -1,0 +1,16 @@
+{
+  "id": "sms-A-cmb-consume",
+  "chain": "sms",
+  "dimension": "A",
+  "title": "招行一卡通消费",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "sender": "95555",
+  "body": "【招商银行】您尾号1234招行一卡通06月15日15:20消费人民币25.00元",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 2500,
+    "direction": "EXPENSE"
+  }
+}

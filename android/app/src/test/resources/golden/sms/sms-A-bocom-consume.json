@@ -1,0 +1,16 @@
+{
+  "id": "sms-A-bocom-consume",
+  "chain": "sms",
+  "dimension": "A",
+  "title": "交行消费",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "sender": "95559",
+  "body": "【交通银行】您尾号2222账户06月15日10:00消费人民币12.00元",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 1200,
+    "direction": "EXPENSE"
+  }
+}

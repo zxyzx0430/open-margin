@@ -1,0 +1,14 @@
+{
+  "id": "voice-A-income",
+  "chain": "voice",
+  "dimension": "A",
+  "title": "工资收入",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "text": "工资8000",
+  "nowMs": 1795064400000,
+  "expect": {
+    "amountCents": 800000,
+    "type": "INCOME"
+  }
+}

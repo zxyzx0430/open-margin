@@ -1,0 +1,15 @@
+{
+  "id": "notif-B-chat-message",
+  "chain": "notification",
+  "dimension": "B",
+  "title": "聊天消息不是支付通知",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "packageName": "com.tencent.mm",
+  "notificationTitle": "某某人",
+  "text": "支付成功 ¥12.30",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": true
+  }
+}

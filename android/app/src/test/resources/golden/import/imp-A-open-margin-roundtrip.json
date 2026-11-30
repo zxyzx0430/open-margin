@@ -1,0 +1,16 @@
+{
+  "id": "imp-A-open-margin-roundtrip",
+  "chain": "import",
+  "dimension": "A",
+  "title": "清衡自己导出的 CSV 往返",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "fileName": "open-margin-20261119.csv",
+  "content": "时间,类型,金额（元）,分类,商户,账户,来源,备注\n2026-11-19 14:32,支出,18.50,餐饮,某某奶茶,微信,微信,\n2026-11-19 09:10,收入,8000.00,工资,某某公司,银行卡,手动,月薪\n",
+  "expect": {
+    "totalRows": 2,
+    "valid": 2,
+    "duplicate": 0,
+    "error": 0
+  }
+}

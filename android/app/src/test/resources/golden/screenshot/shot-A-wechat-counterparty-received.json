@@ -1,0 +1,44 @@
+{
+  "id": "shot-A-wechat-counterparty-received",
+  "chain": "screenshot",
+  "dimension": "A",
+  "title": "对方已收款付款方是支出",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "-¥200.00",
+      "left": 60,
+      "top": 400,
+      "right": 420,
+      "bottom": 500
+    },
+    {
+      "text": "对方已收款",
+      "left": 60,
+      "top": 520,
+      "right": 340,
+      "bottom": 580
+    },
+    {
+      "text": "转账给 某某人",
+      "left": 60,
+      "top": 640,
+      "right": 600,
+      "bottom": 700
+    }
+  ],
+  "expect": {
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 20000,
+    "direction": "EXPENSE"
+  }
+}

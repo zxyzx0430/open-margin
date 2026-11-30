@@ -1,0 +1,16 @@
+{
+  "id": "sms-A-ccb-salary",
+  "chain": "sms",
+  "dimension": "A",
+  "title": "建行工资到账",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "sender": "95533",
+  "body": "【建设银行】您尾号5678账户12月25日 工资到账人民币 8000.00元",
+  "timestampMs": 1795064400000,
+  "expect": {
+    "isNull": false,
+    "amountCents": 800000,
+    "direction": "INCOME"
+  }
+}

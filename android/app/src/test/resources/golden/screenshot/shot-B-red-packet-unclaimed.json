@@ -1,0 +1,42 @@
+{
+  "id": "shot-B-red-packet-unclaimed",
+  "chain": "screenshot",
+  "dimension": "B",
+  "title": "红包未领取有金额但不是扣款",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "¥14.00",
+      "left": 60,
+      "top": 500,
+      "right": 380,
+      "bottom": 620
+    },
+    {
+      "text": "待领取",
+      "left": 60,
+      "top": 660,
+      "right": 300,
+      "bottom": 720
+    },
+    {
+      "text": "点击领取",
+      "left": 60,
+      "top": 780,
+      "right": 340,
+      "bottom": 840
+    }
+  ],
+  "expect": {
+    "transactionLike": false,
+    "drafts": 0
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "id": "shot-A-wechat-detail-basic",
+  "chain": "screenshot",
+  "dimension": "A",
+  "title": "微信账单详情单笔支出",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "账单详情",
+      "left": 400,
+      "top": 90,
+      "right": 680,
+      "bottom": 150
+    },
+    {
+      "text": "-¥20.00",
+      "left": 60,
+      "top": 400,
+      "right": 400,
+      "bottom": 500
+    },
+    {
+      "text": "支付成功",
+      "left": 60,
+      "top": 520,
+      "right": 300,
+      "bottom": 580
+    },
+    {
+      "text": "付款给 某某便利店",
+      "left": 60,
+      "top": 640,
+      "right": 700,
+      "bottom": 700
+    },
+    {
+      "text": "支付方式 零钱",
+      "left": 60,
+      "top": 900,
+      "right": 600,
+      "bottom": 960
+    },
+    {
+      "text": "账单详情 >",
+      "left": 60,
+      "top": 1100,
+      "right": 400,
+      "bottom": 1160
+    }
+  ],
+  "expect": {
+    "pageType": "SUCCESS_PAGE",
+    "transactionLike": true,
+    "drafts": 1,
+    "amountCents": 2000,
+    "direction": "EXPENSE"
+  }
+}

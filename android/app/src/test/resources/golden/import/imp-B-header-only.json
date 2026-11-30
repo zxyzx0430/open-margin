@@ -1,0 +1,14 @@
+{
+  "id": "imp-B-header-only",
+  "chain": "import",
+  "dimension": "B",
+  "title": "只有表头没有数据",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "fileName": "empty.csv",
+  "content": "时间,类型,金额（元）,分类,商户,账户,来源,备注\n",
+  "expect": {
+    "totalRows": 0,
+    "valid": 0
+  }
+}
