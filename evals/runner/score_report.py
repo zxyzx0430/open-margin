@@ -399,7 +399,7 @@ def main():
         decision["hard_failures"].append(f"automation guard unavailable: {type(exc).__name__}")
     strict = None
     try:
-        strict = strict_check(rows, splits, decode((EVAL / "reports" / "strict_regression_v2.json").read_text(encoding="utf-8")), dataset_sha)
+        strict = strict_check(rows, splits, decode((EVAL / "reports" / "strict_regression_v3.json").read_text(encoding="utf-8")), dataset_sha)
         decision["hard_failures"].extend(strict["failures"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         decision["hard_failures"].append(f"strict regression unavailable: {type(exc).__name__}")

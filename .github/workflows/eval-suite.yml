@@ -75,6 +75,19 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -PopenMarginScreenshotWatcher=true -PevalReportOut=../evals/reports/local/android.json :app:testDebugUnitTest
+      - name: Capture stress and simulated monthly ledger
+        if: always()
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -PopenMarginScreenshotWatcher=true -PstressEvalOut=../evals/reports/local/stress.json :app:testDebugUnitTest
+      - name: Upload stress observations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-stress
+          path: evals/reports/local/stress.json
+          if-no-files-found: warn
       - name: Upload Android observations
         if: always()
         uses: actions/upload-artifact@v4

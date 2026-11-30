@@ -160,10 +160,13 @@ dependencies {
 val evalReportOut = providers.gradleProperty("evalReportOut")
 val blindEvalManifest = providers.gradleProperty("blindEvalManifest")
 val blindEvalOut = providers.gradleProperty("blindEvalOut")
+val stressEvalOut = providers.gradleProperty("stressEvalOut")
 tasks.withType<Test>().configureEach {
     val evaluator = "com.bookkeeping.app.eval.OpenMarginEvalRunnerTest"
     val blindEvaluator = "com.bookkeeping.app.eval.OpenMarginBlindEvalTest"
-    require(!(evalReportOut.isPresent && blindEvalManifest.isPresent)) { "Public and blind evaluations must be separate" }
+    val stressEvaluator = "com.bookkeeping.app.eval.OpenMarginStressEvalTest"
+    require(listOf(evalReportOut.isPresent, blindEvalManifest.isPresent, stressEvalOut.isPresent).count { it } <= 1) { "Evaluation modes must be separate" }
+    if (!stressEvalOut.isPresent || name != "testDebugUnitTest") filter.excludeTestsMatching(stressEvaluator)
     if (name == "testDebugUnitTest" && evalReportOut.isPresent) {
         filter.excludeTestsMatching(blindEvaluator)
         val report = rootProject.file(evalReportOut.get()).absoluteFile
@@ -197,6 +200,21 @@ tasks.withType<Test>().configureEach {
         systemProperty("openMargin.blind.manifest", manifest.path)
         systemProperty("openMargin.blind.out", report.path)
         systemProperty("openMargin.blind.commit", revision.get())
+        outputs.upToDateWhen { false }
+        outputs.cacheIf { false }
+    } else if (name == "testDebugUnitTest" && stressEvalOut.isPresent) {
+        val report = rootProject.file(stressEvalOut.get()).absoluteFile
+        val revision = providers.exec {
+            workingDir(rootProject.projectDir)
+            commandLine("git", "rev-parse", "HEAD")
+        }.standardOutput.asText.map { it.trim() }
+        filter.includeTestsMatching(stressEvaluator)
+        filter.excludeTestsMatching(evaluator)
+        filter.excludeTestsMatching(blindEvaluator)
+        inputs.property("stressCommit", revision)
+        outputs.file(report)
+        systemProperty("openMargin.stress.out", report.path)
+        systemProperty("openMargin.stress.commit", revision.get())
         outputs.upToDateWhen { false }
         outputs.cacheIf { false }
     } else {
