@@ -215,6 +215,17 @@ object NotificationParser {
             TransactionSource.ALIPAY -> listOf(
                 "支付宝", "付款成功", "收款成功", "支付助手", "交易提醒", "支付提醒",
                 "到账通知", "退款", "账单通知", "动账提醒", "收支提醒", "扣款通知", "转账通知",
+                // Alipay's English UI ships the same notifications with English
+                // titles. The rest of the parser already understands them
+                // (ENGLISH_PAID, "Debit amount", "Trading partner", "Payment
+                // method"), so an English title was being dropped one gate
+                // before the code that could read it. A settled English payment
+                // notification only says "paid"/"Payment successful", never
+                // "awaiting payment", so admitting these titles does not let an
+                // unfinished payment through: isSettledPaymentNotification still
+                // has to confirm a settlement verb.
+                "Payment successful", "Payment received", "Payment sent",
+                "Payment notification", "Transaction alert", "Alipay",
             ).any { title.contains(it, ignoreCase = true) }
             else -> false
         }

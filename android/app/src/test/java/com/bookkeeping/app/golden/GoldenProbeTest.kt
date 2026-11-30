@@ -1,7 +1,10 @@
 package com.bookkeeping.app.golden
 
+import com.bookkeeping.app.billimport.BillImportParser
 import com.bookkeeping.app.capture.screenshot.ScreenshotPageInterpreter
 import com.bookkeeping.app.capture.screenshot.TextBlock
+import com.bookkeeping.app.notification.NotificationParser
+import com.bookkeeping.app.notification.SmsParser
 import com.bookkeeping.app.notification.capture.CaptureCandidate
 import com.bookkeeping.app.notification.capture.ScreenshotCapturePolicy
 import org.json.JSONObject
@@ -89,9 +92,48 @@ class GoldenProbeTest {
     @Test
     fun probeUncertainFixtures() {
         // Suspected defects whose real wrong value I do not yet know.
-        probe("screenshot", "shot-A-alipay-partial-refund")
-        probe("screenshot", "shot-A-wechat-transfer-received")
-        probe("screenshot", "shot-E-only-weekday")
         probe("screenshot", "shot-E-refund-status-unbound")
+    }
+
+    /**
+     * Non-screenshot chains: the runner asserts one number, but I need to see
+     * what actually comes out before deciding whether the fixture is right.
+     */
+    @Test
+    fun probeNonScreenshotChains() {
+        run {
+            val f = JSONObject(File(root, "import/imp-B-header-only.json").readText())
+            val preview = BillImportParser.parseText(
+                text = f.getString("content"),
+                fileName = f.optString("fileName").takeIf { it.isNotEmpty() },
+            )
+            println("=== PROBE imp-B-header-only")
+            println("  rows=${preview.rows.size}")
+            preview.rows.forEach { r ->
+                println("    kind=${r.kind} amount=${r.amountCents} note=${r.message ?: ""}")
+            }
+        }
+        run {
+            val f = JSONObject(File(root, "sms/sms-E-fullwidth.json").readText())
+            val entity = SmsParser.parse(
+                sender = f.optString("sender").takeIf { it.isNotEmpty() },
+                body = f.getString("body"),
+                timestampMs = f.getLong("timestampMs"),
+            )
+            println("=== PROBE sms-E-fullwidth")
+            println("  entity=${entity?.amountCents} type=${entity?.type}")
+            println("  body=${f.getString("body")}")
+        }
+        run {
+            val f = JSONObject(File(root, "notification/notif-C-english-paid.json").readText())
+            val entity = NotificationParser.parse(
+                packageName = f.getString("packageName"),
+                title = f.optString("notificationTitle").takeIf { it.isNotEmpty() },
+                text = f.optString("text").takeIf { it.isNotEmpty() },
+                timestampMs = f.getLong("timestampMs"),
+            )
+            println("=== PROBE notif-C-english-paid (was a defect, now fixed)")
+            println("  entity=${entity?.amountCents} type=${entity?.type} merchant=${entity?.merchant}")
+        }
     }
 }

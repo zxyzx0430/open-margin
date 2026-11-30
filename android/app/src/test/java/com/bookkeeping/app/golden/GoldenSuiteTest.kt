@@ -46,6 +46,14 @@ class GoldenSuiteTest {
 
     // ── loading helpers ────────────────────────────────────────────────
 
+    /** Formats a resolved instant in the fixture's zone, for readable diffs. */
+    private fun formatMsIn(ms: Long?, f: JSONObject): String {
+        if (ms == null) return "null"
+        val zone = java.time.ZoneId.of(f.optString("timezone", "Asia/Shanghai"))
+        return java.time.Instant.ofEpochMilli(ms).atZone(zone)
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss EEE"))
+    }
+
     private fun fixtures(chain: String): List<JSONObject> =
         File(root, chain).listFiles { f -> f.extension == "json" }
             .orEmpty().sortedBy { it.name }
@@ -228,6 +236,19 @@ class GoldenSuiteTest {
                         c.check(draft.eventTimeMs == null || draft.eventTimeMs == captureMs) {
                             "fabricated eventTime ${draft.eventTimeMs}; capture time is $captureMs"
                         }
+                    }
+                }
+
+                // Weekday-only pages: the intended behaviour is "the most recent
+                // occurrence of that weekday on or before the capture date", so
+                // Tuesday seeing 周一 means yesterday. Assert the resolved instant
+                // rather than accepting anything non-null.
+                f.exp().opt("eventTimeMs")?.let { raw ->
+                    val want = if (raw == JSONObject.NULL) null else f.exp().getLong("eventTimeMs")
+                    val got = evidence.drafts.firstOrNull()?.eventTimeMs
+                    c.check(got == want) {
+                        "eventTimeMs expected $want (${formatMsIn(want, f)}), " +
+                            "got $got (${formatMsIn(got, f)})"
                     }
                 }
 

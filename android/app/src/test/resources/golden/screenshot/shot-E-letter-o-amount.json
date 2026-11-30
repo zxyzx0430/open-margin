@@ -1,8 +1,8 @@
 {
-  "id": "shot-E-letter-o-amount",
+  "id": "shot-E-letter-o-significant-digit",
   "chain": "screenshot",
   "dimension": "E",
-  "title": "磨损小字 ¥8.4O 不应记成 8.40",
+  "title": "OCR 把 ¥10.50 的 0 读成字母 O",
   "capturedAtMs": 1795064400000,
   "timezone": "Asia/Shanghai",
   "blocks": [
@@ -14,10 +14,10 @@
       "bottom": 150
     },
     {
-      "text": "-¥8.4O",
+      "text": "-¥1O.50",
       "left": 60,
       "top": 400,
-      "right": 340,
+      "right": 400,
       "bottom": 500
     },
     {
@@ -30,6 +30,6 @@
   ],
   "expect": {
     "drafts": 0,
-    "knownDefect": "金额里的字母 O 被当成数字 0：`¥8.4O` 解析成 840 分而不是失败。OCR 常见混淆，会把金额放大 100 倍。"
+    "note": "¥1O.50 是 ¥10.50 的 OCR 误读。当前 CURRENCY_LINE_REGEX 在字母 O 处截断，读到 1.00 即 100 分，而真实金额是 1050 分。这条断言 drafts=0（宁可拒绝，不要读错），失败信息会给出实际金额。"
   }
 }

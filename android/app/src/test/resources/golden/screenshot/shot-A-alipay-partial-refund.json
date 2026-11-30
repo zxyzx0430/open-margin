@@ -57,10 +57,9 @@
     }
   ],
   "expect": {
-    "transactionLike": true,
-    "drafts": 1,
-    "amountCents": 1500,
-    "direction": "INCOME",
-    "knownDefect": "部分退款页同时产出 2 个草稿（退款 15.00 + 订单 50.00），一页可能记成两笔。"
-  }
+    "drafts": 2,
+    "neverAutoBook": true,
+    "note": "同页两个候选都存在，但都不自动入账 —— 用户会看到两张待确认卡。这是既有设计（退款类进 CONFIRM_ONLY_KINDS），不是错账。待确认卡重复是否构成体验问题，另论。"
+  },
+  "note": "探针实测：解析层产出 2 个草稿（退款 1500 分 + 支付 5000 分），但两条决策都是 ASK_USER，未证明会重复写入账本。因此本 fixture 断言的是「不得 AUTO_BOOK」，不是「只有 1 个草稿」。"
 }

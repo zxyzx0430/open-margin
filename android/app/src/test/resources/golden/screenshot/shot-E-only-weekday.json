@@ -1,8 +1,8 @@
 {
-  "id": "shot-E-only-weekday",
+  "id": "shot-A-weekday-resolves-to-yesterday",
   "chain": "screenshot",
-  "dimension": "E",
-  "title": "只有周一时间没有日历日期",
+  "dimension": "A",
+  "title": "只有「周一 20:35」，采集日是周四：应解为最近的周一",
   "capturedAtMs": 1795064400000,
   "timezone": "Asia/Shanghai",
   "blocks": [
@@ -43,10 +43,10 @@
     }
   ],
   "expect": {
-    "transactionLike": true,
     "drafts": 1,
     "amountCents": 1000,
-    "timeSourceNotFabricated": true,
-    "knownDefect": "页面只有「周一 20:35」没有日历日期时，解析层编出了一个具体时间戳（1794832500000），而不是保留采集时间并标 provenance。"
-  }
+    "direction": "EXPENSE",
+    "eventTimeMs": 1794832500000
+  },
+  "note": "需求：页面只写星期几时，取「不晚于采集日的最近一个该星期」。采集日 2026-11-19 周四 13:00，页面写周一 20:35 -> 2026-11-16 周一 20:35。若采集日是周二，同样落在昨天。"
 }

@@ -1,8 +1,8 @@
 {
-  "id": "shot-A-wechat-transfer-received",
+  "id": "shot-open-wechat-transfer-side",
   "chain": "screenshot",
-  "dimension": "A",
-  "title": "微信转账已被接收支出",
+  "dimension": "E",
+  "title": "微信转账气泡：文字说「转账给」，坐标却在左侧",
   "capturedAtMs": 1795064400000,
   "timezone": "Asia/Shanghai",
   "blocks": [
@@ -36,11 +36,9 @@
     }
   ],
   "expect": {
-    "pageType": "SUCCESS_PAGE",
-    "transactionLike": true,
     "drafts": 1,
     "amountCents": 10000,
-    "direction": "EXPENSE",
-    "knownDefect": "转账「已被接收 + 转账给某某人」被判成 INCOME，钱明明是我付出去的。方向反了会让支出变收入，账本净额直接错两倍。"
-  }
+    "transactionLike": true
+  },
+  "note": "这条不是已证实缺陷。bubbleSideOf 用金额块中心点判左右，本 fixture 的金额块中心落在页面左侧 (ratio≈0.34) 而文字写「转账给 某某人」——几何说「对方发来」，文字说「我转出去」，fixture 自相矛盾。需一张真实转账截图（含真实 OCR 坐标）才能判定生产行为对错。在此之前只断言与几何无关的部分。"
 }

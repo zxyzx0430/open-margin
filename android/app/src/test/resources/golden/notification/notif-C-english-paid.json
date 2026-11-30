@@ -11,7 +11,7 @@
   "timestampMs": 1795064400000,
   "expect": {
     "isNull": false,
-    "amountCents": 880,
-    "knownDefect": "英文支付通知被丢弃。NotificationParser 里有 ENGLISH_PAID 正则、COMPLETED_MARKERS 也含 \"Payment successful\"，但 isPaymentTitle() 白名单只有中文词，英文标题在正则生效前就被 return null。属漏记（安全方向），但说明英文支持是半截的。"
-  }
+    "amountCents": 880
+  },
+  "note": "英文支付通知。修复前 isPaymentTitle() 白名单只有中文词，英文标题会在ENGLISH_PAID 正则生效前被 return null —— 漏账。修复：白名单补英文标题。note: 下游无需改动，ENGLISH_PAID / 'Debit amount' / 'Trading partner' 早已支持。"
 }
