@@ -149,21 +149,17 @@ class CaptureReviewViewModel @Inject constructor(
         category: TransactionCategory,
         direction: String? = null,
         confirmedTime: Boolean = false,
+        manualAmount: String = "",
     ) {
         val withConfirmedTime = if (confirmedTime && candidate.eventTimeNeedsConfirmation) {
             candidate.copy(eventTimeNeedsConfirmation = false)
         } else {
             candidate
         }
-        val resolved = CaptureReviewDirection.resolve(withConfirmedTime, direction)
-        if (!CaptureBookGate.mayConfirm(resolved)) {
-            val message = when {
-                CaptureReviewDirection.requiresSelection(candidate) &&
-                    !CaptureReviewDirection.isChoice(direction) ->
-                    AppLanguage.tr(context, "请先选择收支方向")
-                else -> AppLanguage.tr(context, "仅预览，不能记入账本")
-            }
-            _state.update { it.copy(message = message) }
+        val resolved = CaptureReviewMapping.resolveApproval(withConfirmedTime, direction, manualAmount)
+        val blocked = CaptureReviewMapping.approvalBlockReason(resolved)
+        if (blocked != null) {
+            _state.update { it.copy(message = AppLanguage.tr(context, blocked)) }
             return
         }
         // Only this card is blocked while it writes; other cards stay actionable.

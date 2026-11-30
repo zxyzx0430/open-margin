@@ -14,9 +14,41 @@ import com.bookkeeping.app.notification.ClassificationResult
 import com.bookkeeping.app.notification.ClassificationSource
 import com.bookkeeping.app.notification.ClassificationStatus
 import com.bookkeeping.app.notification.capture.CaptureCandidate
+import com.bookkeeping.app.notification.capture.CaptureBookGate
+import com.bookkeeping.app.notification.capture.ScreenshotCapturePolicy
+import java.math.BigDecimal
 import com.bookkeeping.app.notification.capture.CaptureCandidateStore
 
 object CaptureReviewMapping {
+    const val CHOOSE_DIRECTION = "请先选择支出/收入"
+    const val ENTER_AMOUNT = "请填写有效的正数金额（最多两位小数）"
+    const val PREVIEW_ONLY = "仅预览，不能记入账本"
+    const val NOT_SETTLED = "该笔交易尚未完成（待确认/待收款），暂不可记入账本"
+
+    /** Exact integer cents; never round, accept signs, exponents or overflow. */
+    fun parseManualAmount(text: String): Long? {
+        val value = text.trim()
+        if (value.length > 24 || !Regex("[0-9]+(?:[.][0-9]{1,2})?|[.][0-9]{1,2}").matches(value)) return null
+        return runCatching { BigDecimal(value).movePointRight(2).longValueExact() }
+            .getOrNull()?.takeIf { it in 1L..CaptureCandidate.MAX_CENTS }
+    }
+
+    fun resolveApproval(candidate: CaptureCandidate, direction: String?, amountText: String): CaptureCandidate {
+        val directed = CaptureReviewDirection.resolve(candidate, direction)
+        return if (directed.amountCents == null) {
+            directed.copy(amountCents = parseManualAmount(amountText))
+        } else directed
+    }
+
+    /** Same rule for the button and approval path; manual input cannot lift a safety gate. */
+    fun approvalBlockReason(candidate: CaptureCandidate): String? = when {
+        !candidate.ledgerWriteAllowed -> PREVIEW_ONLY
+        candidate.completionStatus in ScreenshotCapturePolicy.NON_FINAL_STATUSES -> NOT_SETTLED
+        !CaptureBookGate.mayConfirm(candidate) -> CHOOSE_DIRECTION
+        (candidate.amountCents ?: 0L) !in 1L..CaptureCandidate.MAX_CENTS -> ENTER_AMOUNT
+        else -> null
+    }
+
     /** Explain when a review card has no usable original image. */
     fun screenshotUnavailableNotice(candidate: CaptureCandidate): String? {
         candidate.screenshotUnavailableReason?.let { reason ->
@@ -180,7 +212,7 @@ object CaptureReviewMapping {
             merchant = name,
             note = note,
             source = source.name,
-            timestamp = candidate.eventTimeMs?.takeIf { it > 0L } ?: candidate.capturedAtMs,
+            timestamp = candidate.eventTimeMs?.takeIf { it in 1L..CaptureCandidate.MAX_CENTS } ?: candidate.capturedAtMs,
             merchantIconKey = MerchantIconCatalog.forMerchant(name)?.key,
             account = candidate.transactionAccount,
             remoteReviewStatus = when {
