@@ -43,10 +43,11 @@
     }
   ],
   "expect": {
-    "pageType": "SUCCESS_PAGE",
     "transactionLike": true,
     "drafts": 1,
     "amountCents": 3500,
-    "direction": "INCOME"
+    "direction": "INCOME",
+    "completionStatus": "COMPLETED",
+    "action": "AUTO_BOOK"
   }
 }
