@@ -31,7 +31,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PrivateMediaEvalTest {
     private val zone = TimeZone.getTimeZone("Asia/Shanghai")
-    private val timestamp = 1795064400000L
+    private var timestamp = 1795064400000L
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
@@ -67,6 +67,7 @@ class PrivateMediaEvalTest {
             val spec = cases.getJSONObject(i)
             val id = spec.getString("id")
             require(Regex("[a-z]+-[0-9]{3}").matches(id))
+            timestamp = spec.getLong("captured_at_ms")
             val started = android.os.SystemClock.elapsedRealtime()
             val row = try {
                 val input = File(staging, "$id.bin")
@@ -126,6 +127,10 @@ class PrivateMediaEvalTest {
             .put("amount_cents", first?.draft?.amountCents).put("direction", first?.draft?.direction)
             .put("merchant", first?.draft?.merchantCandidates?.firstOrNull()).put("account", first?.draft?.account)
             .put("occurred_date", date(first?.draft?.eventTimeMs))
+            .put("decisions",org.json.JSONArray(plan.decisions.map { d ->
+                JSONObject().put("action",d.action.name).put("amount_cents",d.draft.amountCents)
+                    .put("direction",d.draft.direction).put("kind",d.draft.kind)
+            }))
             .put("booking_count",plan.bookings.size)
             .put("planned_bookings",org.json.JSONArray(plan.bookings.map { b ->
                 val candidate=com.bookkeeping.app.capture.screenshot.ScreenshotCandidateFactory.create(
