@@ -338,7 +338,7 @@ object NotificationParser {
     ): Long? {
         // Bank/payment texts may use thousands separators. Normalize before
         // matching, otherwise "￥1,234.56" is read as ￥1 or 234.56.
-        val cleaned = text.replace(Regex("""(?<=\d),(?=\d)"""), "")
+        val cleaned = MoneyAmount.normalizeCurrencyGrouping(text) ?: return null
         // "¥5.00元" 两个正则都会命中同一笔金额，第二条不能绕过
         // 第一条的“优惠券 / 红包”排除判断。
         // Explicit ISO currency code is a valid CNY amount, not a date.

@@ -41,6 +41,8 @@ data class ReceiptAmountField(val role: ReceiptAmountRole, val cents: Long) {
             "应付金额" to ReceiptAmountRole.GROSS, "应付" to ReceiptAmountRole.GROSS,
             "订单金额" to ReceiptAmountRole.GROSS, "订单应付" to ReceiptAmountRole.GROSS,
             "原订单实付" to ReceiptAmountRole.ORIGINAL_PAYMENT, "原支付金额" to ReceiptAmountRole.ORIGINAL_PAYMENT,
+            "原订单实付金额" to ReceiptAmountRole.ORIGINAL_PAYMENT, "原实付金额" to ReceiptAmountRole.ORIGINAL_PAYMENT,
+            "原实际付款" to ReceiptAmountRole.ORIGINAL_PAYMENT,
             "退款金额" to ReceiptAmountRole.REFUNDED, "实际退款" to ReceiptAmountRole.REFUNDED,
         )
         // Bounded compositional labels, not merchant-specific dictionaries.
@@ -68,7 +70,7 @@ data class ReceiptAmountField(val role: ReceiptAmountRole, val cents: Long) {
         fun parse(line: String): ReceiptAmountField? {
             val match = field.matchEntire(line.trim()) ?: return null
             if (match.groupValues[2].isEmpty() && match.groupValues[4].isEmpty()) return null
-            val amount = MoneyAmount.cents(match.groupValues[3].replace(",", "")) ?: return null
+            val amount = MoneyAmount.groupedCents(match.groupValues[3]) ?: return null
             return ReceiptAmountField(labelRole(match.groupValues[1]) ?: return null, amount)
         }
     }

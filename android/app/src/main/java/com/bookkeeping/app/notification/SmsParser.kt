@@ -75,7 +75,7 @@ object SmsParser {
 
         // Bank texts may contain thousands separators. Normalize before any
         // amount or direction matching so "1,234.56元" is not read as 234.56.
-        val normalized = body.replace(Regex("""(?<=\d),(?=\d)"""), "")
+        val normalized = MoneyAmount.normalizeCurrencyGrouping(body) ?: return null
 
         // An explicit completed event in its own sentence is still real money
         // even if a separate sentence advertises an offer or reminds about a bill.

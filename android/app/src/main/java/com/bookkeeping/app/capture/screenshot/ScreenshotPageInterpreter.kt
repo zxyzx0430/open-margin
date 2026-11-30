@@ -1192,7 +1192,15 @@ object ScreenshotPageInterpreter {
         }
         val hasAccount = accountOf(segment) != null
         val hasTime = segment.any { Regex("^(?:交易|支付|付款|扣款|缴费完成)时间\\s*[:：]?\\s*\\d").containsMatchIn(it.text.trim()) }
-        return hasCounterparty && hasAccount && hasTime
+        val orders = ORDER_ID_REGEX.findAll(segment.joinToString("\n") { it.text })
+            .map { it.groupValues[1] }.distinct().toList()
+        // An explicit order reference plus payee and account identifies the
+        // same single receipt even if the paid label occupies a separate OCR row.
+        // Bound the fallback to a short contiguous receipt, not a distant page header.
+        val verticalSpan = kotlin.math.abs(status.single().top.toLong() - amount.top.toLong())
+        val rowHeight = maxOf(status.single().bottom - status.single().top, amount.bottom - amount.top)
+        val orderBacked = orders.size == 1 && verticalSpan <= maxOf(160L, rowHeight * 7L)
+        return hasCounterparty && hasAccount && (hasTime || orderBacked)
     }
 
     private fun directionOf(text: String, amountLine: String, pageType: String): String {
@@ -1778,6 +1786,7 @@ object ScreenshotPageInterpreter {
     }
 
     private fun centsOf(raw: String): Long? {
+        if (',' in raw && !Regex("""[0-9]{1,3}(?:,[0-9]{3}){1,3}(?:\.[0-9]{1,2})?""").matches(raw)) return null
         val plain = raw.replace(",", "")
         if (plain.isEmpty()) return null
         return runCatching {
