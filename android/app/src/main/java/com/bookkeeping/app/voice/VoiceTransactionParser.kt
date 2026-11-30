@@ -124,6 +124,11 @@ object VoiceTransactionParser {
 
         val excluded = mutableListOf<Span>()
         dateInfo?.span?.let { excluded += it }
+        // An ISO calendar date is never a monetary amount, even if the date
+        // resolver does not recognize its format. Keep real adjacent money.
+        Regex("""(?<!\d)\d{4}[-/]\d{1,2}[-/]\d{1,2}(?!\d)""").findAll(text).forEach {
+            excluded += Span(it.range.first, it.range.last + 1)
+        }
         clock?.span?.let { excluded += it }
 
         val accountHit = findAccount(text)
@@ -139,7 +144,7 @@ object VoiceTransactionParser {
 
         val category = classifyVoice(text, merchantHit?.first, type, merchantRule)
 
-        val choice = chooseAmount(amountScan.hits)
+        val choice = chooseAmount(amountScan.hits, text)
 
         val warnings = linkedSetOf<VoiceWarning>()
         if (choice.hit == null) warnings += VoiceWarning.AMOUNT_MISSING
@@ -583,8 +588,16 @@ object VoiceTransactionParser {
      * - "原价 100 打折 80" 这种，标价不算实付，取后面那个；
      * - 剩下多个就取第一个，并给出 MULTI_AMOUNT 让用户确认。
      */
-    private fun chooseAmount(hits: List<AmountHit>): AmountChoice {
+    private fun chooseAmount(hits: List<AmountHit>, text: String): AmountChoice {
         if (hits.isEmpty()) return AmountChoice(null, false)
+        // A unique, explicitly designated paid amount overrides quoted
+        // totals/earlier spoken numbers. Multiple competing actual amounts
+        // still retain the original multi-amount warning.
+        val designated = hits.filter { hit ->
+            val before = text.substring((hit.span.start - 24).coerceAtLeast(0), hit.span.start).trimEnd()
+            Regex("""(?:只记(?:我)?(?:自己)?付(?:的|了)?|我自己(?:实)?付(?:的|了)?|实际(?:扣|付|支付|花)(?:的是|的是人民币|了|款|的|的是|人民币)?|按(?:这个|实际金额)记)\s*[¥￥]?\s*$""").containsMatchIn(before)
+        }
+        if (hits.size > 1 && designated.size == 1) return AmountChoice(designated.single(), false)
         val real = hits.filter { !it.listPrice }
         val pool = if (real.isEmpty()) hits else real
         val multi = pool.size > 1
@@ -839,6 +852,10 @@ object VoiceTransactionParser {
     private fun detectType(text: String, raw: String): Pair<VoiceType, Boolean> {
         if (REFUND_WORDS.any { text.contains(it) }) return VoiceType.REFUND to false
         if (REPAY_PATTERN.containsMatchIn(raw)) return VoiceType.TRANSFER to false
+        // A reimbursement of one's own share of a purchase is expenditure,
+        // not an internal account transfer, when intent is explicitly stated.
+        if (Regex("(?:餐饮|购物|交通|医疗|生活|消费)支出").containsMatchIn(raw) &&
+            !Regex("从.{0,16}转.{0,16}(?:到|至)").containsMatchIn(raw)) return VoiceType.EXPENSE to false
         if (TRANSFER_WORDS.any { text.contains(it) }) return VoiceType.TRANSFER to false
         if (TRANSFER_PATTERN.containsMatchIn(text) ||
             Regex("从.{0,16}转.{0,16}(?:到|至)").containsMatchIn(raw)

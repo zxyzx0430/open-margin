@@ -78,7 +78,7 @@ object ScreenshotPageInterpreter {
     private val COMPLETED_MARKERS = listOf(
         "交易成功", "支付成功", "付款成功", "转账成功", "交易完成", "已到账",
         "已存入零钱", "已收款", "收款成功", "支付完成", "自动扣款成功", "扣款成功", "Payment successful",
-        "零钱提现已到账",
+        "零钱提现已到账", "缴费成功", "已缴清", "免密支付扣款成功", "扣费成功",
     )
     /** A refund that arrived is finished money, even though 已退回 reads like a cancellation. */
     private val REFUND_COMPLETED_MARKERS = listOf(
@@ -192,7 +192,7 @@ object ScreenshotPageInterpreter {
     private const val MIN_BUBBLE_SPAN = 240
 
     private val ORDER_ID_REGEX =
-        Regex("(?:订单号|交易单号|交易号|商户订单号)\\s*[:：]?\\s*([A-Za-z0-9]{8,40})")
+        Regex("(?:订单号|交易单号|交易号|订单编号)\\s*[:：]?\\s*([A-Za-z0-9][A-Za-z0-9_-]{7,79})(?![A-Za-z0-9_-])")
 
     /**
      * A line that starts with a currency amount: `¥48.00`, `-¥36.50`, `¥ 1.85 元`.
@@ -213,7 +213,7 @@ object ScreenshotPageInterpreter {
      * such as "充电订单-预付4元" would count as money.
      */
     private val LABELLED_AMOUNT_REGEX = Regex(
-        "(金额|实付|合计|支付|收款|退款|扣费|付款|转账|收入|支出)" +
+        "(金额|实付|实收|应付|合计|支付|收款|退款|退回|扣费|扣款|付款|转账|收入|支出|缴费)" +
             "[^0-9¥￥\\n]{0,6}([¥￥])?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?![0-9.,])\\s*(元)?",
     )
 
@@ -296,7 +296,7 @@ object ScreenshotPageInterpreter {
             platform = detectPlatform(allText),
             blocks = rawContent,
         )
-        val content = if (serviceStream) normalizedContent else reconcileReceiptBreakdown(reconcileExplicitReceipt(normalizedContent))
+        val content = if (serviceStream) normalizedContent else reconcileRefundReceipt(reconcileReceiptBreakdown(reconcileExplicitReceipt(bindSplitAmountLabels(normalizedContent))))
         val effectiveAllText = content.joinToString("\n") { it.text }
         if (isOwnAppUiPage(effectiveAllText)) {
             return ScreenshotPageEvidence(
@@ -337,6 +337,13 @@ object ScreenshotPageInterpreter {
                 drafts = emptyList(),
                 reason = "bill list pages belong to the import flow",
             )
+        }
+        // An explicitly closed checkout with a zero actual debit is not
+        // money movement. Preserve prior waiting behavior without that proof.
+        if (COMPLETED_MARKERS.none(allText::contains) &&
+            listOf("订单已关闭", "交易关闭", "已取消").any(allText::contains) &&
+            content.any { Regex("""^实际(?:扣款|支付|付款)\s*[:：]?\s*[¥￥]?\s*0(?:\.0{1,2})?\s*元?$""").matches(it.text.trim()) }) {
+            return ScreenshotPageEvidence(platform, pageType, false, emptyList(), reason = "closed checkout with zero debit")
         }
         if (isNoticePage(allText)) {
             return ScreenshotPageEvidence(
@@ -599,7 +606,7 @@ object ScreenshotPageInterpreter {
     }
 
     private fun detectPageType(text: String, hasAmountLine: Boolean): String {
-        if (LIST_MARKERS.any(text::contains)) return PAGE_LIST
+        if (LIST_MARKERS.any(text::contains) || text.lineSequence().any { it.trim() == "全部交易" }) return PAGE_LIST
         if (CHECKOUT_MARKERS.any(text::contains) &&
             COMPLETED_MARKERS.none(text::contains)
         ) {
@@ -748,6 +755,44 @@ object ScreenshotPageInterpreter {
      * anchor. Reconcile only one completed receipt with no unknown money fields.
      * Never infer a direction from a balance, and never collapse multiple receipts.
      */
+    /** The original purchase on a refund receipt is context, not new money. */
+    private fun reconcileRefundReceipt(blocks: List<TextBlock>): List<TextBlock> {
+        val text = blocks.joinToString("\n") { it.text }
+        if (!text.contains("退款详情") || carriesAny(blocks, PENDING_MARKERS + FAILED_MARKERS) ||
+            detectPlatform(text) == CaptureCandidate.PLATFORM_UNKNOWN ||
+            ORDER_ID_REGEX.findAll(text).map { it.groupValues[1] }.distinct().count() > 1) return blocks
+        val fields = blocks.mapNotNull { b -> ReceiptAmountField.parse(b.text)?.let { b to it } }
+        val original = fields.filter { it.second.role == ReceiptAmountRole.ORIGINAL_PAYMENT }.singleOrNull() ?: return blocks
+        val refund = fields.filter { it.second.role == ReceiptAmountRole.REFUNDED }.singleOrNull() ?: return blocks
+        if (fields.size != 2 || refund.second.cents > original.second.cents ||
+            !hasGeometry(original.first) || !hasGeometry(refund.first) ||
+            isDetachedFromAmount(original.first, refund.first)) return blocks
+        val statuses = blocks.filter { b -> REFUND_COMPLETED_MARKERS.any(b.text::contains) && isCompletionMarker(b.text) }
+        if (statuses.size != 1 || !isBoundStatus(statuses.single(), refund.first)) return blocks
+        if (blocks.any { it != original.first && it != refund.first && amountOf(it.text) != null }) return blocks
+        return blocks.filterNot { it == original.first }
+    }
+
+    private fun bindSplitAmountLabels(blocks: List<TextBlock>): List<TextBlock> {
+        val result = mutableListOf<TextBlock>()
+        var i = 0
+        while (i < blocks.size) {
+            val label = blocks[i]
+            val amount = blocks.getOrNull(i + 1)
+            if (ReceiptAmountField.labelRole(label.text) != null && amount != null &&
+                hasGeometry(label) && hasGeometry(amount) && isAttachedToAmount(label, amount) &&
+                !isDetachedFromAmount(label, amount) && isPlainCurrencyLine(amount.text) &&
+                ReceiptAmountField.parse(label.text.trim().trimEnd('：', ':') + " " + amount.text.trim()) != null) {
+                result += amount.copy(text = label.text.trim().trimEnd('：', ':') + " " + amount.text.trim())
+                i += 2
+            } else {
+                result += label
+                i++
+            }
+        }
+        return result
+    }
+
     private fun reconcileExplicitReceipt(blocks: List<TextBlock>): List<TextBlock> {
         val text = blocks.joinToString("\n") { it.text }
         if (detectPlatform(text) == CaptureCandidate.PLATFORM_UNKNOWN ||
@@ -756,13 +801,35 @@ object ScreenshotPageInterpreter {
                 NON_FINAL_MARKERS + listOf("转账", "红包", "提现")) ||
             ORDER_ID_REGEX.findAll(text).map { it.groupValues[1] }.distinct().count() > 1) return blocks
         val status = blocks.filter { isCompletionMarker(it.text) && COMPLETED_MARKERS.any(it.text::contains) }
-        if (status.size != 1) return blocks
+        if (status.isEmpty()) return blocks
         val fields = blocks.mapNotNull { b -> ReceiptAmountField.parse(b.text)?.let { b to it } }
+        if (fields.any { it.second.role in setOf(ReceiptAmountRole.ORIGINAL_PAYMENT, ReceiptAmountRole.REFUNDED) }) return blocks
         val netFields = fields.filter { it.second.role in setOf(ReceiptAmountRole.PAID, ReceiptAmountRole.RECEIVED) }
         val net = netFields.singleOrNull() ?: return blocks
-        if (fields.size < 2 || !isBoundStatus(status.single(), net.first)) return blocks
+        if (fields.size < 2) return blocks
+        // A receipt heading is commonly bound to the gross row, with the
+        // actual settled amount farther down the same contiguous breakdown.
+        // Allow that relation only when every monetary role is explicit, the
+        // arithmetic reconciles, and there is no other independent receipt.
+        // Repeated status headings/fields on a single receipt are corroboration,
+        // not extra receipts. Multiple status rows require a full arithmetic
+        // breakdown and a unique net, rather than allowing a generic merge.
+        if (status.size > 1) {
+            val gross = fields.filter { it.second.role == ReceiptAmountRole.GROSS }.singleOrNull() ?: return blocks
+            val discount = fields.filter { it.second.role == ReceiptAmountRole.DISCOUNT }.singleOrNull() ?: return blocks
+            if (gross.second.cents - discount.second.cents != net.second.cents ||
+                status.any { st -> fields.none { isBoundStatus(st, it.first) } }) return blocks
+        }
+        val anchor = if (status.any { isBoundStatus(it, net.first) }) net.first else {
+            val gross = fields.filter { it.second.role == ReceiptAmountRole.GROSS }.singleOrNull() ?: return blocks
+            val discount = fields.filter { it.second.role == ReceiptAmountRole.DISCOUNT }.singleOrNull() ?: return blocks
+            if (gross.second.cents - discount.second.cents != net.second.cents ||
+                status.none { isBoundStatus(it, gross.first) } ||
+                fields.any { !hasGeometry(it.first) || isDetachedFromAmount(it.first, gross.first) }) return blocks
+            gross.first
+        }
         val outgoing = net.second.role == ReceiptAmountRole.PAID
-        val statusText = status.single().text
+        val statusText = status.joinToString("\n") { it.text }
         if (outgoing && listOf("收款成功", "已收款", "已到账", "已存入零钱").any(statusText::contains)) return blocks
         if (!outgoing && listOf("支付成功", "付款成功", "支付完成", "扣款成功").any(statusText::contains)) return blocks
         val gross = fields.filter { it.second.role == ReceiptAmountRole.GROSS }
@@ -784,8 +851,8 @@ object ScreenshotPageInterpreter {
         // labelled ancillary values and an equal header are removed.
         val sign = if (outgoing) "-" else "+"
         val canonical = "$sign¥${amount / 100}.${(amount % 100).toString().padStart(2, '0')}"
-        return blocks.filterNot { (it in consumed && it != net.first) || it in others }
-            .map { if (it == net.first) it.copy(text = canonical) else it }
+        return blocks.filterNot { (it in consumed && it != anchor) || it in others }
+            .map { if (it == anchor) it.copy(text = canonical) else it }
     }
 
     private fun reconcileReceiptBreakdown(blocks: List<TextBlock>): List<TextBlock> {
@@ -1098,7 +1165,7 @@ object ScreenshotPageInterpreter {
                     listOf("交易时间", "支付时间", "付款时间", "扣款时间", "收款时间").any(block.text::startsWith)
                 },
                 structuredPaymentAccount = !account.isNullOrBlank() && segment.any { block ->
-                    listOf("付款方式", "支付方式", "Payment method").any(block.text::startsWith) ||
+                    listOf("付款方式", "支付方式", "扣款方式", "扣款账户", "Payment method").any(block.text::startsWith) ||
                         isPaymentMethodRow(block.text)
                 },
             ),
@@ -1121,6 +1188,9 @@ object ScreenshotPageInterpreter {
         ) {
             return CaptureCandidate.DIRECTION_EXPENSE
         }
+        if (listOf("收款商户", "收款单位", "缴费单位").any(text::contains) ||
+            ReceiptAmountField.parse(amountLine)?.role == ReceiptAmountRole.PAID ||
+            text.contains("缴费成功")) return CaptureCandidate.DIRECTION_EXPENSE
         // 「对方已收款」的主语是对方，不是我：这是付款方看到的结果页，钱已经从我这里
         // 付出去，必须记支出。裸的「收款」只能说明页面在讲一笔收款，只有对方做主语时
         // 才反过来说明了我的方向；先判这一组，否则每一张支付成功页都会被记成收入。
@@ -1296,6 +1366,10 @@ object ScreenshotPageInterpreter {
         val markers = COMPLETED_MARKERS + REFUND_COMPLETED_MARKERS + PENDING_MARKERS +
             CREATED_MARKERS + CANCELLED_MARKERS + FAILED_MARKERS
         if (inlineStatusAmount.matches(value) && amountOf(value) != null) return true
+        val statusValue = value.replace(Regex("^(?:交易|支付|缴费|到账)状态\\s*[:：]?\\s*"), "")
+        if (statusValue != value && statusValue in markers) return true
+        if (Regex("^[\\p{L}]{1,16}(?:自动扣款|免密支付扣款|缴费)成功$").matches(value) &&
+            listOf("预计", "等待", "如", "若", "点击", "查看", "模拟", "未").none(value::contains)) return true
         return markers.any { marker ->
             value == marker || value == "对方$marker" ||
                 value == "状态 $marker" || value == "状态：$marker" || value == "状态:$marker" ||
@@ -1358,8 +1432,13 @@ object ScreenshotPageInterpreter {
         max(MIN_STATUS_HORIZONTAL_GAP, max(a.bottom - a.top, b.bottom - b.top) * 4)
 
     private fun merchantOf(segment: List<TextBlock>, amountBlock: TextBlock): List<String> {
-        val labels = listOf("收款方", "付款给", "转账给", "商户全称", "商户名称", "对方", "收款人")
+        val labels = listOf("收款商户", "收款单位", "缴费单位", "商户全称", "商户名称", "收款方", "付款给", "转账给", "对方", "收款人")
         segment.forEachIndexed { index, block ->
+            // The generic label must have an explicit delimiter: a merchant
+            // whose actual name starts with 商户 is not a field label.
+            Regex("^商户\\s*[:：]\\s*(.+)$").matchEntire(block.text.trim())
+                ?.groupValues?.get(1)?.let { merchantName(it, allowDigit = true) }
+                ?.let { return listOf(it) }
             labels.forEach { label ->
                 if (block.text.startsWith(label) || block.text.contains("$label：") ||
                     block.text.contains("$label:")
@@ -1667,6 +1746,7 @@ object ScreenshotPageInterpreter {
     fun amountOf(line: String): Long? {
         val text = line.trim()
         if (text.isEmpty()) return null
+        ReceiptAmountField.parse(text)?.let { return it.cents }
         CURRENCY_LINE_REGEX.find(text)?.let { match ->
             return centsOf(match.groupValues[2])
         }
@@ -1717,7 +1797,7 @@ object ScreenshotPageInterpreter {
                 ?.let { return it }
             Regex("^退回支付卡\\((.+?)\\)$").find(line)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { return it }
-            for (prefix in listOf("付款方式", "支付方式", "Payment method", "提现银行", "退款方式")) {
+            for (prefix in listOf("付款方式", "支付方式", "扣款方式", "扣款账户", "到账账户", "Payment method", "提现银行", "退款方式")) {
                 if (line.startsWith(prefix)) {
                     val inline = line.removePrefix(prefix).trimStart('：', ':', ' ')
                     val value = if (inline.isNotEmpty()) inline else segment.getOrNull(i + 1)?.text?.trim().orEmpty()

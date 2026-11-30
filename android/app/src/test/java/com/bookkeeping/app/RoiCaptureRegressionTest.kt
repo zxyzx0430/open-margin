@@ -128,6 +128,35 @@ class RoiCaptureRegressionTest {
         assertEquals(setOf(2100L,3100L),p.bookings.map { it.draft.amountCents }.toSet())
     }
 
+    @Test fun grossDiscountAndRepeatedStatusNeverCreateExtraLedgerEntries() {
+        for (i in 1..24) {
+            val net = 1000+i*19
+            val discount=200+i*7
+            fun fmt(c:Int) = (c/100).toString()+"."+(c%100).toString().padStart(2,'0')
+            val fields = listOf("订单金额 ￥"+fmt(net+discount), "优惠券抵扣 ￥"+fmt(discount), "实际付款 ￥"+fmt(net))
+            val rows = if(i%2==0) fields else fields.reversed()
+            val p=plan(listOf("支付宝","付款成功","商户：青竹书店")+rows+
+                listOf("付款方式：银行卡","交易状态：交易成功"))
+            assertEquals(1,p.bookings.size)
+            assertEquals(net.toLong(),p.bookings.single().draft.amountCents)
+        }
+    }
+
+    @Test fun splitAmountLabelAndCounterpartyDoNotBecomeIncome() {
+        val p = plan(listOf("微信支付","付款成功","实付金额","￥52.70","收款商户：青竹书店",
+            "付款方式：零钱","交易单号：DEMO-SHOP-923"))
+        assertEquals(1,p.bookings.size)
+        assertEquals(5270L,p.bookings.single().draft.amountCents)
+        assertEquals("EXPENSE",p.bookings.single().draft.direction)
+    }
+
+    @Test fun datesAndLoanQuotesAreNotMoneyMovement() {
+        val v=com.bookkeeping.app.voice.VoiceTransactionParser.parse("提醒我2026-10-21下午三点去图书馆",time,TimeZone.getTimeZone("Asia/Shanghai"))
+        assertNull(v.amountCents)
+        assertNull(SmsParser.parse("95588","【工商银行】消费贷款试算额度人民币500元，请咨询网点。",time))
+        assertNull(NotificationParser.parse(alipay,"支付宝服务通知","向 果园 支付 ¥18.50 失败，本次未扣款。",time))
+    }
+
     @Test fun malformedDecimalNeverBecomesRoundedOrTruncatedMoney() {
         for (s in listOf("￥12.345","支付金额 ¥12.345","￥12.3.4")) {
             assertNull(s,ScreenshotPageInterpreter.amountOf(s))

@@ -558,7 +558,7 @@ object VoiceEnglishParser {
 
     private fun detectType(masked: String): Pair<VoiceType, Boolean> {
         if (REFUND_PATTERN.containsMatchIn(masked)) return VoiceType.REFUND to false
-        if (TRANSFER_PATTERN.containsMatchIn(masked)) return VoiceType.TRANSFER to false
+        if (TRANSFER_PATTERN.containsMatchIn(masked) || Regex("""\bmov(?:e|ed|ing)\s+money\s+(?:into|to|between)\b""").containsMatchIn(masked)) return VoiceType.TRANSFER to false
         if (INCOME_PATTERN.containsMatchIn(masked)) return VoiceType.INCOME to false
         if (EXPENSE_PATTERN.containsMatchIn(masked)) return VoiceType.EXPENSE to false
         return VoiceType.EXPENSE to true

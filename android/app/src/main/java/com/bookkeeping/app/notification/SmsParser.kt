@@ -66,7 +66,7 @@ object SmsParser {
         "消费", "支出", "支付",
         "扣款", "扣除", "扣费",
         "转出", "汇出",
-        "取款", "ATM取款", "ATM 取款", "提现",
+        "取款", "ATM取款", "ATM 取款", "提现", "取现", "支取", "年费",
         "缴费", "还款",  // 还款是支出
     )
 
@@ -104,7 +104,16 @@ object SmsParser {
 
         // 3. 银行短信常同时含“转入”和“转出”（以及余额、历史交易等）。
         // 先看交易金额之前最近的动词；只有单方向关键词时才保留原兜底。
-        val type = directionNearAmount(eventText, amount.range.first) ?: return null
+        val refund = listOf("原路退款", "退款到账", "退款已到账", "退货款", "退货入账", "退货退款").any(eventText::contains) ||
+            (eventText.contains("退回") && eventText.contains("已入账"))
+        val selfTransfer = (eventText.contains("本人") && listOf("还款", "转出", "转入").any(eventText::contains)) ||
+            listOf("取现成功", "现金已领取", "现金已取出").any(eventText::contains)
+        val cardCharge = Regex("信用卡.{0,30}(?:消费|年费)").containsMatchIn(eventText)
+        val type = when {
+            refund -> TransactionType.INCOME
+            selfTransfer || cardCharge || (eventText.contains("手续费") && eventText.contains("扣收")) -> TransactionType.EXPENSE
+            else -> directionNearAmount(eventText, amount.range.first) ?: return null
+        }
         if (!TransactionSemantics.validMovement(amountCents, TransactionSemantics.direction(type.name))) return null
 
         // 4. 提卡尾号，组装账户名
@@ -118,7 +127,7 @@ object SmsParser {
                 contextText = eventText,
                 direction = TransactionSemantics.direction(type.name),
                 source = ClassificationSource.BANK_SMS,
-                kind = ClassificationKind.PAYMENT,
+                kind = if (refund) ClassificationKind.REFUND else if (selfTransfer) ClassificationKind.TRANSFER else ClassificationKind.PAYMENT,
                 status = ClassificationStatus.COMPLETED,
             ),
         ).category
@@ -132,6 +141,7 @@ object SmsParser {
             source = TransactionSource.BANK_SMS.name,
             account = account,
             timestamp = timestampMs,
+            captureKind = if (refund) "REFUND" else if (selfTransfer) "TRANSFER" else null,
         )
     }
 
@@ -139,7 +149,7 @@ object SmsParser {
         "如果|假如|若您|若已|如您|如已|是否|示例|例如|预计|请确认|成功后|完成后"
     )
     private val EXPLICIT_MOVEMENT = Regex(
-        "已消费|消费成功|成功消费|已入账|退款到账|已扣款|扣款成功|支付成功|已支付|转入成功|转出成功|已转入|已转出|工资到账"
+        "已消费|消费成功|成功消费|已入账|退款到账|已扣款|扣款成功|支付成功|已支付|转入成功|转出成功|已转入|已转出|工资到账|取现成功|消费已入账"
     )
     private val PROMOTION_PATTERN = Regex(
         """(?:满\s*\d+(?:\.\d+)?\s*元?\s*(?:返|减|送|赠)|抽奖|积分兑换|活动详情|点击(?:查看|领取)|优惠券|代金券|立减|返现)"""
@@ -152,7 +162,7 @@ object SmsParser {
     )
 
     private val NON_MOVEMENT_PATTERN = Regex(
-        """(?:支付限额|交易限额|消费限额|限额调整|额度已调整|最低还款|还款提醒|应还金额|待还金额|账单日|还款日|验证码|动态口令)"""
+        """(?:支付限额|交易限额|消费限额|限额调整|额度已调整|最低还款|还款提醒|应还金额|待还金额|账单日|还款日|验证码|动态口令|试算额度|贷款试算|消费贷额度|预估额度|额度测算)"""
     )
 
     private fun detectBank(body: String): String? {
@@ -165,7 +175,7 @@ object SmsParser {
     // 余额有时排在交易金额前面：只过滤紧贴“余额 / 额度”的金额，
     // 不改变不带这些前缀的原有短信识别行为。
     private val NON_TRANSACTION_AMOUNT_PREFIX = Regex(
-        """(?:账户余额|当前余额|可用余额|剩余余额|余额|信用额度|可用额度|剩余额度)\s*[：:]?\s*$"""
+        """(?:账户余额|当前余额|可用余额|剩余余额|余额|信用额度|可用额度|剩余额度|试算额度)\s*[：:]?\s*(?:人民币)?\s*$"""
     )
 
     private fun findTransactionAmount(body: String): MatchResult? =
