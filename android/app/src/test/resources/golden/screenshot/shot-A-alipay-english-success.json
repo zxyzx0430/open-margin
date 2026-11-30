@@ -46,6 +46,7 @@
     "pageType": "SUCCESS_PAGE",
     "transactionLike": true,
     "drafts": 1,
-    "amountCents": 8800
+    "amountCents": 8800,
+    "action": "AUTO_BOOK"
   }
 }

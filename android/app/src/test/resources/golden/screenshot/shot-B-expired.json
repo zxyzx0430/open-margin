@@ -30,6 +30,6 @@
   ],
   "expect": {
     "transactionLike": false,
-    "drafts": 0
+    "action": "WAIT_FOR_EVIDENCE"
   }
 }

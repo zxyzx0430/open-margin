@@ -38,6 +38,7 @@
   "expect": {
     "transactionLike": true,
     "drafts": 1,
-    "amountCents": 123456
+    "amountCents": 123456,
+    "action": "AUTO_BOOK"
   }
 }

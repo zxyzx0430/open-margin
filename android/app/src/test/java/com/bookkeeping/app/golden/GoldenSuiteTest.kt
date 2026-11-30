@@ -181,6 +181,62 @@ class GoldenSuiteTest {
                         )
                     }
                 }
+
+                // Decision layer: "may this page become a ledger row at all?"
+                // Parsing happily produces drafts for unfinished pages; only
+                // ScreenshotCapturePolicy decides to wait or ignore.
+                f.expString("action")?.let { wantAction ->
+                    val draft = evidence.drafts.firstOrNull()
+                    val allowAuto = f.exp().optBoolean("allowAuto", true)
+                    val previewOnly = f.exp().optBoolean("previewOnly", false)
+                    val supportedPage = f.exp().has("supportedPaymentPage")
+                        .let { has ->
+                            if (has) f.exp().getBoolean("supportedPaymentPage")
+                            else evidence.platform != com.bookkeeping.app.notification.capture
+                                .CaptureCandidate.PLATFORM_UNKNOWN
+                        }
+                    val platformKnown = f.exp().has("paymentPlatformKnown")
+                        .let { has ->
+                            if (has) f.exp().getBoolean("paymentPlatformKnown")
+                            else evidence.platform != com.bookkeeping.app.notification.capture
+                                .CaptureCandidate.PLATFORM_UNKNOWN
+                        }
+                    val assessment = com.bookkeeping.app.notification.capture
+                        .ScreenshotCapturePolicy.assess(
+                            evidence = com.bookkeeping.app.notification.capture
+                                .ScreenshotCapturePolicy.Evidence(
+                                    supportedPaymentPage = supportedPage,
+                                    paymentPlatformKnown = platformKnown,
+                                    transactionLike = evidence.transactionLike,
+                                    amountCents = draft?.amountCents,
+                                    amountUnambiguous = draft?.amountUnambiguous ?: false,
+                                    direction = draft?.direction
+                                        ?: com.bookkeeping.app.notification.capture
+                                            .CaptureCandidate.DIRECTION_UNKNOWN,
+                                    directionExplicit = draft?.directionExplicit ?: false,
+                                    completionStatus = draft?.completionStatus
+                                        ?: com.bookkeeping.app.notification.capture
+                                            .CaptureCandidate.COMPLETION_UNKNOWN,
+                                    completionExplicit = draft?.completionExplicit ?: false,
+                                    completionInferredFromList = draft?.completionInferredFromList ?: false,
+                                    kind = draft?.kind
+                                        ?: com.bookkeeping.app.notification.capture
+                                            .CaptureCandidate.KIND_PAYMENT,
+                                    conflictingFields = evidence.conflictingFields,
+                                ),
+                            allowAuto = allowAuto,
+                            previewOnly = previewOnly,
+                        )
+                    val got = assessment.action.name
+                    if (got != wantAction) {
+                        report.fail(
+                            id,
+                            "action expected $wantAction, got $got " +
+                                "(tier=${assessment.tier}, drafts=${evidence.drafts.size}, " +
+                                "completion=${draft?.completionStatus}, direction=${draft?.direction})",
+                        )
+                    }
+                }
                 report.ok()
             } catch (t: Throwable) {
                 report.fail(id, "threw ${t.javaClass.simpleName}: ${t.message}")

@@ -75,6 +75,7 @@
     "transactionLike": true,
     "drafts": 1,
     "amountCents": 12850,
-    "direction": "EXPENSE"
+    "direction": "EXPENSE",
+    "action": "AUTO_BOOK"
   }
 }

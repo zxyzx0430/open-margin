@@ -40,6 +40,7 @@
     "transactionLike": true,
     "drafts": 1,
     "amountCents": 6600,
-    "direction": "INCOME"
+    "direction": "INCOME",
+    "action": "AUTO_BOOK"
   }
 }
