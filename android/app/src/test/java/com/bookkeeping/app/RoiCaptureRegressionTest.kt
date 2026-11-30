@@ -157,6 +157,33 @@ class RoiCaptureRegressionTest {
         assertNull(NotificationParser.parse(alipay,"支付宝服务通知","向 果园 支付 ¥18.50 失败，本次未扣款。",time))
     }
 
+    @Test fun compositionalReceiptRolesMatchFinalMoneyAcrossChannels() {
+        val grossLabels = listOf("商品合计","订单总价","服务金额","费用总额")
+        val discounts = listOf("商家优惠","平台立减","会员折扣","商品减免")
+        val actuals = listOf("实际扣款","实付","实际付款","实付金额")
+        for (i in 0..31) {
+            val amount=1900+i*31
+            val discount=300+i*7
+            fun fmt(c:Int) = (c/100).toString()+"."+(c%100).toString().padStart(2,'0')
+            val breakdown = listOf(grossLabels[i%4]+" ￥"+fmt(amount+discount),
+                discounts[(i/4)%4]+" ￥"+fmt(discount),actuals[(i/8)%4]+" ￥"+fmt(amount))
+            val p=plan(listOf("支付宝","青野商店","支付成功")+breakdown+
+                listOf("付款方式：余额","交易时间：2026-11-19 09:00"))
+            assertEquals("receipt "+i,1,p.bookings.size)
+            assertEquals(amount.toLong(),p.bookings.single().draft.amountCents)
+            val tx=NotificationParser.parse(alipay,"支付宝","支付成功。青野商店 "+breakdown.joinToString("，"),time)
+            assertEquals("notice "+i,amount.toLong(),tx?.amountCents)
+        }
+    }
+
+    @Test fun explicitCorrectionIsNotAnAdditionalVoiceTransaction() {
+        val z=TimeZone.getTimeZone("Asia/Shanghai")
+        val cn=com.bookkeeping.app.voice.VoiceTransactionParser.parse("午餐花了42元，不对其实花了48.60元",time,z)
+        val en=com.bookkeeping.app.voice.VoiceTransactionParser.parse("I paid 12 dollars, make that 14.50 dollars for lunch",time,z)
+        assertEquals(4860L,cn.amountCents)
+        assertEquals(1450L,en.amountCents)
+    }
+
     @Test fun malformedDecimalNeverBecomesRoundedOrTruncatedMoney() {
         for (s in listOf("￥12.345","支付金额 ¥12.345","￥12.3.4")) {
             assertNull(s,ScreenshotPageInterpreter.amountOf(s))

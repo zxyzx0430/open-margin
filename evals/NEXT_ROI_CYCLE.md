@@ -1,0 +1,14 @@
+# Next ROI cycle: shared receipt and capture semantics
+
+## Verified development changes
+- Compose monetary labels from bounded role grammar rather than specific merchants; use the same receipt field model for screenshot, notification and accessibility. Explicit net beats independently identified gross, discount and balance. The screenshot fallback requires one explicit amount, one completed status, structured counterparty, account and transaction time within a coherent segment.
+- Payment notifications preserve explicit settled amount over labelled ancillary money, recognize English Alipay refunds and settled sale proceeds. SMS distinguishes explicit outgoing card debit from recipient wording and loan-limit offers.
+- Voice correction and transfer/income intent, including mixed-language input; reminder-only speech is not a monetary event. Preserve existing account alias contract rather than score an incompatible canonical representation.
+- Accessibility outgoing payer direction, cancellation/pending/created status, shared labelled net; immediate dedicated Taobao cashier requires readable success and amount plus result structure. Generic history, auth and OCR acquisition safeguards preserved. Strong-order dedup not widened.
+- Merchant label normalization, explicit internal transfer/compensation/housing purpose and entertainment category; preserve existing branch-name normalization and user corrections.
+- New 32 receipt/notification property variants plus spoken corrections. 771 relevant Windows JVM tests, 761 pass, 10 baseline storage failures (the additional passive storage failure reproduced against original production JAR). 15 Python contract tests pass. Public Dev: 365/395, +20 vs 345/395, zero old case losses, eight metrics improved. No public dataset changes. Previous full CI 46416260574 passed Android/backend, failed one Holdout fatal; strict guard zero losses.
+- The previous independent synthetic suite (87/120; three wrong-money errors) has been explicitly retired for development. Final regression 120/120 strict. Older 360 cases continue to be tracked with raw direction and separate semantic-kind score. They are NOT independent validation.
+- The next independently authored 40-family/120-variant manifest is sealed only after candidate freeze. New oracle direction is cash flow for nonvoice; no individual new blind or original Holdout inspection during candidate validation.
+
+## Remaining constraints
+Some frozen public labels conflict with current product policies (historical lists, failed waiting, correlation window, unreadable OCR fallback, strong same-order dedup, branch/account normalization). Do not alter labels or weaken behavior just to meet target. No private OCR/ASR or real device DB validation until ADB. Do not merge or release while hard money, fatal or regression gates fail.
