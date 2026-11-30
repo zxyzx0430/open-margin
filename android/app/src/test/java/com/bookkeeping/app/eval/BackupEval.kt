@@ -81,7 +81,13 @@ internal fun androidBackup(input: JSONObject): JSONObject = runBlocking {
         slot.set(CategoryCatalog, target)
         val destination = LocalStorage(directory)
         FullBackupManager(destination, BuildConfig.VERSION_NAME, evalZone) { EVAL_TIME }
-            .restoreFromZip(bytes.toByteArray().inputStream(), BackupRestoreOptions(restoreEvidence = false))
+            .restoreFromZip(
+                bytes.toByteArray().inputStream(),
+                BackupRestoreOptions(
+                    restoreEvidence = false,
+                    overwriteExistingConfigs = scenario == "android_tombstone_categories",
+                ),
+            )
 
         val categories = FullBackupManager.ENTRY_CATEGORIES in exported.checksums &&
             target.find(custom) != null &&

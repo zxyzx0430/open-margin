@@ -5,8 +5,9 @@ import json
 import math
 from pathlib import Path
 import sys
+import subprocess
 
-from eval_data import (EVAL, ROUTES, VERSION, atomic_write, canonical, commit,
+from eval_data import (EVAL, ROOT, ROUTES, VERSION, atomic_write, canonical, commit,
                        public_file_digest, decode, json_write, load_dataset, mismatches, result)
 
 FOUR = ("is_bill", "expected_action", "amount_cents", "direction")
@@ -226,6 +227,7 @@ def markdown(report):
     lines = [
         "# Open Margin evaluation", "",
         f"App {report['app_version']} at commit `{report['commit']}`.",
+        f"Evaluation checkout `{report['runner_commit']}`" + (" with working-tree changes." if report["runner_dirty"] else "."),
         f"Public dataset SHA-256 `{report['dataset_sha256']}`.",
         f"Hard gate **{'PASS' if report['gate']['passed'] else 'FAIL'}**.", "",
         f"Private assets **{report['private']['summary']}**.", "",
@@ -296,17 +298,39 @@ def compare(report, path):
             "unavailable": sorted(current.keys() - comparable)}
 
 
+def source_revision(revision):
+    """Relabel an evaluation-only checkout with its verified production revision."""
+    resolved = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", revision + "^{commit}"],
+        cwd=ROOT, text=True,
+    ).strip()
+    paths = subprocess.check_output(
+        ["git", "diff", "--name-only", "-z", resolved, "--"], cwd=ROOT,
+    ).decode("utf-8").split("\0")
+    prefixes = ("evals/", "android/app/src/test/java/com/bookkeeping/app/eval/",
+                "android/app/src/androidTest/java/com/bookkeeping/app/eval/")
+    allowed_files = {".gitignore", ".github/workflows/eval-suite.yml", "android/app/build.gradle.kts"}
+    if any(path and path not in allowed_files and not path.startswith(prefixes) for path in paths):
+        raise ValueError("tested checkout differs from the specified production revision")
+    return resolved
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("android", "backend", "multimodal", "compare"):
         parser.add_argument("--" + option, type=Path)
     parser.add_argument("--out", type=Path, required=True, help="Path stem for .json and .md")
     parser.add_argument("--thresholds", type=Path, default=EVAL / "thresholds.json")
+    parser.add_argument("--production-commit", help="Verify an evaluation-only diff from the benchmarked production commit")
     args = parser.parse_args()
     cases = load_dataset()
     public = [case for case in cases if case["subset"] != "08"]
     dataset_sha = public_file_digest()
     revision = commit()
+    try:
+        production = source_revision(args.production_commit) if args.production_commit else revision
+    except (subprocess.CalledProcessError, ValueError) as exc:
+        parser.error(str(exc))
     seen, issues, engines = observation_map(public, {"android": args.android, "backend": args.backend},
                                             dataset_sha, revision)
     rows = []
@@ -332,7 +356,9 @@ def main():
         row["verdict"] != FAILS, -len(row["mismatches"]), row["id"],
     ))
     report = {
-        "schema_version": 1, "app_version": VERSION, "commit": revision,
+        "schema_version": 1, "app_version": VERSION, "commit": production, "runner_commit": revision,
+        "runner_dirty": bool(subprocess.check_output(
+            ["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT).strip()),
         "dataset_sha256": dataset_sha, "environment": engines,
         "splits": splits, "gate": decision, "private": private,
         "subsets": {sub: {name: grade([row for row in rows if row["subset"]==sub and (name=="overall" or row["split"]==name)])
