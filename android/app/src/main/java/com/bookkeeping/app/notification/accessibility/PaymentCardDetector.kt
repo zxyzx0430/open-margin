@@ -1,5 +1,6 @@
 package com.bookkeeping.app.notification.accessibility
 
+import com.bookkeeping.app.notification.ReceiptAmountField
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -825,7 +826,7 @@ object PaymentCardDetector {
                 "支付成功", "付款成功", "已支付",
             ) -> PaymentCardStatus.COMPLETED
             containsAny(
-                joined, "已生成", "订单已生成", "待支付", "待扣款", "尚未支付", "待付款", "待确认",
+                joined, "已生成", "订单已生成", "订单已创建", "待支付", "待扣款", "尚未支付", "待付款", "待确认",
             ) -> PaymentCardStatus.CREATED
             else -> PaymentCardStatus.UNKNOWN
         }
@@ -938,6 +939,8 @@ object PaymentCardDetector {
             "收到转账", "转账给你", "转给你", "已收款", "你已收款", "已存入零钱", "收款成功",
         )
         val direction = when {
+            Regex("""转账给\s*[:：]?\s*(?![你您我])[^\s:：]{1,40}""").containsMatchIn(joined) &&
+                !containsAny(joined, "转账给你", "转账给您", "收到转账") -> PaymentDirection.EXPENSE
             strongIncoming -> PaymentDirection.INCOME
             OUTGOING_TRANSFER.any { joined.contains(it) } ||
                 joined.contains("已被接收") ||
@@ -956,7 +959,7 @@ object PaymentCardDetector {
             )
         }
         val status = when {
-            joined.contains("已退回") -> PaymentCardStatus.CANCELLED
+            containsAny(joined, "已退回", "已退还", "已取消", "已关闭") -> PaymentCardStatus.CANCELLED
             TRANSFER_PENDING.any { joined.contains(it) } -> PaymentCardStatus.PENDING
             TRANSFER_SETTLED.any { joined.contains(it) } -> PaymentCardStatus.COMPLETED
             else -> PaymentCardStatus.UNKNOWN
@@ -1044,7 +1047,9 @@ object PaymentCardDetector {
         }
         return Classification(
             kind = PaymentCardKind.BILL,
-            status = if (direction == PaymentDirection.UNKNOWN) {
+            status = if (containsAny(joined, "处理中", "待支付", "待收款", "未支付")) {
+                PaymentCardStatus.PENDING
+            } else if (direction == PaymentDirection.UNKNOWN) {
                 PaymentCardStatus.UNKNOWN
             } else {
                 PaymentCardStatus.COMPLETED
@@ -1061,6 +1066,12 @@ object PaymentCardDetector {
     // --- amount selection --------------------------------------------------
 
     private fun primaryAmount(lines: List<BillTextLine>, kind: PaymentCardKind): Long? {
+        val fields = lines.mapNotNull { ReceiptAmountField.parse(it.text) }
+        val net = fields.filter { ReceiptAmountField.isSettled(it.role) }.map { it.cents }.distinct()
+        if (net.size == 1 && fields.size > 1 &&
+            lines.all { line -> parseAmount(line.text)?.let { value ->
+                value == net.single() || ReceiptAmountField.parse(line.text)?.let { ReceiptAmountField.isAncillary(it.role) } == true
+            } ?: true }) return net.single()
         labeledAmount(lines, amountLabels(kind), kind)?.let { return it }
         val candidates = lines.mapIndexedNotNull { index, line ->
             parseAmount(line.text)?.let { index to it }

@@ -89,7 +89,7 @@ object CategoryClassifier {
             "携程", "飞猪", "去哪儿", "华住", "全季", "亚朵", "汉庭", "如家", "希尔顿", "万豪",
             "B站", "bilibili", "哔哩哔哩", "抖音", "快手", "番茄小说", "微信读书",
             "KTV", "唱吧", "游戏", "氪金", "充值", "米哈游", "腾讯游戏", "网易游戏", "完美世界",
-            "王者荣耀", "和平精英", "原神", "剧本杀", "密室逃脱", "乐刻", "Keep", "健身房",
+            "王者荣耀", "和平精英", "原神", "剧本杀", "密室逃脱", "密室预约", "乐刻", "Keep", "健身房",
             "迪士尼", "环球影城", "欢乐谷", "方特", "长隆", "酒店", "民宿", "旅游", "门票",
             "游卡", "桌游", "网吧",
         ) to TransactionCategory.ENTERTAINMENT,
@@ -384,10 +384,16 @@ object CategoryClassifier {
         if ((input.direction == ClassificationDirection.INCOME || input.source == ClassificationSource.MANUAL) &&
             intent.contains("红包") && !isPromotionalRedPacket(intent)
         ) return ClassificationResult(TransactionCategory.GIFT, 0.95f, "intent:red-packet", "incoming gift")
-        if (Regex("转(?:到|入)自己|从.{0,16}转.{0,16}(?:到|至).{0,12}(?:卡|余额|微信|支付宝)").containsMatchIn(intent)) {
+        if (Regex("转(?:到|入)自己|转出(?:到|至)本人(?:名下)?账户|从.{0,16}转.{0,16}(?:到|至).{0,12}(?:卡|余额|微信|支付宝)").containsMatchIn(intent)) {
             return ClassificationResult(TransactionCategory.TRANSFER, 0.95f, "intent:own-transfer", "internal account movement")
         }
 
+        if (input.direction == ClassificationDirection.INCOME &&
+            Regex("(?:固定|每月|本月).{0,12}劳务(?:报酬|月报|费)").containsMatchIn(intent))
+            return ClassificationResult(TransactionCategory.SALARY, 0.9f, "intent:regular-compensation", "explicit compensation")
+        if (input.direction == ClassificationDirection.EXPENSE &&
+            Regex("(?:住户|住宅|小区).{0,20}(?:门禁|车库).{0,12}(?:维护|摊销|管理)").containsMatchIn(intent))
+            return ClassificationResult(TransactionCategory.HOUSING, 0.9f, "intent:residential-maintenance", "explicit housing expense")
         val merchant = MerchantNormalizer.normalize(input.merchantRaw)
         val fromMerchant = bestMatch(merchant)
         val fromContext = bestMatch(input.contextText.take(4_000))
