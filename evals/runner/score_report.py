@@ -11,6 +11,8 @@ from eval_data import (EVAL, ROOT, ROUTES, VERSION, atomic_write, canonical, com
                        public_file_digest, decode, json_write, load_dataset, mismatches, result)
 
 FOUR = ("is_bill", "expected_action", "amount_cents", "direction")
+from automation_guard import evaluate as evaluate_automation
+
 PASSES = "pass"
 FAILS = "fail"
 
@@ -273,12 +275,22 @@ def markdown(report):
             values = [*grid["matrix"][expected].values(), grid["unknown"][expected],
                       grid["unexecuted_or_error"][expected]]
             lines.append(f"| {expected} | " + " | ".join(map(str, values)) + " |")
+    if "automation" in report:
+        lines += ["", "## Automation non-regression (observed public fixtures)", "",
+                  "| Split / source | Correct / eligible | Baseline correct | Lost previously correct |",
+                  "|---|---:|---:|---:|"]
+        for split, sources in report["automation"]["metrics"].items():
+            for source, item in sources.items():
+                lines.append(f"| {split}/{source} | {item['correct']}/{item['eligible']} | {item['baseline_correct']} | {item['lost']} |")
+        lines += ["", "Screenshot AUTO_BOOK is an observed route/booking count; other channels measure correct recognition, not verified ledger writes."]
     lines += ["", "## Hard gate findings", ""]
     lines += [f"- {entry}" for entry in report["gate"]["hard_failures"]] or ["- All hard gates passed"]
     lines += ["", "## Soft warnings", ""]
     lines += [f"- {entry}" for entry in report["gate"]["warnings"]] or ["- No warnings"]
     lines += ["", "## Top 10 failures and unavailable results", ""]
     for row in report["top_failures"]:
+        if row["split"] != "dev":
+            continue
         lines.append(f"- `{row['id']}` {row['verdict']} · {root_cause(row)}")
     lines += ["", "## Failure groups", ""]
     lines.extend(f"- {count} · {cause}" for cause, count in report["root_causes"].items())
@@ -361,6 +373,13 @@ def main():
                    if key in private}
     thresholds = decode(args.thresholds.read_text(encoding="utf-8"))
     decision = gates(rows, splits["overall"], thresholds, issues)
+    automation = None
+    try:
+        automation = evaluate_automation(rows, decode((EVAL / "reports" / "automation_guard_v1.json").read_text(encoding="utf-8")), dataset_sha)
+        decision["hard_failures"].extend(automation["failures"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        decision["hard_failures"].append(f"automation guard unavailable: {type(exc).__name__}")
+    decision["passed"] = not decision["hard_failures"]
     failures = [row for row in rows if row["verdict"] != PASSES]
     failures.sort(key=lambda row: (
         not bool({"privacy", "self", "mcp", "backup", "sync"} & set(row["tags"])),
@@ -378,6 +397,8 @@ def main():
         "top_failures": failures[:10], "root_causes": dict(Counter(map(root_cause, failures)).most_common()),
         "results": rows,
     }
+    if automation is not None:
+        report["automation"] = automation
     if args.compare:
         try:
             report["comparison"] = compare(report, args.compare)
