@@ -199,7 +199,7 @@ object ScreenshotPageInterpreter {
      * Without an amount label this is the only accepted shape.
      */
     private val CURRENCY_LINE_REGEX = Regex(
-        "^\\s*([-+])?\\s*[¥￥]\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s*元?",
+        "^\\s*([-+])?\\s*[¥￥]\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?![0-9.,])\\s*元?",
     )
 
     /** A whole line that is only a number with the 元 suffix: `48.00元`. */
@@ -214,7 +214,7 @@ object ScreenshotPageInterpreter {
      */
     private val LABELLED_AMOUNT_REGEX = Regex(
         "(金额|实付|合计|支付|收款|退款|扣费|付款|转账|收入|支出)" +
-            "[^0-9¥￥\\n]{0,6}([¥￥])?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s*(元)?",
+            "[^0-9¥￥\\n]{0,6}([¥￥])?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?![0-9.,])\\s*(元)?",
     )
 
     private val DATE_TIME_REGEX = Regex(
@@ -1239,10 +1239,18 @@ object ScreenshotPageInterpreter {
         !isDetachedFromAmount(block, amount) &&
             (amount == null || !hasGeometry(block) || !hasGeometry(amount) || isAttachedToAmount(block, amount))
 
+    /** A complete status-and-money OCR row, not an arbitrary mention of a status. */
+    private val inlineStatusAmount = Regex(
+        "^(?:" + (COMPLETED_MARKERS + REFUND_COMPLETED_MARKERS + PENDING_MARKERS +
+            CREATED_MARKERS + CANCELLED_MARKERS + FAILED_MARKERS).distinct().joinToString("|", transform = Regex::escape) +
+            """)\s*[:：]?\s*[-+]?\s*(?:[¥￥]\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*元?|[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*元)$"""
+    )
+
     private fun isCompletionMarker(text: String): Boolean {
         val value = text.trim()
         val markers = COMPLETED_MARKERS + REFUND_COMPLETED_MARKERS + PENDING_MARKERS +
             CREATED_MARKERS + CANCELLED_MARKERS + FAILED_MARKERS
+        if (inlineStatusAmount.matches(value) && amountOf(value) != null) return true
         return markers.any { marker ->
             value == marker || value == "对方$marker" ||
                 value == "状态 $marker" || value == "状态：$marker" || value == "状态:$marker" ||
