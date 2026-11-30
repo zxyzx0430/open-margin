@@ -1,0 +1,110 @@
+package com.bookkeeping.app
+
+import com.bookkeeping.app.billimport.BillImportParser
+import com.bookkeeping.app.billimport.BillSource
+import com.bookkeeping.app.capture.screenshot.*
+import com.bookkeeping.app.data.local.entity.TransactionEntity
+import com.bookkeeping.app.data.repository.DuplicateReviewPolicy
+import com.bookkeeping.app.data.local.entity.TransactionSource
+import com.bookkeeping.app.data.local.entity.TransactionType
+import com.bookkeeping.app.notification.*
+import com.bookkeeping.app.notification.capture.ScreenshotCapturePolicy.Action
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.TimeZone
+
+class RoiCaptureRegressionTest {
+    private val time = 1795064400000L
+    private val wechat = "com.tencent.mm"
+    private val alipay = "com.eg.android.AlipayGphone"
+
+    @Test fun completedReceiptNoticesKeepTheirMoneyAndDirection() {
+        for (i in 1..12) {
+            val cents = 1000 + i * 37
+            val money = (cents / 100).toString() + "." + (cents % 100).toString().padStart(2,'0')
+            for ((pkg,title,body) in listOf(
+                Triple(wechat,"收款到账通知","扫码收款到账 ￥" + money + "，今日第2笔"),
+                Triple(alipay,"收款到账","收款 " + money + "元，付款方：访客"),
+                Triple(alipay,"账单通知","营业收入到账 ¥" + money),
+            )) {
+                val tx = NotificationParser.parse(pkg,title,body,time)
+                assertEquals(cents.toLong(),tx?.amountCents)
+                assertEquals("INCOME",tx?.type)
+            }
+            val payment = NotificationParser.parse(wechat,"微信支付",
+                "山谷小馆，支付完成，原价 ￥999.00，实付金额 ￥" + money,time)
+            assertEquals(cents.toLong(),payment?.amountCents)
+            assertEquals("EXPENSE",payment?.type)
+        }
+        assertNull(NotificationParser.parse(wechat,"微信支付","支付失败，付款给青岚小馆 ¥12.50",time))
+        assertNull(NotificationParser.parse(wechat,"陌生联系人","收款到账 ¥72.00",time))
+        assertNull(NotificationParser.parse(alipay,"账单通知","待付款 ￥12.50",time))
+    }
+
+    @Test fun brandedExportsRetainTheirSourceEvenWithGenericOrderColumn() {
+        for ((heading,source) in listOf("钱迹账单导出" to BillSource.QIANJI,
+            "一木记账导出" to BillSource.YIMU,"鲨鱼记账导出" to BillSource.SHARK)) {
+            val text = heading + "\n日期,收支,金额,一级分类,商户,账户,交易订单号,状态\n" +
+                "2026-11-15 08:23:01,支出,17.82,生活,云桥书局,现金,LOCAL001,交易成功\n" +
+                "2026-11-15 08:23:02,支出,17.82,生活,云桥书局,现金,LOCAL002,交易成功\n"
+            val result = BillImportParser.parseText(text,"renamed.csv")
+            assertEquals(source,result.source)
+            assertEquals(2,result.validRows.size)
+            assertEquals(setOf(source),result.validRows.map { it.source }.toSet())
+            assertEquals(1782L,result.validRows.first().amountCents)
+            assertEquals("生活",result.validRows.first().sourceCategory)
+        }
+    }
+
+    @Test fun distinctProviderOrdersAreNeverReplayDuplicates() {
+        val source = TransactionSource.ALIPAY
+        val candidate = TransactionCandidate(2180, TransactionType.EXPENSE,CandidateNature.PAYMENT,
+            CompletionEvidence.SETTLED,time,time,source,"A20260001","山谷小馆")
+        val distinct = DuplicateResolver.ExistingTx(1,2180,TransactionType.EXPENSE,time-1000,source,
+            "山谷小馆","A20260002")
+        assertEquals(DuplicateResolver.Decision.NEW,DuplicateResolver.resolve(candidate,listOf(distinct)).decision)
+        assertEquals(DuplicateResolver.Decision.SAME,DuplicateResolver.resolve(candidate,
+            listOf(distinct.copy(sourceTransactionId="A20260001"))).decision)
+    }
+
+    @Test fun knownDifferentOrdersDoNotCauseUnnecessaryConfirmation() {
+        val draft = TransactionDraft(0,2180,true,"EXPENSE",true,"PAYMENT","COMPLETED",true,
+            merchantCandidates=listOf("山谷小馆"),orderId="A20260001",eventTimeMs=time,
+            pageIdentity="alipay:receipt",supportedPaymentPage=true)
+        val other = LedgerFingerprint(12,"ALIPAY",2180,"EXPENSE","A20260002","山谷小馆",time-1000)
+        assertNull(ScreenshotImportPipeline.crossSourceLedgerMatch(draft,time,listOf(other)))
+        assertNotNull(ScreenshotImportPipeline.crossSourceLedgerMatch(draft,time,listOf(other.copy(orderId=null))))
+        assertFalse(ScreenshotImportPipeline.isSameMoneyAsEarlierDraft(draft,draft.copy(orderId="A20260002")))
+        assertTrue(ScreenshotImportPipeline.isSameMoneyAsEarlierDraft(draft,draft.copy(orderId=null)))
+        val existing = TransactionEntity(id=12,amountCents=2180,type="EXPENSE",category="OTHER",
+            merchant="山谷小馆",source="ALIPAY",timestamp=time,sourceTransactionId="A20260002")
+        val incoming = existing.copy(id=0,sourceTransactionId="A20260001")
+        assertFalse(DuplicateReviewPolicy.shouldFlag(existing,incoming))
+        assertTrue(DuplicateReviewPolicy.shouldFlag(existing,incoming.copy(sourceTransactionId=null)))
+    }
+
+    private fun plan(lines: List<String>): ImportPlan {
+        val blocks = lines.mapIndexed { i,text -> TextBlock(text,30,40+i*52,460,64+i*52) }
+        return ScreenshotImportPipeline.plan(ScreenshotIntakeRequest(IntakeSource.SHARE,
+            "content://media/external/images/media/82","image/png",time,byteSize=20000),
+            blocks,emptyList(),timeZone=TimeZone.getTimeZone("Asia/Shanghai"))
+    }
+
+    @Test fun inlineStatusAmountRetainsAutomaticBooking() {
+        for (i in 1..12) {
+            val amount = 1000 + i * 19
+            val money = (amount/100).toString()+"."+(amount%100).toString().padStart(2,'0')
+            val result = plan(listOf("微信支付","云汀茶室","支付成功：￥"+money))
+            assertEquals(1,result.bookings.size)
+            assertEquals(amount.toLong(),result.decisions.single().draft.amountCents)
+            assertEquals(Action.AUTO_BOOK,result.decisions.single().action)
+        }
+    }
+
+    @Test fun malformedDecimalNeverBecomesRoundedOrTruncatedMoney() {
+        for (s in listOf("￥12.345","支付金额 ¥12.345","￥12.3.4")) {
+            assertNull(s,ScreenshotPageInterpreter.amountOf(s))
+        }
+        assertTrue(plan(listOf("微信支付","云汀茶室","支付成功","￥12.345")).bookings.isEmpty())
+    }
+}
