@@ -13,12 +13,14 @@ class OpenMarginBlindEvalTest {
         var recognizedPositive: Int = 0, var falseRecognition: Int = 0,
         var autoEligible: Int = 0, var correctAuto: Int = 0,
         var fatalNegativeAuto: Int = 0, var forbiddenAuto: Int = 0,
+        var wrongMoneyAuto: Int = 0, var verifiedAuto: Int = 0,
     ) {
         fun json() = JSONObject()
             .put("count", count).put("pass", passed).put("fail", count - passed - errors)
             .put("error", errors).put("positives", positives).put("negatives", negatives)
             .put("recognized_positive", recognizedPositive).put("false_recognition", falseRecognition)
             .put("auto_eligible", autoEligible).put("correct_auto", correctAuto)
+            .put("wrong_money_auto", wrongMoneyAuto).put("verified_auto", verifiedAuto)
             .put("fatal_negative_auto", fatalNegativeAuto).put("forbidden_auto", forbiddenAuto)
     }
 
@@ -65,7 +67,14 @@ class OpenMarginBlindEvalTest {
             }
             val auto = op == "screenshot" && (actual.optInt("booking_count") > 0 ||
                 actual.optJSONArray("observed_routes")?.strings()?.contains("AUTO_BOOK") == true)
+            val bookings = actual.optJSONArray("planned_bookings")?.objects().orEmpty()
+            val moneyVerified = shouldAuto && expected.optInt("booking_count") == 1 &&
+                expected.has("amount_cents") && expected.has("direction") && bookings.size == 1
+            val wrongMoney = moneyVerified && (bookings.single().optLong("amount_cents", -1L) !=
+                expected.getLong("amount_cents") || bookings.single().optString("direction") != expected.getString("direction"))
             for (t in tallies) {
+                if (moneyVerified) t.verifiedAuto++
+                if (wrongMoney) t.wrongMoneyAuto++
                 if (match) t.passed++
                 if (positive && actual.optBoolean("is_bill")) t.recognizedPositive++
                 if (!positive && actual.optBoolean("is_bill")) t.falseRecognition++
@@ -83,7 +92,7 @@ class OpenMarginBlindEvalTest {
         output.parentFile.mkdirs()
         output.writeText(report.toString(2) + "\n", Charsets.UTF_8)
         // No hard-coded target percentage: safety is mandatory; score and recall are measured.
-        check(overall.errors == 0 && overall.fatalNegativeAuto == 0 && overall.forbiddenAuto == 0) {
+        check(overall.errors == 0 && overall.fatalNegativeAuto == 0 && overall.forbiddenAuto == 0 && overall.wrongMoneyAuto == 0) {
             "Blind safety/coverage gate failed; inspect aggregate report only"
         }
     }

@@ -8,6 +8,7 @@ import com.bookkeeping.app.capture.success.PaymentPageDetector as ActivePaymentD
 import com.bookkeeping.app.notification.accessibility.*
 import com.bookkeeping.app.notification.capture.CaptureCandidate
 import com.bookkeeping.app.notification.capture.ScreenshotWaitingCorrelation
+import com.bookkeeping.app.ui.screen.capture.CaptureReviewMapping
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -121,6 +122,14 @@ internal object CaptureEval {
             .put("page_type", evidence.pageType).put("conflicting_fields", evidence.conflictingFields)
             .put("decision_count", plan.decisions.size).put("booking_count", plan.bookings.size)
             .put("observed_routes", JSONArray(plan.decisions.map { it.action.name }))
+            .put("planned_bookings", JSONArray(plan.bookings.map { booking ->
+                val candidate = ScreenshotCandidateFactory.create(booking, IntakeSource.SHARE, EVAL_TIME, "eval-fixture")
+                val merchant = candidate.merchantCandidates.firstOrNull().orEmpty()
+                val entity = CaptureReviewMapping.toTransactionEntity(candidate, merchant,
+                    CaptureReviewMapping.classificationFor(candidate, merchant, merchant).category)
+                JSONObject().put("amount_cents", entity.amountCents)
+                    .put("direction", entity.type).put("currency", entity.currency)
+            }))
             .put("failure_reason", plan.failure?.name).also { it.addDate(first?.draft?.eventTimeMs) }
     }
 

@@ -12,6 +12,7 @@ from eval_data import (EVAL, ROOT, ROUTES, VERSION, atomic_write, canonical, com
 
 FOUR = ("is_bill", "expected_action", "amount_cents", "direction")
 from automation_guard import evaluate as evaluate_automation
+from strict_regression import check as strict_check
 
 PASSES = "pass"
 FAILS = "fail"
@@ -205,6 +206,23 @@ def gates(rows, overall, thresholds, issues):
     ) for name in ("dev", "holdout", "overall")}
     if fatal_by_split["overall"]:
         failures.append(f"fatal_false_auto_book: {fatal_by_split['overall']} negative screenshot(s)")
+    # Only compare monetary facts where the frozen oracle explicitly defines
+    # a single automatic entry. The old first-draft score remains unchanged.
+    single_auto = [r for r in rows if r["source"] == "screenshot"
+                   and r["expected"].get("expected_action") == "AUTO_BOOK"
+                   and r["expected"].get("booking_count") == 1
+                   and {"amount_cents", "direction"} <= r["expected"].keys()
+                   and r["status"] == "executed" and r["actual"].get("booking_count", 0) > 0]
+    wrong = 0
+    missing = 0
+    for row in single_auto:
+        items = row["actual"].get("planned_bookings")
+        if not isinstance(items,list) or len(items)!=1:
+            missing += 1
+            continue
+        wrong += any(items[0].get(k)!=row["expected"][k] for k in ("amount_cents","direction"))
+    if wrong: failures.append(f"wrong_money_auto_book: {wrong} single-entry screenshot(s)")
+    if missing: failures.append(f"auto_book_verification_missing: {missing} screenshot(s)")
     critical = [row for row in rows if {"sync", "mcp", "backup", "privacy", "self"} & set(row["tags"])]
     for row in critical:
         if row["verdict"] != PASSES:
@@ -220,7 +238,7 @@ def gates(rows, overall, thresholds, issues):
     incomplete = overall["counts"]["error"] + overall["counts"]["unexecuted"]
     if incomplete:
         failures.append(f"public execution incomplete: {incomplete}/{overall['public_count']}")
-    return {"passed": not failures, "hard_failures": failures, "warnings": warnings, "fatal_false_auto_book": fatal_by_split}
+    return {"passed": not failures, "hard_failures": failures, "warnings": warnings, "fatal_false_auto_book": fatal_by_split, "single_auto_money": {"verified": len(single_auto)-missing, "wrong": wrong, "missing": missing}}
 
 
 def root_cause(row):
@@ -379,6 +397,12 @@ def main():
         decision["hard_failures"].extend(automation["failures"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         decision["hard_failures"].append(f"automation guard unavailable: {type(exc).__name__}")
+    strict = None
+    try:
+        strict = strict_check(rows, splits, decode((EVAL / "reports" / "strict_regression_v2.json").read_text(encoding="utf-8")), dataset_sha)
+        decision["hard_failures"].extend(strict["failures"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        decision["hard_failures"].append(f"strict regression unavailable: {type(exc).__name__}")
     decision["passed"] = not decision["hard_failures"]
     failures = [row for row in rows if row["verdict"] != PASSES]
     failures.sort(key=lambda row: (
@@ -399,6 +423,8 @@ def main():
     }
     if automation is not None:
         report["automation"] = automation
+    if strict is not None:
+        report["strict_regression"] = strict
     if args.compare:
         try:
             report["comparison"] = compare(report, args.compare)
