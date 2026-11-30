@@ -89,7 +89,15 @@ object NotificationParser {
     private val GENERAL_EXPENSE_REGEX = Regex(
         """(?:你|您)?有一笔\s*[¥￥]?\s*[0-9]{1,12}(?:\.[0-9]{1,2})?\s*元?的?(?:支出|消费|扣款|扣费|付款|支付|转出|转账)""",
     )
-    private val ENGLISH_PAID = Regex("""\bpaid\b""", RegexOption.IGNORE_CASE)
+    // A settled English payment states completion in the status phrase, not with
+    // the verb "paid": Alipay's English notices read "Payment successful" in the
+    // title and "Debit amount 8.80" / "Total debit 3.00" in the body. Matching
+    // only \bpaid\b rejected every one of those even though the amount and the
+    // direction were readable.
+    private val ENGLISH_PAID = Regex(
+        """\bpaid\b|payment\s+successful|payment\s+received|payment\s+complete[d]?""",
+        RegexOption.IGNORE_CASE,
+    )
     private val SENSITIVE_HINTS = listOf("验证码", "动态密码", "支付密码", "付款密码", "口令")
     private val INCOMPLETE_HINTS = listOf(
         "处理中", "待支付", "待付款", "退款中", "退款申请", "等待商家",
