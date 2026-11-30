@@ -55,6 +55,38 @@ class PrivateMediaEvalTest {
         File(staging, "observation.json").writeText(outcome.put("version", BuildConfig.VERSION_NAME).toString())
     }
 
+    // Observational lane: no oracle is fabricated for unlabelled real media.
+    @Test
+    fun observePrivateBatch() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("openMarginPrivateBatch") == "true")
+        val staging = File(context.cacheDir, "open-margin-private-batch")
+        val cases = org.json.JSONArray(File(staging, "manifest.json").readText())
+        val output = File(staging, "observations.jsonl")
+        check(!output.exists())
+        for (i in 0 until cases.length()) {
+            val spec = cases.getJSONObject(i)
+            val id = spec.getString("id")
+            require(Regex("[a-z]+-[0-9]{3}").matches(id))
+            val started = android.os.SystemClock.elapsedRealtime()
+            val row = try {
+                val input = File(staging, "$id.bin")
+                when (spec.getString("mode")) {
+                    "ocr" -> ocr(input, spec, JSONObject())
+                    "asr" -> asr(input, spec, JSONObject())
+                    else -> error("unknown mode")
+                }.put("status", "executed")
+            } catch(e: Exception) {
+                JSONObject().put("status", "error").put("error",e.javaClass.simpleName)
+            } catch(e: LinkageError) {
+                JSONObject().put("status", "error").put("error",e.javaClass.simpleName)
+            }
+            row.put("id",id).put("mode",spec.getString("mode")).put("origin",spec.getString("origin"))
+                .put("duration_ms",android.os.SystemClock.elapsedRealtime()-started)
+                .put("version",BuildConfig.VERSION_NAME)
+            output.appendText(row.toString()+"\n",Charsets.UTF_8)
+        }
+    }
+
     private suspend fun ocr(input: File, spec: JSONObject, expected: JSONObject): JSONObject {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(input.path, bounds)
@@ -80,6 +112,8 @@ class PrivateMediaEvalTest {
                 TextBlock(line.getString("text"), box.getInt(0), box.getInt(1), box.getInt(2), box.getInt(3))
             })
         }
+        if (spec.optBoolean("unscored")) return JSONObject().put("engine","paddle")
+            .put("observed",route(blocks)).put("line_count",blocks.size)
         return comparison("paddle", expected, route(blocks), textResult)
     }
 
@@ -92,6 +126,17 @@ class PrivateMediaEvalTest {
             .put("amount_cents", first?.draft?.amountCents).put("direction", first?.draft?.direction)
             .put("merchant", first?.draft?.merchantCandidates?.firstOrNull()).put("account", first?.draft?.account)
             .put("occurred_date", date(first?.draft?.eventTimeMs))
+            .put("booking_count",plan.bookings.size)
+            .put("planned_bookings",org.json.JSONArray(plan.bookings.map { b ->
+                val candidate=com.bookkeeping.app.capture.screenshot.ScreenshotCandidateFactory.create(
+                    b, IntakeSource.SHARE, timestamp, "private-eval")
+                val merchant=candidate.merchantCandidates.firstOrNull().orEmpty()
+                val mapping=com.bookkeeping.app.ui.screen.capture.CaptureReviewMapping
+                val entity=mapping.toTransactionEntity(candidate,merchant,
+                    mapping.classificationFor(candidate,merchant,merchant).category)
+                JSONObject().put("amount_cents",entity.amountCents).put("direction",entity.type)
+                    .put("currency",entity.currency)
+            }))
     }
 
     private suspend fun asr(input: File, spec: JSONObject, expected: JSONObject): JSONObject = coroutineScope {
@@ -114,6 +159,8 @@ class PrivateMediaEvalTest {
             engine.acceptAudio(samples, 16_000)
             engine.finishInput()
             val recognized = final.await() as? AsrEvent.Final ?: error("ASR engine failed")
+            if (spec.optBoolean("unscored")) return@coroutineScope JSONObject().put("engine","sherpa-onnx")
+                .put("observed",parseVoice(recognized.text)).put("transcript_length",recognized.text.length)
             val reference = if (spec.isNull("reference")) null else parseVoice(spec.getString("reference"))
             comparison("sherpa-onnx", expected, parseVoice(recognized.text), reference)
         } finally {

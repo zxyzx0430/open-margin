@@ -1,0 +1,55 @@
+name: Private media test APK pair
+on:
+  push:
+    branches: [test/private-media-0814515]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          test -n "$SDKMANAGER"
+          "$SDKMANAGER" --install 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Restore ASR cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/app/src/main/assets/asr
+            android/app/libs
+            ~/.cache/open-margin-asr
+          key: eval-asr-${{ hashFiles('android/app/download-asr-model.sh') }}
+      - name: Prepare pinned ASR assets
+        working-directory: android
+        run: |
+          bash app/download-asr-model.sh
+          bash app/download-asr-model.sh --check
+      - name: Build isolated APK and instrumentation together
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -PopenMarginScreenshotWatcher=true :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Package APK pair
+        run: |
+          mkdir -p apk-pair
+          cp android/app/build/outputs/apk/debug/app-debug.apk apk-pair/
+          cp android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk apk-pair/
+          git rev-parse HEAD > apk-pair/test_commit.txt
+          git rev-parse HEAD^ > apk-pair/production_base.txt
+          (cd apk-pair && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-media-test-apk-pair
+          path: apk-pair/
+          retention-days: 3
+          if-no-files-found: error
