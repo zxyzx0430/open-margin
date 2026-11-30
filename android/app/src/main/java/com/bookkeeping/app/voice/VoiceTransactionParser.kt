@@ -1,6 +1,11 @@
 package com.bookkeeping.app.voice
 
 import com.bookkeeping.app.data.local.entity.TransactionCategory
+import com.bookkeeping.app.notification.CategoryClassifier
+import com.bookkeeping.app.notification.ClassificationInput
+import com.bookkeeping.app.notification.ClassificationKind
+import com.bookkeeping.app.notification.ClassificationDirection
+import com.bookkeeping.app.notification.ClassificationSource
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -132,8 +137,7 @@ object VoiceTransactionParser {
         )
         val (type, typeUncertain) = detectType(masked, text)
 
-        val category = resolveCategory(text, merchantHit?.first, merchantRule)
-            ?: if (type == VoiceType.TRANSFER) TransactionCategory.TRANSFER else TransactionCategory.OTHER
+        val category = classifyVoice(text, merchantHit?.first, type, merchantRule)
 
         val choice = chooseAmount(amountScan.hits)
 
@@ -824,7 +828,7 @@ object VoiceTransactionParser {
     )
     private val TRANSFER_PATTERN = Regex("给[^，,。]{1,6}转")
     private val INCOME_WORDS = listOf(
-        "卖了", "卖出", "卖掉", "卖东西", "卖货", "收到", "收了", "收钱", "工资", "奖金", "报销",
+        "卖了", "卖出", "卖掉", "卖东西", "卖货", "收到", "收了", "收钱", "工资", "底薪", "月薪", "奖金", "报销",
         "利息", "分红", "进账", "入账", "到账", "中奖", "赚了", "补贴",
     )
     private val EXPENSE_WORDS = listOf(
@@ -836,7 +840,9 @@ object VoiceTransactionParser {
         if (REFUND_WORDS.any { text.contains(it) }) return VoiceType.REFUND to false
         if (REPAY_PATTERN.containsMatchIn(raw)) return VoiceType.TRANSFER to false
         if (TRANSFER_WORDS.any { text.contains(it) }) return VoiceType.TRANSFER to false
-        if (TRANSFER_PATTERN.containsMatchIn(text)) return VoiceType.TRANSFER to false
+        if (TRANSFER_PATTERN.containsMatchIn(text) ||
+            Regex("从.{0,16}转.{0,16}(?:到|至)").containsMatchIn(raw)
+        ) return VoiceType.TRANSFER to false
         if (INCOME_WORDS.any { text.contains(it) }) return VoiceType.INCOME to false
         if (EXPENSE_WORDS.any { text.contains(it) }) return VoiceType.EXPENSE to false
         return VoiceType.EXPENSE to true
@@ -972,42 +978,13 @@ object VoiceTransactionParser {
 
     // ---------------------------------------------------------------- 分类
 
-    private val CATEGORY_KEYWORDS: List<Pair<List<String>, TransactionCategory>> = listOf(
-        listOf(
-            "肯德基", "KFC", "麦当劳", "瑞幸", "星巴克", "咖啡", "奶茶", "外卖", "火锅", "早餐",
-            "早饭", "午饭", "晚饭", "吃饭", "餐厅", "饭店", "食堂", "烧烤", "米线", "面包", "蛋糕",
-            "蜜雪冰城", "喜茶", "奈雪", "海底捞", "汉堡", "披萨", "小吃", "水果", "买菜", "美团外卖",
-            "饿了么", "夜宵", "下午茶", "聚餐",
-        ) to TransactionCategory.FOOD,
-        listOf(
-            "地铁", "公交", "打车", "滴滴", "加油", "停车", "高铁", "火车", "机票", "飞机",
-            "出租车", "网约车", "单车", "ETC", "过路费", "船票", "中石化", "中石油",
-        ) to TransactionCategory.TRANSPORT,
-        listOf(
-            "超市", "淘宝", "天猫", "京东", "拼多多", "商场", "便利店", "唯品会", "山姆", "盒马",
-            "永辉", "沃尔玛", "购物", "衣服", "鞋子", "日用品", "洗衣",
-        ) to TransactionCategory.SHOPPING,
-        listOf(
-            "电影", "KTV", "游戏", "会员", "唱歌", "演出", "门票", "剧本杀", "桌游", "网吧",
-            "演唱会", "视频会员", "音乐会员",
-        ) to TransactionCategory.ENTERTAINMENT,
-        listOf("房租", "物业", "水费", "电费", "燃气", "租金", "房贷", "中介费", "暖气费") to
-            TransactionCategory.HOUSING,
-        listOf("药店", "药房", "医院", "挂号", "看病", "体检", "牙科", "诊所", "门诊", "医保", "买药") to
-            TransactionCategory.HEALTH,
-        listOf("学费", "书", "课程", "培训", "教材", "考试", "网课", "补习", "书店") to
-            TransactionCategory.EDUCATION,
-        listOf("话费", "宽带", "流量", "网费", "手机费", "水电") to TransactionCategory.UTILITIES,
-        listOf("红包", "礼金", "份子钱", "随礼", "礼物", "压岁钱") to TransactionCategory.GIFT,
-    )
-
     /**
      * 这些词出现在残余片段里，说明那是"活动/品类/时间/账户"而不是店名。
      * 用 lazy 是为了不受属性初始化顺序影响。
      */
     private val NON_MERCHANT_WORDS: Set<String> by lazy {
         buildSet {
-            CATEGORY_KEYWORDS.forEach { addAll(it.first) }
+            addAll(CategoryClassifier.spokenCategoryTerms)
             addAll(REFUND_WORDS)
             addAll(TRANSFER_WORDS)
             addAll(INCOME_WORDS)
@@ -1028,20 +1005,27 @@ object VoiceTransactionParser {
         }
     }
 
-    private fun resolveCategory(
+    internal fun classifyVoice(
         text: String,
         merchant: String?,
+        type: VoiceType,
         merchantRule: (String) -> TransactionCategory?,
-    ): TransactionCategory? {
-        if (merchant != null) {
-            merchantRule(merchant)?.let { return it }
+    ): TransactionCategory {
+        if (type == VoiceType.TRANSFER) return TransactionCategory.TRANSFER
+        merchant?.let(merchantRule)?.let { return it }
+        // A spoken gift without a known direction is a gift, not a bank transfer.
+        val kind = when {
+            type == VoiceType.REFUND -> ClassificationKind.REFUND
+            else -> ClassificationKind.PAYMENT
         }
-        for ((keywords, category) in CATEGORY_KEYWORDS) {
-            if (keywords.any { text.contains(it, ignoreCase = true) }) return category
-        }
-        // 中英混合：英文片段当商户名时，中文关键词表认不出，交给英文侧的品牌表。
-        VoiceEnglishParser.categoryFor(merchant, text)?.let { return it }
-        return null
+        return CategoryClassifier.classify(ClassificationInput(
+            merchantRaw = merchant.orEmpty(),
+            contextText = text,
+            direction = if (type == VoiceType.INCOME || type == VoiceType.REFUND)
+                ClassificationDirection.INCOME else ClassificationDirection.EXPENSE,
+            source = ClassificationSource.MANUAL,
+            kind = kind,
+        )).category
     }
 
     // ---------------------------------------------------------------- 备注

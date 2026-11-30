@@ -12,7 +12,9 @@ object ScreenshotCapturePolicy {
      * normal high-confidence auto-book gate; incomplete or ambiguous ones still
      * wait for evidence or ask the user.
      */
-    val CONFIRM_ONLY_KINDS: Set<String> = emptySet()
+    val CONFIRM_ONLY_KINDS: Set<String> = setOf(
+        CaptureCandidate.KIND_REFUND, CaptureCandidate.KIND_TRANSFER,
+    )
 
     data class Evidence(
         val supportedPaymentPage: Boolean,
@@ -59,6 +61,8 @@ object ScreenshotCapturePolicy {
         previewOnly: Boolean = false,
     ): Assessment {
         val completion = evidence.completionStatus
+        // Contradictory page evidence cannot link, wait, or auto-book.
+        if (evidence.conflictingFields) return Assessment(CaptureCandidate.TIER_LOW, Action.IGNORE)
         if (completion in NON_FINAL_STATUSES) {
             return Assessment(CaptureCandidate.TIER_LOW, Action.WAIT_FOR_EVIDENCE)
         }
@@ -125,7 +129,8 @@ object ScreenshotCapturePolicy {
      * 已被接收 / 已收款证明；推断出来的完成态对转账证据不足，仍要用户确认。
      */
     fun transferAutoBookAllowed(evidence: Evidence): Boolean =
-        evidence.kind == CaptureCandidate.KIND_TRANSFER &&
+        !requiresConfirmation(evidence.kind) &&
+            evidence.kind == CaptureCandidate.KIND_TRANSFER &&
             evidence.completionStatus == CaptureCandidate.COMPLETION_COMPLETED &&
             evidence.completionExplicit &&
             !evidence.completionInferredFromList &&

@@ -20,6 +20,8 @@ object SmsParser {
     // 银行简称 → 标准全称（用于提取银行名 + 区分非银行短信）
     // 顺序：长的在前，避免 "工行" 命中前 "工商银行" 没匹配上
     private val BANK_NAMES = linkedMapOf(
+        "中国银联" to "中国银联",
+        "云闪付" to "中国银联",
         "工商银行" to "工商银行",
         "招商银行" to "招商银行",
         "建设银行" to "建设银行",
@@ -45,7 +47,7 @@ object SmsParser {
     )
 
     // 金额：要求带 "元"，可选 "人民币" 前缀。避免误匹配日期数字
-    private val AMOUNT_REGEX = Regex("""(?:人民币)?\s*([0-9]{1,12}(?:\.[0-9]{1,2})?)\s*元""")
+    private val AMOUNT_REGEX = Regex("""(?:[¥￥]\s*([0-9]{1,12}(?:\.[0-9]{1,2})?)(?![0-9.])|(?:人民币)?\s*([0-9]{1,12}(?:\.[0-9]{1,2})?)\s*元)""")
 
     // 卡尾号 / 账户尾号（"尾号1234" / "尾号为1234" 都常见）
     private val CARD_NO_REGEX = Regex("""尾号(?:为)?\s*(\d{4})""")
@@ -53,7 +55,7 @@ object SmsParser {
     // 收入关键词
     private val INCOME_KEYWORDS = listOf(
         "存入", "转入", "到账", "到帐",
-        "退款", "返款", "返现",
+        "退款", "退货款", "退货入账", "交易退回", "入账", "返款", "返现",
         "工资", "薪资", "薪水",
         "收入", "收款",
         "代发", "汇入", "汇款",
@@ -80,13 +82,16 @@ object SmsParser {
         if (PROMOTION_PATTERN.containsMatchIn(normalized)) return null
         if (FAILURE_HINTS.any { normalized.contains(it) }) return null
         if (PENDING_HINTS.any { normalized.contains(it) }) return null
+        // A statement, authorization request, or limit change is not settlement.
+        if (NON_MOVEMENT_PATTERN.containsMatchIn(normalized)) return null
+        if (INCOME_KEYWORDS.none(normalized::contains) && EXPENSE_KEYWORDS.none(normalized::contains)) return null
 
         // 1. 识别银行（不是银行短信直接返回 null）
         val bank = detectBank(normalized) ?: return null
 
         // 2. 提金额
         val amount = findTransactionAmount(normalized) ?: return null
-        val amountCents = MoneyAmount.cents(amount.groupValues[1]) ?: return null
+        val amountCents = MoneyAmount.cents(amount.groupValues[1].ifBlank { amount.groupValues[2] }) ?: return null
 
         // 3. 银行短信常同时含“转入”和“转出”（以及余额、历史交易等）。
         // 先看交易金额之前最近的动词；只有单方向关键词时才保留原兜底。
@@ -128,10 +133,14 @@ object SmsParser {
         """(?:满\s*\d+(?:\.\d+)?\s*元?\s*(?:返|减|送|赠)|抽奖|积分兑换|活动详情|点击(?:查看|领取)|优惠券|代金券|立减|返现)"""
     )
     private val FAILURE_HINTS = listOf(
-        "失败", "未成功", "已撤销", "交易撤销", "已取消", "交易取消",
+        "失败", "未成功", "已撤销", "交易撤销", "已取消", "交易取消", "未记账", "未完成",
     )
     private val PENDING_HINTS = listOf(
         "预授权", "冻结", "待扣款", "待支付", "处理中",
+    )
+
+    private val NON_MOVEMENT_PATTERN = Regex(
+        """(?:支付限额|交易限额|消费限额|限额调整|额度已调整|最低还款|还款提醒|应还金额|待还金额|账单日|还款日|验证码|动态口令)"""
     )
 
     private fun detectBank(body: String): String? {

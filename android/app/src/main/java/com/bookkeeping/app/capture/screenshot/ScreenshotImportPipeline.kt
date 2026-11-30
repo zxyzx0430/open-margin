@@ -106,7 +106,10 @@ object ScreenshotImportPipeline {
                 allowAuto = allowAuto,
                 previewOnly = previewOnly,
             )
-            var action = assessment.action
+            var action = if (evidence.conflictingFields) Action.IGNORE else assessment.action
+            if (action == Action.AUTO_BOOK && draft.reason == "settled future debit; needs confirmation") {
+                action = Action.ASK_USER
+            }
             if (action == Action.AUTO_BOOK && draft.reason == "paired chat transfer; time needs confirmation") {
                 action = Action.ASK_USER
             }

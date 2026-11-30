@@ -156,7 +156,7 @@ class ScreenshotAuditMerchantTransferTest {
     )
 
     @Test
-    fun `accepted transfer bubble becomes a completed expense that is auto booked`() {
+    fun `accepted transfer bubble becomes a completed expense that needs confirmation`() {
         val evidence = ScreenshotPageInterpreter.interpret(sentTransferBubblePage(), capturedAt, zone)
 
         assertEquals(1, evidence.drafts.size)
@@ -175,13 +175,13 @@ class ScreenshotAuditMerchantTransferTest {
 
         val result = plan(sentTransferBubblePage())
         assertEquals(1, result.decisions.size)
-        assertEquals(Action.AUTO_BOOK, result.decisions.single().action)
-        assertEquals(1, result.bookings.size)
-        assertTrue(result.needsConfirmation.isEmpty())
+        assertEquals(Action.ASK_USER, result.decisions.single().action)
+        assertTrue(result.bookings.isEmpty())
+        assertEquals(1, result.needsConfirmation.size)
     }
 
     @Test
-    fun `received transfer bubble becomes a completed income that is auto booked`() {
+    fun `received transfer bubble becomes a completed income that needs confirmation`() {
         val evidence = ScreenshotPageInterpreter.interpret(receivedTransferBubblePage(), capturedAt, zone)
 
         assertEquals(1, evidence.drafts.size)
@@ -195,9 +195,9 @@ class ScreenshotAuditMerchantTransferTest {
         val result = plan(receivedTransferBubblePage())
         assertEquals(1, result.decisions.size)
         val decision = result.decisions.single()
-        assertEquals(Action.AUTO_BOOK, decision.action)
-        assertEquals(1, result.bookings.size)
-        assertTrue(result.needsConfirmation.isEmpty())
+        assertEquals(Action.ASK_USER, decision.action)
+        assertTrue(result.bookings.isEmpty())
+        assertEquals(1, result.needsConfirmation.size)
     }
 
     @Test
@@ -269,10 +269,10 @@ class ScreenshotAuditMerchantTransferTest {
         val result = plan(blocks)
         assertEquals(2, result.decisions.size)
         // Two settled transfers in opposite directions are two real rows; both
-        // may book automatically, but neither may be merged into the other.
-        assertTrue(result.decisions.all { it.action == Action.AUTO_BOOK })
-        assertEquals(2, result.bookings.size)
-        assertTrue(result.needsConfirmation.isEmpty())
+        // require confirmation; neither may be merged into the other.
+        assertTrue(result.decisions.all { it.action == Action.ASK_USER })
+        assertTrue(result.bookings.isEmpty())
+        assertEquals(2, result.needsConfirmation.size)
     }
 
     /**

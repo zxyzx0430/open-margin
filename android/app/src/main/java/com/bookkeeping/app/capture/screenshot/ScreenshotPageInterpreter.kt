@@ -75,7 +75,7 @@ object ScreenshotPageInterpreter {
 
     private val COMPLETED_MARKERS = listOf(
         "交易成功", "支付成功", "付款成功", "转账成功", "交易完成", "已到账",
-        "已存入零钱", "已收款", "收款成功", "支付完成", "自动扣款成功", "Payment successful",
+        "已存入零钱", "已收款", "收款成功", "支付完成", "自动扣款成功", "扣款成功", "Payment successful",
         "零钱提现已到账",
     )
     /** A refund that arrived is finished money, even though 已退回 reads like a cancellation. */
@@ -83,7 +83,7 @@ object ScreenshotPageInterpreter {
         "退款成功", "退款到账", "退款到账通知", "退款完成", "退款已到账", "退款已原路退回", "已全额退款",
     )
     private val PENDING_MARKERS = listOf(
-        "等待对方确认", "待收款", "待领取", "待对方接收", "处理中", "转账处理中", "对方未领取",
+        "等待对方确认", "待收款", "待领取", "待对方接收", "处理中", "支付处理中", "退款处理中", "转账处理中", "对方未领取", "待对方收款", "等待领取", "预计明天到账",
     )
     /**
      * 主语是对方的收款措辞。它们出现在付款方的结果页上：钱是我付出去的。
@@ -96,8 +96,8 @@ object ScreenshotPageInterpreter {
     private val CREATED_MARKERS = listOf(
         "待付款", "等待付款", "已创建", "待支付", "订单已生成", "预计扣费", "先用后付",
     )
-    private val CANCELLED_MARKERS = listOf("已取消", "已关闭", "已过期", "已退还", "已退回")
-    private val FAILED_MARKERS = listOf("支付失败", "转账失败", "交易失败")
+    private val CANCELLED_MARKERS = listOf("已取消", "已关闭", "交易关闭", "已过期", "已退还", "已退回")
+    private val FAILED_MARKERS = listOf("支付失败", "转账失败", "交易失败", "提现失败")
 
     /** Login / security notices are not payments, even when they carry the app name. */
     private val NOTICE_MARKERS = listOf(
@@ -426,7 +426,17 @@ object ScreenshotPageInterpreter {
             drafts = drafts.map { draft ->
                 val ownFutureDebit = futureDebitCard[draft.index] == true
                 val expectedDebit = deductionCard[draft.index] == true && anyFutureDebit
-                if (ownFutureDebit || expectedDebit) {
+                val card = cards.first { it.index == draft.index }
+                val amountBlock = card.blocks.firstOrNull { amountOf(it.text) != null }
+                val charged = card.blocks.any { block ->
+                    isCompletionMarker(block.text) && isBoundStatus(block, amountBlock) &&
+                        listOf("扣款成功", "自动扣款成功", "支付成功", "付款成功", "支付完成").any(block.text::contains)
+                }
+                if (ownFutureDebit && charged && draft.completionStatus == CaptureCandidate.COMPLETION_COMPLETED) {
+                    draft.copy(reason = "settled future debit; needs confirmation")
+                } else if ((ownFutureDebit || expectedDebit) && !charged &&
+                    draft.completionStatus !in setOf(CaptureCandidate.COMPLETION_CANCELLED, CaptureCandidate.COMPLETION_FAILED)
+                ) {
                     draft.copy(
                         completionStatus = CaptureCandidate.COMPLETION_CREATED,
                         completionExplicit = true,
@@ -490,7 +500,37 @@ object ScreenshotPageInterpreter {
         }
         val reconciled = futureDebitCard.containsValue(true) ||
             deductionCard.containsValue(true) || refundCard.containsValue(true)
-        val conflicting = !reconciled && drafts.size == 1 && countDistinctAmounts(content) > 1
+        // A single receipt can contain several numeric fields; OCR geometry alone
+        // cannot turn each number into a separate settled transaction. Mixed
+        // polarity or competing payment/refund labels require independent card
+        // evidence, not just proximity to a shared page status.
+        val mixedDirections = drafts.map { it.direction }.filter {
+            it != CaptureCandidate.DIRECTION_UNKNOWN
+        }.distinct().size > 1
+        val mixedRefundAndPayment = content.any { it.text.contains("退款") } &&
+            content.any { block -> COMPLETED_MARKERS.any(block.text::contains) }
+        val opposingAmountLabels = content.any { it.text.contains("收入") || it.text.contains("实收") } &&
+            content.any { it.text.contains("支出") || it.text.contains("实付") }
+        fun hasIndependentIdentity(draft: TransactionDraft): Boolean =
+            draft.index in settledRowCards || !draft.orderId.isNullOrBlank() ||
+                draft.merchantCandidates.any { name ->
+                    listOf("收入", "支出", "实收", "实付", "应付", "订单信息", "交易信息", "已退款")
+                        .none { name.trim() == it }
+                }
+        val independentlyIdentified = drafts.all { draft ->
+            hasIndependentIdentity(draft) ||
+                (draft.kind == CaptureCandidate.KIND_REFUND &&
+                    cards.first { it.index == draft.index }.blocks.any { it.text.contains(REFUND_AMOUNT_LABEL) })
+        }
+        val distinctAmounts = countDistinctAmounts(content) > 1
+        val conflicting = distinctAmounts && (
+            (!reconciled && drafts.size == 1) ||
+                (drafts.size > 1 && (mixedDirections || mixedRefundAndPayment || opposingAmountLabels) &&
+                    !independentlyIdentified) ||
+                (drafts.size > 1 && !reconciled && drafts.none {
+                    hasIndependentIdentity(it)
+                } && content.all { hasGeometry(it) })
+            )
         return ScreenshotPageEvidence(
             platform = platform,
             pageType = pageType,
@@ -883,7 +923,14 @@ object ScreenshotPageInterpreter {
         val segmentText = segment.joinToString("\n") { it.text }
         val amount = amountOf(amountBlock.text)
         val amountUnambiguous = segment.count { amountOf(it.text) != null } == 1
-        val bubble = transferBubbleOf(segmentText)
+        // A result/detail receipt with a named counterparty or signed amount is
+        // not a chat bubble. Explicit payer/payee and sign must win over the
+        // chat-only fallback for bare 已收款.
+        val receiptDirection = segmentText.contains("转账给") ||
+            segmentText.contains("转入自") || segmentText.contains("收到转账") ||
+            segmentText.contains("付款给") || segmentText.contains("收款方") ||
+            ORDER_ID_REGEX.containsMatchIn(segmentText)
+        val bubble = if (receiptDirection) null else transferBubbleOf(segmentText)
         val side = if (bubble == null) null else bubbleSideOf(amountBlock, pageLeft, pageRight)
         val direction = if (bubble == null) {
             directionOf(segmentText, amountBlock.text, pageType)
@@ -932,6 +979,8 @@ object ScreenshotPageInterpreter {
     }
 
     private fun directionOf(text: String, amountLine: String, pageType: String): String {
+        if (text.contains("转账给") || text.contains("付款给")) return CaptureCandidate.DIRECTION_EXPENSE
+        if (text.contains("收到转账") || text.contains("转入自")) return CaptureCandidate.DIRECTION_INCOME
         if (text.contains("退款") || text.contains("已退还") || text.contains("已退回")) {
             return CaptureCandidate.DIRECTION_INCOME
         }
@@ -1085,6 +1134,8 @@ object ScreenshotPageInterpreter {
         return when {
             FAILED_MARKERS.any(confirmedText::contains) -> CaptureCandidate.COMPLETION_FAILED to true
             PENDING_MARKERS.any(confirmedText::contains) -> CaptureCandidate.COMPLETION_PENDING to true
+            listOf("扣款成功", "自动扣款成功").any(confirmedText::contains) ->
+                CaptureCandidate.COMPLETION_COMPLETED to true
             CREATED_MARKERS.any(confirmedText::contains) -> CaptureCandidate.COMPLETION_CREATED to true
             // Checked before CANCELLED: "退款已原路退回" means the refund landed.
             REFUND_COMPLETED_MARKERS.any(confirmedText::contains) ->

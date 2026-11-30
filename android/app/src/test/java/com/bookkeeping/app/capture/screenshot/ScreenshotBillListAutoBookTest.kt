@@ -155,7 +155,7 @@ class ScreenshotBillListAutoBookTest {
      * own status word, the completion is stated, not inferred, and it books.
      */
     @Test
-    fun `a list row that prints its own transfer status is still auto booked`() {
+    fun `a list row that prints its own transfer status still requires confirmation`() {
         val blocks = listOf(blockAt("微信支付", 20, 10, 160)) +
             row("祐迎迎生鲜超市(岭南店)", "¥ 8.00", 100) +
             row("转账给 张三", "¥ 6.00", 360, status = "转账成功", payment = "使用零钱支付")
@@ -167,8 +167,8 @@ class ScreenshotBillListAutoBookTest {
         assertFalse(transfer.completionInferredFromList)
 
         val result = plan(blocks)
-        assertTrue(result.decisions.all { it.action == Action.AUTO_BOOK })
-        assertEquals(setOf(800L, 600L), result.bookings.mapNotNull { it.draft.amountCents }.toSet())
+        assertEquals(Action.ASK_USER, result.decisions.single { it.draft.amountCents == 600L }.action)
+        assertEquals(setOf(800L), result.bookings.mapNotNull { it.draft.amountCents }.toSet())
     }
 
     // ---- every unfinished word on one row keeps that row out of the ledger ----
@@ -269,7 +269,7 @@ class ScreenshotBillListAutoBookTest {
     // ---- transfer rows still ask; settled refund / red packet / withdrawal rows auto-book ----
 
     @Test
-    fun `transfer bill list row still asks while refund red packet and withdrawal rows auto book`() {
+    fun `transfer bill list row still asks and refund asks while red packet and withdrawal rows auto book`() {
         val transferBlocks = listOf(blockAt("微信支付", 20, 10, 160)) +
             row("祐迎迎生鲜超市(岭南店)", "¥ 8.00", 100) +
             row("转账给 张三", "¥ 6.00", 360, payment = "使用零钱支付")
@@ -293,9 +293,9 @@ class ScreenshotBillListAutoBookTest {
             val result = plan(blocks)
             val special = result.decisions.single { it.draft.amountCents != 800L }
 
-            assertEquals("$label should auto book as a settled row", Action.AUTO_BOOK, special.action)
+            assertEquals("$label settled row policy", if (label == "退款") Action.ASK_USER else Action.AUTO_BOOK, special.action)
             assertTrue("$label is still a settled row", special.draft.settledBillRow)
-            assertEquals(2, result.bookings.size)
+            assertEquals(if (label == "退款") 1 else 2, result.bookings.size)
         }
     }
 

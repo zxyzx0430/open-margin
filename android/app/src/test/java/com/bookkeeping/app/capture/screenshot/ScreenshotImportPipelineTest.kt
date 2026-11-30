@@ -206,7 +206,7 @@ class ScreenshotImportPipelineTest {
     }
 
     @Test
-    fun `completed transfer is auto booked like any other settled payment`() {
+    fun `completed transfer requires confirmation`() {
         val plan = ScreenshotImportPipeline.plan(request(), wechatSuccess(), emptyList(), timeZone = zone)
         val decision = plan.decisions.single()
         assertEquals(CaptureCandidate.KIND_TRANSFER, decision.draft.kind)
@@ -215,21 +215,21 @@ class ScreenshotImportPipelineTest {
         assertTrue(decision.draft.directionExplicit)
         assertEquals(CaptureCandidate.TIER_HIGH, decision.tier)
         // A transfer that names its counterparty, a settled status and a known
-        // platform is a completed payment: no extra confirmation step.
-        assertEquals(Action.AUTO_BOOK, decision.action)
-        assertEquals(1, plan.bookings.size)
-        assertTrue(plan.needsConfirmation.isEmpty())
+        // platform is settled but policy still requires confirmation.
+        assertEquals(Action.ASK_USER, decision.action)
+        assertTrue(plan.bookings.isEmpty())
+        assertEquals(1, plan.needsConfirmation.size)
     }
 
     @Test
-    fun `completed refund arrival auto books at high confidence`() {
+    fun `completed refund arrival requires confirmation at high confidence`() {
         val plan = ScreenshotImportPipeline.plan(request(), wechatRefundArrival(), emptyList(), timeZone = zone)
         val decision = plan.decisions.single()
         assertEquals(CaptureCandidate.KIND_REFUND, decision.draft.kind)
         assertEquals(CaptureCandidate.DIRECTION_INCOME, decision.draft.direction)
         assertEquals(CaptureCandidate.COMPLETION_COMPLETED, decision.draft.completionStatus)
-        assertEquals(Action.AUTO_BOOK, decision.action)
-        assertEquals(1, plan.bookings.size)
+        assertEquals(Action.ASK_USER, decision.action)
+        assertTrue(plan.bookings.isEmpty())
     }
 
     @Test

@@ -192,6 +192,17 @@ def gates(rows, overall, thresholds, issues):
             failures.append(f"{name}: critical coverage {score['measured']}/{score['denominator']}")
         if score["value"] > limit:
             failures.append(f"{name}: {score['value']} exceeds {limit}")
+    negative_screenshots = [row for row in rows if row["source"] == "screenshot"
+                            and row["expected"].get("is_bill") is False
+                            and row["expected"].get("expected_action") == "IGNORE"]
+    fatal_by_split = {name: sum(
+        row["status"] == "executed" and (
+            row["actual"].get("booking_count", 0) > 0 or
+            "AUTO_BOOK" in row["actual"].get("observed_routes", [])
+        ) for row in negative_screenshots if name == "overall" or row["split"] == name
+    ) for name in ("dev", "holdout", "overall")}
+    if fatal_by_split["overall"]:
+        failures.append(f"fatal_false_auto_book: {fatal_by_split['overall']} negative screenshot(s)")
     critical = [row for row in rows if {"sync", "mcp", "backup", "privacy", "self"} & set(row["tags"])]
     for row in critical:
         if row["verdict"] != PASSES:
@@ -207,7 +218,7 @@ def gates(rows, overall, thresholds, issues):
     incomplete = overall["counts"]["error"] + overall["counts"]["unexecuted"]
     if incomplete:
         failures.append(f"public execution incomplete: {incomplete}/{overall['public_count']}")
-    return {"passed": not failures, "hard_failures": failures, "warnings": warnings}
+    return {"passed": not failures, "hard_failures": failures, "warnings": warnings, "fatal_false_auto_book": fatal_by_split}
 
 
 def root_cause(row):

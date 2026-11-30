@@ -44,15 +44,14 @@ class ScreenshotIngestDuplicateReasonTest {
         TextBlock(text = text, left = left, top = top, right = right, bottom = top + 20)
 
     /**
-     * A settled WeChat transfer bubble: this is AUTO_BOOK (the same shape pinned
-     * by ScreenshotAuditMerchantTransferTest), so the fake writer is reached.
+     * A settled ordinary payment still reaches the auto-book writer;
+     * transfer/refund now always require manual approval.
      */
-    private fun completedTransferPage() = listOf(
-        blockAt("在吗", 60, 120, 220),
-        blockAt("晚上一起吃饭", 420, 120, 760),
-        blockAt("¥200.00", 80, 200, 300),
-        blockAt("已被接收", 90, 240, 200),
-        blockAt("转账", 90, 280, 160),
+    private fun completedPaymentPage() = listOf(
+        blockAt("微信支付", 60, 120, 220),
+        blockAt("收款方 测试便利店", 80, 160, 300),
+        blockAt("-¥200.00", 80, 200, 300),
+        blockAt("支付成功", 90, 240, 200),
     )
 
     private fun request() = ScreenshotIntakeRequest(
@@ -89,7 +88,7 @@ class ScreenshotIngestDuplicateReasonTest {
             )
             val outcome = coordinator.ingestBlocks(
                 request = request(),
-                blocks = completedTransferPage(),
+                blocks = completedPaymentPage(),
                 // A synthetic retained image is required before the coordinator
                 // is allowed to call the ledger writer.
                 bytes = ByteArray(256) { (it % 29).toByte() },
