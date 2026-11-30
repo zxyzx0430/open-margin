@@ -158,9 +158,14 @@ dependencies {
 }
 
 val evalReportOut = providers.gradleProperty("evalReportOut")
+val blindEvalManifest = providers.gradleProperty("blindEvalManifest")
+val blindEvalOut = providers.gradleProperty("blindEvalOut")
 tasks.withType<Test>().configureEach {
     val evaluator = "com.bookkeeping.app.eval.OpenMarginEvalRunnerTest"
+    val blindEvaluator = "com.bookkeeping.app.eval.OpenMarginBlindEvalTest"
+    require(!(evalReportOut.isPresent && blindEvalManifest.isPresent)) { "Public and blind evaluations must be separate" }
     if (name == "testDebugUnitTest" && evalReportOut.isPresent) {
+        filter.excludeTestsMatching(blindEvaluator)
         val report = rootProject.file(evalReportOut.get()).absoluteFile
         val datasets = rootProject.file("../evals/datasets")
         val revision = providers.exec {
@@ -176,7 +181,26 @@ tasks.withType<Test>().configureEach {
         systemProperty("openMargin.eval.commit", revision.get())
         outputs.upToDateWhen { false }
         outputs.cacheIf { false }
+    } else if (name == "testDebugUnitTest" && blindEvalManifest.isPresent) {
+        require(blindEvalOut.isPresent) { "blindEvalOut is required" }
+        val manifest = rootProject.file(blindEvalManifest.get()).absoluteFile
+        val report = rootProject.file(blindEvalOut.get()).absoluteFile
+        val revision = providers.exec {
+            workingDir(rootProject.projectDir)
+            commandLine("git", "rev-parse", "HEAD")
+        }.standardOutput.asText.map { it.trim() }
+        filter.includeTestsMatching(blindEvaluator)
+        filter.excludeTestsMatching(evaluator)
+        inputs.file(manifest)
+        inputs.property("blindCommit", revision)
+        outputs.file(report)
+        systemProperty("openMargin.blind.manifest", manifest.path)
+        systemProperty("openMargin.blind.out", report.path)
+        systemProperty("openMargin.blind.commit", revision.get())
+        outputs.upToDateWhen { false }
+        outputs.cacheIf { false }
     } else {
         filter.excludeTestsMatching(evaluator)
+        filter.excludeTestsMatching(blindEvaluator)
     }
 }
