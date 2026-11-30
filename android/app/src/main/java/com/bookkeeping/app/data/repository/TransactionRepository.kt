@@ -1825,6 +1825,7 @@ object CrossSourceDuplicatePolicy {
             .asSequence()
             .filter { it.id != incoming.id }
             .filter { !it.syncDeleted && it.duplicateOfId == null }
+            .filter { !it.eventTimeNeedsConfirmation }
             .filter { it.remoteReviewStatus !in SKIPPED_STATUSES }
             // 对侧必须来自另一条通道（页面/截图 vs 通知/短信）；同通道重放只由精确订单号或稳定事件指纹拦截。
             .filter { (it.captureObservedAtMs != null) != incomingFromCapture }
@@ -1838,7 +1839,7 @@ object CrossSourceDuplicatePolicy {
 
         // 强证据：订单号必须两侧都存在且相等；单侧 ID 不是证据，缺 ID 更不是。
         val incomingOrderId = incoming.platformOrderId()
-        if (incomingOrderId != null) {
+        if (incomingOrderId != null && paymentPlatformOf(incoming.source) != TransactionSource.OTHER.name) {
             val strong = pool.asSequence()
                 .filter { existing ->
                     existing.platformOrderId()?.equals(incomingOrderId, ignoreCase = true) == true

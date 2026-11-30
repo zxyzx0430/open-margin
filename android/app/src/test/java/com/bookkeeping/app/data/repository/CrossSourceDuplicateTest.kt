@@ -504,6 +504,22 @@ class CrossSourceDuplicateTest {
         )
     }
 
+    @Test
+    fun `uncertain existing time never establishes a strong duplicate`() {
+        val existing = ledgerRow(orderId = "order-1001", eventTimeNeedsConfirmation = true)
+        val incoming = ledgerRow(id=0, orderId = "order-1001", fromScreenshot = true)
+        assertNull(CrossSourceDuplicatePolicy.findMatch(listOf(existing),incoming,
+            CrossSourceDuplicatePolicy.SCREENSHOT_WINDOW_MS))
+    }
+
+    @Test
+    fun `unknown source ids do not establish a cross channel strong match`() {
+        val existing=ledgerRow(source="SMS",orderId="shared-12345")
+        val incoming=ledgerRow(id=0,source="OTHER",orderId="shared-12345",fromScreenshot=true)
+        assertNull(CrossSourceDuplicatePolicy.findMatch(listOf(existing),incoming,
+            CrossSourceDuplicatePolicy.SCREENSHOT_WINDOW_MS))
+    }
+
     // ---------- 层 3：同一张图内的同额同方 ----------
 
     @Test

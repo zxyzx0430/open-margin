@@ -184,6 +184,32 @@ class RoiCaptureRegressionTest {
         assertEquals(1450L,en.amountCents)
     }
 
+    @Test fun paymentServiceTitleMustNotBeAChatSubstring() {
+        for (title in listOf("张三（聊聊微信支付）", "支付宝讨论群", "微信支付截图分享", null, "")) {
+            assertNull(NotificationParser.parse(wechat,title,"支付成功 ￥12.30",time))
+            assertNull(NotificationParser.parse(alipay,title,"支付成功 ￥12.30",time))
+        }
+        assertEquals(1230L,NotificationParser.parse(wechat,"微信支付","支付成功 ￥12.30",time)?.amountCents)
+        assertEquals(1230L,NotificationParser.parse(alipay,"支付宝服务通知","支付成功 ￥12.30",time)?.amountCents)
+    }
+    @Test fun historicalPaymentIsNotTheCurrentMovement() {
+        for (label in listOf("原订单实付金额","原交易实际付款","上次实付金额","此前实际扣款","历史实付款")) {
+            assertEquals(ReceiptAmountRole.ORIGINAL_PAYMENT,ReceiptAmountField.roleBefore(label))
+            assertNull(NotificationParser.parse(alipay,"支付宝","支付成功，"+label+" ￥86.00",time))
+            assertEquals(1230L,NotificationParser.parse(alipay,"支付宝",
+                "退款到账，"+label+" ￥86.00，退款金额 ￥12.30",time)?.amountCents)
+        }
+    }
+    @Test fun sameRawIdFromDifferentProvidersIsNotIdentity() {
+        val candidate=TransactionCandidate(2180,TransactionType.EXPENSE,CandidateNature.PAYMENT,
+            CompletionEvidence.SETTLED,time,time,TransactionSource.ALIPAY,"PAY00123456","山谷小馆")
+        val existing=DuplicateResolver.ExistingTx(1,2180,TransactionType.EXPENSE,time,
+            TransactionSource.WECHAT,"山谷小馆","PAY00123456")
+        assertEquals(DuplicateResolver.Decision.NEW,DuplicateResolver.resolve(candidate,listOf(existing)).decision)
+        assertEquals(DuplicateResolver.Decision.SAME,DuplicateResolver.resolve(candidate,listOf(
+            existing.copy(source=TransactionSource.ALIPAY,sourceTransactionId=" PAY00123456 "))).decision)
+    }
+
     @Test fun malformedDecimalNeverBecomesRoundedOrTruncatedMoney() {
         for (s in listOf("￥12.345","支付金额 ¥12.345","￥12.3.4")) {
             assertNull(s,ScreenshotPageInterpreter.amountOf(s))

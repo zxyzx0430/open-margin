@@ -43,9 +43,10 @@ object DuplicateResolver {
     fun resolve(candidate: TransactionCandidate, existing: List<ExistingTx>): Result {
         // 1. 交易号是最高优先级证据：在**全部**既有记录里查，不先按金额过滤——
         // 金额被用户改过、或渠道回填金额不同的时候，交易号仍然成立。
-        val candidateTxId = candidate.sourceTransactionId?.takeIf { it.isNotBlank() }
+        val candidateTxId = candidate.sourceTransactionId?.trim()?.takeIf { it.isNotBlank() }
         if (candidateTxId != null) {
-            val byId = existing.firstOrNull { it.sourceTransactionId == candidateTxId }
+            val byId = existing.firstOrNull { it.source == candidate.source &&
+                it.sourceTransactionId?.trim()?.equals(candidateTxId, ignoreCase = true) == true }
             if (byId != null) return Result(Decision.SAME, byId.id)
         }
 
@@ -54,8 +55,10 @@ object DuplicateResolver {
             // Distinct strong IDs from the same provider establish two real
             // transactions, even when merchant, amount and time are identical.
             val distinctSameProvider = it.source == candidate.source &&
-                candidateTxId != null && previousId != null && candidateTxId.trim() != previousId
-            !distinctSameProvider && it.amountCents == candidate.amountCents && it.type == candidate.type
+                candidateTxId != null && previousId != null && !candidateTxId.equals(previousId, ignoreCase = true)
+            val distinctProviders = candidateTxId != null && previousId != null && candidate.source in setOf(TransactionSource.WECHAT, TransactionSource.ALIPAY) &&
+                it.source in setOf(TransactionSource.WECHAT, TransactionSource.ALIPAY) && it.source != candidate.source
+            !distinctSameProvider && !distinctProviders && it.amountCents == candidate.amountCents && it.type == candidate.type
         }
         if (sameAmountAndDirection.isEmpty()) return Result(Decision.NEW)
 
