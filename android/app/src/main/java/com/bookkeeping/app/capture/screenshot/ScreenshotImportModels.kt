@@ -46,6 +46,18 @@ data class ScreenshotPageEvidence(
     val reason: String = "",
 )
 
+/** Positive evidence from the same transaction region, never the page as a whole. */
+data class ReceiptEvidence(
+    val boundCompletedStatus: Boolean = false,
+    val explicitTransactionTime: Boolean = false,
+    val structuredPaymentAccount: Boolean = false,
+) {
+    val independentlySettled: Boolean
+        get() = boundCompletedStatus && explicitTransactionTime && structuredPaymentAccount
+}
+
+enum class ReviewRequirement { NONE, SETTLED_FUTURE_DEBIT, TRANSFER_TIME_UNCONFIRMED }
+
 /** A single transaction found in one image. */
 data class TransactionDraft(
     val index: Int,
@@ -81,12 +93,19 @@ data class TransactionDraft(
      * That inference is enough for an ordinary payment (a bill list only lists
      * settled money), but it is not a status word. A transfer's completion is
      * proved by 已被接收 / 已收款 in the chat bubble; a list row never prints
-     * those words, so [ScreenshotCapturePolicy.transferAutoBookAllowed] keeps
+     * those words, and the screenshot confirmation policy keeps
      * such a row for the user. Always false when the page stated the status.
      */
     val completionInferredFromList: Boolean = false,
     val reason: String = "",
-)
+    val receiptEvidence: ReceiptEvidence = ReceiptEvidence(),
+    val reviewRequirement: ReviewRequirement = ReviewRequirement.NONE,
+) {
+    /** Missing merchant alone is not evidence of an unsafe transaction. */
+    val hasReceiptIdentity: Boolean
+        get() = merchantCandidates.isNotEmpty() || !orderId.isNullOrBlank() ||
+            settledBillRow || receiptEvidence.independentlySettled
+}
 
 /**
  * Ledger row fingerprint used for cross-source de-duplication.

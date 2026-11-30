@@ -112,14 +112,14 @@ object ScreenshotImportPipeline {
             // cannot enter the ledger automatically. Preserve it for review.
             if (action == Action.AUTO_BOOK && evidence.drafts.size == 1 &&
                 draft.kind in setOf(CaptureCandidate.KIND_PAYMENT, CaptureCandidate.KIND_BILL, CaptureCandidate.KIND_AUTO_PAY) &&
-                draft.merchantCandidates.isEmpty() && draft.orderId.isNullOrBlank() && !draft.settledBillRow
+                !draft.hasReceiptIdentity
             ) {
                 action = Action.ASK_USER
             }
-            if (action == Action.AUTO_BOOK && draft.reason == "settled future debit; needs confirmation") {
+            if (action == Action.AUTO_BOOK && draft.reviewRequirement == ReviewRequirement.SETTLED_FUTURE_DEBIT) {
                 action = Action.ASK_USER
             }
-            if (action == Action.AUTO_BOOK && draft.reason == "paired chat transfer; time needs confirmation") {
+            if (action == Action.AUTO_BOOK && draft.reviewRequirement == ReviewRequirement.TRANSFER_TIME_UNCONFIRMED) {
                 action = Action.ASK_USER
             }
             // Belt and braces: the policy already asks for these kinds, but a
@@ -177,7 +177,7 @@ object ScreenshotImportPipeline {
                         crossSource != null -> "same amount already recorded from another channel"
                         sameImageRepeat -> "same amount appears twice in this screenshot"
                         dedup.first == ScreenshotCapturePolicy.DuplicateResult.AMBIGUOUS -> "possible existing ledger transaction"
-                        draft.reason == "paired chat transfer; time needs confirmation" -> draft.reason
+                        draft.reviewRequirement == ReviewRequirement.TRANSFER_TIME_UNCONFIRMED -> draft.reason
                         !draft.completionExplicit -> "completion evidence missing; needs confirmation"
                         ScreenshotCapturePolicy.requiresConfirmation(draft.kind) ->
                             "${draft.kind.lowercase(Locale.ROOT)} needs confirmation before booking"

@@ -1,6 +1,8 @@
 package com.bookkeeping.app.capture.screenshot
 
 import com.bookkeeping.app.notification.capture.CaptureCandidate
+import com.bookkeeping.app.notification.ReceiptAmountField
+import com.bookkeeping.app.notification.ReceiptAmountRole
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Calendar
@@ -290,10 +292,11 @@ object ScreenshotPageInterpreter {
         val rawContent = (if (serviceStream) stripDailyReportCards(chromeStripped) else chromeStripped)
             .filterNot { isNoiseLine(it.text) }
         val allText = rawContent.joinToString("\n") { it.text }
-        val content = normalizeAlipayDetailContent(
+        val normalizedContent = normalizeAlipayDetailContent(
             platform = detectPlatform(allText),
             blocks = rawContent,
         )
+        val content = if (serviceStream) normalizedContent else reconcileReceiptBreakdown(normalizedContent)
         val effectiveAllText = content.joinToString("\n") { it.text }
         if (isOwnAppUiPage(effectiveAllText)) {
             return ScreenshotPageEvidence(
@@ -450,7 +453,8 @@ object ScreenshotPageInterpreter {
                         listOf("扣款成功", "自动扣款成功", "支付成功", "付款成功", "支付完成").any(block.text::contains)
                 }
                 if (ownFutureDebit && charged && draft.completionStatus == CaptureCandidate.COMPLETION_COMPLETED) {
-                    draft.copy(reason = "settled future debit; needs confirmation")
+                    draft.copy(reason = "settled future debit; needs confirmation",
+                        reviewRequirement = ReviewRequirement.SETTLED_FUTURE_DEBIT)
                 } else if ((ownFutureDebit || expectedDebit) && !charged &&
                     draft.completionStatus !in setOf(CaptureCandidate.COMPLETION_CANCELLED, CaptureCandidate.COMPLETION_FAILED)
                 ) {
@@ -734,6 +738,43 @@ object ScreenshotPageInterpreter {
     }
 
     /**
+     * Reconcile a single receipt's explicitly labelled gross, discount and net.
+     * Never infer an arithmetic relation across cards or discard an unknown amount.
+     * A matching unlabelled receipt header may repeat net; distinct extra money
+     * preserves the original interpreter and its conflict checks.
+     */
+    private fun reconcileReceiptBreakdown(blocks: List<TextBlock>): List<TextBlock> {
+        val text = blocks.joinToString("\n") { it.text }
+        if (detectPlatform(text) == CaptureCandidate.PLATFORM_UNKNOWN ||
+            detectPageType(text, true) !in setOf(PAGE_SUCCESS, PAGE_DETAIL) ||
+            carriesAny(blocks, REFUND_PAGE_MARKERS + FUTURE_DEBIT_MARKERS +
+                NON_FINAL_MARKERS + listOf("转账", "红包", "提现"))) return blocks
+        val completed = blocks.filter { isCompletionMarker(it.text) && COMPLETED_MARKERS.any(it.text::contains) }
+        if (completed.size != 1) return blocks
+        val fields = blocks.mapNotNull { block ->
+            val field = ReceiptAmountField.parse(block.text) ?: return@mapNotNull null
+            block to field
+        }
+        val gross = fields.filter { it.second.role == ReceiptAmountRole.GROSS }.singleOrNull() ?: return blocks
+        val discount = fields.filter { it.second.role == ReceiptAmountRole.DISCOUNT }.singleOrNull() ?: return blocks
+        val net = fields.filter { it.second.role == ReceiptAmountRole.PAID }.singleOrNull() ?: return blocks
+        if (gross.second.cents - discount.second.cents != net.second.cents ||
+            !isBoundStatus(completed.single(), net.first)) return blocks
+        val labelled = setOf(gross.first, discount.first, net.first)
+        val other = blocks.filterNot { it in labelled }.filter { amountOf(it.text) != null }
+        if (other.size > 1 || other.any { amountOf(it.text) != net.second.cents || !isPlainCurrencyLine(it.text) }) return blocks
+        // Raw currency-shaped tokens that were not recognized as amount fields
+        // are also evidence; do not accidentally hide a second transaction.
+        if (blocks.filterNot { it in labelled || it in other }.any {
+                Regex("""[¥￥]\s*\d|\d\s*元""").containsMatchIn(it.text)
+            }) return blocks
+        val cents = net.second.cents
+        val normalized = "-¥${cents / 100}.${(cents % 100).toString().padStart(2, '0')}"
+        return blocks.filterNot { it == gross.first || it == discount.first || it in other }
+            .map { if (it == net.first) it.copy(text = normalized) else it }
+    }
+
+    /**
      * Each amount-bearing line anchors one transaction. Every other line joins
      * the vertically nearest anchor, so the merchant header above the *next*
      * amount is not appended to the previous card.
@@ -1004,6 +1045,18 @@ object ScreenshotPageInterpreter {
             eventTimeMs = eventTime,
             pageIdentity = "${platform.lowercase(Locale.ROOT)}:$pageType:${amount ?: 0}:${noiseKey(merchant.firstOrNull())}",
             supportedPaymentPage = supported,
+            receiptEvidence = ReceiptEvidence(
+                boundCompletedStatus = completion.first == CaptureCandidate.COMPLETION_COMPLETED &&
+                    segment.any { block -> isCompletionMarker(block.text) &&
+                        isBoundStatus(block, amountBlock) && COMPLETED_MARKERS.any(block.text::contains) },
+                explicitTransactionTime = eventTime != null && segment.any { block ->
+                    listOf("交易时间", "支付时间", "付款时间", "扣款时间", "收款时间").any(block.text::startsWith)
+                },
+                structuredPaymentAccount = !account.isNullOrBlank() && segment.any { block ->
+                    listOf("付款方式", "支付方式", "Payment method").any(block.text::startsWith) ||
+                        isPaymentMethodRow(block.text)
+                },
+            ),
             reason = when {
                 !supported -> "page not recognised as a payment result"
                 directionUnproven -> "waiting transfer; direction needs a user pick"
@@ -1788,6 +1841,7 @@ object ScreenshotPageInterpreter {
             pageIdentity = "wechat:$pageType:$amount:${noiseKey(contact)}",
             supportedPaymentPage = true,
             reason = if (eventTimeMs == null) "paired chat transfer; time needs confirmation" else "consolidated chat transfer bubbles",
+            reviewRequirement = if (eventTimeMs == null) ReviewRequirement.TRANSFER_TIME_UNCONFIRMED else ReviewRequirement.NONE,
         )
         return ScreenshotPageEvidence(
             platform = CaptureCandidate.PLATFORM_WECHAT,
