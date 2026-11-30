@@ -598,6 +598,12 @@ object VoiceTransactionParser {
             Regex("""(?:只记(?:我)?(?:自己)?付(?:的|了)?|我自己(?:实)?付(?:的|了)?|实际(?:扣|付|支付|花)(?:的是|的是人民币|了|款|的|的是|人民币)?|按(?:这个|实际金额)记)\s*[¥￥]?\s*$""").containsMatchIn(before)
         }
         if (hits.size > 1 && designated.size == 1) return AmountChoice(designated.single(), false)
+        val correction = hits.drop(1).filter { hit ->
+            val prior = hits.lastOrNull { it.span.end <= hit.span.start } ?: return@filter false
+            val between = text.substring(prior.span.end, hit.span.start)
+            Regex("不对|说错了|更正为|改成|其实(?:花|付|扣)(?:了|的是)?").containsMatchIn(between)
+        }
+        if (correction.size == 1 && correction.single() == hits.last()) return AmountChoice(correction.single(), false)
         val real = hits.filter { !it.listPrice }
         val pool = if (real.isEmpty()) hits else real
         val multi = pool.size > 1
@@ -851,6 +857,8 @@ object VoiceTransactionParser {
 
     private fun detectType(text: String, raw: String): Pair<VoiceType, Boolean> {
         if (REFUND_WORDS.any { text.contains(it) }) return VoiceType.REFUND to false
+        if (Regex("(?:记(?:一笔)?|算(?:作|成)?|作为)\\s*(?:一笔)?收入|\\b(?:log|record)\\b.{0,40}\\bas income\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw)) return VoiceType.INCOME to false
+        if (Regex("(?:微信|支付宝|银行卡|现金|余额|储蓄卡|信用卡)转(?:到|入|至)(?:微信|支付宝|银行卡|现金|余额|储蓄卡|信用卡)").containsMatchIn(raw)) return VoiceType.TRANSFER to false
         if (REPAY_PATTERN.containsMatchIn(raw)) return VoiceType.TRANSFER to false
         // A reimbursement of one's own share of a purchase is expenditure,
         // not an internal account transfer, when intent is explicitly stated.

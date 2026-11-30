@@ -100,12 +100,19 @@ object VoiceEnglishParser {
         val merchant = merchantHit?.first
         val category = VoiceTransactionParser.classifyVoice(text, merchant, type, merchantRule)
 
-        val choice = amountScan.hits.firstOrNull()
+        val correction = amountScan.hits.drop(1).filter { hit ->
+            val prior = amountScan.hits.lastOrNull { it.span.end <= hit.span.start } ?: return@filter false
+            Regex("""\b(?:sorry|make that|correction|actually paid)\b""").containsMatchIn(text.substring(prior.span.end,hit.span.start))
+        }
+        val chosenCorrection = correction.singleOrNull()?.takeIf { it == amountScan.hits.last() }
+        val reminderOnly = Regex("""^\s*remind me\b""").containsMatchIn(text) &&
+            !Regex("""[$¥￥]|\b(?:dollars?|yuan|cents?|paid|spent|bought|refund|income|amount)\b""").containsMatchIn(text)
+        val choice = if (reminderOnly) null else chosenCorrection ?: amountScan.hits.firstOrNull()
 
         val warnings = linkedSetOf<VoiceWarning>()
         if (choice == null) warnings += VoiceWarning.AMOUNT_MISSING
         if (choice?.approximate == true) warnings += VoiceWarning.AMOUNT_APPROXIMATE
-        if (amountScan.hits.size > 1) warnings += VoiceWarning.MULTI_AMOUNT
+        if (amountScan.hits.size > 1 && chosenCorrection == null && !reminderOnly) warnings += VoiceWarning.MULTI_AMOUNT
         if (amountScan.foreignCurrency != null) warnings += VoiceWarning.CURRENCY_UNSUPPORTED
         if (time?.label != null) warnings += VoiceWarning.DATE_APPROXIMATE
         if (merchant == null || category == TransactionCategory.OTHER) {
@@ -558,8 +565,9 @@ object VoiceEnglishParser {
 
     private fun detectType(masked: String): Pair<VoiceType, Boolean> {
         if (REFUND_PATTERN.containsMatchIn(masked)) return VoiceType.REFUND to false
-        if (TRANSFER_PATTERN.containsMatchIn(masked) || Regex("""\bmov(?:e|ed|ing)\s+money\s+(?:into|to|between)\b""").containsMatchIn(masked)) return VoiceType.TRANSFER to false
-        if (INCOME_PATTERN.containsMatchIn(masked)) return VoiceType.INCOME to false
+        if (TRANSFER_PATTERN.containsMatchIn(masked) ||
+            Regex("""\bmov(?:e|ed|ing)\s+(?:money\s+)?(?:from|into|to|between)\b|\bcash withdrawal\b""").containsMatchIn(masked)) return VoiceType.TRANSFER to false
+        if (INCOME_PATTERN.containsMatchIn(masked) || Regex("""\bsold\b|\bpaid me\b|\bas income\b""").containsMatchIn(masked)) return VoiceType.INCOME to false
         if (EXPENSE_PATTERN.containsMatchIn(masked)) return VoiceType.EXPENSE to false
         return VoiceType.EXPENSE to true
     }
