@@ -107,6 +107,15 @@ object ScreenshotImportPipeline {
                 previewOnly = previewOnly,
             )
             var action = if (evidence.conflictingFields) Action.IGNORE else assessment.action
+            // Even if status and direction look complete, an isolated ordinary receipt
+            // lacking an independently identified payee/order or proven row
+            // cannot enter the ledger automatically. Preserve it for review.
+            if (action == Action.AUTO_BOOK && evidence.drafts.size == 1 &&
+                draft.kind in setOf(CaptureCandidate.KIND_PAYMENT, CaptureCandidate.KIND_BILL, CaptureCandidate.KIND_AUTO_PAY) &&
+                draft.merchantCandidates.isEmpty() && draft.orderId.isNullOrBlank() && !draft.settledBillRow
+            ) {
+                action = Action.ASK_USER
+            }
             if (action == Action.AUTO_BOOK && draft.reason == "settled future debit; needs confirmation") {
                 action = Action.ASK_USER
             }

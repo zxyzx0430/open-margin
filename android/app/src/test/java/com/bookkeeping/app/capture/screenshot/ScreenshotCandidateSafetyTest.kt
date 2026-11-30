@@ -44,4 +44,21 @@ class ScreenshotCandidateSafetyTest {
         assertEquals(CaptureCandidate.COMPLETION_COMPLETED, d.draft.completionStatus)
         assertEquals(Action.ASK_USER, d.action)
     }
+    @Test fun competingUnparsedRoleAmountsCannotBorrowSettlement() {
+        val p = plan("支付宝", "应付 ￥7.00", "实收 ￥32.00", "实付 ￥24.00", "交易关闭")
+        assertTrue(p.bookings.isEmpty())
+        assertTrue(p.decisions.all { it.action == Action.IGNORE })
+    }
+
+    @Test fun nonPaymentApplicationChromeCannotBecomeReceipt() {
+        val p = plan("横屏模式", "微信支付 ￥29.00", "支付成功", "开始游戏", "跳过广告")
+        assertTrue(p.bookings.isEmpty())
+        assertTrue(p.decisions.all { it.action == Action.IGNORE })
+    }
+
+    @Test fun statusAndAmountWithoutIndependentReceiptIdentityAsk() {
+        val p = plan("支付宝", "支付成功", "-￥23.00")
+        assertTrue(p.bookings.isEmpty())
+        assertEquals(Action.ASK_USER, p.decisions.single().action)
+    }
 }

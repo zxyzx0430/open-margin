@@ -267,6 +267,23 @@ object ScreenshotPageInterpreter {
                 reason = "own app chrome, not a payment page",
             )
         }
+        // Non-payment application chrome must not be promoted to a receipt just
+        // because an embedded banner happens to display a payment term.
+        val shellWords = setOf("开始游戏", "继续游戏", "跳过广告", "观看广告", "横屏模式", "立即下载", "打开应用")
+        val nonPaymentShell = ordered.count { it.text.trim() in shellWords } >= 2
+        val hasReceiptIdentity = ordered.any { block ->
+            ORDER_ID_REGEX.containsMatchIn(block.text) ||
+                listOf("收款方", "付款给", "商户全称", "交易对方").any(block.text::contains)
+        }
+        if (nonPaymentShell && !hasReceiptIdentity) {
+            return ScreenshotPageEvidence(
+                platform = CaptureCandidate.PLATFORM_UNKNOWN,
+                pageType = PAGE_UNKNOWN,
+                transactionLike = false,
+                drafts = emptyList(),
+                reason = "non-payment application chrome",
+            )
+        }
         // Footer statistics, promo banners and phone status-bar chrome belong to the shell, not to the transaction.
         val chromeStripped = stripStatusBarChrome(ordered)
         val serviceStream = isWechatServiceStream(chromeStripped)
@@ -509,8 +526,18 @@ object ScreenshotPageInterpreter {
         }.distinct().size > 1
         val mixedRefundAndPayment = content.any { it.text.contains("退款") } &&
             content.any { block -> COMPLETED_MARKERS.any(block.text::contains) }
-        val opposingAmountLabels = content.any { it.text.contains("收入") || it.text.contains("实收") } &&
-            content.any { it.text.contains("支出") || it.text.contains("实付") }
+        val incomingRole = Regex("""(?:收入|实收|收款金额)\s*[:：]?\s*[¥￥]?\s*[0-9]""")
+        val outgoingRole = Regex("""(?:支出|实付|应付|付款金额)\s*[:：]?\s*[¥￥]?\s*[0-9]""")
+        val opposingAmountLabels = content.any { incomingRole.containsMatchIn(it.text) } &&
+            content.any { outgoingRole.containsMatchIn(it.text) }
+        val currencyFields = Regex("""[¥￥]\s*([0-9,]+(?:\.[0-9]{1,2})?)""")
+        val rawDistinctAmounts = content.flatMap { block ->
+            currencyFields.findAll(block.text).mapNotNull { centsOf(it.groupValues[1]) }.toList()
+        }.distinct().size
+        val positiveSettlement = content.any { block -> COMPLETED_MARKERS.any(block.text::contains) }
+        val refundOrReversal = content.any { block ->
+            listOf("退款", "退还", "退回", "撤销").any(block.text::contains)
+        }
         fun hasIndependentIdentity(draft: TransactionDraft): Boolean =
             draft.index in settledRowCards || !draft.orderId.isNullOrBlank() ||
                 draft.merchantCandidates.any { name ->
@@ -523,14 +550,21 @@ object ScreenshotPageInterpreter {
                     cards.first { it.index == draft.index }.blocks.any { it.text.contains(REFUND_AMOUNT_LABEL) })
         }
         val distinctAmounts = countDistinctAmounts(content) > 1
-        val conflicting = distinctAmounts && (
+        val roleConflict = opposingAmountLabels && rawDistinctAmounts > 1 &&
+            (drafts.size < 2 || !independentlyIdentified)
+        // Reversal and settlement words may coexist in a genuine multi-card
+        // page, but not establish two amounts without independently bound identities.
+        val unresolvedReversal = positiveSettlement && refundOrReversal && rawDistinctAmounts > 1 &&
+            (drafts.size < 2 || !independentlyIdentified) &&
+            labelledRefundAmounts.isEmpty()
+        val conflicting = roleConflict || unresolvedReversal || (distinctAmounts && (
             (!reconciled && drafts.size == 1) ||
                 (drafts.size > 1 && (mixedDirections || mixedRefundAndPayment || opposingAmountLabels) &&
                     !independentlyIdentified) ||
                 (drafts.size > 1 && !reconciled && drafts.none {
                     hasIndependentIdentity(it)
                 } && content.all { hasGeometry(it) })
-            )
+            ))
         return ScreenshotPageEvidence(
             platform = platform,
             pageType = pageType,
@@ -1356,6 +1390,9 @@ object ScreenshotPageInterpreter {
             text = text.drop(1).trim()
         }
         if (text.isEmpty() || text.length > 40) return null
+        if (text in setOf("收入", "支出", "实收", "实付", "应付", "订单信息", "交易信息",
+                "横屏模式", "开始游戏", "继续游戏", "跳过广告", "观看广告", "立即下载", "打开应用")
+        ) return null
         if (!allowDigit && text.any(Char::isDigit)) return null
         if (text.contains('¥') || text.contains('￥') || text.endsWith("元")) return null
         val isWithdrawalName = text.startsWith("零钱提现")
