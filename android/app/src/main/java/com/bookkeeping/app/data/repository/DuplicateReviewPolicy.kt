@@ -14,10 +14,18 @@ object DuplicateReviewPolicy {
 
     fun shouldFlag(existing: TransactionEntity?, candidate: TransactionEntity): Boolean {
         if (existing == null) return false
+        if (samePlatformDistinctOrders(existing, candidate)) return false
         return existing.amountCents == candidate.amountCents &&
             existing.type == candidate.type &&
             existing.currency == candidate.currency &&
             abs(existing.timestamp - candidate.timestamp) <= WINDOW_MS
+    }
+
+    private fun samePlatformDistinctOrders(existing: TransactionEntity, candidate: TransactionEntity): Boolean {
+        if (existing.source != candidate.source || existing.source !in setOf("WECHAT", "ALIPAY")) return false
+        val a = existing.sourceTransactionId?.trim()?.takeIf(String::isNotEmpty) ?: return false
+        val b = candidate.sourceTransactionId?.trim()?.takeIf(String::isNotEmpty) ?: return false
+        return !a.equals(b, ignoreCase = true)
     }
 
     /**

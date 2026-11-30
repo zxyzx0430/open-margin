@@ -50,7 +50,12 @@ object DuplicateResolver {
         }
 
         val sameAmountAndDirection = existing.filter {
-            it.amountCents == candidate.amountCents && it.type == candidate.type
+            val previousId = it.sourceTransactionId?.trim()?.takeIf(String::isNotBlank)
+            // Distinct strong IDs from the same provider establish two real
+            // transactions, even when merchant, amount and time are identical.
+            val distinctSameProvider = it.source == candidate.source &&
+                candidateTxId != null && previousId != null && candidateTxId.trim() != previousId
+            !distinctSameProvider && it.amountCents == candidate.amountCents && it.type == candidate.type
         }
         if (sameAmountAndDirection.isEmpty()) return Result(Decision.NEW)
 
