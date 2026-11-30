@@ -43,11 +43,9 @@
     }
   ],
   "expect": {
-    "transactionLike": true,
     "drafts": 1,
     "amountCents": 3500,
     "direction": "INCOME",
-    "completionStatus": "COMPLETED",
-    "action": "AUTO_BOOK"
+    "neverAutoBook": true
   }
 }

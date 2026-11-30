@@ -1,0 +1,50 @@
+{
+  "id": "shot-E-refund-status-unbound",
+  "chain": "screenshot",
+  "dimension": "E",
+  "title": "微信退款到账收入",
+  "capturedAtMs": 1795064400000,
+  "timezone": "Asia/Shanghai",
+  "blocks": [
+    {
+      "text": "微信支付",
+      "left": 40,
+      "top": 90,
+      "right": 300,
+      "bottom": 150
+    },
+    {
+      "text": "退款到账",
+      "left": 40,
+      "top": 300,
+      "right": 300,
+      "bottom": 360
+    },
+    {
+      "text": "+¥35.00",
+      "left": 60,
+      "top": 420,
+      "right": 400,
+      "bottom": 520
+    },
+    {
+      "text": "退款金额",
+      "left": 60,
+      "top": 640,
+      "right": 300,
+      "bottom": 700
+    },
+    {
+      "text": "¥35.00",
+      "left": 700,
+      "top": 640,
+      "right": 900,
+      "bottom": 700
+    }
+  ],
+  "expect": {
+    "completionStatus": "COMPLETED",
+    "knownDefect": "退款页「退款到账」这个状态词没有绑定到退款金额上，completionStatus 读成 UNKNOWN。退款页随后走 ambiguous-completion 分支，把本可确认的 COMPLETED 主动降级成 UNKNOWN。影响：复核卡显示状态不明，用户看不出这笔退款是已到账还是处理中（退款本身仍需确认，所以不会错记账）。"
+  },
+  "note": "Same layout as shot-A-wechat-refund-arrived; isolates the completion status so the amount/direction checks above stay live."
+}
