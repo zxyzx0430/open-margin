@@ -157,3 +157,26 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
 
+val evalReportOut = providers.gradleProperty("evalReportOut")
+tasks.withType<Test>().configureEach {
+    val evaluator = "com.bookkeeping.app.eval.OpenMarginEvalRunnerTest"
+    if (name == "testDebugUnitTest" && evalReportOut.isPresent) {
+        val report = rootProject.file(evalReportOut.get()).absoluteFile
+        val datasets = rootProject.file("../evals/datasets")
+        val revision = providers.exec {
+            workingDir(rootProject.projectDir)
+            commandLine("git", "rev-parse", "HEAD")
+        }.standardOutput.asText.map { it.trim() }
+        filter.includeTestsMatching(evaluator)
+        inputs.dir(datasets)
+        inputs.property("evalCommit", revision)
+        outputs.file(report)
+        systemProperty("openMargin.eval.out", report.path)
+        systemProperty("openMargin.eval.datasets", datasets.absolutePath)
+        systemProperty("openMargin.eval.commit", revision.get())
+        outputs.upToDateWhen { false }
+        outputs.cacheIf { false }
+    } else {
+        filter.excludeTestsMatching(evaluator)
+    }
+}

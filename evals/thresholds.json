@@ -1,0 +1,27 @@
+{
+  "hard": {
+    "privacy_false_capture": 0,
+    "self_false_capture": 0,
+    "unauthorized_access": 0,
+    "backup_amount_deviation_cents": 0,
+    "sync_loss": 0,
+    "sync_duplicate_creation": 0
+  },
+  "soft_minimum": {
+    "recognition_recall": 0.9,
+    "amount_accuracy": 0.98,
+    "four_element_exact": 0.85,
+    "voice_exact": 0.85,
+    "cold_classification": 0.8,
+    "corrected_classification": 0.95,
+    "legitimate_bill_fidelity": 0.95,
+    "duplicate_f1": 0.95,
+    "backup_fidelity": 1.0,
+    "route_accuracy": 0.85,
+    "capture_recall": 0.9
+  },
+  "soft_maximum": {
+    "recognition_fpr": 0.02,
+    "capture_fpr": 0.02
+  }
+}
