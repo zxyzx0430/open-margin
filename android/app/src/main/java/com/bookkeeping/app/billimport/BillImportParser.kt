@@ -51,7 +51,7 @@ object BillImportParser {
             "paymentmethod", "payment",
         ),
         "category" to setOf(
-            "交易分类", "分类", "类别",
+            "交易分类", "分类", "类别", "一级分类",
             "category",
         ),
         "subCategory" to setOf(
@@ -145,7 +145,7 @@ object BillImportParser {
             )
 
         val headerRow = rows[header.rowIndex]
-        val source = detectSource(fileName, headerRow)
+        val source = detectSource(fileName, headerRow, rows.take(header.rowIndex))
         val columns = header.columns
         val openMarginExport = isOpenMarginExport(headerRow, columns)
         val previewRows = mutableListOf<BillPreviewRow>()
@@ -443,12 +443,30 @@ object BillImportParser {
     private fun value(row: List<String>, index: Int): String =
         if (index < 0) "" else row.getOrNull(index)?.trim().orEmpty()
 
-    private fun detectSource(fileName: String?, headerRow: List<String>): BillSource {
+    private fun detectSource(
+        fileName: String?,
+        headerRow: List<String>,
+        preamble: List<List<String>> = emptyList(),
+    ): BillSource {
         val headers = headerRow.map(::normalizeHeader).toSet()
+        // Native provider-specific columns are strong evidence. Generic order IDs
+        // also appear in third-party exports and cannot identify Alipay alone.
         if ("商户单号" in headers) return BillSource.WECHAT
-        if ("商家订单号" in headers || "交易订单号" in headers || "交易分类" in headers) {
+        if ("商家订单号" in headers || ("交易分类" in headers && "交易对方" in headers)) {
             return BillSource.ALIPAY
         }
+        val branded = preamble.asSequence().filter { it.count(String::isNotBlank) == 1 }
+            .map { it.first(String::isNotBlank).trim() }
+            .mapNotNull { line ->
+                val heading = line.trimStart('﻿').lowercase(Locale.ROOT)
+                when {
+                    Regex("^(钱迹|qianji)(?:记账)?(?:账单)?(?:导出|明细|记录)").containsMatchIn(heading) -> BillSource.QIANJI
+                    Regex("^(一木记账|一木|yimu)(?:账单)?(?:导出|明细|记录)").containsMatchIn(heading) -> BillSource.YIMU
+                    Regex("^(鲨鱼记账|鲨鱼|shark)(?:账单)?(?:导出|明细|记录)").containsMatchIn(heading) -> BillSource.SHARK
+                    else -> null
+                }
+            }.distinct().toList()
+        if (branded.size == 1) return branded.single()
         if (isQianjiHeaders(headers)) return BillSource.QIANJI
         if (isYimuHeaders(headers)) return BillSource.YIMU
         if (isSharkHeaders(headers)) return BillSource.SHARK
@@ -460,6 +478,7 @@ object BillImportParser {
         if ("qianji" in lower || "钱迹" in name) return BillSource.QIANJI
         if ("yimu" in lower || "一木" in name) return BillSource.YIMU
         if ("shark" in lower || "鲨鱼" in name) return BillSource.SHARK
+        if ("交易订单号" in headers || "交易分类" in headers) return BillSource.ALIPAY
         return BillSource.UNKNOWN
     }
 
