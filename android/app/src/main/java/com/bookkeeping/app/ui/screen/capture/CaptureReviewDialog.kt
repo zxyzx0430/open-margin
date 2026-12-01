@@ -657,6 +657,17 @@ private fun CaptureCandidateCard(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
+            // 只陈述采集事实：平台/通道已知就写出来，商户为空才说未识别；不猜商户。
+            Text(
+                text = PendingSourceLabel.label(
+                    platform = candidate.paymentPlatform,
+                    intakeMethod = candidate.intakeMethod,
+                    merchantBlank = merchant.isBlank(),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = QingTextSecondary,
+                modifier = Modifier.fillMaxWidth(),
+            )
             if (candidate.merchantCandidates.size > 1) {
                 Text(
                     text = tr("候选：") + candidate.merchantCandidates.joinToString(" / "),

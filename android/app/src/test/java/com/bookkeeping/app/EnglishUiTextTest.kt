@@ -735,6 +735,24 @@ class EnglishUiTextTest {
     }
 
     @Test
+    fun pendingSourceLineLabelsTranslate() {
+        // 待确认卡片的「来源：微信页面识别 · 商户未识别」说明行，片段都必须有英文。
+        val expected = mapOf(
+            "来源：" to "Source: ",
+            "页面识别" to "Page recognition",
+            "通知" to "Notification",
+            "短信" to "SMS",
+            "截图" to "Screenshot",
+            "商户未识别" to "Merchant not recognized",
+            "未识别" to "Unknown",
+        )
+        expected.forEach { (source, translated) ->
+            assertTrue("Missing English UI label: $source", EnglishUiText.hasTranslation(source))
+            assertEquals(translated, EnglishUiText.translate(source))
+        }
+    }
+
+    @Test
     fun siteUpdateLabelsTranslate() {
         val expected = mapOf(
             "应用更新" to "App updates",
