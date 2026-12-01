@@ -753,6 +753,21 @@ class EnglishUiTextTest {
     }
 
     @Test
+    fun batteryAllowlistLabelsTranslate() {
+        val expected = mapOf(
+            "电池优化白名单" to "Battery optimization allowlist",
+            "未加入白名单，系统省电时可能限制后台采集" to
+                "Not allowlisted — battery saver may limit background capture",
+            "一键允许后台运行" to "Allow background running",
+            "已允许后台运行" to "Background running allowed",
+        )
+        expected.forEach { (source, translated) ->
+            assertTrue("Missing English UI label: $source", EnglishUiText.hasTranslation(source))
+            assertEquals(translated, EnglishUiText.translate(source))
+        }
+    }
+
+    @Test
     fun siteUpdateLabelsTranslate() {
         val expected = mapOf(
             "应用更新" to "App updates",
