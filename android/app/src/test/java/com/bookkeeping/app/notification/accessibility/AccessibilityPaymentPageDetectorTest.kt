@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class PaymentPageDetectorTest {
+class AccessibilityPaymentPageDetectorTest {
 
     private fun snapshot(packageName: String, vararg texts: String): ScreenSnapshot =
         ScreenSnapshot.of(
@@ -17,7 +17,7 @@ class PaymentPageDetectorTest {
         )
 
     private fun detect(packageName: String, vararg texts: String): PaymentPageDetection =
-        PaymentPageDetector.detect(
+        AccessibilityPaymentPageDetector.detect(
             packageName,
             snapshot(packageName, *texts),
             1_700_000_000_000L,
@@ -26,7 +26,7 @@ class PaymentPageDetectorTest {
     @Test
     fun wechatSuccessPageWithMerchantAmountAndOrderIsAccepted() {
         val result = detect(
-            PaymentPageDetector.PKG_WECHAT,
+            AccessibilityPaymentPageDetector.PKG_WECHAT,
             "微信支付",
             "支付成功",
             "赵一鸣",
@@ -44,7 +44,7 @@ class PaymentPageDetectorTest {
     @Test
     fun alipaySuccessPageIsAccepted() {
         val result = detect(
-            PaymentPageDetector.PKG_ALIPAY,
+            AccessibilityPaymentPageDetector.PKG_ALIPAY,
             "支付宝",
             "付款成功",
             "杭州游卡",
@@ -61,7 +61,7 @@ class PaymentPageDetectorTest {
     @Test
     fun marketingAmountsAreIgnoredWhenOneActualAmountExists() {
         val result = detect(
-            PaymentPageDetector.PKG_WECHAT,
+            AccessibilityPaymentPageDetector.PKG_WECHAT,
             "支付成功",
             "星巴克",
             "原价 ¥17.24",
@@ -77,7 +77,7 @@ class PaymentPageDetectorTest {
     @Test
     fun multipleActualAmountsAreRejected() {
         val result = detect(
-            PaymentPageDetector.PKG_WECHAT,
+            AccessibilityPaymentPageDetector.PKG_WECHAT,
             "支付成功",
             "商户 A",
             "¥15.24",
@@ -90,7 +90,7 @@ class PaymentPageDetectorTest {
     @Test
     fun failurePageIsRejected() {
         val result = detect(
-            PaymentPageDetector.PKG_WECHAT,
+            AccessibilityPaymentPageDetector.PKG_WECHAT,
             "支付失败",
             "商户 A",
             "¥15.24",
@@ -101,10 +101,10 @@ class PaymentPageDetectorTest {
 
     @Test
     fun passwordOrEditablePageIsRejectedEvenWithSuccessText() {
-        val password = PaymentPageDetector.detect(
-            PaymentPageDetector.PKG_WECHAT,
+        val password = AccessibilityPaymentPageDetector.detect(
+            AccessibilityPaymentPageDetector.PKG_WECHAT,
             ScreenSnapshot.of(
-                PaymentPageDetector.PKG_WECHAT,
+                AccessibilityPaymentPageDetector.PKG_WECHAT,
                 1L,
                 SnapshotNode(
                     children = listOf(
@@ -119,10 +119,10 @@ class PaymentPageDetectorTest {
         assertFalse(password.isSuccessPage)
         assertEquals("password field", password.reason)
 
-        val editable = PaymentPageDetector.detect(
-            PaymentPageDetector.PKG_ALIPAY,
+        val editable = AccessibilityPaymentPageDetector.detect(
+            AccessibilityPaymentPageDetector.PKG_ALIPAY,
             ScreenSnapshot.of(
-                PaymentPageDetector.PKG_ALIPAY,
+                AccessibilityPaymentPageDetector.PKG_ALIPAY,
                 1L,
                 SnapshotNode(
                     children = listOf(
@@ -141,7 +141,7 @@ class PaymentPageDetectorTest {
     @Test
     fun historyOrDetailPageWithoutSuccessStatusIsRejected() {
         val result = detect(
-            PaymentPageDetector.PKG_WECHAT,
+            AccessibilityPaymentPageDetector.PKG_WECHAT,
             "交易详情",
             "商户 A",
             "¥15.24",
@@ -153,7 +153,7 @@ class PaymentPageDetectorTest {
     @Test
     fun orderLabelWithoutNumericValueDoesNotCreateAnOrderId() {
         val result = detect(
-            PaymentPageDetector.PKG_WECHAT,
+            AccessibilityPaymentPageDetector.PKG_WECHAT,
             "支付成功",
             "商户 A",
             "¥15.24",
@@ -166,9 +166,9 @@ class PaymentPageDetectorTest {
 
     @Test
     fun pageIdentityIsStableForTheSameTextAndChangesWithNewText() {
-        val first = detect(PaymentPageDetector.PKG_WECHAT, "支付成功", "商户 A", "¥15.24")
-        val second = detect(PaymentPageDetector.PKG_WECHAT, "支付成功", "商户 A", "¥15.24")
-        val third = detect(PaymentPageDetector.PKG_WECHAT, "支付成功", "商户 B", "¥15.24")
+        val first = detect(AccessibilityPaymentPageDetector.PKG_WECHAT, "支付成功", "商户 A", "¥15.24")
+        val second = detect(AccessibilityPaymentPageDetector.PKG_WECHAT, "支付成功", "商户 A", "¥15.24")
+        val third = detect(AccessibilityPaymentPageDetector.PKG_WECHAT, "支付成功", "商户 B", "¥15.24")
         assertEquals(first.pageIdentity, second.pageIdentity)
         assertFalse(first.pageIdentity == third.pageIdentity)
         assertNotNull(first.pageIdentity)
