@@ -10,6 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * Raw input must survive verbatim.
@@ -95,6 +96,63 @@ class DiagnosticRawTextTest {
             RawLine(text = "只有这一行", top = 20),
         )))
         assertNull(DiagnosticRawText.ocrLines(emptyList()))
+    }
+
+    // ---- 3b. Page OCR fallback: engine reading order, not geometry --------
+
+    @Test
+    fun `page ocr lines keep the engine order one per line`() {
+        // The accessibility fallback holds the recogniser's reading order and no
+        // coordinates; re-sorting would move "¥5.00" onto another row.
+        val lines = listOf("支付成功", "¥5.00", "祐迎迎生鲜超市", "零钱", "完成")
+
+        val stored = DiagnosticRawText.ocrText(lines)
+
+        assertEquals("支付成功\n¥5.00\n祐迎迎生鲜超市\n零钱\n完成", stored)
+        // Order, not just presence: every line sits after the previous one.
+        var cursor = -1
+        lines.forEach { line ->
+            val at = stored!!.indexOf(line, cursor + 1)
+            assertTrue("`$line` must appear after the previous line, got: $stored", at > cursor)
+            cursor = at
+        }
+        assertEquals(5, stored!!.lines().size)
+    }
+
+    @Test
+    fun `page ocr joins every line instead of keeping only the first`() {
+        val stored = DiagnosticRawText.ocrText(listOf("第一行", "第二行", "第三行"))!!
+
+        // A producer that forgot to join would store one line only.
+        assertEquals(3, stored.lines().size)
+        assertTrue(stored.contains("第二行") && stored.contains("第三行"))
+    }
+
+    @Test
+    fun `page ocr drops blank lines but keeps the rest in order`() {
+        val stored = DiagnosticRawText.ocrText(listOf("支付成功", "   ", "", "¥5.00", "\t"))
+
+        assertEquals("支付成功\n¥5.00", stored)
+        assertFalse("no blank line may survive the join", stored!!.contains("\n\n"))
+    }
+
+    @Test
+    fun `page ocr with nothing recognised stores null rather than an empty string`() {
+        assertNull(DiagnosticRawText.ocrText(emptyList()))
+        assertNull(DiagnosticRawText.ocrText(listOf("", "  ", "\n")))
+    }
+
+    @Test
+    fun `page ocr text longer than the bound is truncated and marked`() {
+        val lines = (1..400).map { "第 $it 行 支付金额 ¥1.00" }
+
+        val stored = DiagnosticRawText.ocrText(lines)!!
+
+        assertTrue("must not exceed the raw bound", stored.length <= DiagnosticRawText.MAX_LENGTH)
+        assertTrue("must end with the truncation marker", stored.endsWith(DiagnosticRawText.TRUNCATED_MARK))
+        // The bound is not bypassed by joining first and storing the raw join.
+        assertEquals(DiagnosticRawText.MAX_LENGTH, stored.length)
+        assertTrue("the head of the page must survive verbatim", stored.startsWith("第 1 行 支付金额 ¥1.00\n第 2 行"))
     }
 
     // ---- 4. Screenshot: 4000-char bound carries a marker ---------------------
@@ -265,6 +323,46 @@ class DiagnosticRawTextTest {
             }
         }
     }
+
+    @Test
+    fun `the accessibility ocr fallback records the page text with its verdict`() {
+        // The pure-function tests above cannot see the call site: without this,
+        // deleting `rawText =` from PageRecognitionService brings back the
+        // unreproducible "did not identify transaction fields" report.
+        val relative = "src/main/java/com/bookkeeping/app/notification/accessibility/PageRecognitionService.kt"
+        val source = listOf(File(relative), File("app/$relative"), File("../app/$relative"))
+            .firstOrNull { it.isFile }
+            ?: throw AssertionError("$relative not found from ${File(".").absolutePath}")
+
+        val text = source.readText()
+        val detailsAt = text.indexOf("\"OCR did not identify one completed bill\"")
+        assertTrue("the no-candidate branch must keep its details string", detailsAt > 0)
+
+        val callAt = text.lastIndexOf("recordDiagnostic(", detailsAt)
+        assertTrue("that details string must belong to a recordDiagnostic call", callAt > 0)
+        val openParen = callAt + "recordDiagnostic".length
+        val arguments = text.substring(openParen, closingParen(text, openParen))
+
+        assertTrue(
+            "the no-candidate diagnostic must carry the recognised page text, got: $arguments",
+            arguments.contains("rawText = DiagnosticRawText."),
+        )
+    }
+}
+
+/** Index of the `)` that closes the `(` at [openIndex], counting nesting. */
+private fun closingParen(text: String, openIndex: Int): Int {
+    var depth = 0
+    for (index in openIndex until text.length) {
+        when (text[index]) {
+            '(' -> depth++
+            ')' -> {
+                depth--
+                if (depth == 0) return index
+            }
+        }
+    }
+    throw AssertionError("unbalanced parentheses from index $openIndex")
 }
 
 private fun event(

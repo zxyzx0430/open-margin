@@ -242,6 +242,19 @@ object DiagnosticRawText {
             )
         return store(ordered.joinToString("\n") { it.text.trim() })
     }
+
+    /**
+     * Verbatim OCR lines kept in the order the engine returned them.
+     *
+     * [ocrLines] re-sorts by geometry because it owns a block list; a caller
+     * that already holds the recogniser's reading order must not be re-sorted,
+     * or a value can be moved onto another row and make the page look wrong
+     * when it was read correctly. Blank entries are dropped so no empty line
+     * appears that the page never had, and [store] applies the same 4000-char
+     * bound as every other producer.
+     */
+    fun ocrText(lines: List<String>): String? =
+        store(lines.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n"))
 }
 
 /** One recognised line with its position; the data layer's copy of a TextBlock. */
