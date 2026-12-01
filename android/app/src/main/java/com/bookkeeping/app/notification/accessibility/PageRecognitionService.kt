@@ -1552,11 +1552,28 @@ open class PageRecognitionService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        // onInterrupt is delivered on the main thread, same as the callbacks that
+        // own these fields. The capture pipeline has no timeout: an interruption
+        // during an in-flight screenshot/coroutine can leave `capturing` true
+        // forever, so every later event would only be deferred and dropped.
+        // Reset to the working initial state; never disableSelf() (that would
+        // drop the user's accessibility grant) and there is no rebind API here.
+        val state = InterruptRecoveryState(
+            wasCapturing = capturing.get(),
+            hadDeferredEvent = deferredPageEvent != null,
+            hadInspectedPage = lastInspectedPage != null,
+        )
+        val recovery = InterruptRecoveryPolicy.decide(state)
+        if (recovery.clearCapturing) capturing.set(false)
+        if (recovery.clearDeferredEvent) deferredPageEvent = null
+        if (recovery.clearInspectedPage) lastInspectedPage = null
+        if (recovery.clearPageVisit) resetPageVisit()
         ServiceHealthLog.record(
             context = applicationContext,
             channel = ServiceHealthLog.CHANNEL_ACCESSIBILITY,
             event = ServiceHealthLog.EVENT_INTERRUPTED,
             summary = "页面识别服务被系统中断",
+            detail = recovery.detail,
         )
     }
 
