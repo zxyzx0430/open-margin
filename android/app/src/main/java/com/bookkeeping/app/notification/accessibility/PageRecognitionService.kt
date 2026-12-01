@@ -18,6 +18,7 @@ import com.bookkeeping.app.capture.success.PaymentPage
 import com.bookkeeping.app.capture.success.PaymentPageDetector as SuccessPageDetector
 import com.bookkeeping.app.capture.screenshot.ScreenshotReviewNotifier
 import com.bookkeeping.app.capture.screenshot.CandidateStorageIntakeKind
+import com.bookkeeping.app.data.diagnostics.DiagnosticRawText
 import com.bookkeeping.app.data.diagnostics.ServiceHealthLog
 import com.bookkeeping.app.data.diagnostics.TransactionDiagnosticInput
 import com.bookkeeping.app.data.diagnostics.TransactionDiagnostics
@@ -802,6 +803,13 @@ open class PageRecognitionService : AccessibilityService() {
                                                     else -> "OCR did not identify one completed bill"
                                                 },
                                                 outputSummary = "lines=${result.lines.size}, cards=${cards.size}",
+                                                // The page text the parser was given, one line per OCR
+                                                // line in engine order, so "did not identify transaction
+                                                // fields" can be told apart from "the wrong page was
+                                                // OCR'd". Nothing recognised yields null — never an
+                                                // invented payload — and DiagnosticRawText keeps the
+                                                // existing 4000-char bound.
+                                                rawText = DiagnosticRawText.ocrText(result.lines.map { it.text }),
                                             )
                                         }
                                     }
