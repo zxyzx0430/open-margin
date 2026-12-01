@@ -222,11 +222,14 @@ class WallosLedgerTests(unittest.TestCase):
         from zoneinfo import ZoneInfo
         tz=ZoneInfo("Asia/Shanghai")
         today=datetime.now(tz).replace(hour=12,minute=0,second=0,microsecond=0)
-        yesterday=today-timedelta(days=1)
+        # A second distinct day INSIDE the same calendar month as today. Plain
+        # "yesterday" breaks on the 1st: it lands in the previous month, so the
+        # month view would only see 2 rows. On the 1st the neighbour is the 2nd.
+        other_day=today-timedelta(days=1) if today.day>1 else today+timedelta(days=1)
         month=today.strftime("%Y-%m")
         for i, (date,amount,category,merchant,currency) in enumerate([
              (today,350,"FOOD","食堂 100% 满意","CNY"),
-             (yesterday,700,"SHOPPING","购物","CNY"),
+             (other_day,700,"SHOPPING","购物","CNY"),
              (today,1999,"OTHER","software","USD"),
         ]):
             p=self.payload()
@@ -242,10 +245,15 @@ class WallosLedgerTests(unittest.TestCase):
         self.assertEqual(len(j["items"]),3)
         self.assertEqual(sum(x["total_cents"] for x in j["totals"] if x["currency"]=="CNY"),1050)
         self.assertEqual(sum(x["total_cents"] for x in j["today_totals"] if x["currency"]=="CNY"),350)
-        self.assertEqual(sum(x["total_cents"] for x in j["last7_totals"] if x["currency"]=="CNY"),1050)
+        # last7_totals is a trailing window ENDING TOMORROW, anchored to the real
+        # today rather than to the month, so a future-dated row cannot count.
+        # Only the 1st-of-month branch above places other_day in the future.
+        self.assertEqual(sum(x["total_cents"] for x in j["last7_totals"] if x["currency"]=="CNY"),
+                         1050 if other_day<=today else 350,
+                         "last7 is [today-6d, tomorrow): a future row must not count")
         daily={x["day"]:x["total_cents"] for x in j["daily_totals"] if x["currency"]=="CNY"}
         self.assertEqual(daily[today.strftime("%Y-%m-%d")],350)
-        self.assertEqual(daily[yesterday.strftime("%Y-%m-%d")],700)
+        self.assertEqual(daily[other_day.strftime("%Y-%m-%d")],700)
         filtered=self.client.get(self.url+"month",params={**base,"day":today.strftime("%Y-%m-%d"),"category":"FOOD","q":"100%"},headers=self.headers)
         self.assertEqual(filtered.status_code,200,filtered.text)
         self.assertEqual(len(filtered.json()["items"]),1)
