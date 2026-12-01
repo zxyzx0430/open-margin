@@ -760,16 +760,40 @@ class ScreenshotIntakeCoordinator private constructor(
             category = category,
             evidenceImageName = evidenceImageName,
         )
-        val attemptId = current.diagnosticAttemptId ?: TransactionDiagnostics.newAttemptId()
+        // 确认是又一次独立的写入尝试：用户可能隔几天才在待确认列表里点「记入」。
+        // 复用候选采集时的 attemptId 会把“等待了几天”算进同一条诊断链路的耗时
+        // （现场：duration=3837 min 23 s），所以这里永远开一个新的 attempt。
+        val attemptId = TransactionDiagnostics.newAttemptId()
+        // 可追溯性：callSite 带上来源候选 id，候选记录里仍保留原采集 attemptId。
+        val callSite = "ScreenshotIntakeCoordinator.confirmCandidate (from ${current.candidateId})"
         val result = try {
             when {
-                writer != null -> writer.confirm(entity, attemptId)
+                writer != null -> {
+                    // writer seam 只接收 attemptId，没有 callSite 可传：调用前先记一条
+                    // 诊断把来源候选钉住，确认链路仍可回溯（只写诊断，不碰账本）。
+                    recordStep(
+                        attemptId = attemptId,
+                        stage = TransactionDiagnostics.STAGE_SAVE,
+                        result = TransactionDiagnostics.RESULT_STARTED,
+                        details = "Confirming pending candidate",
+                        callSite = callSite,
+                        inputSummary = DiagnosticSummary.amountWithMerchant(
+                            amount = DiagnosticSummary.amount(
+                                type = current.direction,
+                                amountCents = current.amountCents ?: 0L,
+                            ),
+                            merchant = merchant,
+                        ),
+                        outputSummary = "来源候选 ${current.candidateId} · 原采集链路 ${current.diagnosticAttemptId ?: "无"}",
+                    )
+                    writer.confirm(entity, attemptId)
+                }
                 repository != null -> repository.insertIfNotDuplicateResult(
                     transaction = entity,
                     notifySuccess = false,
                     diagnosticInput = TransactionDiagnosticInput(
                         attemptId = attemptId,
-                        callSite = "ScreenshotIntakeCoordinator.confirmCandidate",
+                        callSite = callSite,
                     ),
                     crossSourceWindowMs = CrossSourceDuplicatePolicy.SCREENSHOT_WINDOW_MS,
                     // 用户已经确认「这笔要记」：跨通道命中的同一笔直接补全字段，
@@ -803,7 +827,7 @@ class ScreenshotIntakeCoordinator private constructor(
                         stage = TransactionDiagnostics.STAGE_DEDUP,
                         result = TransactionDiagnostics.RESULT_WARNING,
                         details = "Cross-channel match could not be merged; kept for confirmation",
-                        callSite = "ScreenshotIntakeCoordinator.confirmCandidate",
+                        callSite = callSite,
                         inputSummary = DiagnosticSummary.amountWithMerchant(
                             amount = DiagnosticSummary.amount(
                                 type = current.direction,
@@ -825,7 +849,7 @@ class ScreenshotIntakeCoordinator private constructor(
                     attemptId = attemptId,
                     code = "LEDGER_WRITE_FAILED",
                     cause = result.cause,
-                    callSite = "ScreenshotIntakeCoordinator.confirmCandidate",
+                    callSite = callSite,
                 )
                 ConfirmationResult.FAILED
             }
