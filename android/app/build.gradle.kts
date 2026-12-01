@@ -14,8 +14,8 @@ android {
         applicationId = "com.bookkeeping.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 63
-        versionName = "1.48.2"
+        versionCode = 64
+        versionName = "1.48.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["openMarginProfileable"] = "false"
