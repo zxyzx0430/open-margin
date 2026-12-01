@@ -144,7 +144,7 @@ CaptureCoordinator
 
 - `notification/accessibility/SuccessPageCaptureService.kt`：独立可选服务；主服务保持 `isAccessibilityTool=true`，兼容入口单独声明。
 - `notification/accessibility/CompatibilityAccessibilityService.kt`：可选兼容入口，类名按 Phase 0A 结论决定是否使用 `com.google.android.accessibility.selecttospeak.SelectToSpeakService`；默认不启用。
-- `notification/accessibility/PaymentPageDetector.kt`：纯规则，识别微信/支付宝成功页、成功状态、唯一金额、订单号、敏感页拒绝。
+- `notification/accessibility/AccessibilityPaymentPageDetector.kt`：纯规则，识别微信/支付宝成功页、成功状态、唯一金额、订单号、敏感页拒绝。
 - `notification/accessibility/AccessibilitySnapshot.kt`：扩展 `SnapshotNode` 保存 `boundsInScreen`、`windowId`、`className`、`isEditable`、`isPassword`。
 - `notification/accessibility/ScreenCaptureService.kt`：`canTakeScreenshot`、窗口归属校验、截图队列；只对通过安全检查的页面截图。
 - `ocr/OcrEngine.kt` + `ocr/PaddleOcrEngine.kt` / `ocr/MlKitOcrEngine.kt`：统一接口，Phase 0B 选型。

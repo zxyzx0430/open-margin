@@ -143,8 +143,8 @@ open class PageRecognitionService : AccessibilityService() {
     private fun handleEvent(event: AccessibilityEvent) {
         if (!serviceConnected) return
         val packageName = event.packageName?.toString() ?: return
-        if (packageName != PaymentPageDetector.PKG_WECHAT &&
-            packageName != PaymentPageDetector.PKG_ALIPAY
+        if (packageName != AccessibilityPaymentPageDetector.PKG_WECHAT &&
+            packageName != AccessibilityPaymentPageDetector.PKG_ALIPAY
         ) return
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
@@ -480,7 +480,7 @@ open class PageRecognitionService : AccessibilityService() {
         // Success-page fallback is part of the same pipeline. A page that already
         // produced a known non-final card must never be reinterpreted as success.
         if (rawCards.isNotEmpty()) return
-        val detection = PaymentPageDetector.detect(packageName, snapshot, now)
+        val detection = AccessibilityPaymentPageDetector.detect(packageName, snapshot, now)
         if (!detection.isSuccessPage) {
             if (BuildConfig.DEBUG) {
                 Log.v(TAG, "skip reason=${detection.reason} identity=${detection.pageIdentity}")

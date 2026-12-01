@@ -43,7 +43,7 @@ internal object CaptureEval {
         val page = PaymentPage(pkg, 1, activity, texts, input.optBoolean("editable"))
         val sensitive = CapturePrivacy.sensitive(page)
         val active = ActivePaymentDetector.detect(page)
-        val layout = PaymentPageDetector.detect(pkg, snapshot, EVAL_TIME)
+        val layout = AccessibilityPaymentPageDetector.detect(pkg, snapshot, EVAL_TIME)
         val activityBlocked = PageActivityGuard.isChatOrHomePage(pkg, activity, texts.joinToString("\n"))
         val privacyBlocked = sensitive || nodes.any { it.password || it.editable }
         val blocked = privacyBlocked || activityBlocked

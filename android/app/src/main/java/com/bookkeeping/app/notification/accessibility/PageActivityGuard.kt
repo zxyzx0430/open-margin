@@ -38,7 +38,7 @@ object PageActivityGuard {
         if (containsGroupCollectionWithoutOwnPayment(pageText)) return true
         val activityName = activity.lowercase()
         return when (packageName) {
-            PaymentPageDetector.PKG_WECHAT -> when {
+            AccessibilityPaymentPageDetector.PKG_WECHAT -> when {
                 WECHAT_CHAT_ACTIVITIES.any { activityName.contains(it) } -> true
                 WECHAT_CONTAINER_ACTIVITIES.any { activityName.contains(it) } ->
                     !looksLikeStrongPaymentResult(pageText)
@@ -49,7 +49,7 @@ object PageActivityGuard {
                 looksLikeWechatArticle(pageText) -> true
                 else -> false
             }
-            PaymentPageDetector.PKG_ALIPAY -> when {
+            AccessibilityPaymentPageDetector.PKG_ALIPAY -> when {
                 ALIPAY_HOME_ACTIVITIES.any { activityName.contains(it) } -> true
                 // Sub-pages keep the tab bar, so a strong result page wins over it.
                 looksLikeAlipayTabShell(pageText) -> !looksLikeStrongPaymentResult(pageText)

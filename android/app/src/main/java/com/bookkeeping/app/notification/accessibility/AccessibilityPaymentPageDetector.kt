@@ -1,5 +1,7 @@
 package com.bookkeeping.app.notification.accessibility
 
+import com.bookkeeping.app.capture.merchant.MerchantTextRules
+
 /**
  * Pure rules for a supported WeChat/Alipay payment-success page.
  *
@@ -17,7 +19,7 @@ data class PaymentPageDetection(
     val pageIdentity: String,
 )
 
-object PaymentPageDetector {
+object AccessibilityPaymentPageDetector {
     const val PKG_WECHAT = "com.tencent.mm"
     const val PKG_ALIPAY = "com.eg.android.AlipayGphone"
 
@@ -130,6 +132,9 @@ object PaymentPageDetector {
                 text.contains("商户单号") || text.contains("订单编号") ||
                 text.contains("交易号")
             ) continue
+            // Shared with the OCR card path. Without this the node path accepted
+            // button labels such as 更多 / 转入 / 交纳确认 as merchant names.
+            if (!MerchantTextRules.isMerchantCandidate(text)) continue
             result += text.take(40)
             if (result.size >= 5) break
         }
