@@ -1555,7 +1555,12 @@ private fun RomGuideCard() {
                 Text(
                     text = tr("小米、华为、OPPO、vivo 等国产 ROM 默认会激进省电，把不常用的 app 进程彻底杀掉，") +
                            tr("导致支付通知到达时本应用没法被系统拉起，漏抓账单。") +
-                           tr("需要手动把本应用加进各家的「允许后台运行」/「自启动」白名单。"),
+                           tr("需要手动把本应用同时加进各家的「自启动」和「允许后台运行」两份白名单——只开其中一项通常不够。"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = tr("部分机型即使开启了上述开关，系统仍可能回收页面识别服务；日志里会出现「页面识别服务被系统中断」。这种情况下请同时确认自启动与耗电管理都已允许。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1572,11 +1577,11 @@ private fun RomGuideCard() {
         )
         RomEntry(
             brand = tr("OPPO / 一加 / realme"),
-            path = tr("设置 → 电池 → 应用耗电管理 → 找到本应用 → 允许后台运行 + 允许关联启动"),
+            path = tr("设置 → 电池 → 应用耗电管理 → 找到本应用 → 允许后台运行（部分版本叫「允许完全后台行为」）+ 允许关联启动（本页若有「自启动」一并打开）；再到「设置 → 应用 → 应用启动管理」允许自启动（部分版本在：手机管家 → 权限隐私 → 自启动管理）"),
         )
         RomEntry(
             brand = "vivo / iQOO",
-            path = tr("设置 → 电池 → 后台应用管理 → 找到本应用 → 允许后台运行"),
+            path = tr("设置 → 电池 → 后台耗电管理（部分版本叫「后台应用管理」）→ 找到本应用 → 允许后台运行 / 允许后台高耗电；再到 i管家 → 应用管理 → 权限管理 → 自启动 → 允许自启动"),
         )
         RomEntry(
             brand = tr("三星"),
