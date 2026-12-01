@@ -1,5 +1,7 @@
 package com.bookkeeping.app.capture.merchant
 
+import com.bookkeeping.app.notification.accessibility.AmountText
+
 /**
  * One shared rule set for deciding whether a piece of on-screen text may be a
  * merchant name.
@@ -14,9 +16,14 @@ package com.bookkeeping.app.capture.merchant
  *
  * Android-free on purpose so it can be unit tested on the JVM.
  *
- * The amount check below is this object's own judgement, deliberately not
- * delegated to any detector's amount parser: the rule only has to answer "does
- * this line look like money rather than a name".
+ * The amount check delegates to [AmountText.parseCents] — the same parser the
+ * gate and the ledger use. It used to be this object's own "does this look like
+ * money" regex, which required the whole line to be a bare amount. Real pages
+ * print `金额  ¥64.72`, so that regex matched nothing and the amount line was
+ * accepted as a merchant name; on `待对方收款` / `交易关闭` cards the card then
+ * looked complete and an unfinished or closed transaction got booked. Asking the
+ * real parser "is there a number with ¥ or 元 anywhere in this line" is the only
+ * way the rule and the ledger can agree on what money looks like.
  */
 object MerchantTextRules {
 
@@ -93,11 +100,6 @@ object MerchantTextRules {
         """(?:今天|昨天|前天|星期[一二三四五六日天]|周[一二三四五六日天]|\d{1,2}[:：]\d{2}|\d{4}[-/年]\d{1,2}[-/月]\d{1,2}|\d{1,2}月\d{1,2}日)""",
     )
 
-    /** A bare amount line, e.g. `¥13.00`, `-13.00`, `13.00`, `13 元`. */
-    private val AMOUNT_LIKE = Regex(
-        """^(?:[¥￥]\s*[+-]?|[+-]?\s*[¥￥]?)\s*\d[\d,]*(?:\.\d{1,2})?\s*(?:元)?$""",
-    )
-
     /** Pure host name such as `tuan.12355.net`: a platform, not a merchant. */
     private val HOST_LIKE = Regex("""^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$""")
 
@@ -112,7 +114,9 @@ object MerchantTextRules {
         if (trimmed in UI_ACTIONS || trimmed.endsWith("按钮")) return false
         if (ACTION_SUFFIXES.any { trimmed.endsWith(it) }) return false
         if (RELATIVE_TIME.matches(trimmed)) return false
-        if (AMOUNT_LIKE.matches(trimmed)) return false
+        // Delegated on purpose (see the KDoc): a line that parses as money
+        // anywhere — `金额  ¥64.72`, `实付 ¥3.07` — is an amount row, not a name.
+        if (AmountText.parseCents(trimmed) != null) return false
         if (ONLY_PUNCT_OR_NUMBERS.matches(text)) return false
         if (MONTH_HEADER.matches(text)) return false
         if (TIME.containsMatchIn(text)) return false
