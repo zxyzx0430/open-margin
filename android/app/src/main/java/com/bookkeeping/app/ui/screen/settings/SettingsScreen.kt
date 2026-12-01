@@ -146,6 +146,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.bookkeeping.app.notification.NotificationListenerHelper
+import com.bookkeeping.app.notification.BatteryOptimizationPolicy
 import com.bookkeeping.app.rom.DeviceRomDetector
 import com.bookkeeping.app.rom.RomSettingsKind
 import com.bookkeeping.app.rom.RomSettingsLauncher
@@ -238,6 +239,9 @@ fun SettingsScreen(
     var exportInProgress by remember { mutableStateOf(false) }
     var permissionRefreshKey by remember { mutableStateOf(0) }
     var permissionsExpanded by rememberSaveable { mutableStateOf(false) }
+    var batteryOptimizationMissing by remember {
+        mutableStateOf(AutomationStatus.batteryOptimizationMissing(context))
+    }
     val settingsListState = rememberLazyListState()
     val titleCollapse = rememberQingTitleCollapseState(settingsListState)
 
@@ -314,6 +318,8 @@ fun SettingsScreen(
                         syncPrefs.getString("token", ""),
                     )
                     syncHost = endpointHost(syncPrefs.getString("url", ""))
+                    batteryOptimizationMissing =
+                        AutomationStatus.batteryOptimizationMissing(context)
                 }
                 delay(5_000L)
             }
@@ -547,6 +553,15 @@ fun SettingsScreen(
                     )
                 }
             }
+            item(key = "battery_allowlist") {
+                BatteryAllowlistCard(
+                    missing = batteryOptimizationMissing,
+                    onRequest = {
+                        requestBatteryOptimizationAllowlist(context)
+                        permissionRefreshKey++
+                    },
+                )
+            }
             item(key = "about_update") {
                 AboutUpdateCard(
                     onOpenAbout = { detailDialog = "about" },
@@ -754,6 +769,38 @@ private fun openAppDetailsSettings(context: Context) {
             ),
         )
     }
+}
+
+/**
+ * 尝试打开一个系统设置页，返回是否真的打开了。
+ *
+ * 判据是 `startActivity` 有没有抛异常，而不是 `resolveActivity`：Android 11+ 的包可见性
+ * 会把部分可用的系统设置页误报成「不可解析」，拿它当门禁会让这台机器永远进不去。
+ * 真没有这一档设置页时，`startActivity` 会抛 `ActivityNotFoundException`，交给下一档。
+ */
+private fun tryLaunchSettings(context: Context, intent: Intent): Boolean =
+    runCatching { context.startActivity(intent) }.isSuccess
+
+/**
+ * 只在用户主动点「一键允许后台运行」时调用，启动时不申请。
+ *
+ * 逐级退让，任何一步失败都不影响下一步，也不崩：
+ * 1. 系统原生「忽略电池优化」申请框（manifest 里有 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS）；
+ * 2. 「电池优化」列表页，用户自己在里面找到本应用；
+ * 3. 应用信息页，至少让用户能改省电策略。
+ */
+private fun requestBatteryOptimizationAllowlist(context: Context) {
+    val requestIntent = Intent(
+        BatteryOptimizationPolicy.requestIntentAction(),
+        Uri.parse(BatteryOptimizationPolicy.dataUri(context.packageName)),
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (tryLaunchSettings(context, requestIntent)) return
+
+    val listIntent = Intent(BatteryOptimizationPolicy.fallbackIntentAction())
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (tryLaunchSettings(context, listIntent)) return
+
+    openAppDetailsSettings(context)
 }
 
 @Composable
@@ -1510,6 +1557,58 @@ private fun AccessibilityCard(
 private fun formatHealthTime(timestampMs: Long): String =
     if (timestampMs <= 0L) tr("尚无记录")
     else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(timestampMs))
+
+/**
+ * 「电池优化白名单」入口。
+ *
+ * 只检测、不自动弹框：未加入时显示一个按钮，点了才申请；已加入时只写一行状态，
+ * 不再显示按钮。和「国产 ROM 后台白名单」那张卡并列，两者互补——这里管系统级
+ * 电池优化（原生 Android / 部分 ROM），那里管各家的自启动与省电策略。
+ */
+@Composable
+private fun BatteryAllowlistCard(missing: Boolean, onRequest: () -> Unit) {
+    SettingsGroupCard {
+        if (missing) {
+            SettingsStatusRow(
+                icon = Icons.Filled.Warning,
+                title = tr("电池优化白名单"),
+                subtitle = tr("未加入白名单，系统省电时可能限制后台采集"),
+                statusText = tr("未允许"),
+                tone = StatusTone.WARNING,
+            )
+            SettingsRowDivider()
+            FilledTonalButton(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                onClick = onRequest,
+            ) {
+                Text(tr("一键允许后台运行"), maxLines = 1)
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = tr("电池优化白名单"),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = tr("已允许后台运行"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = QingIncome,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun RomGuideCard() {
