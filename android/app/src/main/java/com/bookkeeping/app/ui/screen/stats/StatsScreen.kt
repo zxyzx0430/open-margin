@@ -11,6 +11,7 @@ import com.bookkeeping.app.ui.components.QingLargeTitle
 import com.bookkeeping.app.ui.components.LocalQingChromeOverlap
 
 import com.bookkeeping.app.ui.components.WalletCardSurface
+import com.bookkeeping.app.ui.motion.QingMotion
 import com.bookkeeping.app.ui.theme.QingAmountIncome
 import com.bookkeeping.app.ui.theme.QingAmountExpense
 import com.bookkeeping.app.ui.theme.QingTypeTokens
@@ -1479,6 +1480,14 @@ private fun SubscriptionForecastBarChart(
 
 private fun MonthlyForecastPoint.totalCentsOrZero(): Long = totalCnyCents.coerceAtLeast(0L)
 
+/**
+ * KPI 数字开始计数前的等待。
+ *
+ * 切 Tab 时内容有 160ms 的滑入 + 淡入，如果数字同时开滚，会显得「页面还没停稳、
+ * 数字先跑了」。160ms 动画 + 40ms 缓冲，等切换落定再从头数。
+ */
+private const val KpiCountStartDelayMs = 200L
+
 @Composable
 private fun StatsSummaryCard(
     totalCents: Long,
@@ -1518,6 +1527,7 @@ private fun StatsSummaryCard(
             style = QingTypeTokens.heroAmount,
             color = totalColor,
             fontWeight = FontWeight.Bold,
+            startDelayMillis = KpiCountStartDelayMs,
         )
         Row(
             modifier = Modifier
@@ -1538,6 +1548,7 @@ private fun StatsSummaryCard(
                     color = qingColors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Start,
+                    startDelayMillis = KpiCountStartDelayMs,
                 )
             }
             SummaryMetric(
@@ -1553,6 +1564,7 @@ private fun StatsSummaryCard(
                     color = if (balanceCents >= 0) QingAmountIncome else QingAmountExpense,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Start,
+                    startDelayMillis = KpiCountStartDelayMs,
                     formatter = { cents ->
                         (if (balanceCents >= 0) "+" else "−") + formatCny(cents)
                     },
@@ -1711,6 +1723,9 @@ private fun ComparisonValue(comparison: MonthComparison, type: TransactionType) 
         percentChange = comparison.percentChange,
         isExpense = type == TransactionType.EXPENSE,
         label = "",
+        // 数字本身要等 200ms 才开滚、滚 800ms，徽章再叠在它后面弹入；
+        // 否则会出现「百分比已经出来了，金额还在数」的因果倒置。
+        startDelayMillis = (KpiCountStartDelayMs + QingMotion.durationKpi).toInt(),
         animationKey = comparison,
     )
 }
