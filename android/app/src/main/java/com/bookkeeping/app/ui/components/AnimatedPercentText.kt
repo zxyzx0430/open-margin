@@ -56,7 +56,11 @@ fun AnimatedPercentText(
         }
         if (startDelayMillis > 0L) delay(startDelayMillis)
         var lastEmitNanos = 0L
-        animate(0f, targetPercent.toFloat(), QingMotion.kpiTween(false)) { value, _ ->
+        animate(
+            initialValue = 0f,
+            targetValue = targetPercent.toFloat(),
+            animationSpec = QingMotion.kpiTween<Float>(false),
+        ) { value, _ ->
             val now = System.nanoTime()
             if (now - lastEmitNanos >= 40_000_000L) {
                 lastEmitNanos = now
