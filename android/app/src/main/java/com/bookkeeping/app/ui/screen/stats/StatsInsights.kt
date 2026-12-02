@@ -38,6 +38,8 @@ data class MonthPace(
     val totalDays: Int,
     /** 时间进度 = elapsedDays / totalDays，范围 [0,1]。1.0 表示这个月已经过完。 */
     val timeRatio: Float,
+    /** 已花金额（分），负数已夹到 0。原样带出来，避免 UI 用 spendRatio × budget 反推产生浮点误差。 */
+    val spentCents: Long,
     /** 预算使用率 = 已花 / 月预算。月预算未设置（<= 0）时为 null——没有分母就不该编一个 0% 出来。 */
     val spendRatio: Float?,
     /** 是否「花超了时间进度」：spendRatio 存在且大于 timeRatio。预算未设置时恒为 false。 */
@@ -70,6 +72,7 @@ fun computeMonthPace(
             elapsedDays = 0,
             totalDays = 0,
             timeRatio = 0f,
+            spentCents = spentCents.coerceAtLeast(0L),
             spendRatio = spendRatio,
             overPace = spendRatio != null && spendRatio > 0f,
         )
@@ -83,6 +86,7 @@ fun computeMonthPace(
         elapsedDays = elapsedDays,
         totalDays = totalDays,
         timeRatio = timeRatio.coerceIn(0f, 1f),
+        spentCents = spentCents.coerceAtLeast(0L),
         spendRatio = spendRatio,
         // 预算没设置时 spendRatio 为 null，不能参与比较——否则「没预算」会被误判成「超支」。
         overPace = spendRatio != null && spendRatio > timeRatio,

@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -494,6 +495,33 @@ class StatsViewModel @Inject constructor(
                 _viewingType,
             ) { transactions, type ->
                 StatsAggregation.monthlyTotals(transactions, type, year)
+            }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
+
+    /**
+     * 去年同期的月度总额，供「同比对比」卡片使用。
+     *
+     * 为什么必须单独开一条流：monthlyTotals 只覆盖 selectedMonth 所在的那一年，
+     * 拿它当 lastYearMonthlyTotals 传进去，去年永远是 0，同比卡片会永远显示「无数据」。
+     *
+     * 口径与 monthlyTotals 完全对称（同样是 12 个月、同样按 viewingType 过滤），
+     * 只是年份减一，这样两年的数字才可比。
+     */
+    val lastYearMonthlyTotals: StateFlow<List<MonthlyTotal>> = _selectedMonth
+        .flatMapLatest { month ->
+            val year = yearOf(month)
+            if (year <= MIN_YEAR) {
+                flowOf(emptyList())
+            } else {
+                val (start, end) = StatsAggregation.yearRange(year - 1)
+                combine(
+                    repository.observeBetween(start, end),
+                    _viewingType,
+                ) { transactions, type ->
+                    StatsAggregation.monthlyTotals(transactions, type, year - 1)
+                }
             }
         }
         .flowOn(Dispatchers.Default)

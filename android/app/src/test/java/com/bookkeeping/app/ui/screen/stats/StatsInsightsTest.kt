@@ -37,6 +37,7 @@ class StatsInsightsTest {
         assertEquals(10, pace.elapsedDays)
         assertEquals(30, pace.totalDays)
         assertEquals(10f / 30f, pace.timeRatio, 0.0001f)
+        assertEquals(60_000L, pace.spentCents)
         assertEquals(0.6f, pace.spendRatio!!, 0.0001f)
         assertTrue(pace.overPace)
     }

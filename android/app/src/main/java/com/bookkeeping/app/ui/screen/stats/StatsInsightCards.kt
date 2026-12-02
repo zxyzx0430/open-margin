@@ -52,27 +52,26 @@ import com.bookkeeping.app.ui.components.formatCny
 import com.bookkeeping.app.ui.motion.QingMotion
 import com.bookkeeping.app.ui.theme.QingExpense
 import com.bookkeeping.app.ui.theme.QingIncome
-import com.bookkeeping.app.ui.theme.QingOutline
 import com.bookkeeping.app.ui.theme.QingPrimary
 import com.bookkeeping.app.ui.theme.QingRadiusTokens
+import com.bookkeeping.app.ui.theme.QingSurfaceVariant
 import com.bookkeeping.app.ui.theme.QingText
 import com.bookkeeping.app.ui.theme.QingTextSecondary
 import com.bookkeeping.app.ui.theme.QingTypeTokens
 import com.bookkeeping.app.ui.theme.QingWarning
 import com.bookkeeping.app.ui.theme.rememberReduceMotion
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 import kotlin.math.sin
-import kotlinx.coroutines.delay
 
 /**
  * 统计页四张「数据洞察」卡片：本月进度 / 分类变化 / 消费频次 / 同比。
  *
  * 改这个文件前先看三条约定：
  *
- * 1. 计算全部在 [StatsInsights.kt] 里完成，这里只负责把算好的数据类画出来。
+ * 1. 计算全部在 StatsInsights.kt 里完成，这里只负责把算好的数据类画出来。
  *    卡片内部没有业务公式（唯一的换算见 [MonthPaceCard] 的注释），因此计算层的单测
  *    覆盖到什么，卡片显示的值就可信到什么。任何「顺手在 UI 里算一下」的改动都会让
  *    单测覆盖不到用户真正看到的数字。
@@ -152,14 +151,9 @@ fun MonthPaceCard(
     // 否则 0/0 会被画成 0%，看起来像「一分没花」。
     val hasBudget = spendRatio != null && budgetCents > 0L
 
-    // 已花金额只能由比例反推：MonthPace 带 spendRatio 却不带 spentCents。
-    // 反推误差在 1 分以内（Float 尾数精度），但正确做法是数据层补 spentCents 字段，
-    // 见交付说明；这里不擅自改计算层，只把误差限制在「分」这一级。
-    val spentCents = if (hasBudget && spendRatio != null) {
-        (spendRatio * budgetCents.toFloat()).roundToLong().coerceAtLeast(0L)
-    } else {
-        0L
-    }
+    // 已花金额直接用计算层带出来的值。早期版本这里用 spendRatio × budgetCents 反推，
+    // 会有 Float 尾数误差（虽在 1 分内），金额类展示不该存在任何凑数。
+    val spentCents = pace.spentCents
 
     // 两条轨道都用 animateFloatAsState 从 0 铺开；消费条晚 60ms 起步，
     // 让「时间先走、花钱跟上」的因果在动效上也读得出来。
@@ -252,7 +246,7 @@ private fun PaceBarRow(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = label,
@@ -264,6 +258,10 @@ private fun PaceBarRow(
                 text = valueText,
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = QingText,
+                // 读数可能很长（「¥12,345.00 / ¥20,000.00 · 62%」），给它 weight
+                // 才能在超大字号下压缩省略，而不是把左边的「已过 / 已花」挤出屏幕。
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.End,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -273,7 +271,9 @@ private fun PaceBarRow(
                 .fillMaxWidth()
                 .height(PaceBarHeight)
                 .clip(RoundedCornerShape(QingRadiusTokens.radiusPill))
-                .background(QingOutline),
+                // 轨道用页面已有的 QingSurfaceVariant：和「月度趋势」的条同色，
+                // 不用更浅的 outlineVariant（7% 透明度在白卡上几乎看不见）。
+                .background(QingSurfaceVariant),
         ) {
             Box(
                 modifier = Modifier
@@ -401,11 +401,14 @@ private fun CategoryShiftRow(
                 .fillMaxWidth()
                 .height(ShiftBarHeight)
                 .clip(RoundedCornerShape(QingRadiusTokens.radiusPill))
-                .background(QingOutline),
+                // 轨道用页面已有的 QingSurfaceVariant：和「月度趋势」的条同色，
+                // 不用更浅的 outlineVariant（7% 透明度在白卡上几乎看不见）。
+                .background(QingSurfaceVariant),
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(fraction)
+                    // springSoft 会过冲约 3%，条长也要夹在 0..1，否则会画出轨道右边缘。
+                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(QingRadiusTokens.radiusPill))
                     // 用分类固定色：和饼图、图例、账单里的分类图标是同一份映射，

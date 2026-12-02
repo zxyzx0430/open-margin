@@ -2087,6 +2087,24 @@ internal object EnglishUiText {
         "User confirmed bill import" to "用户确认导入账单",
         "Confirmed import failed" to "确认导入失败",
         "Confirmed import committed" to "确认导入已完成",
+
+        // 统计页洞察卡片（本月进度 / 分类变化 / 消费频次 / 同比）。
+        // 这些是统计页新增维度，英文界面缺了会直接回落成中文，混排会很难看。
+        "本月进度" to "This month",
+        "已过" to "elapsed",
+        "已花" to "spent",
+        "消费进度快于时间进度" to "Spending is ahead of the month",
+        "未设置预算" to "No budget set",
+        "分类变化" to "Category changes",
+        "消费频次" to "Spending frequency",
+        "单笔均" to "Avg per transaction",
+        "同比" to "Year over year",
+        "今年" to "This year",
+        "去年" to "Last year",
+        "较去年" to "vs. last year",
+        "去年无数据" to "No data last year",
+        "持平" to "Flat",
+        "新增" to "New",
     )
 
     fun diagnosticDetailTranslationKey(detail: String): String =
