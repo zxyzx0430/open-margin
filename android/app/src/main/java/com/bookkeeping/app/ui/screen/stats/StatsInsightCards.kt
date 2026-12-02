@@ -2,6 +2,8 @@ package com.bookkeeping.app.ui.screen.stats
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +55,8 @@ import com.bookkeeping.app.ui.components.WalletCardSurface
 import com.bookkeeping.app.ui.components.categoryDisplayName
 import com.bookkeeping.app.ui.components.formatCny
 import com.bookkeeping.app.ui.motion.QingMotion
+import com.bookkeeping.app.ui.theme.QingMintSoft
+import com.bookkeeping.app.ui.theme.QingPrimaryDeep
 import com.bookkeeping.app.ui.theme.QingExpense
 import com.bookkeeping.app.ui.theme.QingIncome
 import com.bookkeeping.app.ui.theme.QingPrimary
@@ -799,6 +803,10 @@ fun YoYCard(
     previousLabel: String,
     deltaCaption: String,
     modifier: Modifier = Modifier,
+    /** 可选的参照系标签；为空时不显示切换片，保持原样。 */
+    baselineOptions: List<String> = emptyList(),
+    selectedBaseline: Int = 3,
+    onSelectBaseline: (Int) -> Unit = {},
 ) {
     val reduceMotion = rememberReduceMotion()
     // 两根条共用同一个基准，才能直接比长短；至少为 1 避免除零。
@@ -842,6 +850,27 @@ fun YoYCard(
 
     InsightCard(title = tr("同比"), modifier = modifier.then(revealModifier)) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // 参照系切换放在最上面：同比的结论完全取决于跟谁比，
+            // 不把「跟谁比」放在读数前面，数字就没有意义。
+            if (baselineOptions.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    baselineOptions.forEachIndexed { index, label ->
+                        val selected = index == selectedBaseline
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) QingPrimaryDeep else QingTextSecondary,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (selected) QingMintSoft else Color.Transparent)
+                                .clickable(role = Role.Button) { onSelectBaseline(index) }
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+            }
             // 横向对比条：和「分类变化 / 按账户分布」同一套读法，
             // 不再是两根竖柱撑在左边、右边空一大片。
             YoYRow(

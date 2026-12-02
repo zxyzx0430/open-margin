@@ -1,9 +1,10 @@
 package com.bookkeeping.app.ui.components
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -20,6 +21,9 @@ import kotlin.math.roundToLong
 
 /** 还没有播过任何一次动画的哨兵值：和 `null` 区分开，调用方传 null 当 key 也不会被当成「已初始化」。 */
 private val UnsetAnimationKey = Any()
+
+/** 金额读数的最小刷新间隔（约 25fps）。再高只是徒增文本重排，看不出差别。 */
+private const val FrameIntervalNanos = 40_000_000L
 
 /**
  * 会滚动的金额：从 0 数到 [targetCents]，用整数分参与格式化，不会出现浮点误差。
@@ -58,43 +62,50 @@ fun AnimatedAmountText(
     formatter: (Long) -> String = ::formatCny,
 ) {
     val reduceMotion = rememberReduceMotion()
-    val animated = remember { Animatable(0f) }
     var lastKey: Any? by remember { mutableStateOf<Any?>(UnsetAnimationKey) }
-    // 本次动画的起点与终点：显示值会被夹在这个区间内，理由见下方 shownCents。
-    var range: Pair<Long, Long> by remember { mutableStateOf(0L to targetCents) }
+    // 显示值单独存一份，按 ~25fps 采样写入。
+    //
+    // 原先是每帧读 Animatable 再重组：每个金额每秒重排 60 次文本，一屏十几个
+    // 金额同时滚就是每秒几百次文本测量 + 字符串分配，中低端机上直接掉帧。
+    // 金额读数不是动效本身，25fps 已经看不出台阶，测量次数却降到四成。
+    var shownCents by remember { mutableLongStateOf(targetCents) }
+    // 本次动画的起点，用于把读数夹在 [起点, 终点] 之间（见下方注释）。
+    var rangeFrom by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(animationKey, targetCents, reduceMotion) {
         if (reduceMotion) {
-            animated.snapTo(targetCents.toFloat())
+            rangeFrom = targetCents
+            shownCents = targetCents
             lastKey = animationKey
-            range = targetCents to targetCents
             return@LaunchedEffect
         }
-        // 等页面切换动画停稳再开滚；这段时间里读数停在起点（首次进入即 ¥0），
-        // 不会出现「卡片还在滑、数字已经跑到一半」的错位。
+        // 等页面切换动画停稳再开滚。
         if (startDelayMillis > 0L) delay(startDelayMillis)
-        // 换页（key 变了）从 0 重滚，同一页里数值更新则从当前读数接着滚，
-        // 后者更像里程表，不会在每次数据刷新时把用户已经读到的数字抹掉。
-        val from = if (lastKey != animationKey) 0L else animated.value.roundToLong()
+        // 换页（key 变了）从 0 重滚；同一页里数值更新则从当前读数接着滚。
+        val from = if (lastKey != animationKey) 0L else shownCents
         lastKey = animationKey
-        range = from to targetCents
-        if (from != targetCents) {
-            animated.snapTo(from.toFloat())
-            // 用单调 tween 而不是 0.55 阻尼的弹簧：弹簧冲过终值会被 clamp 裁掉，
-            // 回落时又会掉到终值以下（¥3,504 短暂变成 ¥3,448 再弹回），
-            // 读起来像数字在抖。金额是读数，不是装饰。
-            animated.animateTo(targetCents.toFloat(), QingMotion.kpiTween(reduceMotion))
+        rangeFrom = from
+        if (from == targetCents) {
+            shownCents = targetCents
+            return@LaunchedEffect
         }
-    }
-
-    // 金额不允许短暂显示成比真实值更大的数：0.55 阻尼的弹簧会冲过终点约 10%，
-    // 在 ¥12,345 上就是先出现 ¥13,500 再回落 —— 在记账 App 里会被当成账目错误。
-    // 所以保留弹簧的速度曲线，但把显示值夹在起点与终点之间，读数始终单调且真实。
-    val settled = abs(animated.value - targetCents.toFloat()) < 1f
-    val shownCents = when {
-        reduceMotion || settled -> targetCents
-        else -> animated.value.roundToLong()
-            .coerceIn(minOf(range.first, range.second), maxOf(range.first, range.second))
+        var lastEmitNanos = 0L
+        animate(
+            initialValue = from.toFloat(),
+            targetValue = targetCents.toFloat(),
+            animationSpec = QingMotion.kpiTween(reduceMotion),
+        ) { value, _ ->
+            val now = System.nanoTime()
+            if (now - lastEmitNanos >= FrameIntervalNanos) {
+                lastEmitNanos = now
+                // 夹在起点与终点之间：金额不允许短暂显示成比真实值更大的数。
+                val next = value.roundToLong()
+                    .coerceIn(minOf(rangeFrom, targetCents), maxOf(rangeFrom, targetCents))
+                if (next != shownCents) shownCents = next
+            }
+        }
+        // 末帧必须落到精确值，采样最后可能停在差几分钱的位置。
+        if (shownCents != targetCents) shownCents = targetCents
     }
 
     AutoSizeAmountText(
