@@ -249,6 +249,35 @@ interface TransactionDao {
               LIMIT :limit""")
     suspend fun recentMerchants(limit: Int): List<String>
 
+    /**
+     * 商户联想的候选来源：历史商户 + 出现次数 + 最近使用时间，按最近使用倒序。
+     *
+     * 与 [recentMerchants] 的区别只是多带 COUNT(*) / MAX(timestamp) 两列，供「记过的排前面、
+     * 同档按次数」排序用；旧查询保持原样，不动它的消费者。
+     */
+    @Query("""SELECT merchant AS merchant, COUNT(*) AS useCount, MAX(timestamp) AS lastUsedMs
+              FROM transactions
+              WHERE syncDeleted = 0 AND TRIM(merchant) <> ''
+              GROUP BY merchant
+              ORDER BY MAX(timestamp) DESC
+              LIMIT :limit""")
+    suspend fun merchantUsage(limit: Int): List<MerchantUsageRow>
+
+    /**
+     * 某商户历史上出现最多的分类（选中联想商户时用来带出分类）。
+     *
+     * 用**同名精确匹配**（忽略大小写与首尾空格）而不是 MerchantRules 那套包含匹配：
+     * 这里的入参是账本里原样取出的商户名，精确相等才对应同一组记录；放宽成包含匹配会让
+     * 「星巴克」直接继承「星巴克臻选」的分类，把不确定的推断当成事实覆盖上去。
+     */
+    @Query("""SELECT category FROM transactions
+              WHERE syncDeleted = 0 AND TRIM(merchant) <> ''
+                AND LOWER(TRIM(merchant)) = LOWER(TRIM(:merchant))
+              GROUP BY category
+              ORDER BY COUNT(*) DESC, MAX(timestamp) DESC
+              LIMIT 1""")
+    suspend fun dominantCategoryForMerchant(merchant: String): String?
+
     @Query("""SELECT COUNT(*) FROM transactions
               WHERE syncDeleted = 0 AND evidenceImageName = :imageName""")
     suspend fun countActiveByEvidenceImageName(imageName: String): Int

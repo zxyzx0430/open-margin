@@ -69,6 +69,7 @@ import com.bookkeeping.app.data.local.entity.TransactionType
 import com.bookkeeping.app.i18n.tr
 import com.bookkeeping.app.ui.components.DateTimePickerTab
 import com.bookkeeping.app.ui.components.LedgerDateTimePickerDialog
+import com.bookkeeping.app.ui.components.MerchantHistorySuggestions
 import com.bookkeeping.app.ui.screen.capture.CaptureImagePreview
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -307,15 +308,26 @@ fun TransactionEditScreen(
                 error = errors.category,
             )
 
-            OutlinedTextField(
-                value = merchant,
-                onValueChange = { merchant = it },
-                label = { Text(tr("商户/对方（可选）")) },
-                singleLine = true,
-                shape = fieldShape,
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // 商户联想：你自己记过的排在前面，内置品牌补足；选中后按该商户的常用分类
+            // 强制覆盖（用户可再改）。查不到确定分类时不回调，下面的选择器保持原值。
+            // 与输入框包在同一个 Column 里：联想条收起时是零高节点，放在父级 spacedBy 里会
+            // 多出一个 14dp 的空隙。
+            Column {
+                OutlinedTextField(
+                    value = merchant,
+                    onValueChange = { merchant = it },
+                    label = { Text(tr("商户/对方（可选）")) },
+                    singleLine = true,
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                MerchantHistorySuggestions(
+                    query = merchant,
+                    onPick = { picked -> merchant = picked.name },
+                    onCategorySuggested = { suggested -> selectedCategory = suggested },
+                )
+            }
 
             OutlinedTextField(
                 value = note,

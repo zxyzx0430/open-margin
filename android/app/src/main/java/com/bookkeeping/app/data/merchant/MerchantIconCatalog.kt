@@ -372,6 +372,18 @@ object MerchantIconCatalog {
             .take(limit)
     }
 
+    /**
+     * 按展示名精确取回品牌 spec。
+     *
+     * 商户联想条里「内置品牌」那几条要复用原来的品牌图标；历史商户没有 spec，调用方
+     * 拿到 null 就只画名字，不要临时生成图标。只做查表，不改目录内容与打分规则。
+     */
+    fun suggestionForName(name: String): MerchantSuggestion? {
+        val needle = name.trim()
+        if (needle.isEmpty()) return null
+        return suggestions.firstOrNull { it.displayName.equals(needle, ignoreCase = true) }
+    }
+
     fun categoryIconName(category: TransactionCategory): String = when (category) {
         TransactionCategory.FOOD -> "restaurant"
         TransactionCategory.TRANSPORT -> "transport"
