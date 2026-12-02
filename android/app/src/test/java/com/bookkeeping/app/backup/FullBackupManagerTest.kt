@@ -227,6 +227,43 @@ class FullBackupManagerTest {
     }
 
     @Test
+    fun restoreRecognisesRowsWrittenByCsvImportWithSecondPrecisionTimestamps() = runBlocking {
+        // The captured row keeps real milliseconds; the CSV import row only has
+        // the second an official export can carry, plus a trailing space.
+        val captured = TransactionEntity(
+            id = 1L,
+            amountCents = 700L,
+            type = TransactionType.EXPENSE.name,
+            category = TransactionCategory.FOOD.name,
+            merchant = "蜜雪冰城",
+            source = TransactionSource.WECHAT.name,
+            timestamp = 1_763_000_000_437L,
+        )
+        val source = FakeBackupStorage(evidenceDir = tempFolder.newFolder("span_precision_source"))
+        source.transactions += captured
+        val archive = ByteArrayOutputStream().also {
+            FullBackupManager(source, "1.47.9", tz).exportToZip(it, includeEvidence = false)
+        }.toByteArray()
+
+        val destination = FakeBackupStorage(evidenceDir = tempFolder.newFolder("span_precision_target"))
+        destination.transactions += captured.copy(
+            id = 50L,
+            merchant = "蜜雪冰城 ",
+            timestamp = 1_763_000_000_000L,
+        )
+        val manager = FullBackupManager(destination, "1.47.9", tz)
+
+        val preview = manager.inspectZip(ByteArrayInputStream(archive))
+        assertEquals(0, preview.newTransactionCount)
+        assertEquals(1, preview.duplicateTransactionCount)
+
+        val result = manager.restoreFromZip(ByteArrayInputStream(archive))
+        assertEquals(0, result.insertedTransactions)
+        assertEquals(1, result.skippedDuplicateTransactions)
+        assertEquals(1, destination.transactions.size)
+    }
+
+    @Test
     fun exportWithoutEvidenceOmitsEvidenceDirectoryByDefault() = runBlocking {
         val sourceEvidenceDir = tempFolder.newFolder("ev_src")
         val evidenceName = "ev_${"b".repeat(64)}.webp"
