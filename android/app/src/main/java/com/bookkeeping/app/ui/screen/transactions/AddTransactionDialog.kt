@@ -76,7 +76,7 @@ import com.bookkeeping.app.data.local.entity.TransactionType
 import com.bookkeeping.app.i18n.tr
 import com.bookkeeping.app.notification.CategoryClassifier
 import com.bookkeeping.app.ui.components.CategoryIcon
-import com.bookkeeping.app.ui.components.MerchantSuggestionBar
+import com.bookkeeping.app.ui.components.MerchantHistorySuggestions
 import com.bookkeeping.app.ui.components.QingConfirmationSheet
 import com.bookkeeping.app.ui.components.QuickEntryBar
 import com.bookkeeping.app.ui.components.QuickEntryRule
@@ -783,12 +783,23 @@ fun AddTransactionDialog(
                         placeholder = tr("商户/对方（可选）"),
                         singleLine = true,
                     )
-                    MerchantSuggestionBar(
+                    // 商户联想：先给「你自己记过的商户」（前缀优先、同档按次数），内置品牌补足。
+                    // 选中后按该商户的常用分类强制覆盖——用户要求「强制覆盖，但用户可以改」，
+                    // 所以这里不判断当前分类是不是默认值，也不弹确认。
+                    MerchantHistorySuggestions(
                         query = merchant,
-                        onSelect = { suggestion ->
-                            merchant = suggestion.displayName
+                        onPick = { picked ->
+                            merchant = picked.name
                             merchantTouched = true
                             quickEntryPreview = quickEntryPreview?.copy(merchant = null)
+                        },
+                        onCategorySuggested = { category ->
+                            // 分类目录里没有这个 key（已删除 / 自定义）时不动，避免存进无效分类。
+                            if (category.name in activeIds) {
+                                selectedCategory = category.name
+                                categoryTouched = true
+                                quickEntryPreview = quickEntryPreview?.copy(category = null)
+                            }
                         },
                         modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
                     )

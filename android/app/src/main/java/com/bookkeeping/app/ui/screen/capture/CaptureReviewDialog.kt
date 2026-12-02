@@ -73,6 +73,7 @@ import com.bookkeeping.app.notification.capture.ScreenshotCapturePolicy
 import com.bookkeeping.app.ui.components.QingConfirmationSheet
 import com.bookkeeping.app.ui.components.CategoryIcon
 import com.bookkeeping.app.ui.components.LedgerFilterChip
+import com.bookkeeping.app.ui.components.MerchantHistorySuggestions
 import com.bookkeeping.app.ui.theme.QingErrorContainer
 import com.bookkeeping.app.ui.theme.QingExpense
 import com.bookkeeping.app.ui.theme.QingIncome
@@ -684,14 +685,25 @@ private fun CaptureCandidateCard(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            OutlinedTextField(
-                value = merchant,
-                onValueChange = { merchant = it },
-                label = { Text(tr("商户")) },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // 商户联想：历史记录优先、内置品牌补足；选中后按该商户的常用分类强制覆盖
+            // （用户可再改）。与输入框同包一个 Column，联想条收起时不占父级 spacedBy 的间距；
+            // 位置在「来源说明」上方，不遮挡下面的采集事实与候选商户。
+            Column {
+                OutlinedTextField(
+                    value = merchant,
+                    onValueChange = { merchant = it },
+                    label = { Text(tr("商户")) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                MerchantHistorySuggestions(
+                    query = merchant,
+                    onPick = { picked -> merchant = picked.name },
+                    onCategorySuggested = { suggested -> category = suggested },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             // 只陈述采集事实：平台/通道已知就写出来，商户为空才说未识别；不猜商户。
             Text(
                 text = PendingSourceLabel.label(

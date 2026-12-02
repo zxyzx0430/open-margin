@@ -14,6 +14,7 @@ import com.bookkeeping.app.data.diagnostics.TransactionDiagnosticInput
 import com.bookkeeping.app.data.diagnostics.TransactionDiagnostics
 import com.bookkeeping.app.data.local.BookkeepingDatabase
 import com.bookkeeping.app.data.local.dao.ProcessedNoticeDao
+import com.bookkeeping.app.data.local.dao.MerchantUsageRow
 import com.bookkeeping.app.data.local.dao.TransactionDao
 import com.bookkeeping.app.data.local.entity.ProcessedNoticeEntity
 import com.bookkeeping.app.data.local.entity.TransactionEntity
@@ -1687,6 +1688,14 @@ class TransactionRepository @Inject constructor(
 
     suspend fun recentMerchants(limit: Int = 80): List<String> =
         dao.recentMerchants(limit)
+
+    /** 商户输入框的联想数据源：历史商户 + 次数 + 最近使用时间（一次性全量，后续在内存里过滤）。 */
+    suspend fun merchantUsage(limit: Int = 200): List<MerchantUsageRow> =
+        dao.merchantUsage(limit)
+
+    /** 该商户历史上出现最多的分类；没有记录时返回 null（调用方不动分类）。 */
+    suspend fun dominantCategoryForMerchant(merchant: String): String? =
+        dao.dominantCategoryForMerchant(merchant)
 
     suspend fun applyMerchantIcon(
         transactionId: Long?,
