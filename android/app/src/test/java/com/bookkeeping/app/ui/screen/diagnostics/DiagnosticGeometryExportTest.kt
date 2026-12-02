@@ -44,6 +44,7 @@ class DiagnosticGeometryExportTest {
     private fun event(geometryDump: String?) = TransactionDiagnosticEventEntity(
         eventId = "evt-geometry",
         attemptId = "attempt-geometry",
+        transactionId = null,
         occurredAtMs = now,
         stage = TransactionDiagnostics.STAGE_PARSE,
         result = TransactionDiagnostics.RESULT_WARNING,
