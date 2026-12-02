@@ -157,14 +157,18 @@ fun MonthPaceCard(
 
     // 两条轨道都用 animateFloatAsState 从 0 铺开；消费条晚 60ms 起步，
     // 让「时间先走、花钱跟上」的因果在动效上也读得出来。
+    // 关键：必须等卡片滚进视口才开始，否则用户在顶部时动画已经播完，
+    // 滚到这里只剩静止终值，动效等于白做。
+    val (revealModifier, revealed) = rememberViewportReveal()
     var timeStarted by remember(pace) { mutableStateOf(reduceMotion) }
     var spendStarted by remember(pace) { mutableStateOf(reduceMotion) }
-    LaunchedEffect(pace, reduceMotion) {
+    LaunchedEffect(pace, reduceMotion, revealed) {
         if (reduceMotion) {
             timeStarted = true
             spendStarted = true
             return@LaunchedEffect
         }
+        if (!revealed) return@LaunchedEffect
         timeStarted = true
         delay(QingMotion.durationStagger.toLong())
         spendStarted = true
@@ -186,7 +190,7 @@ fun MonthPaceCard(
         label = "monthPaceSpend",
     )
 
-    InsightCard(title = tr("本月进度"), modifier = modifier) {
+    InsightCard(title = tr("本月进度"), modifier = modifier.then(revealModifier)) {
         val dayValueText = if (pace.totalDays > 0) {
             "${pace.elapsedDays} ${tr("天")} / ${pace.totalDays} ${tr("天")} · ${percentInt(pace.timeRatio)}"
         } else {
@@ -316,12 +320,17 @@ fun CategoryShiftCard(
         shifts.maxOfOrNull { it.currentCents }?.coerceAtLeast(1L) ?: 1L
     }
 
-    InsightCard(title = tr("分类变化"), modifier = modifier) {
+    // 整张卡进入视口后才开始逐条生长；每条再各自错峰，
+    // 避免用户在页面上方时这一串已经全部长完。
+    val (revealModifier, revealed) = rememberViewportReveal()
+
+    InsightCard(title = tr("分类变化"), modifier = modifier.then(revealModifier)) {
         shifts.forEachIndexed { index, shift ->
             CategoryShiftRow(
                 shift = shift,
                 maxCurrentCents = maxCurrentCents,
                 index = index,
+                revealed = revealed,
             )
         }
     }
@@ -332,16 +341,18 @@ private fun CategoryShiftRow(
     shift: CategoryShift,
     maxCurrentCents: Long,
     index: Int,
+    revealed: Boolean,
 ) {
     val reduceMotion = rememberReduceMotion()
     // 每条延迟 index * 60ms：一屏 5 条合计多花 240ms，看得出一条条长出来，
     // 又不至于最后一条等太久。
     var started by remember(shift) { mutableStateOf(reduceMotion) }
-    LaunchedEffect(shift, reduceMotion) {
+    LaunchedEffect(shift, reduceMotion, revealed) {
         if (reduceMotion) {
             started = true
             return@LaunchedEffect
         }
+        if (!revealed) return@LaunchedEffect
         delay(QingMotion.staggerDelayMillis(index).toLong())
         started = true
     }
@@ -439,11 +450,13 @@ fun SpendRhythmCard(
     modifier: Modifier = Modifier,
 ) {
     val reduceMotion = rememberReduceMotion()
+    // 同样等卡片进入视口再滚数字：这张卡在页面下半部分，组合时就播等于用户永远看不到。
+    val (revealModifier, revealed) = rememberViewportReveal()
     var started by remember(rhythm) { mutableStateOf(reduceMotion) }
-    LaunchedEffect(rhythm, reduceMotion) {
+    LaunchedEffect(rhythm, reduceMotion, revealed) {
         // 只是把首帧的 0 翻成真实值：animateIntAsState 的初始值就是首次组合时的目标值，
         // 若直接传 txCount 则首帧即终值，根本没有滚动过程。
-        started = true
+        if (reduceMotion || revealed) started = true
     }
     val count by animateIntAsState(
         targetValue = if (started) rhythm.txCount else 0,
@@ -454,7 +467,7 @@ fun SpendRhythmCard(
     val subLine = "${tr("日均")} ${oneDecimal(rhythm.perDayCount)} ${tr("笔")} · " +
         "${tr("单笔均")} ${formatCny(rhythm.avgPerTxCents)}"
 
-    InsightCard(title = tr("消费频次"), modifier = modifier) {
+    InsightCard(title = tr("消费频次"), modifier = modifier.then(revealModifier)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -573,6 +586,9 @@ private fun RhythmSparkline(
 @Composable
 fun YoYCard(
     yoy: YoYComparison,
+    currentLabel: String,
+    previousLabel: String,
+    deltaCaption: String,
     modifier: Modifier = Modifier,
 ) {
     val reduceMotion = rememberReduceMotion()
@@ -581,9 +597,11 @@ fun YoYCard(
     val currentFraction = yoy.currentCents.toFloat() / maxCents.toFloat()
     val lastYearFraction = yoy.lastYearCents.toFloat() / maxCents.toFloat()
 
+    // 等卡片进入视口再升柱，理由同其他卡：同比在页面最底部，组合时就播等于永远看不到。
+    val (revealModifier, revealed) = rememberViewportReveal()
     var started by remember(yoy) { mutableStateOf(reduceMotion) }
-    LaunchedEffect(yoy, reduceMotion) {
-        started = true
+    LaunchedEffect(yoy, reduceMotion, revealed) {
+        if (reduceMotion || revealed) started = true
     }
     val currentRise by animateFloatAsState(
         targetValue = if (started) currentFraction else 0f,
@@ -613,20 +631,20 @@ fun YoYCard(
         else -> QingIncome
     }
 
-    InsightCard(title = tr("同比"), modifier = modifier) {
+    InsightCard(title = tr("同比"), modifier = modifier.then(revealModifier)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             YoYBar(
-                label = tr("今年"),
+                label = currentLabel,
                 amountText = formatCny(yoy.currentCents),
                 fraction = currentRise,
                 solid = true,
             )
             YoYBar(
-                label = tr("去年"),
+                label = previousLabel,
                 amountText = formatCny(yoy.lastYearCents),
                 fraction = lastYearRise,
                 solid = false,
@@ -653,7 +671,7 @@ fun YoYCard(
                     maxLines = 2,
                 )
                 Text(
-                    text = tr("较去年"),
+                    text = deltaCaption,
                     style = MaterialTheme.typography.labelSmall,
                     color = QingTextSecondary,
                     maxLines = 1,

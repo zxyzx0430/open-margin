@@ -132,9 +132,13 @@ fun DailyBarChart(
     // 入场时钟：总时长 = 最后一根柱子的延迟 + 弹簧稳定时间。
     // 用 tween(Linear) 当时钟而不是 spring，是为了让「每根柱子各自的弹簧」
     // 能按真实毫秒错峰；进度曲线的弹性由 springProgress() 逐柱计算。
+    // 与洞察卡片一致：滚动到视口内才开始，否则用户在页面上方时柱子已经长完，
+    // 滚下来只看到一张静止的图。
+    val (revealModifier, revealed) = rememberViewportReveal()
     val entranceMs = (dailyTotals.size - 1).coerceAtLeast(0) * BAR_STAGGER_MS + SPRING_SETTLE_MS
     val clock = remember { Animatable(0f) }
-    LaunchedEffect(dailyTotals, entranceMs) {
+    LaunchedEffect(dailyTotals, entranceMs, revealed) {
+        if (!revealed) return@LaunchedEffect
         clock.snapTo(0f)
         clock.animateTo(
             targetValue = entranceMs,
@@ -147,6 +151,7 @@ fun DailyBarChart(
 
     Canvas(
         modifier = modifier
+            .then(revealModifier)
             .fillMaxWidth()
             .height(190.dp)
             .semantics { contentDescription = chartDescription }

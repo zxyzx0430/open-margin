@@ -234,6 +234,15 @@ fun StatsScreen(
         viewModel.lastYearMonthlyTotals.value
     }
 
+    // 同比的柱子标签要用「年月」而不是「今年/去年」：用户选的是月视图，
+    // 写「今年」会让人以为柱子是全年总额。这里直接用月份键，中英文都不会歧义。
+    val yoyCurrentLabel = selectedMonth
+    val yoyPreviousLabel = remember(selectedMonth) {
+        BudgetMonth.parse(selectedMonth)
+            ?.let { BudgetMonth.keyOf(it.year - 1, it.month) }
+            ?: selectedMonth
+    }
+
     val yoy = remember(monthlyTotals, lastYearMonthlyTotals, selectedMonth, period) {
         if (period == StatsPeriod.MONTH) {
             computeYoY(
@@ -405,7 +414,12 @@ fun StatsScreen(
                                 }
                                 // 同比放最后：它是最「远」的参照系，放在已经看完本期数据之后才不打断节奏。
                                 if (yoy != null) {
-                                    YoYCard(yoy = yoy)
+                                    YoYCard(
+                                        yoy = yoy,
+                                        currentLabel = yoyCurrentLabel,
+                                        previousLabel = yoyPreviousLabel,
+                                        deltaCaption = tr("较去年同月"),
+                                    )
                                 }
                             }
                         } else {
