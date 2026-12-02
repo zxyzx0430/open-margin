@@ -7,6 +7,7 @@ import com.bookkeeping.app.billimport.BillImportRow
 import com.bookkeeping.app.billimport.BillPreviewKind
 import com.bookkeeping.app.billimport.BillSource
 import com.bookkeeping.app.billimport.BillStatus
+import com.bookkeeping.app.billimport.LedgerRowMatcher
 import com.bookkeeping.app.data.local.entity.TransactionCategory
 import com.bookkeeping.app.data.local.entity.TransactionEntity
 import com.bookkeeping.app.data.local.entity.TransactionSource
@@ -20,7 +21,6 @@ import com.bookkeeping.app.notification.ClassificationResult
 import com.bookkeeping.app.notification.ClassificationSource
 import com.bookkeeping.app.notification.ClassificationStatus
 import java.util.Locale
-import kotlin.math.abs
 
 /**
  * Pure mapping between official bill rows and the local ledger. The import
@@ -28,9 +28,6 @@ import kotlin.math.abs
  * the same normalized format as the parser.
  */
 object BillImportMapping {
-    private const val IMPORT_MATCH_WINDOW_MS = 120_000L
-    private const val ORDERLESS_MATCH_WINDOW_MS = 30_000L
-    private val GENERIC_PAYMENT_MERCHANTS = setOf("微信支付", "支付宝", "微信", "云闪付")
     private val TRANSFER_HINTS = listOf(
         "转账", "转入", "转出", "汇款", "提现", "发给", "微信红包", "信用卡还款",
     )
@@ -160,7 +157,7 @@ object BillImportMapping {
         // ("交通银行", "充值") that must not override a known merchant.
         val fromMerchant = CategoryClassifier.classify(merchant)
         if (fromMerchant != TransactionCategory.OTHER) return fromMerchant
-        if (merchant.isBlank() || merchant in GENERIC_PAYMENT_MERCHANTS) {
+        if (merchant.isBlank() || merchant in LedgerRowMatcher.GENERIC_PAYMENT_MERCHANTS) {
             val fromContext = CategoryClassifier.classify("", context)
             if (fromContext != TransactionCategory.OTHER) return fromContext
         }
@@ -187,69 +184,15 @@ object BillImportMapping {
     ): Boolean = findExistingMatch(row, transactions, existingKeys) != null
 
     /**
-     * Return the existing ledger row for an import row. Order ID wins; without
-     * one, amount/currency/source and a tight time window are required. Neutral
-     * rows may match either direction because "不计收支" does not tell us which
-     * side of the ledger the existing notification used.
+     * Return the existing ledger row for an import row, using the shared
+     * [LedgerRowMatcher] rule (order ID first, then amount/currency/source/type
+     * with a time window and merchant check).
      */
     fun findExistingMatch(
         row: BillImportRow,
         transactions: List<TransactionEntity>,
         existingKeys: Set<String> = existingRowKeys(transactions),
-    ): TransactionEntity? {
-        val rowOrder = row.orderId?.trim()?.takeIf { it.isNotEmpty() }
-        val rowSource = when (row.source) {
-            BillSource.WECHAT -> TransactionSource.WECHAT.name
-            BillSource.ALIPAY -> TransactionSource.ALIPAY.name
-            BillSource.QIANJI, BillSource.YIMU, BillSource.SHARK, BillSource.UNKNOWN -> null
-        }
-        if (rowOrder != null && rowSource != null) {
-            transactions.firstOrNull { tx ->
-                !tx.syncDeleted &&
-                    tx.source == rowSource &&
-                    tx.sourceTransactionId?.trim() == rowOrder
-            }?.let { return it }
-        }
-
-        val rowType = when (row.direction) {
-            BillDirection.EXPENSE -> TransactionType.EXPENSE.name
-            BillDirection.INCOME -> TransactionType.INCOME.name
-            BillDirection.NEUTRAL -> null
-        }
-        val rowMerchant = normalizeMerchant(row.merchant)
-        return transactions.firstOrNull { tx ->
-            if (tx.syncDeleted) return@firstOrNull false
-            if (tx.amountCents != row.amountCents) return@firstOrNull false
-            if (tx.currency != row.currency) return@firstOrNull false
-            if (rowSource != null && tx.source != rowSource) return@firstOrNull false
-            if (rowType != null && tx.type != rowType) return@firstOrNull false
-            val txOrder = tx.sourceTransactionId?.trim()?.takeIf { it.isNotEmpty() }
-            if (rowOrder != null && txOrder != null) return@firstOrNull rowOrder == txOrder
-            if (abs(tx.timestamp - row.occurredAtMs) > IMPORT_MATCH_WINDOW_MS) {
-                return@firstOrNull false
-            }
-            // A notification/page record may have no order ID while the official
-            // import row does. At payment time these are the same event; do not
-            // let a fallback merchant name defeat deduplication. When the
-            // merchant is the same (or either side is a weak placeholder), use
-            // the full import window because page capture time and bill time
-            // can differ by more than 30 seconds.
-            if (rowOrder != null || txOrder != null) {
-                val txMerchant = normalizeMerchant(tx.merchant)
-                val sameMerchant = rowMerchant == txMerchant ||
-                    isWeakMerchant(row.merchant) ||
-                    isWeakMerchant(tx.merchant)
-                val window = if (sameMerchant) {
-                    IMPORT_MATCH_WINDOW_MS
-                } else {
-                    ORDERLESS_MATCH_WINDOW_MS
-                }
-                return@firstOrNull abs(tx.timestamp - row.occurredAtMs) <= window
-            }
-            val txMerchant = normalizeMerchant(tx.merchant)
-            rowMerchant.isBlank() || txMerchant.isBlank() || rowMerchant == txMerchant
-        }
-    }
+    ): TransactionEntity? = LedgerRowMatcher.findMatch(LedgerRowMatcher.candidate(row), transactions)
 
     /**
      * Fill gaps on an auto-captured row from the official bill. Never touches
@@ -321,22 +264,9 @@ object BillImportMapping {
         return (existingNote + " · 导入补齐：" + additions.joinToString(" · ")).take(500)
     }
 
-    private fun isWeakMerchant(value: String): Boolean {
-        val normalized = normalizeMerchant(value)
-        return normalized.isBlank() ||
-            normalized in GENERIC_PAYMENT_MERCHANTS ||
-            value.contains("[扫描]") ||
-            normalized == "未知商户" ||
-            normalized == "其他" ||
-            normalized == "账单" ||
-            normalized == "页面"
-    }
+    private fun isWeakMerchant(value: String): Boolean = LedgerRowMatcher.isWeakMerchant(value)
 
-    private fun normalizeMerchant(value: String): String =
-        value
-            .replace(Regex("\\s+"), "")
-            .replace(Regex("[（(][^）)]*[）)]"), "")
-            .lowercase(Locale.ROOT)
+    private fun normalizeMerchant(value: String): String = LedgerRowMatcher.normalizeMerchant(value)
 
     /**
      * Apply the same fuzzy duplicate rule used by confirm-time filtering to

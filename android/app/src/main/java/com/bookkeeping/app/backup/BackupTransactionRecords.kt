@@ -1,5 +1,6 @@
 package com.bookkeeping.app.backup
 
+import com.bookkeeping.app.billimport.LedgerRowMatcher
 import com.bookkeeping.app.data.local.entity.TransactionEntity
 import com.bookkeeping.app.data.local.entity.TransactionSource
 import com.bookkeeping.app.data.local.entity.TransactionType
@@ -65,20 +66,17 @@ internal object BackupTransactionRecords {
 
     data class Match(val restored: TransactionEntity, val existing: TransactionEntity?)
 
-    /** Match each existing row at most once so two identical payments can both be retained. */
+    /**
+     * Match each existing row at most once so two identical payments can both be
+     * retained. Uses the same duplicate rule as bill import ([LedgerRowMatcher])
+     * — a second, stricter rule here is what made a restored archive duplicate
+     * rows that the CSV import path already recognised as present.
+     */
     fun match(records: List<TransactionEntity>, existing: List<TransactionEntity>): List<Match> {
-        val indexed = existing.filterNot { it.syncDeleted }.groupBy(::identity)
-            .mapValues { (_, rows) -> ArrayDeque(rows) }
-        return records.map { row -> Match(row, indexed[identity(row)]?.removeFirstOrNull()) }
-    }
-
-    private data class Payment(val timestamp: Long, val amount: Long, val currency: String, val type: String, val merchant: String)
-    private data class Identity(val source: String, val orderId: String?, val payment: Payment?)
-
-    private fun identity(row: TransactionEntity): Identity {
-        val orderId = row.sourceTransactionId?.takeIf(String::isNotBlank)
-        val payment = if (orderId == null) Payment(row.timestamp, row.amountCents, row.currency, row.type, row.merchant) else null
-        return Identity(row.source, orderId, payment)
+        val pool = LedgerRowMatcher.Pool(existing)
+        return records.map { row ->
+            Match(row, pool.take(LedgerRowMatcher.candidate(row)))
+        }
     }
 
     private fun JSONObject.optionalString(key: String): String? = if (isNull(key)) null else getString(key)
