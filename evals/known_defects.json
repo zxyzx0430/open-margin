@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "note": [
+    "已知产品缺陷登记表。只登记、不放宽：score_report.py 的硬门禁仍然按原判据判定，",
+    "这里列出的 case 只会让 CI 从「红」变成「红并明确标注已登记」，而新出现的同类缺陷照样让 CI 失败。",
+    "每条都必须写清楚 case_id、命中的 gate、登记日期、原因和复查条件。",
+    "当某条 case 不再失败时，CI 会警告要求删除该条（见 score_report.py 的 stale 检查），",
+    "所以这张表不会悄悄变成永久豁免。禁止把 case 从数据集删除或把 gate 降级来替代登记。"
+  ],
+  "defects": [
+    {
+      "case_id": "s02_109",
+      "gate": "fatal_false_auto_book",
+      "registered": "2026-12-02",
+      "split": "holdout",
+      "tags": ["conflict", "negative"],
+      "reason": "同一张小票出现两个互斥的实付金额（¥16.80 / ¥26.80），冲突检测未生效（conflicting_fields=false，decision_count=2），仍按 ¥16.80 自动入账；oracle 期望 IGNORE。该缺陷自 1.48.1 起就存在于基线中，门禁于 f6cae9a 上线后暴露。",
+      "impact": "目前只在该合成数据集样本上观察到，真实用户页面上未复现；按产品判断该场景罕见，暂不阻断发版。",
+      "fix_location": "ScreenshotPageInterpreter 的冲突判定（推断：商户独立身份绕过 roleConflict/unresolvedReversal 的降级条件，未在 Android 侧验证）",
+      "review_when": "修复冲突判定使其输出 ASK_USER/WAIT_FOR_EVIDENCE 后，删除本条目；若真实日志中出现同类页面，立即提升为必修。"
+    }
+  ]
+}

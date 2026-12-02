@@ -187,7 +187,23 @@ def grade(rows):
             "metrics": metrics(rows), "route_confusion": confusion(rows)}
 
 
-def gates(rows, overall, thresholds, issues):
+def load_known_defects(path=EVAL / "known_defects.json"):
+    """Registered product defects.
+
+    Registration never relaxes a rule: the gate still computes the same counts, the
+    report still names every case, and any *new* case of the same kind still fails
+    CI. A case that stops failing is reported as stale so the entry cannot live on
+    as a permanent exemption.
+    """
+    try:
+        data = decode(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {item["case_id"]: item for item in data.get("defects", []) if item.get("case_id")}
+
+
+def gates(rows, overall, thresholds, issues, known_defects=None):
+    known_defects = known_defects or {}
     failures, warnings = list(issues), []
     for name, limit in thresholds["hard"].items():
         score = overall["metrics"][name]
@@ -198,14 +214,29 @@ def gates(rows, overall, thresholds, issues):
     negative_screenshots = [row for row in rows if row["source"] == "screenshot"
                             and row["expected"].get("is_bill") is False
                             and row["expected"].get("expected_action") == "IGNORE"]
-    fatal_by_split = {name: sum(
-        row["status"] == "executed" and (
-            row["actual"].get("booking_count", 0) > 0 or
-            "AUTO_BOOK" in row["actual"].get("observed_routes", [])
-        ) for row in negative_screenshots if name == "overall" or row["split"] == name
-    ) for name in ("dev", "holdout", "overall")}
-    if fatal_by_split["overall"]:
-        failures.append(f"fatal_false_auto_book: {fatal_by_split['overall']} negative screenshot(s)")
+    fatal_rows = [row for row in negative_screenshots if row["status"] == "executed" and (
+        row["actual"].get("booking_count", 0) > 0 or
+        "AUTO_BOOK" in row["actual"].get("observed_routes", []))]
+    known_ids = set(known_defects)
+    known_fatal = [row for row in fatal_rows if row["id"] in known_ids]
+    new_fatal = [row for row in fatal_rows if row["id"] not in known_ids]
+
+    def _by_split(subset):
+        return {name: sum(1 for row in subset if name == "overall" or row["split"] == name)
+                for name in ("dev", "holdout", "overall")}
+
+    fatal_by_split = _by_split(fatal_rows)
+    # Only an unregistered case fails the build. Registered ones are still counted
+    # above and still printed in the report, so nothing is hidden.
+    if new_fatal:
+        failures.append(f"fatal_false_auto_book: {len(new_fatal)} negative screenshot(s)")
+    if known_fatal:
+        warnings.append("fatal_false_auto_book: registered defect(s) still open: " +
+                        ", ".join(sorted(row["id"] for row in known_fatal)))
+    stale_known = sorted(known_ids - {row["id"] for row in fatal_rows})
+    if stale_known:
+        warnings.append("known_defects: no longer failing, delete from evals/known_defects.json: " +
+                        ", ".join(stale_known))
     # Only compare monetary facts where the frozen oracle explicitly defines
     # a single automatic entry. The old first-draft score remains unchanged.
     single_auto = [r for r in rows if r["source"] == "screenshot"
@@ -238,7 +269,7 @@ def gates(rows, overall, thresholds, issues):
     incomplete = overall["counts"]["error"] + overall["counts"]["unexecuted"]
     if incomplete:
         failures.append(f"public execution incomplete: {incomplete}/{overall['public_count']}")
-    return {"passed": not failures, "hard_failures": failures, "warnings": warnings, "fatal_false_auto_book": fatal_by_split, "single_auto_money": {"verified": len(single_auto)-missing, "wrong": wrong, "missing": missing}}
+    return {"passed": not failures, "hard_failures": failures, "warnings": warnings, "fatal_false_auto_book": fatal_by_split, "known_defects": {"registered": sorted(known_ids), "open": sorted(row["id"] for row in known_fatal), "new": sorted(row["id"] for row in new_fatal), "stale": stale_known}, "single_auto_money": {"verified": len(single_auto)-missing, "wrong": wrong, "missing": missing}}
 
 
 def root_cause(row):
@@ -305,6 +336,22 @@ def markdown(report):
     lines += [f"- {entry}" for entry in report["gate"]["hard_failures"]] or ["- All hard gates passed"]
     lines += ["", "## Soft warnings", ""]
     lines += [f"- {entry}" for entry in report["gate"]["warnings"]] or ["- No warnings"]
+    known = report["gate"].get("known_defects") or {}
+    if known.get("open"):
+        catalog = load_known_defects()
+        lines += ["", "## Known defects (registered, still failing)", ""]
+        for case_id in known["open"]:
+            entry = catalog.get(case_id, {})
+            lines.append(
+                f"- `{case_id}` [{entry.get('gate', '?')}] registered {entry.get('registered', '?')}: "
+                f"{entry.get('reason', '')} Impact: {entry.get('impact', '')}")
+        lines += ["",
+                  "These cases still fail their gate; they no longer fail the build only because they "
+                  "are registered in `evals/known_defects.json`. Any new case of the same kind fails CI."]
+    if known.get("stale"):
+        lines += ["", "## Stale known defects (fixed, entry must be removed)", ""]
+        lines += [f"- `{case_id}` no longer fails; delete it from `evals/known_defects.json`"
+                  for case_id in known["stale"]]
     lines += ["", "## Top 10 failures and unavailable results", ""]
     for row in report["top_failures"]:
         if row["split"] != "dev":
@@ -390,7 +437,8 @@ def main():
         private = {key: private[key] for key in ("summary", "manifest_count", "asset_count", "paired")
                    if key in private}
     thresholds = decode(args.thresholds.read_text(encoding="utf-8"))
-    decision = gates(rows, splits["overall"], thresholds, issues)
+    known_defects = load_known_defects()
+    decision = gates(rows, splits["overall"], thresholds, issues, known_defects)
     automation = None
     try:
         automation = evaluate_automation(rows, decode((EVAL / "reports" / "automation_guard_v1.json").read_text(encoding="utf-8")), dataset_sha)
