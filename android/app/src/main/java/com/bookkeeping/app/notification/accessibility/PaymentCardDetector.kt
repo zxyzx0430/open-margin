@@ -326,10 +326,34 @@ object PaymentCardDetector {
         screenHeightPx: Int,
         pageIdentity: String,
         allowUnattributedAmounts: Boolean = true,
-    ): List<PaymentCardDetection> {
-        val source = PaymentCardSource.fromPackage(packageName) ?: return emptyList()
+    ): List<PaymentCardDetection> = fromLinesTraced(
+        packageName = packageName,
+        lines = lines,
+        capturedAtMs = capturedAtMs,
+        screenHeightPx = screenHeightPx,
+        pageIdentity = pageIdentity,
+        allowUnattributedAmounts = allowUnattributedAmounts,
+    ).first
+
+    /**
+     * The only implementation of the card decision. [fromLines] returns `.first`
+     * of this pair; the second value records which rule ended each group so a
+     * `cards=0` page can explain itself. Callers must never branch on the trace.
+     */
+    internal fun fromLinesTraced(
+        packageName: String,
+        lines: List<BillTextLine>,
+        capturedAtMs: Long,
+        screenHeightPx: Int,
+        pageIdentity: String,
+        allowUnattributedAmounts: Boolean = true,
+    ): Pair<List<PaymentCardDetection>, PaymentCardTrace> {
+        val source = PaymentCardSource.fromPackage(packageName)
+            ?: return emptyList<PaymentCardDetection>() to emptyTrace(packageSupported = false)
         val rawVisible = lines.filter { it.text.isNotBlank() }
-        if (rawVisible.isEmpty()) return emptyList()
+        if (rawVisible.isEmpty()) {
+            return emptyList<PaymentCardDetection>() to emptyTrace()
+        }
         // Clamp partially off-screen nodes (e.g. top < 0 when scrolled) instead of
         // letting one clipped node invalidate the geometry of the entire screen.
         val visible = rawVisible.map { line ->
@@ -347,9 +371,16 @@ object PaymentCardDetector {
             }
         }
         val pageText = visible.joinToString(" ") { it.text }
-        if (!allowUnattributedAmounts && isBillListPage(visible.map { it.text })) return emptyList()
         val amountLines = visible.filter { parseAmount(it.text) != null }
         val usableCount = visible.count { it.hasUsableGeometry(screenHeightPx) }
+        if (!allowUnattributedAmounts && isBillListPage(visible.map { it.text })) {
+            return emptyList<PaymentCardDetection>() to emptyTrace(
+                visibleLines = visible.size,
+                billListPage = true,
+                amountLines = amountLines.size,
+                usableGeometryLines = usableCount,
+            )
+        }
         val geometriesUsable = visible.isNotEmpty() &&
             (amountLines.isEmpty() || amountLines.all { it.hasUsableGeometry(screenHeightPx) }) &&
             usableCount * 10 >= visible.size * 7
@@ -361,36 +392,92 @@ object PaymentCardDetector {
         val hasPaymentPageContext = KIND_MARKERS.any { pageText.contains(it) } ||
             BILL_PAGE_MARKERS.any { pageText.contains(it) } ||
             PAYMENT_CONTEXT_MARKERS.any { pageText.contains(it) }
-        val raw = groups.flatMap { group ->
+        val raw = mutableListOf<PaymentCardDetection>()
+        // Cards produced per group, so a card dropped by consolidation can be
+        // traced back to the group that created it.
+        val cardsByGroup = ArrayList<List<PaymentCardDetection>>(groups.size)
+        val groupOutcomes = ArrayList<PaymentCardTrace.GroupOutcome>(groups.size)
+        for (group in groups) {
             val plausibleAmounts = group.filterNot { isNoisyAmountLine(it.text, PaymentCardKind.PAYMENT) }
                 .mapNotNull { parseAmount(it.text)?.takeIf { amount -> amount > 0L } }
-            if (!geometriesUsable && plausibleAmounts.size > 1) {
-                // Passive capture must not fan out amounts without transaction grouping.
-                // Explicit preview callers retain the existing review behavior.
-                if (hasPaymentPageContext && allowUnattributedAmounts) {
-                    ambiguousAmountCandidates(
-                        source = source,
-                        amounts = plausibleAmounts,
-                        capturedAtMs = capturedAtMs,
-                        pageIdentity = pageIdentity,
-                    )
-                } else if (hasPaymentPageContext) {
-                    // A real detail card may display several monetary fields
-                    // (order amount, actual charge, etc.). Recover one card only
-                    // when an explicit primary amount independently resolves it.
-                    listOfNotNull(resolveAmbiguousDetail(source, group, pageText, capturedAtMs, pageIdentity))
+            var outcome = PaymentCardReject.OK
+            val groupCards: List<PaymentCardDetection> =
+                if (!geometriesUsable && plausibleAmounts.size > 1) {
+                    // Passive capture must not fan out amounts without transaction grouping.
+                    // Explicit preview callers retain the existing review behavior.
+                    val cards = when {
+                        hasPaymentPageContext && allowUnattributedAmounts ->
+                            ambiguousAmountCandidates(
+                                source = source,
+                                amounts = plausibleAmounts,
+                                capturedAtMs = capturedAtMs,
+                                pageIdentity = pageIdentity,
+                            )
+                        hasPaymentPageContext -> {
+                            // A real detail card may display several monetary fields
+                            // (order amount, actual charge, etc.). Recover one card only
+                            // when an explicit primary amount independently resolves it.
+                            listOfNotNull(resolveAmbiguousDetail(source, group, pageText, capturedAtMs, pageIdentity))
+                        }
+                        else -> emptyList()
+                    }
+                    if (cards.isEmpty()) outcome = PaymentCardReject.AMBIGUOUS_MULTI_AMOUNT
+                    cards
                 } else {
-                    emptyList()
+                    val (parsed, reject) = parseCardTraced(source, group, pageText, capturedAtMs, pageIdentity)
+                    if (parsed == null) outcome = reject
+                    listOfNotNull(
+                        if (!geometriesUsable) parsed?.copy(reviewRequired = true) else parsed,
+                    )
                 }
+            raw += groupCards
+            cardsByGroup += groupCards
+            groupOutcomes += PaymentCardTrace.GroupOutcome(
+                text = group.joinToString(" ") { it.text }.take(PaymentCardTrace.MAX_GROUP_TEXT_LENGTH),
+                amounts = plausibleAmounts.size,
+                outcome = outcome,
+            )
+        }
+        val consolidated = consolidateTransferBubblePairs(raw, pageText)
+        val finalOutcomes = groupOutcomes.mapIndexed { index, previous ->
+            val cards = cardsByGroup[index]
+            if (cards.isNotEmpty() && cards.none { card -> consolidated.any { it === card } }) {
+                previous.copy(outcome = PaymentCardReject.DROPPED_BY_CONSOLIDATION)
             } else {
-                val parsed = parseCard(source, group, pageText, capturedAtMs, pageIdentity)
-                listOfNotNull(
-                    if (!geometriesUsable) parsed?.copy(reviewRequired = true) else parsed,
-                )
+                previous
             }
         }
-        return consolidateTransferBubblePairs(raw, pageText)
+        val trace = PaymentCardTrace(
+            packageSupported = true,
+            visibleLines = visible.size,
+            billListPage = false,
+            amountLines = amountLines.size,
+            usableGeometryLines = usableCount,
+            geometriesUsable = geometriesUsable,
+            groupCount = groups.size,
+            groupOutcomes = finalOutcomes,
+            cardsAfterConsolidation = consolidated.size,
+        )
+        return consolidated to trace
     }
+
+    private fun emptyTrace(
+        visibleLines: Int = 0,
+        billListPage: Boolean = false,
+        amountLines: Int = 0,
+        usableGeometryLines: Int = 0,
+        packageSupported: Boolean = true,
+    ): PaymentCardTrace = PaymentCardTrace(
+        packageSupported = packageSupported,
+        visibleLines = visibleLines,
+        billListPage = billListPage,
+        amountLines = amountLines,
+        usableGeometryLines = usableGeometryLines,
+        geometriesUsable = false,
+        groupCount = 0,
+        groupOutcomes = emptyList(),
+        cardsAfterConsolidation = 0,
+    )
 
     /**
      * In WeChat chat screens, a single accepted transfer renders two bubbles
@@ -564,18 +651,31 @@ object PaymentCardDetector {
         pageText: String,
         capturedAtMs: Long,
         pageIdentity: String,
-    ): PaymentCardDetection? {
+    ): PaymentCardDetection? = parseCardTraced(source, lines, pageText, capturedAtMs, pageIdentity).first
+
+    /** The only card parser. The second value names the rule that returned null. */
+    private fun parseCardTraced(
+        source: PaymentCardSource,
+        lines: List<BillTextLine>,
+        pageText: String,
+        capturedAtMs: Long,
+        pageIdentity: String,
+    ): Pair<PaymentCardDetection?, String> {
         val joined = lines.joinToString(" ") { it.text }
-        if (SENSITIVE_MARKERS.any { joined.contains(it, ignoreCase = true) }) return null
-        if (NEGATIVE_PAYMENT_MARKERS.any { joined.contains(it, ignoreCase = true) }) return null
+        if (SENSITIVE_MARKERS.any { joined.contains(it, ignoreCase = true) }) {
+            return null to PaymentCardReject.SENSITIVE_MARKER
+        }
+        if (NEGATIVE_PAYMENT_MARKERS.any { joined.contains(it, ignoreCase = true) }) {
+            return null to PaymentCardReject.NEGATIVE_PAYMENT
+        }
         // A group collection page lists what everyone paid. Only a strong
         // completed payment on the same page proves the user paid it.
         if (GROUP_COLLECTION_MARKERS.any { joined.contains(it) } &&
             !STRONG_COMPLETED_PAYMENT.any { joined.contains(it) }
         ) {
-            return null
+            return null to PaymentCardReject.GROUP_COLLECTION
         }
-        if (isSummaryGroup(joined)) return null
+        if (isSummaryGroup(joined)) return null to PaymentCardReject.SUMMARY_GROUP
 
         val hasNegativeAmount = source == PaymentCardSource.ALIPAY &&
             lines.any { it.text.trim().startsWith("-") && parseAmount(it.text) != null }
@@ -588,12 +688,15 @@ object PaymentCardDetector {
         }
         val effectiveJoined = effectiveLines.joinToString(" ") { it.text }
 
-        val classification = classify(effectiveLines, effectiveJoined, pageText) ?: return null
-        val amount = primaryAmount(effectiveLines, classification.kind) ?: return null
-        if (amount <= 0L) return null
+        val (classification, classifyOutcome) = classifyTraced(effectiveLines, effectiveJoined, pageText)
+        if (classification == null) return null to classifyOutcome
+        val amount = primaryAmount(effectiveLines, classification.kind) ?: return null to PaymentCardReject.AMOUNT_NULL
+        if (amount <= 0L) return null to PaymentCardReject.AMOUNT_NOT_POSITIVE
 
         val merchants = merchantCandidates(effectiveLines, classification.kind)
-        if (classification.kind == PaymentCardKind.BILL && merchants.isEmpty()) return null
+        if (classification.kind == PaymentCardKind.BILL && merchants.isEmpty()) {
+            return null to PaymentCardReject.BILL_WITHOUT_MERCHANT
+        }
 
         val orderId = orderId(effectiveJoined)
         val eventTime = eventTime(effectiveLines, classification.kind, capturedAtMs)
@@ -624,7 +727,7 @@ object PaymentCardDetector {
             cardKey = cardKey,
             completionExplicit = completionExplicit(classification, joined),
             directionExplicit = classification.direction != PaymentDirection.UNKNOWN,
-        )
+        ) to PaymentCardReject.OK
     }
 
     private fun completionExplicit(classification: Classification, joined: String): Boolean {
@@ -694,20 +797,31 @@ object PaymentCardDetector {
         lines: List<BillTextLine>,
         joined: String,
         pageText: String,
-    ): Classification? {
+    ): Classification? = classifyTraced(lines, joined, pageText).first
+
+    /** The only classifier. The second value names the guard that returned null. */
+    private fun classifyTraced(
+        lines: List<BillTextLine>,
+        joined: String,
+        pageText: String,
+    ): Pair<Classification?, String> {
         // A failed payment/refund never becomes a bookable card.
         if (FAILURE_MARKERS.any { joined.contains(it, ignoreCase = true) } &&
             !isCancelledStatus(joined)
-        ) return null
-        if (REFUND_MARKERS.any { joined.contains(it) }) return classifyRefund(joined)
-        if (isPayAfterUse(joined)) return classifyPayAfterUse(joined)
-        if (joined.contains("红包")) return classifyRedPacket(joined)
-        if (WITHDRAWAL_MARKERS.any { joined.contains(it) }) return classifyWithdrawal(joined)
-        if (TRANSFER_MARKERS.any { joined.contains(it) }) return classifyTransfer(joined)
-        if (PAYMENT_MARKERS.any { joined.contains(it) } || isCancelledStatus(joined)) {
-            return classifyPayment(lines, joined)
+        ) {
+            return null to PaymentCardReject.CLASSIFY_NULL_FAILURE_MARKER
         }
-        return classifyBill(lines, joined, pageText)
+        if (REFUND_MARKERS.any { joined.contains(it) }) return classifyRefund(joined) to PaymentCardReject.OK
+        if (isPayAfterUse(joined)) return classifyPayAfterUse(joined) to PaymentCardReject.OK
+        if (joined.contains("红包")) return classifyRedPacket(joined) to PaymentCardReject.OK
+        if (WITHDRAWAL_MARKERS.any { joined.contains(it) }) return classifyWithdrawal(joined) to PaymentCardReject.OK
+        if (TRANSFER_MARKERS.any { joined.contains(it) }) return classifyTransfer(joined) to PaymentCardReject.OK
+        if (PAYMENT_MARKERS.any { joined.contains(it) } || isCancelledStatus(joined)) {
+            val payment = classifyPayment(lines, joined)
+            return payment to
+                (if (payment == null) PaymentCardReject.CLASSIFY_NULL_PAYMENT_WITHOUT_CONTEXT else PaymentCardReject.OK)
+        }
+        return classifyBillTraced(lines, joined, pageText)
     }
 
     private fun classifyFailed(
@@ -983,13 +1097,22 @@ object PaymentCardDetector {
         lines: List<BillTextLine>,
         joined: String,
         pageText: String,
-    ): Classification? {
-        if (BILL_PAGE_MARKERS.none { pageText.contains(it) }) return null
+    ): Classification? = classifyBillTraced(lines, joined, pageText).first
+
+    /** The only bill classifier. The second value names the guard that returned null. */
+    private fun classifyBillTraced(
+        lines: List<BillTextLine>,
+        joined: String,
+        pageText: String,
+    ): Pair<Classification?, String> {
+        if (BILL_PAGE_MARKERS.none { pageText.contains(it) }) {
+            return null to PaymentCardReject.CLASSIFY_NULL_BILL_PAGE_MARKER_MISSING
+        }
         val evidence = orderId(joined) != null ||
             labeledMerchant(lines) != null ||
             PAYMENT_METHOD_LINES.any { joined.contains(it) } ||
             lines.any { STANDALONE_TIME.matches(it.text.trim()) }
-        if (!evidence) return null
+        if (!evidence) return null to PaymentCardReject.CLASSIFY_NULL_NO_EVIDENCE
         val direction = when {
             joined.contains("收入") || joined.contains("入账") ||
                 joined.contains("收款") -> PaymentDirection.INCOME
@@ -1014,7 +1137,7 @@ object PaymentCardDetector {
             } else {
                 null
             },
-        )
+        ) to PaymentCardReject.OK
     }
 
     // --- amount selection --------------------------------------------------

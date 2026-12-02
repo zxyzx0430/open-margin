@@ -667,7 +667,7 @@ open class PageRecognitionService : AccessibilityService() {
                                             } ?: BillTextLine(text = text)
                                         }
                                     }
-                                    val ocrCards = PaymentCardDetector.fromLines(
+                                    val (ocrCards, ocrTrace) = PaymentCardDetector.fromLinesTraced(
                                         packageName = packageName,
                                         lines = lines,
                                         capturedAtMs = now,
@@ -795,13 +795,15 @@ open class PageRecognitionService : AccessibilityService() {
                                                 stage = TransactionDiagnostics.STAGE_PARSE,
                                                 result = if (result.error != null) TransactionDiagnostics.RESULT_FAILURE
                                                     else TransactionDiagnostics.RESULT_WARNING,
-                                                details = when (outcome) {
+                                                // The rule-level trace is appended, never substituted:
+                                                // the summary and detail fields above stay as they were.
+                                                details = (when (outcome) {
                                                     "history_page" -> "Historical bill list skipped"
                                                     "engine_error" -> "OCR engine failed"
                                                     "empty_text" -> "OCR returned no text"
                                                     "no_transaction_cards" -> "OCR did not identify transaction fields"
                                                     else -> "OCR did not identify one completed bill"
-                                                },
+                                                }) + " | " + ocrTrace.summarize(),
                                                 outputSummary = "lines=${result.lines.size}, cards=${cards.size}",
                                                 // The page text the parser was given, one line per OCR
                                                 // line in engine order, so "did not identify transaction
