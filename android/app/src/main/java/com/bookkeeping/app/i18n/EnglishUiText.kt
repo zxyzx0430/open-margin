@@ -1996,6 +1996,8 @@ internal object EnglishUiText {
         "较去年" to "vs. last year",
         "较去年同月" to "vs. same month last year",
         "单日最多" to "Busiest day",
+        "柱" to "Bars",
+        "线" to "Line",
         "去年无数据" to "No data last year",
         "持平" to "Flat",
         "新增" to "New",
