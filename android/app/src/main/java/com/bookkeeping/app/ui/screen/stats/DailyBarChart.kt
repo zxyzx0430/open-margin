@@ -84,6 +84,9 @@ fun DailyBarChart(
     val labelColor = QingTextSecondary
     val tooltipColor = QingPrimaryDeep
     val tooltipTextColor = QingSurface
+    // 折线圆点的描边色。QingSurface 是 @Composable getter，只能在组合期取，
+    // 一旦进了 Canvas 的 DrawScope 就取不到了。
+    val dotRingColor = QingSurface
     val maxDay = dailyTotals.maxByOrNull { it.totalCents }
     val nonZeroDays = dailyTotals.count { it.totalCents > 0L }
     // 日均：优先用上层给的口径，没给就用本图数据估算（与月度汇总「总额/当月天数」一致）
@@ -265,7 +268,7 @@ fun DailyBarChart(
                         if (p.x <= revealRight) {
                             val isSelected = item.day == selectedDay
                             drawCircle(
-                                color = if (isSelected) selectedColor else QingSurface,
+                                color = if (isSelected) selectedColor else dotRingColor,
                                 radius = if (isSelected) 3.4.dp.toPx() else 1.8.dp.toPx(),
                                 center = p,
                             )
