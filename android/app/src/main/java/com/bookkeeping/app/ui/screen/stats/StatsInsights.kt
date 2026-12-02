@@ -290,6 +290,145 @@ fun computeYoY(
 }
 
 // ---------------------------------------------------------------------------
+// 5) 瀑布拆解：这个月比上个月多花的钱，是哪些分类贡献的
+// ---------------------------------------------------------------------------
+
+/**
+ * 瀑布图里的一行：某个分类对总差额的贡献。
+ *
+ * 业务含义：环比只说「总额 +480」，瀑布图要把这 480 拆成一根根柱子，
+ * 让用户看到「餐饮 +600、交通 -120」，才知道该收哪个口子。
+ */
+data class WaterfallRow(
+    /** 分类稳定枚举名（TransactionCategory.name）；合计行用 [WATERFALL_REST_CATEGORY]。 */
+    val category: String,
+    /** 该分类的净变化（分）。正 = 本期比上期多花，负 = 少花。 */
+    val deltaCents: Long,
+    /** 这一行代表多少个被合并的分类；普通行 = 1，合计行 = 剩余分类个数。 */
+    val mergedCount: Int = 1,
+)
+
+/**
+ * 合计行的伪分类名。真实分类名都是 TransactionCategory.name（大写下划线），不会撞上这个值；
+ * UI 见到它就渲染成「其余 N 项」，不要去 valueOf。
+ */
+const val WATERFALL_REST_CATEGORY = "__REST__"
+
+/**
+ * 瀑布拆解结果：总差额 + 已拆好的行。
+ *
+ * 硬约束：rows 的 deltaCents 之和恒等于 [deltaCents]（由合计行兑平），
+ * UI 可以放心按「首尾闭合」来画连接线。
+ */
+data class WaterfallBreakdown(
+    val previousTotalCents: Long,
+    val currentTotalCents: Long,
+    /** 本期 - 上期。正 = 花得更多。 */
+    val deltaCents: Long,
+    /** 变化率 = delta / previousTotal；上期为 0 时 null（没有分母）。 */
+    val deltaRatio: Float?,
+    /** 已按 |deltaCents| 降序，最多 maxRows 行；末尾可能跟一行合计行。 */
+    val rows: List<WaterfallRow>,
+    /** 用于条形缩放的基准 = 单行最大 |delta|，至少为 1。 */
+    val maxAbsDeltaCents: Long,
+    /** 是否有被合并进合计行的分类。 */
+    val hasRest: Boolean,
+)
+
+/**
+ * 把「本期 - 上期」的总差额拆成瀑布图的行。
+ *
+ * 计算口径与 [computeCategoryShifts] 一致（同一分类出现多条时先求和），但输出目的不同：
+ * 那边挑「变化最剧烈的分类」，这边挑「对总差额贡献最大的分类」，而且必须能兑平总额。
+ *
+ * 规则：
+ * 1. 只有真正有变化的分类参与（delta == 0 的既不占行，也不计入合计行的个数）——
+ *    否则用户会看到「其余 3 项 0」，等于把噪音重新塞回图里；
+ * 2. |delta| < [minRowCents] 的分类太碎，单独画柱子只会是毛刺，并入末尾的合计行；
+ * 3. 剩下的按 |delta| 降序取前 [maxRows] 行，超出的同样并入合计行；
+ * 4. 合计行（[WATERFALL_REST_CATEGORY]）固定在最末，金额 = 总差额 - 已占行之和，
+ *    所以 rows 之和恒等于 [WaterfallBreakdown.deltaCents]，瀑布首尾必然闭合；
+ * 5. 合计行净额为 0 时不画（高度为 0 的柱子只会让人怀疑少画了一截），此时 hasRest = false。
+ *
+ * @param current 本期分类统计（StatsViewModel.categoryStats）。
+ * @param previous 上期分类统计（同结构）；传空表示上期没花钱，全部计为增长。
+ * @param maxRows 最多画多少根「真实分类」柱子（不含合计行）；<= 0 时全部并入合计行。
+ * @param minRowCents 单独占行的最小变化额（分）。默认 500 分 = 5 元：再小的变化肉眼看不出柱子。
+ */
+fun buildWaterfall(
+    current: List<CategoryStat>,
+    previous: List<CategoryStat>,
+    maxRows: Int = 5,
+    minRowCents: Long = 500L,
+): WaterfallBreakdown {
+    // groupBy + sumOf：与 computeCategoryShifts 同口径，防御上游把同一分类拆成多条时丢金额。
+    val currentByCategory = current.groupBy { it.category.name }
+        .mapValues { (_, stats) -> stats.sumOf { it.totalCents } }
+    val previousByCategory = previous.groupBy { it.category.name }
+        .mapValues { (_, stats) -> stats.sumOf { it.totalCents } }
+
+    val currentTotalCents = currentByCategory.values.sum()
+    val previousTotalCents = previousByCategory.values.sum()
+    val deltaCents = currentTotalCents - previousTotalCents
+    // 上期为 0（或没数据）时没有分母：返回 null 让 UI 显示「—」，不能编一个 0% 出来。
+    val deltaRatio = if (previousTotalCents > 0L) {
+        deltaCents.toFloat() / previousTotalCents.toFloat()
+    } else {
+        null
+    }
+
+    // 单边出现的分类也要算：上期没有 = 从 0 涨上来，本期没有 = 归零，都是真实的差额来源
+    // （合并 keys 而不是只看 current，否则「消失的分类」会让 rows 之和凑不满总差额）。
+    val changedRows = (currentByCategory.keys + previousByCategory.keys)
+        .map { category ->
+            WaterfallRow(
+                category = category,
+                deltaCents = (currentByCategory[category] ?: 0L) - (previousByCategory[category] ?: 0L),
+            )
+        }
+        .filter { it.deltaCents != 0L }
+        .sortedWith(
+            // 同额度时再按枚举名排：输入相同 → 输出顺序相同，重组/动画时柱子不会无端换位。
+            compareByDescending<WaterfallRow> { abs(it.deltaCents) }.thenBy { it.category },
+        )
+
+    val threshold = minRowCents.coerceAtLeast(0L) // 负数阈值等价于「不过滤」，夹到 0 免得比较逻辑反直觉
+    val rowLimit = maxRows.coerceAtLeast(0)
+    val eligible = changedRows.filter { abs(it.deltaCents) >= threshold }
+    val mainRows = eligible.take(rowLimit)
+    // eligible / 其余是互补的两拨，不会重复：被阈值挡掉的 + 超出 maxRows 的。
+    val mergedRows = eligible.drop(rowLimit) + changedRows.filter { abs(it.deltaCents) < threshold }
+
+    // 合计行的金额用「总差额 - 已占行」反算，而不是把 mergedRows 再累加一遍：
+    // 两者数值相同，但反算天然满足「rows 之和 == deltaCents」这条硬约束，
+    // 以后给 rows 加过滤条件也不会悄悄把总额弄丢。
+    val restDeltaCents = deltaCents - mainRows.sumOf { it.deltaCents }
+    val rows = mainRows.toMutableList()
+    if (mergedRows.isNotEmpty() && restDeltaCents != 0L) {
+        rows += WaterfallRow(
+            category = WATERFALL_REST_CATEGORY,
+            deltaCents = restDeltaCents,
+            mergedCount = mergedRows.size,
+        )
+    } else if (restDeltaCents != 0L) {
+        // 理论上到不了这里：mergedRows 为空时，restDeltaCents 必然是 0。
+        // 真出现说明有分类没被分进任何一组，仍然补一行把总额兑平——图对不上标题比多一行更难解释。
+        rows += WaterfallRow(WATERFALL_REST_CATEGORY, restDeltaCents, mergedCount = 1)
+    }
+
+    return WaterfallBreakdown(
+        previousTotalCents = previousTotalCents,
+        currentTotalCents = currentTotalCents,
+        deltaCents = deltaCents,
+        deltaRatio = deltaRatio,
+        rows = rows.toList(), // 对外只读，避免调用方拿到可变列表改坏已算好的结果
+        // 空图时给 1 而不是 0：UI 拿它当分母算柱高，0 会直接除零。
+        maxAbsDeltaCents = rows.maxOfOrNull { abs(it.deltaCents) }?.coerceAtLeast(1L) ?: 1L,
+        hasRest = rows.any { it.category == WATERFALL_REST_CATEGORY },
+    )
+}
+
+// ---------------------------------------------------------------------------
 // 内部工具：月份解析与日历计算（全部纯函数，无 Android 依赖）
 // ---------------------------------------------------------------------------
 

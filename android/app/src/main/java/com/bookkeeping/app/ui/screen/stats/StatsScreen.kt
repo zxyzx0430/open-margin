@@ -159,6 +159,12 @@ fun StatsScreen(
     val isFinancial = selectedTab != StatsTab.SUBSCRIPTION
     val core = if (isFinancial) viewModel.coreUiState.collectAsState().value else viewModel.coreUiState.value
     val stats = core.categories
+    // 环比拆解要上一期的分类明细；取不到就整张卡不渲染，不编数据。
+    val previousCategoryStats = if (isFinancial) {
+        viewModel.previousCategoryStats.collectAsState().value
+    } else {
+        emptyList()
+    }
     val accountStats = core.accounts
     val isAccountMostlyUncategorized = core.mostlyUncategorized
     val subscriptionStats = if (!isFinancial) viewModel.subscriptionStats.collectAsState().value else viewModel.subscriptionStats.value
@@ -237,6 +243,17 @@ fun StatsScreen(
         } else {
             null
         }
+    }
+
+    // 日视图只有一天，拆「环比」没有意义；月/年才有上一期可比。
+    val waterfall = remember(stats, previousCategoryStats, period, selectedMonth, selectedYear) {
+        if (period == StatsPeriod.DAY) null else buildWaterfall(stats, previousCategoryStats)
+    }
+    val waterfallCurrentLabel = if (period == StatsPeriod.YEAR) selectedYear.toString() else selectedMonth
+    val waterfallPreviousLabel = if (period == StatsPeriod.YEAR) {
+        (selectedYear - 1).toString()
+    } else {
+        BudgetMonth.previousKey(selectedMonth)
     }
 
     var showMonthPicker by remember { mutableStateOf(false) }
@@ -388,6 +405,19 @@ fun StatsScreen(
                                             type = viewingType,
                                         )
                                         StatsPeriod.DAY -> Unit
+                                    }
+                                    // 环比拆解紧跟在趋势后面：先看本期长什么样，再解释它为什么变了。
+                                    // 上期没有数据时不出这张卡——从 0 涨上来的百分比没有意义。
+                                    val wf = waterfall
+                                    if (wf != null && wf.previousTotalCents > 0L &&
+                                        wf.deltaCents != 0L && wf.rows.isNotEmpty()
+                                    ) {
+                                        WaterfallCard(
+                                            breakdown = wf,
+                                            previousLabel = waterfallPreviousLabel,
+                                            currentLabel = waterfallCurrentLabel,
+                                            isExpense = viewingType == TransactionType.EXPENSE,
+                                        )
                                     }
                                     // 频次回答「花了几次」，是趋势（花了多少）之外的另一个维度。
                                     if (spendRhythm.txCount > 0) {

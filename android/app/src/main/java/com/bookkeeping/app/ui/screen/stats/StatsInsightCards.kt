@@ -50,6 +50,7 @@ import com.bookkeeping.app.ui.components.AnimatedAmountText
 import com.bookkeeping.app.ui.components.AutoSizeAmountText
 import com.bookkeeping.app.ui.components.SectionHeader
 import com.bookkeeping.app.ui.components.WalletCardSurface
+import com.bookkeeping.app.ui.components.categoryDisplayName
 import com.bookkeeping.app.ui.components.formatCny
 import com.bookkeeping.app.ui.motion.QingMotion
 import com.bookkeeping.app.ui.theme.QingExpense
@@ -69,7 +70,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * 统计页四张「数据洞察」卡片：本月进度 / 分类变化 / 消费频次 / 同比。
+ * 统计页的「数据洞察」卡片：本月进度 / 环比拆解 / 消费频次 / 同比。
  *
  * 改这个文件前先看三条约定：
  *
@@ -79,7 +80,7 @@ import kotlin.math.sin
  *    单测覆盖不到用户真正看到的数字。
  *
  * 2. 卡片外壳统一走 [WalletCardSurface]（统计页现有卡片都用它）。圆角、描边、
- *    深色模式顶部高光由它提供，这里不另写 Card/Surface —— 否则四张新卡和页面上的
+ *    深色模式顶部高光由它提供，这里不另写 Card/Surface —— 否则这几张新卡和页面上的
  *    老卡会在深浅色切换时慢慢长得不一样。
  *
  * 3. 动效参数只从 [QingMotion] 取，系统关闭动画时统一退化成 snap
@@ -290,21 +291,374 @@ private fun PaceBarRow(
 }
 
 // ---------------------------------------------------------------------------
-// 2) 分类变化榜
+// 2) 环比拆解：这个月比上个月多花的钱，具体是哪几类涨出来的
 // ---------------------------------------------------------------------------
 
 /**
- * 分类变化榜：每行「分类名 + 本期金额 + 涨跌幅」，条长按本期金额占榜首的比例。
+ * 瀑布条高度。
  *
- * 标题用「分类变化」而不是「分类环比」：计算层接收的是 current / previous 两期，
- * 上一期在月视图是上月、年视图是去年（StatsViewModel.previousCategoryStats），
- * 写死「环比」在年视图里会说错话。
- *
- * 排序完全信任数据层（已按 |deltaRatio| 降序），这里不再 sort：
- * 两处各排一次，迟早会出现「列表顺序和计算层单测不一致」的怪问题。
- *
- * @param shifts 计算层过滤并排序后的变动列表；空列表时整张卡片不渲染。
+ * 8dp 和「本月进度」的轨道同高：同一页里的条形只该有一种粗细，读起来才是同一套图表语言。
+ * 再细（6dp）在 1dp 的零轴两侧会分不清左右半区，再粗就会盖过分类名。
  */
+private val WaterfallBarHeight = 8.dp
+
+/**
+ * 分类名列宽。
+ *
+ * 76dp 刚好放得下四个汉字（bodySmall 约 13–14dp/字）。360dp 的手机扣掉页面 16dp 边距
+ * 和卡片 20dp 内边距，内容宽约 288dp；再扣掉 76（分类）+ 88（金额）+ 20（两道 10dp
+ * 间距），中间的发散条只剩约 104dp（每半区 52dp）—— 这已经是这张卡能接受的下限，
+ * 两侧再宽一点，条就退化成看不出比例的色块了。
+ */
+private val WaterfallCategoryWidth = 76.dp
+
+/** 金额列宽。88dp 放得下「−¥1,234.56」（labelMedium + tnum 约 76dp），一位都不省略。 */
+private val WaterfallAmountWidth = 88.dp
+
+/**
+ * 环比拆解卡：把「本期 − 上期」的差额拆成各分类的贡献，用一条以零轴为中点的发散条表示。
+ *
+ * 为什么是发散条而不是普通横条：普通横条只能表达「这个分类本期花了多少」，要读出
+ * 「它把总额推高/拉低了多少」还得心算。以中线为零轴、涨向右跌向左，正负贡献在同一条
+ * 基线上对望，用户扫一眼就知道多出来的钱是谁贡献的、有没有被别的分类抵消。
+ *
+ * 为什么用 Row 而不是 Canvas：条必须裁在 8dp 轨道里、跟随深浅色主题、跟着字号缩放走，
+ * 这些 Row + Box 天然就有；Canvas 里要自己算圆角、密度和左右半区，还得手写 RTL 镜像。
+ *
+ * 基准取 [WaterfallBreakdown.maxAbsDeltaCents] 而不是「本期总额」：瀑布图读的是贡献的
+ * 相对大小，最大的那条应该占满半区；若按总额归一，最大的贡献通常也只有三成，所有条
+ * 都短短的，主次就读不出来了。
+ *
+ * @param breakdown 计算层算好的差额拆解；行序由数据层给（已按 |delta| 降序），这里不再排。
+ * @param previousLabel 上一期的名字。月视图是「2026-03」，年视图是「2025」——
+ *   所以不写死「上月」，否则年视图会说错话。
+ * @param currentLabel 本期的名字，同上。
+ * @param isExpense true=支出（涨是坏事，红）/ false=收入（涨是好事，绿）。
+ */
+@Composable
+fun WaterfallCard(
+    breakdown: WaterfallBreakdown,
+    previousLabel: String,
+    currentLabel: String,
+    isExpense: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val reduceMotion = rememberReduceMotion()
+    // 和本页其它卡一样，滚进视口并且滚动停下来之后再长条：在页面上方时播完等于没播。
+    val (revealModifier, revealed) = rememberViewportReveal()
+
+    // 红绿的含义跟着「这笔钱是支出还是收入」翻面。写死在行里的话，用户切到收入视图
+    // 会看到「收入涨了是红色」，语义直接反了。
+    val riseColor = if (isExpense) QingExpense else QingIncome
+    val fallColor = if (isExpense) QingIncome else QingExpense
+
+    // 除零兜底：没有差额时所有条都停在中线，而不是 NaN 把整行画崩。
+    val scaleCents = breakdown.maxAbsDeltaCents.coerceAtLeast(1L)
+    val deltaRatio = breakdown.deltaRatio
+    // 0.05% 以内按持平处理：浮点算出来的 0.004% 标成「↑0.0%」会让人以为哪里算错了。
+    val isFlat = deltaRatio != null && abs(deltaRatio) < 0.0005f
+    val totalColor = when {
+        deltaRatio == null || isFlat -> QingTextSecondary
+        breakdown.deltaCents > 0L -> riseColor
+        breakdown.deltaCents < 0L -> fallColor
+        else -> QingTextSecondary
+    }
+
+    InsightCard(title = tr("环比拆解"), modifier = modifier.then(revealModifier)) {
+        // 顶部两期总额：并排而不是上下叠，是因为这张卡要回答的是「从 A 到 B 差了多少」，
+        // 两个数放在同一视线高度上才能直接比。
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PeriodTotal(
+                label = previousLabel,
+                cents = breakdown.previousTotalCents,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "→",
+                style = MaterialTheme.typography.labelMedium,
+                color = QingTextSecondary,
+                maxLines = 1,
+            )
+            PeriodTotal(
+                label = currentLabel,
+                cents = breakdown.currentTotalCents,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        breakdown.rows.forEachIndexed { index, row ->
+            WaterfallRowItem(
+                row = row,
+                scaleCents = scaleCents,
+                riseColor = riseColor,
+                fallColor = fallColor,
+                index = index,
+                revealed = revealed,
+                reduceMotion = reduceMotion,
+            )
+        }
+
+        // 底部合计。金额和百分比同色：它们是同一句话的两半（多花了多少 / 多了几个点），
+        // 分开上色会让「+¥473.68」和「↑16.0%」看起来像两个互不相干的读数。
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+        ) {
+            Text(
+                text = tr("合计"),
+                style = MaterialTheme.typography.labelMedium,
+                color = QingTextSecondary,
+                maxLines = 1,
+            )
+            AnimatedAmountText(
+                targetCents = breakdown.deltaCents,
+                style = MaterialTheme.typography.titleMedium,
+                color = totalColor,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.End,
+                // 合计等所有行都长完再滚：它是对上面每一条的汇总，先于明细出现会抢结论。
+                startDelayMillis = StatsAmountStartDelayMs +
+                    QingMotion.staggerDelayMillis(breakdown.rows.size).toLong(),
+                formatter = { signedCny(it) },
+                // fill = false：金额短的时候不吃满剩余宽度，否则「 · ↑16.0%」会被推到最右，
+                // 和金额之间裂开一大段空白。
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .weight(1f, fill = false),
+            )
+            if (deltaRatio != null) {
+                val ratioText = if (isFlat) {
+                    tr("持平")
+                } else {
+                    (if (deltaRatio > 0f) "↑" else "↓") + percentText(abs(deltaRatio))
+                }
+                Text(
+                    text = " · $ratioText",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = totalColor,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 顶部一期的「标签 + 总额」。
+ *
+ * 标签和金额放在同一行而不是上下两行：卡片顶部只有这一处需要横向对比，
+ * 拆成两行会把卡片撑高 20dp，而信息量没有增加。
+ * 标签用 [Modifier.widthIn] 封顶 + 省略号：年视图传「2025」很短，月视图传
+ * 「2026-03」也不长，但外部传什么我们管不了，必须有兜底，否则长标签会把金额挤没。
+ */
+@Composable
+private fun PeriodTotal(
+    label: String,
+    cents: Long,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier = modifier, verticalAlignment = Alignment.Bottom) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = QingTextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 64.dp),
+        )
+        AnimatedAmountText(
+            targetCents = cents,
+            style = MaterialTheme.typography.titleSmall,
+            color = QingText,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.End,
+            startDelayMillis = StatsAmountStartDelayMs,
+            // weight 让金额拿到「这一侧剩下的全部宽度」，AutoSizeAmountText 会在
+            // 放不下时缩字号而不是省略 —— 顶部两个总额是这张卡的前提，不能被截断。
+            modifier = Modifier
+                .padding(start = 4.dp)
+                .weight(1f),
+        )
+    }
+}
+
+/**
+ * 一行「分类名 → 发散条 → 带符号金额」。
+ *
+ * 金额不滚：一屏 6–8 行同时滚数字，既费帧又像老虎机，反而看不清哪一行变了；
+ * 只有顶部两期总额和底部合计滚，中间这些行交给条的长短去表达。
+ *
+ * @param scaleCents 半区的满格基准（所有行共用，才能互相比较）。
+ * @param index 行下标，只用来算错峰延迟。
+ * @param revealed 卡片是否已滚进视口并停稳。
+ */
+@Composable
+private fun WaterfallRowItem(
+    row: WaterfallRow,
+    scaleCents: Long,
+    riseColor: Color,
+    fallColor: Color,
+    index: Int,
+    revealed: Boolean,
+    reduceMotion: Boolean,
+) {
+    val isRest = row.category == WATERFALL_REST_CATEGORY
+    val label = if (isRest) {
+        // 「其余 N 类」：数据层把长尾并成一条，N 是被合并的分类数。
+        // 这里必须说清 N，否则用户会以为剩下的钱只来自一个分类。
+        tr("其余 %d 类").format(row.mergedCount)
+    } else {
+        // 数据层存的是分类 key（含自定义分类），到 UI 才换成显示名；
+        // 未知 key 会原样返回，脏数据不会让整张卡崩掉。
+        tr(categoryDisplayName(row.category))
+    }
+
+    val delta = row.deltaCents
+    val targetFraction = (abs(delta).toFloat() / scaleCents.toFloat()).coerceIn(0f, 1f)
+
+    // 每行自己等「视口 + 错峰」，而不是由卡片统一下发一个 started：
+    // 这样同一份数据重算（比如切换月份再切回来）时，每行能各自重新播一遍。
+    var started by remember(row) { mutableStateOf(reduceMotion) }
+    LaunchedEffect(row, reduceMotion, revealed) {
+        if (reduceMotion) {
+            // 关掉动画时直接落到终值，不排队等延迟。
+            started = true
+            return@LaunchedEffect
+        }
+        if (!revealed) return@LaunchedEffect
+        // 延迟里叠加 StatsAmountStartDelayMs：让这一行的条和卡片里其它金额
+        // 同一个节拍起步，而不是卡片一露头就抢先长出来。
+        delay((StatsAmountStartDelayMs + QingMotion.staggerDelayMillis(index)).toLong())
+        started = true
+    }
+
+    val fraction by animateFloatAsState(
+        targetValue = if (started) targetFraction else 0f,
+        animationSpec = QingMotion.barTween(reduceMotion),
+        label = "waterfallBar$index",
+    )
+
+    val deltaColor = when {
+        isRest -> QingTextSecondary
+        delta > 0L -> riseColor
+        delta < 0L -> fallColor
+        else -> QingTextSecondary
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            // 合并行只是「剩下的」，字色退一档，避免它和真实分类抢同样的重量。
+            color = if (isRest) QingTextSecondary else QingText,
+            modifier = Modifier.width(WaterfallCategoryWidth),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        WaterfallDivergingBar(
+            fraction = fraction,
+            positive = delta >= 0L,
+            riseColor = riseColor,
+            fallColor = fallColor,
+            modifier = Modifier.weight(1f),
+        )
+        // 行金额用 AutoSizeAmountText 而不是普通 Text：金额列固定 88dp，
+        // 系统字号放大到 1.5x 时「−¥1,234.56」会超宽 —— 这个项目对金额的硬规矩是
+        // 只缩字号、绝不省略，普通 Text 在这里会直接把最后一位裁掉。
+        AutoSizeAmountText(
+            text = signedCny(delta),
+            style = MaterialTheme.typography.labelMedium,
+            color = deltaColor,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(WaterfallAmountWidth),
+        )
+    }
+}
+
+/**
+ * 发散条：左右两个等宽半区，中间 1dp 竖线是零轴。
+ *
+ * 左半区内容靠右（负值从零轴往左长），右半区内容靠左（正值往右长）——
+ * 这样两条方向相反的数据不会互相盖住，也不会出现「负值也往右长」的误读。
+ *
+ * 填充只圆外侧一端：靠零轴那一侧若也做圆角，8dp 高的条在根部会露出一个月牙缺口，
+ * 一条条排下来像断开的刻度。
+ */
+@Composable
+private fun WaterfallDivergingBar(
+    fraction: Float,
+    positive: Boolean,
+    riseColor: Color,
+    fallColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val fillColor = if (positive) riseColor else fallColor
+    // 零轴用次字色的低透明度：它是一条参考线，不是数据本身，不能和红绿条一样实。
+    val axisColor = QingTextSecondary.copy(alpha = 0.28f)
+    val outerLeftShape = RoundedCornerShape(
+        topStart = QingRadiusTokens.radiusPill,
+        bottomStart = QingRadiusTokens.radiusPill,
+    )
+    val outerRightShape = RoundedCornerShape(
+        topEnd = QingRadiusTokens.radiusPill,
+        bottomEnd = QingRadiusTokens.radiusPill,
+    )
+    val f = fraction.coerceIn(0f, 1f)
+
+    Row(
+        modifier = modifier
+            .height(WaterfallBarHeight)
+            .clip(RoundedCornerShape(QingRadiusTokens.radiusPill))
+            // 轨道用页面已有的 QingSurfaceVariant：和「本月进度 / 同比」的轨道同色。
+            .background(QingSurfaceVariant),
+    ) {
+        Box(
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(if (positive) 0f else f)
+                    .fillMaxHeight()
+                    .clip(outerLeftShape)
+                    .background(fillColor),
+            )
+        }
+        // 零轴画在两个 weight 之间而不是叠在轨道上：它固定 1dp，两侧半区再各自等分剩余宽度，
+        // 无论卡片多宽，涨跌的起点都严格在中线上。
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(axisColor),
+        )
+        Box(
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(if (positive) f else 0f)
+                    .fillMaxHeight()
+                    .clip(outerRightShape)
+                    .background(fillColor),
+            )
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // 3) 消费频次
@@ -600,6 +954,19 @@ private fun YoYRow(
  * 直接格式化会得到「↑ 340282346638528860000000000000000000000.0%」，所以先看
  * [CategoryShift.isNewCategory] 改成「新增」。
  */
+
+/**
+ * 带符号金额：+¥320.00 / −¥120.00。
+ *
+ * 正号必须显式补上：瀑布图读的是「推动方向」，只靠颜色区分，色弱用户就只剩一串
+ * 看不出正负的数字。负号用 U+2212（真减号）而不是连字符 —— 连字符在等宽数字里
+ * 比减号窄，同一列金额会参差不齐；这也和 [formatSignedCny] 保持同一个符号。
+ */
+private fun signedCny(cents: Long): String = when {
+    cents > 0L -> "+" + formatCny(cents)
+    cents < 0L -> "−" + formatCny(abs(cents))
+    else -> formatCny(0L)
+}
 
 /** 百分比：<100% 保留一位小数，>=100% 取整，避免「↑ 1234.5%」把行撑爆。 */
 private fun percentText(fraction: Float): String =
