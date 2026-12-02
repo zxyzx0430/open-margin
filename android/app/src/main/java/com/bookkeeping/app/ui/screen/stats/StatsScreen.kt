@@ -1143,9 +1143,23 @@ private fun SubscriptionPendingCancelBanner(
     monthlySavingsCents: Long,
     onClick: () -> Unit,
 ) {
+    val (revealModifier, revealed) = rememberViewportReveal()
+    // 从左侧推入 24dp 并淡入，只播一次。
+    // 刻意不做循环呼吸：这是「待取消」的提示，一直闪会制造焦虑，
+    // 而且常驻动画在低端机上是实打实的耗电。
+    val appear by animateFloatAsState(
+        targetValue = if (revealed) 1f else 0f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "pending-banner",
+    )
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                alpha = appear
+                translationX = (1f - appear) * 24.dp.toPx()
+            }
+            .then(revealModifier)
             .clip(RoundedCornerShape(16.dp))
             .clickable(role = Role.Button, onClick = onClick),
         shape = RoundedCornerShape(16.dp),
