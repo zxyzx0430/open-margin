@@ -23,9 +23,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -170,10 +172,14 @@ fun MerchantHistorySuggestions(
         )
     }
     val scope = rememberCoroutineScope()
+    // 选中后把这一条从候选里收起来：名字已经填进输入框，再留一个一模一样的 chip 会让人
+    // 以为刚才那下没生效。用户继续改字（query 变了）就重新显示。
+    var pickedName by remember { mutableStateOf<String?>(null) }
     MerchantHistorySuggestionBar(
         query = query,
-        suggestions = suggestions,
+        suggestions = if (pickedName == query) emptyList() else suggestions,
         onSelect = { picked ->
+            pickedName = picked.name
             onPick(picked)
             if (repository != null) {
                 scope.launch {
