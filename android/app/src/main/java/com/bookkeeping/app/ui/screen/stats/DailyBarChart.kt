@@ -4,8 +4,8 @@ import android.graphics.Paint
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -161,7 +162,7 @@ fun DailyBarChart(
         )
     }
 
-    Canvas(
+    Spacer(
         modifier = modifier
             .then(revealModifier)
             .fillMaxWidth()
@@ -180,74 +181,71 @@ fun DailyBarChart(
                         selectedDay = dailyTotals[index].day
                     }
                 }
-            },
-    ) {
-        // 只在这里读时钟：draw 阶段的状态读取只会让这一层重绘，不会触发重组
-        val elapsedMs = clock.value
-
-        val leftPad = 4.dp.toPx()
-        val rightPad = 4.dp.toPx()
-        val topPad = 36.dp.toPx()
-        val bottomPad = 18.dp.toPx()
-        val chartWidth = (size.width - leftPad - rightPad).coerceAtLeast(1f)
-        val chartHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
-        val slot = chartWidth / dailyTotals.size
-        val barWidth = (slot * 0.62f).coerceAtLeast(2f)
-
-        // 均值线先画，柱子在它上面覆盖过去——虚线压着柱子会显得脏
-        val averageRatio = (averageCents.toFloat() / maxCents.toFloat()).coerceIn(0f, 1f)
-        val averageY = topPad + chartHeight * (1f - averageRatio)
-        // 柱子长到一半再淡入，避免一开场就有一条横线悬在空白图里
-        val overlayAlpha = ((elapsedMs - entranceMs * 0.30f) / 320f).coerceIn(0f, 1f)
-        // 柱状图：均值线先画，柱子覆盖上去；折线图：面积会把线糊住，所以留到面积之后画。
-        if (style == DailyChartStyle.BARS && averageCents > 0L && overlayAlpha > 0f) {
-            drawLine(
-                color = labelColor.copy(alpha = 0.55f * overlayAlpha),
-                start = Offset(leftPad, averageY),
-                end = Offset(size.width - rightPad, averageY),
-                strokeWidth = 1.dp.toPx(),
-                pathEffect = dashEffect,
-            )
-        }
-
-        if (style == DailyChartStyle.LINE) {
-            // 折线：面积在下、线在上，整条从左往右揭开。
-            // 柱状图里「花了 3 块钱的日子」只剩一根 2dp 的短柱，一屏几十根看着像撒了一地芝麻；
-            // 折线把它们连成一条连续曲线，小额波动不再各自抢眼，趋势本身才看得出来。
-            val baseY = topPad + chartHeight
-            val points = dailyTotals.mapIndexed { index, item ->
-                val ratio = (item.totalCents.toFloat() / maxCents.toFloat()).coerceIn(0f, 1f)
-                Offset(leftPad + index * slot + slot / 2f, baseY - ratio * chartHeight)
             }
-            if (points.size >= 2) {
-                val linePath = Path().apply {
-                    moveTo(points.first().x, points.first().y)
-                    for (i in 1 until points.size) {
-                        val prev = points[i - 1]
-                        val cur = points[i]
-                        // 用水平中点当控制点：曲线不会冲过相邻点，也不会出现尖角
-                        val midX = (prev.x + cur.x) / 2f
-                        cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
-                    }
+            .drawWithCache {
+                val leftPad = 4.dp.toPx()
+                val rightPad = 4.dp.toPx()
+                val topPad = 36.dp.toPx()
+                val bottomPad = 18.dp.toPx()
+                val chartWidth = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                val chartHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                val slot = chartWidth / dailyTotals.size
+                val barWidth = (slot * 0.62f).coerceAtLeast(2f)
+
+                // 均值线先画，柱子在它上面覆盖过去——虚线压着柱子会显得脏
+                val averageRatio = (averageCents.toFloat() / maxCents.toFloat()).coerceIn(0f, 1f)
+                val averageY = topPad + chartHeight * (1f - averageRatio)
+                val tickLabels = dailyTotals.map { item ->
+                    item.day.takeIf(labelEvery)?.toString()
                 }
-                val reveal = (elapsedMs / (entranceMs * 0.85f)).coerceIn(0f, 1f)
-                val revealRight = leftPad + chartWidth * reveal
-                clipRect(left = 0f, top = 0f, right = revealRight, bottom = size.height) {
-                    val areaPath = Path().apply {
-                        addPath(linePath)
+                val peakTextWidth = peakText?.let { peakPaint.measureText(it) } ?: 0f
+                val tooltipTextWidth = tooltipText?.let { tooltipPaint.measureText(it) } ?: 0f
+                val baseY = topPad + chartHeight
+                val points = if (style == DailyChartStyle.LINE) {
+                    dailyTotals.mapIndexed { index, item ->
+                        val ratio = (item.totalCents.toFloat() / maxCents.toFloat()).coerceIn(0f, 1f)
+                        Offset(leftPad + index * slot + slot / 2f, baseY - ratio * chartHeight)
+                    }
+                } else {
+                    emptyList()
+                }
+                val linePath = if (points.size >= 2) {
+                    Path().apply {
+                        moveTo(points.first().x, points.first().y)
+                        for (i in 1 until points.size) {
+                            val prev = points[i - 1]
+                            val cur = points[i]
+                            val midX = (prev.x + cur.x) / 2f
+                            cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
+                        }
+                    }
+                } else {
+                    null
+                }
+                val areaPath = linePath?.let { line ->
+                    Path().apply {
+                        addPath(line)
                         lineTo(points.last().x, baseY)
                         lineTo(points.first().x, baseY)
                         close()
                     }
-                    drawPath(
-                        path = areaPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(selectedColor.copy(alpha = 0.20f), Color.Transparent),
-                            startY = topPad,
-                            endY = baseY,
-                        ),
+                }
+                val areaBrush = linePath?.let {
+                    Brush.verticalGradient(
+                        colors = listOf(selectedColor.copy(alpha = 0.20f), Color.Transparent),
+                        startY = topPad,
+                        endY = baseY,
                     )
-                    if (averageCents > 0L && overlayAlpha > 0f) {
+                }
+                val lineStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                dayPaint.color = labelColor.toArgb()
+
+                onDrawBehind {
+                    val elapsedMs = clock.value
+                    // 柱子长到一半再淡入，避免一开场就有一条横线悬在空白图里
+                    val overlayAlpha = ((elapsedMs - entranceMs * 0.30f) / 320f).coerceIn(0f, 1f)
+                    // 柱状图：均值线先画，柱子覆盖上去；折线图：面积会把线糊住，所以留到面积之后画。
+                    if (style == DailyChartStyle.BARS && averageCents > 0L && overlayAlpha > 0f) {
                         drawLine(
                             color = labelColor.copy(alpha = 0.55f * overlayAlpha),
                             start = Offset(leftPad, averageY),
@@ -256,134 +254,146 @@ fun DailyBarChart(
                             pathEffect = dashEffect,
                         )
                     }
-                    drawPath(
-                        path = linePath,
-                        color = selectedColor,
-                        style = Stroke(
-                            width = 2.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                        ),
-                    )
-                }
-                // 只在有支出的日子画点，且只画在已经揭开的部分，避免满屏圆点
-                dailyTotals.forEachIndexed { index, item ->
-                    if (item.totalCents > 0L) {
-                        val p = points[index]
-                        if (p.x <= revealRight) {
-                            val isSelected = item.day == selectedDay
-                            drawCircle(
-                                color = if (isSelected) selectedColor else dotRingColor,
-                                radius = if (isSelected) 3.4.dp.toPx() else 1.8.dp.toPx(),
-                                center = p,
+
+                    if (linePath != null && areaPath != null && areaBrush != null) {
+                        val reveal = (elapsedMs / (entranceMs * 0.85f)).coerceIn(0f, 1f)
+                        val revealRight = leftPad + chartWidth * reveal
+                        clipRect(left = 0f, top = 0f, right = revealRight, bottom = size.height) {
+                            drawPath(path = areaPath, brush = areaBrush)
+                            if (averageCents > 0L && overlayAlpha > 0f) {
+                                drawLine(
+                                    color = labelColor.copy(alpha = 0.55f * overlayAlpha),
+                                    start = Offset(leftPad, averageY),
+                                    end = Offset(size.width - rightPad, averageY),
+                                    strokeWidth = 1.dp.toPx(),
+                                    pathEffect = dashEffect,
+                                )
+                            }
+                            drawPath(
+                                path = linePath,
+                                color = selectedColor,
+                                style = lineStroke,
                             )
-                            if (!isSelected) {
-                                drawCircle(color = selectedColor, radius = 1.dp.toPx(), center = p)
+                        }
+                        // 只在有支出的日子画点，且只画在已经揭开的部分，避免满屏圆点
+                        dailyTotals.forEachIndexed { index, item ->
+                            if (item.totalCents > 0L) {
+                                val p = points[index]
+                                if (p.x <= revealRight) {
+                                    val isSelected = item.day == selectedDay
+                                    drawCircle(
+                                        color = if (isSelected) selectedColor else dotRingColor,
+                                        radius = if (isSelected) 3.4.dp.toPx() else 1.8.dp.toPx(),
+                                        center = p,
+                                    )
+                                    if (!isSelected) {
+                                        drawCircle(color = selectedColor, radius = 1.dp.toPx(), center = p)
+                                    }
+                                }
                             }
                         }
                     }
+
+                    dailyTotals.forEachIndexed { index, item ->
+                        val x = leftPad + index * slot + (slot - barWidth) / 2f
+                        if (style == DailyChartStyle.BARS) {
+                            val ratio = item.totalCents.toFloat() / maxCents.toFloat()
+                            val targetHeight = (ratio * chartHeight).coerceAtLeast(
+                                if (item.totalCents > 0L) 2.dp.toPx() else 0f,
+                            )
+                            // 错峰窗口：第 index 根在 index*60ms 之前进度恒为 0，之后走自己的弹簧曲线。
+                            // 弹簧会过冲到 ~1.08，所以柱子会先「弹过头」再落回目标高度。
+                            val grow = springProgress(elapsedMs - index * BAR_STAGGER_MS)
+                            val barHeight = targetHeight * grow
+                            val top = topPad + chartHeight - barHeight
+                            if (barHeight > 0.01f) {
+                                // 圆角上限收到 3dp：原来 6dp 会把「¥3 这种小额天」画成一颗颗圆点，
+                                // 满屏像撒了芝麻。矮柱再压到 1dp，看起来是刻度线而不是珠子。
+                                val maxRadius = if (barHeight < 3.dp.toPx()) 1.dp.toPx() else 3.dp.toPx()
+                                val radius = min(maxRadius, min(barWidth / 2f, barHeight / 2f))
+                                drawRoundRect(
+                                    color = if (item.day == selectedDay) selectedColor else barColor,
+                                    topLeft = Offset(x, top),
+                                    size = Size(barWidth, barHeight),
+                                    cornerRadius = CornerRadius(radius, radius),
+                                )
+                            }
+                        }
+                        val tickLabel = tickLabels[index]
+                        if (tickLabel != null) {
+                            drawContext.canvas.nativeCanvas.drawText(
+                                tickLabel,
+                                x + barWidth / 2f,
+                                size.height - 2.dp.toPx(),
+                                dayPaint,
+                            )
+                        }
+                    }
+
+                    // 均值只保留虚线，不再在线上画文字：卡片右上角已经有「日均 ¥x」的胶囊，
+                    // 两处同值时既是重复，线尾的文字又会压在靠右的柱子上糊成一团。
+
+                    // 峰值标注：只有最高那根柱子标金额，不需要点击就能看到。
+                    // 和选中药丸重叠时让位——药丸本来就写着同一天的金额，两条一起画会糊成一团。
+                    val peak = dailyTotals.getOrNull(peakIndex)
+                    val peakLabel = peakText
+                    if (peak != null && peakLabel != null && peak.day != selectedDay) {
+                        val peakGrow = springProgress(elapsedMs - peakIndex * BAR_STAGGER_MS)
+                        val peakAlpha = ((peakGrow - 0.92f) / 0.12f).coerceIn(0f, 1f)
+                        if (peakAlpha > 0f) {
+                            peakPaint.color = tooltipColor.toArgb()
+                            peakPaint.alpha = (255 * peakAlpha).toInt()
+                            val textWidth = peakTextWidth
+                            val centerX = leftPad + peakIndex * slot + slot / 2f
+                            val textLeft = (centerX - textWidth / 2f)
+                                .coerceIn(leftPad, (size.width - rightPad - textWidth).coerceAtLeast(leftPad))
+                            val peakBarHeight = (peak.totalCents.toFloat() / maxCents.toFloat() * chartHeight)
+                                .coerceAtLeast(2.dp.toPx())
+                            val peakTop = topPad + chartHeight - peakBarHeight
+                            // topPad 的 36dp 就是留给这行标注的：基线压在柱顶上方 5dp，再兜一次上边界
+                            val baseline = (peakTop - 5.dp.toPx()).coerceAtLeast(peakPaint.textSize)
+                            drawContext.canvas.nativeCanvas.drawText(peakLabel, textLeft, baseline, peakPaint)
+                        }
+                    }
+
+                    val selItem = selectedItem
+                    val selLabel = tooltipText
+                    if (selItem != null && selLabel != null) {
+                        val index = selectedIndex
+                        val x = leftPad + index * slot + (slot - barWidth) / 2f
+                        val ratio = selItem.totalCents.toFloat() / maxCents.toFloat()
+                        val barHeight = (ratio * chartHeight).coerceAtLeast(2.dp.toPx())
+                        val top = topPad + chartHeight - barHeight
+                        // 被选中的柱子长完再浮出药丸，否则动画一开始药丸就悬在半空
+                        val tooltipAlpha = ((springProgress(elapsedMs - index * BAR_STAGGER_MS) - 0.9f) / 0.15f)
+                            .coerceIn(0f, 1f)
+                        if (tooltipAlpha > 0f) {
+                            val textWidth = tooltipTextWidth
+                            val horizontalPadding = 8.dp.toPx()
+                            val tooltipHeight = 24.dp.toPx()
+                            val tooltipWidth = textWidth + horizontalPadding * 2f
+                            val tooltipLeft = (x + barWidth / 2f - tooltipWidth / 2f)
+                                .coerceIn(leftPad, (size.width - rightPad - tooltipWidth).coerceAtLeast(leftPad))
+                            val tooltipTop = (top - tooltipHeight - 6.dp.toPx()).coerceAtLeast(0f)
+                            drawRoundRect(
+                                color = tooltipColor.copy(alpha = tooltipAlpha),
+                                topLeft = Offset(tooltipLeft, tooltipTop),
+                                size = Size(tooltipWidth, tooltipHeight),
+                                cornerRadius = CornerRadius(tooltipHeight / 2f, tooltipHeight / 2f),
+                            )
+                            tooltipPaint.color = tooltipTextColor.toArgb()
+                            tooltipPaint.alpha = (255 * tooltipAlpha).toInt()
+                            drawContext.canvas.nativeCanvas.drawText(
+                                selLabel,
+                                tooltipLeft + horizontalPadding,
+                                tooltipTop + tooltipHeight * 0.68f,
+                                tooltipPaint,
+                            )
+                        }
+                    }
                 }
-            }
-        }
-
-        dailyTotals.forEachIndexed { index, item ->
-            val x = leftPad + index * slot + (slot - barWidth) / 2f
-            if (style == DailyChartStyle.BARS) {
-            val ratio = item.totalCents.toFloat() / maxCents.toFloat()
-            val targetHeight = (ratio * chartHeight).coerceAtLeast(
-                if (item.totalCents > 0L) 2.dp.toPx() else 0f,
-            )
-            // 错峰窗口：第 index 根在 index*60ms 之前进度恒为 0，之后走自己的弹簧曲线。
-            // 弹簧会过冲到 ~1.08，所以柱子会先「弹过头」再落回目标高度。
-            val grow = springProgress(elapsedMs - index * BAR_STAGGER_MS)
-            val barHeight = targetHeight * grow
-            val top = topPad + chartHeight - barHeight
-            if (barHeight > 0.01f) {
-                // 圆角上限收到 3dp：原来 6dp 会把「¥3 这种小额天」画成一颗颗圆点，
-                // 满屏像撒了芝麻。矮柱再压到 1dp，看起来是刻度线而不是珠子。
-                val maxRadius = if (barHeight < 3.dp.toPx()) 1.dp.toPx() else 3.dp.toPx()
-                val radius = min(maxRadius, min(barWidth / 2f, barHeight / 2f))
-                drawRoundRect(
-                    color = if (item.day == selectedDay) selectedColor else barColor,
-                    topLeft = Offset(x, top),
-                    size = Size(barWidth, barHeight),
-                    cornerRadius = CornerRadius(radius, radius),
-                )
-            }
-            }
-            if (labelEvery(item.day)) {
-                dayPaint.color = labelColor.toArgb()
-                drawContext.canvas.nativeCanvas.drawText(
-                    item.day.toString(),
-                    x + barWidth / 2f,
-                    size.height - 2.dp.toPx(),
-                    dayPaint,
-                )
-            }
-        }
-
-        // 均值只保留虚线，不再在线上画文字：卡片右上角已经有「日均 ¥x」的胶囊，
-        // 两处同值时既是重复，线尾的文字又会压在靠右的柱子上糊成一团。
-
-        // 峰值标注：只有最高那根柱子标金额，不需要点击就能看到。
-        // 和选中药丸重叠时让位——药丸本来就写着同一天的金额，两条一起画会糊成一团。
-        val peak = dailyTotals.getOrNull(peakIndex)
-        val peakLabel = peakText
-        if (peak != null && peakLabel != null && peak.day != selectedDay) {
-            val peakGrow = springProgress(elapsedMs - peakIndex * BAR_STAGGER_MS)
-            val peakAlpha = ((peakGrow - 0.92f) / 0.12f).coerceIn(0f, 1f)
-            if (peakAlpha > 0f) {
-                peakPaint.color = tooltipColor.toArgb()
-                peakPaint.alpha = (255 * peakAlpha).toInt()
-                val textWidth = peakPaint.measureText(peakLabel)
-                val centerX = leftPad + peakIndex * slot + slot / 2f
-                val textLeft = (centerX - textWidth / 2f)
-                    .coerceIn(leftPad, (size.width - rightPad - textWidth).coerceAtLeast(leftPad))
-                val peakBarHeight = (peak.totalCents.toFloat() / maxCents.toFloat() * chartHeight)
-                    .coerceAtLeast(2.dp.toPx())
-                val peakTop = topPad + chartHeight - peakBarHeight
-                // topPad 的 36dp 就是留给这行标注的：基线压在柱顶上方 5dp，再兜一次上边界
-                val baseline = (peakTop - 5.dp.toPx()).coerceAtLeast(peakPaint.textSize)
-                drawContext.canvas.nativeCanvas.drawText(peakLabel, textLeft, baseline, peakPaint)
-            }
-        }
-
-        val selItem = selectedItem
-        val selLabel = tooltipText
-        if (selItem != null && selLabel != null) {
-            val index = selectedIndex
-            val x = leftPad + index * slot + (slot - barWidth) / 2f
-            val ratio = selItem.totalCents.toFloat() / maxCents.toFloat()
-            val barHeight = (ratio * chartHeight).coerceAtLeast(2.dp.toPx())
-            val top = topPad + chartHeight - barHeight
-            // 被选中的柱子长完再浮出药丸，否则动画一开始药丸就悬在半空
-            val tooltipAlpha = ((springProgress(elapsedMs - index * BAR_STAGGER_MS) - 0.9f) / 0.15f)
-                .coerceIn(0f, 1f)
-            if (tooltipAlpha > 0f) {
-                val textWidth = tooltipPaint.measureText(selLabel)
-                val horizontalPadding = 8.dp.toPx()
-                val tooltipHeight = 24.dp.toPx()
-                val tooltipWidth = textWidth + horizontalPadding * 2f
-                val tooltipLeft = (x + barWidth / 2f - tooltipWidth / 2f)
-                    .coerceIn(leftPad, (size.width - rightPad - tooltipWidth).coerceAtLeast(leftPad))
-                val tooltipTop = (top - tooltipHeight - 6.dp.toPx()).coerceAtLeast(0f)
-                drawRoundRect(
-                    color = tooltipColor.copy(alpha = tooltipAlpha),
-                    topLeft = Offset(tooltipLeft, tooltipTop),
-                    size = Size(tooltipWidth, tooltipHeight),
-                    cornerRadius = CornerRadius(tooltipHeight / 2f, tooltipHeight / 2f),
-                )
-                tooltipPaint.color = tooltipTextColor.toArgb()
-                tooltipPaint.alpha = (255 * tooltipAlpha).toInt()
-                drawContext.canvas.nativeCanvas.drawText(
-                    selLabel,
-                    tooltipLeft + horizontalPadding,
-                    tooltipTop + tooltipHeight * 0.68f,
-                    tooltipPaint,
-                )
-            }
-        }
-    }
+            },
+    )
 }
 
 /** 每根柱子之间的错峰间隔（需求指定值，改这里即可整体调节入场节奏） */

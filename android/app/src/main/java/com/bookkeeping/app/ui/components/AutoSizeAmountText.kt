@@ -1,6 +1,7 @@
 package com.bookkeeping.app.ui.components
 
 import kotlin.math.roundToInt
+import kotlin.math.ceil
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.text.drawText
@@ -82,12 +83,14 @@ fun AutoSizeAmountText(
     val measurer = LocalAmountTextMeasurer.current ?: rememberTextMeasurer(cacheSize = 4)
     val resolvedColor = if (color != Color.Unspecified) color
         else if (style.color != Color.Unspecified) style.color else LocalContentColor.current
-    val textStyle = style.copy(
-        fontSize = initial.sp,
-        fontFeatureSettings = "tnum",
-        fontWeight = fontWeight ?: style.fontWeight,
-        textAlign = textAlign ?: style.textAlign,
-    )
+    val textStyle = remember(style, initial, fontWeight, textAlign) {
+        style.copy(
+            fontSize = initial.sp,
+            fontFeatureSettings = "tnum",
+            fontWeight = fontWeight ?: style.fontWeight,
+            textAlign = textAlign ?: style.textAlign,
+        )
+    }
     val annotated = remember(text) { AnnotatedString(text) }
     val cache = remember(annotated, textStyle, floor, measurer) { AmountLayoutResult() }
     Layout(
@@ -97,28 +100,30 @@ fun AutoSizeAmountText(
         },
     ) { _, constraints ->
         val width = constraints.maxWidth
-        fun measure(sp: Float, bounds: Constraints) = measurer.measure(
+        fun measure(sp: Float) = measurer.measure(
             text = annotated,
-            style = textStyle.copy(fontSize = sp.sp),
+            style = if (sp == initial) textStyle else textStyle.copy(fontSize = sp.sp),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
-            constraints = bounds,
+            constraints = constraints,
         )
         var font = initial
-        var result = measure(font, constraints)
+        var result = measure(font)
         // A normal value is measured once. An overflow is corrected in this
         // measure phase, not in a later recomposition.
         if (result.didOverflowWidth && width > 0 && width != Constraints.Infinity) {
-            val natural = measure(font, Constraints()).size.width
+            // With soft wrap disabled and Clip overflow, TextMeasurer lays out
+            // the full paragraph and constrains only TextLayoutResult.size.
+            val natural = ceil(result.multiParagraph.width).toInt()
             font = fitAmountFontSize(font, floor, width, natural)
-            result = measure(font, constraints)
+            result = measure(font)
             // Never use ellipsis for monetary values. Extremely constrained
             // layouts may need a size below the preferred floor.
             if (result.didOverflowWidth) {
-                val naturalFloor = measure(font, Constraints()).size.width.coerceAtLeast(1)
+                val naturalFloor = ceil(result.multiParagraph.width).toInt().coerceAtLeast(1)
                 font = (font * width.toFloat() / naturalFloor * 0.97f).coerceIn(1f, font)
-                result = measure(font, constraints)
+                result = measure(font)
             }
         }
         cache.result = result

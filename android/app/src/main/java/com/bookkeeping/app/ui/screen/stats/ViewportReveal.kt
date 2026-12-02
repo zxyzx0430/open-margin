@@ -69,5 +69,7 @@ fun rememberViewportReveal(): Pair<Modifier, Boolean> {
         revealed = true
     }
 
-    return modifier to revealed
+    // A card only enters once per composition. Stop receiving position callbacks
+    // once it has intersected, including while its existing fling gate is pending.
+    return (if (intersecting) Modifier else modifier) to revealed
 }
