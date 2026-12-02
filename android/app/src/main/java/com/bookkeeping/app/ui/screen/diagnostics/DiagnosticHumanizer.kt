@@ -76,7 +76,7 @@ internal object DiagnosticHumanizer {
         if (attempt.outcome == DiagnosticTimeline.Outcome.RUNNING) {
             return DiagnosticSemanticOutcome.RUNNING
         }
-        val detailsList = attempt.steps.map { it.details.trim() }
+        val detailsList = attempt.steps.map { normalizeDetail(it.details) }
         val last = attempt.steps.lastOrNull()
         val lastOutput = last?.outputSummary.orEmpty()
 
@@ -163,7 +163,9 @@ internal object DiagnosticHumanizer {
      */
     fun explainAttemptKey(attempt: DiagnosticTimeline.Attempt): String {
         val semantic = semanticOutcome(attempt)
-        val detailsReversed = attempt.steps.asReversed().map { it.details.trim() }.filter { it.isNotEmpty() }
+        val detailsReversed = attempt.steps.asReversed()
+            .map { normalizeDetail(it.details) }
+            .filter { it.isNotEmpty() }
         val intakeStep = attempt.steps.lastOrNull { it.details.trim() == "Screenshot intake applied" }
         if (intakeStep != null && semantic != DiagnosticSemanticOutcome.FAILED) {
             val out = intakeStep.outputSummary.orEmpty()
@@ -290,6 +292,17 @@ internal object DiagnosticHumanizer {
             "处理过程中发生异常，未能完成入账"
         else -> null
     }
+
+    /**
+     * The decision-relevant head of a detail string.
+     *
+     * Every rule list below matches whole strings, but some producers append a
+     * diagnostic suffix after ` | ` (stage 1 added `| reject=per_group …` to the
+     * OCR page detail). Reading only the head keeps that appended evidence from
+     * silently re-classifying a skip as 「待确认」. The stored detail is never
+     * changed; this only affects how the pill is chosen.
+     */
+    private fun normalizeDetail(detail: String): String = detail.substringBefore(" | ").trim()
 
     private fun isDedupIgnoreDetail(detail: String): Boolean =
         detail == "Recent platform order ID suppressed" ||
