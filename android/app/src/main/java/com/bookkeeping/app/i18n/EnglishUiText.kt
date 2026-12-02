@@ -1979,6 +1979,24 @@ internal object EnglishUiText {
         "华为、小米、OPPO、vivo 等系统可能限制后台通知监听；若遇漏记，请在「设置 → 后台运行设置」开启自启动与无限制省电" to "Huawei, Xiaomi, OPPO, and vivo ROMs may kill background listeners; enable autostart & unrestricted battery in Settings → Background running",
         "遇到漏记、重复或识别异常" to "Missed, duplicate, or misparsed bills?",
         "可在「设置 → 账单诊断日志」查看最近 7 天每笔账单的识别与去重链路，并一键导出排查" to "Inspect the 7-day capture & deduplication trace in Settings → Diagnostic logs and export with one tap",
+
+        // 统计页洞察卡片（本月进度 / 分类变化 / 消费频次 / 同比）。
+        // 这些是统计页新增维度，英文界面缺了会直接回落成中文，混排会很难看。
+        "本月进度" to "This month",
+        "已过" to "elapsed",
+        "已花" to "spent",
+        "消费进度快于时间进度" to "Spending is ahead of the month",
+        "未设置预算" to "No budget set",
+        "分类变化" to "Category changes",
+        "消费频次" to "Spending frequency",
+        "单笔均" to "Avg per transaction",
+        "同比" to "Year over year",
+        "今年" to "This year",
+        "去年" to "Last year",
+        "较去年" to "vs. last year",
+        "去年无数据" to "No data last year",
+        "持平" to "Flat",
+        "新增" to "New",
     )
 
     private val diagnosticDetailTranslationKeys: Map<String, String> = mapOf(

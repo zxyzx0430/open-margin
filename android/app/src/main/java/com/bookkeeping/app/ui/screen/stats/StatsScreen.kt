@@ -114,13 +114,14 @@ import com.bookkeeping.app.data.local.entity.TransactionType
 import com.bookkeeping.app.data.subscription.MonthlyForecastPoint
 import com.bookkeeping.app.i18n.AppLanguage
 import com.bookkeeping.app.i18n.tr
+import com.bookkeeping.app.ui.components.AnimatedAmountText
+import com.bookkeeping.app.ui.components.AnimatedTrendBadge
 import com.bookkeeping.app.ui.components.AutoSizeAmountText
 import com.bookkeeping.app.ui.components.CategoryIcon
 import com.bookkeeping.app.ui.components.MonthPickerDialog
 import com.bookkeeping.app.ui.components.SectionHeader
 import com.bookkeeping.app.ui.components.formatCny
 import com.bookkeeping.app.ui.theme.QingBackground
-import com.bookkeeping.app.ui.theme.QingExpense
 import com.bookkeeping.app.ui.theme.QingIncome
 import com.bookkeeping.app.ui.theme.QingMint
 import com.bookkeeping.app.ui.theme.QingMintSoft
@@ -168,8 +169,82 @@ fun StatsScreen(
     val selectedYear by viewModel.selectedYear.collectAsState()
     val selectedDate by viewModel.selectedDate.collectAsState()
     val selectedDaySummary = if (isFinancial && period == StatsPeriod.DAY) viewModel.selectedDaySummary.collectAsState().value else viewModel.selectedDaySummary.value
-    val monthlyTotals = if (isFinancial && period == StatsPeriod.YEAR) viewModel.monthlyTotals.collectAsState().value else emptyList()
+    // monthlyTotals 在 ViewModel 里始终是「selectedMonth 所在年份的 12 个月」，
+    // 原本只在年视图收集是为了省一次订阅；但同比卡片（月视图）也要用它找去年同月，
+    // 所以月视图下同样收集。
+    val monthlyTotals = if (isFinancial && (period == StatsPeriod.YEAR || period == StatsPeriod.MONTH)) {
+        viewModel.monthlyTotals.collectAsState().value
+    } else {
+        viewModel.monthlyTotals.value
+    }
     val periodTransactions = core.rows
+
+    // ── 统计页洞察卡片的数据源 ──────────────────────────────────────────
+    // 四个新维度都从已有数据现算，不新增数据库查询：计算函数是纯函数，
+    // 放在 remember 里按输入变化重算，避免每次重组都跑一遍分组。
+    val previousCategoryStats = if (isFinancial) {
+        viewModel.previousCategoryStats.collectAsState().value
+    } else {
+        viewModel.previousCategoryStats.value
+    }
+    val monthlyBudgetCents = if (isFinancial) {
+        viewModel.monthlyBudgetCents.collectAsState().value
+    } else {
+        viewModel.monthlyBudgetCents.value
+    }
+
+    // 进度双轨条只在「看某个月」时才有意义：看一年没有「本月已过几天」这回事。
+    val monthPace = remember(selectedMonth, core.totalCents, monthlyBudgetCents, period) {
+        if (period == StatsPeriod.MONTH) {
+            computeMonthPace(
+                monthKey = selectedMonth,
+                spentCents = core.totalCents,
+                budgetCents = monthlyBudgetCents,
+            )
+        } else {
+            null
+        }
+    }
+
+    // 分类环比：月视图比上月、年视图比去年。
+    // 日视图不做：单日之间的分类构成差异极大（今天没坐车、昨天没吃饭），
+    // 逐日对比会大量冒出「新增 / 消失」，噪音盖过信息。
+    val categoryShifts = remember(core.categories, previousCategoryStats, period) {
+        if (period == StatsPeriod.DAY) {
+            emptyList()
+        } else {
+            computeCategoryShifts(
+                current = core.categories,
+                previous = previousCategoryStats,
+            )
+        }
+    }
+
+    // 消费频次：直接用原始交易实体，内部按 EXPENSE 过滤并统计活跃天数与峰值日。
+    // 放在 remember 里是因为它要对整月交易做 groupBy，不该每次重组都重跑。
+    val spendRhythm = remember(periodTransactions, period) {
+        computeSpendRhythm(transactions = periodTransactions)
+    }
+
+    // 同比：月视图比去年同月。必须传 lastYearMonthlyTotals——单靠当年 monthlyTotals
+    // 找不到去年数字，同比会永远显示「去年无数据」。
+    val lastYearMonthlyTotals = if (isFinancial && period == StatsPeriod.MONTH) {
+        viewModel.lastYearMonthlyTotals.collectAsState().value
+    } else {
+        viewModel.lastYearMonthlyTotals.value
+    }
+
+    val yoy = remember(monthlyTotals, lastYearMonthlyTotals, selectedMonth, period) {
+        if (period == StatsPeriod.MONTH) {
+            computeYoY(
+                monthlyTotals = monthlyTotals,
+                currentMonthKey = selectedMonth,
+                lastYearMonthlyTotals = lastYearMonthlyTotals,
+            )
+        } else {
+            null
+        }
+    }
 
     var showMonthPicker by remember { mutableStateOf(false) }
     var showDayPicker by remember { mutableStateOf(false) }
@@ -269,6 +344,14 @@ fun StatsScreen(
                                     period = period,
                                 )
                             }
+                            // 进度双轨条紧跟汇总卡：先看「花了多少」，再看「相对预算和时间到哪了」，
+                            // 是同一组认知里的先后关系，不该被环图隔开。
+                            if (isFinancial && monthPace != null && !stats.isEmpty()) {
+                                MonthPaceCard(
+                                    pace = monthPace,
+                                    budgetCents = monthlyBudgetCents,
+                                )
+                            }
                             if (stats.isEmpty()) {
                                 EmptyStatsCard(
                                     type = viewingType,
@@ -310,6 +393,19 @@ fun StatsScreen(
                                         type = viewingType,
                                     )
                                     StatsPeriod.DAY -> Unit
+                                }
+                                // 分类变化榜接在趋势图之后：先看「整体走势」，再下钻到「哪个分类在变」。
+                                // 空列表时 CategoryShiftCard 内部直接 return，不会留一张空卡片。
+                                if (categoryShifts.isNotEmpty()) {
+                                    CategoryShiftCard(shifts = categoryShifts)
+                                }
+                                // 频次回答「花了几次」，是趋势（花了多少）之外的另一个维度。
+                                if (spendRhythm.txCount > 0) {
+                                    SpendRhythmCard(rhythm = spendRhythm)
+                                }
+                                // 同比放最后：它是最「远」的参照系，放在已经看完本期数据之后才不打断节奏。
+                                if (yoy != null) {
+                                    YoYCard(yoy = yoy)
                                 }
                             }
                         } else {
@@ -1399,8 +1495,12 @@ private fun StatsSummaryCard(
             style = MaterialTheme.typography.labelMedium,
             color = mutedOnContainer,
         )
-        AutoSizeAmountText(
-            text = formatCny(totalCents),
+        // 总金额是整页的视觉锚点：进页面从 0 滚到本期总额，换月/换收支方向时
+        // 也会重新计数，比数字直接跳变更容易让人确认自己看的是新周期。
+        // 不传 animationKey：默认 key 就是金额本身，金额没变不重播，
+        // 避免每次数据刷新都把用户已经读到的数字抹回 0。
+        AnimatedAmountText(
+            targetCents = totalCents,
             style = QingTypeTokens.heroAmount,
             color = totalColor,
             fontWeight = FontWeight.Bold,
@@ -1416,8 +1516,10 @@ private fun StatsSummaryCard(
                 label = if (income) tr("日均收入") else tr("日均支出"),
                 modifier = Modifier.weight(1f),
             ) {
-                AutoSizeAmountText(
-                    text = formatCny(dailyAverageCents),
+                // 日均和总金额同为「金额读数」，滚动规则保持一致；字号仍用 titleMedium，
+                // 不抢总金额的层级。
+                AnimatedAmountText(
+                    targetCents = dailyAverageCents,
                     style = MaterialTheme.typography.titleMedium,
                     color = qingColors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
@@ -1428,12 +1530,18 @@ private fun StatsSummaryCard(
                 label = tr("结余"),
                 modifier = Modifier.weight(1f),
             ) {
-                AutoSizeAmountText(
-                    text = (if (balanceCents >= 0) "+" else "−") + formatCny(abs(balanceCents)),
+                // 正负号不参与滚动：只把绝对值交给 AnimatedAmountText，符号由 formatter
+                // 按当前结余补回去。否则负数会被逐帧插值（−100 → +50 之类），
+                // 读数会穿过 0，滚动中甚至短暂显示成相反的符号。
+                AnimatedAmountText(
+                    targetCents = abs(balanceCents),
                     style = MaterialTheme.typography.titleMedium,
                     color = if (balanceCents >= 0) QingAmountIncome else QingAmountExpense,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Start,
+                    formatter = { cents ->
+                        (if (balanceCents >= 0) "+" else "−") + formatCny(cents)
+                    },
                 )
             }
         }
@@ -1579,25 +1687,17 @@ private fun DaySummaryMetric(
 
 @Composable
 private fun ComparisonValue(comparison: MonthComparison, type: TransactionType) {
-    val percent = comparison.percentChange
-    if (percent == null) {
-        Text(
-            text = "—",
-            style = MaterialTheme.typography.titleMedium,
-            color = QingTextSecondary,
-            fontWeight = FontWeight.SemiBold,
-        )
-        return
-    }
-    val improved = if (type == TransactionType.EXPENSE) percent <= 0f else percent >= 0f
-    val color = if (improved) QingIncome else QingExpense
-    Text(
-        text = (if (percent >= 0f) "↑ " else "↓ ") +
-            String.format(Locale.CHINA, "%.1f%%", abs(percent)),
-        style = MaterialTheme.typography.titleMedium,
-        color = color,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
+    // 统一交给 AnimatedTrendBadge：箭头、一位小数，以及「支出涨=红 / 收入涨=绿」的
+    // 颜色语义都收在组件里，统计页不再维护第二套环比渲染，两处对同一个百分比的
+    // 精度与配色不会漂移。徽章还会等 KPI 数字滚完再弹入，读起来因果更顺。
+    // label 传空串：外层 SummaryMetric 已经有「较上月 / 较上一年」标签，
+    // 这里只要箭头和百分比，避免同一行出现两遍「较上月」。
+    // animationKey 用 comparison：换月时即使百分比恰好相同，也重播一次入场。
+    AnimatedTrendBadge(
+        percentChange = comparison.percentChange,
+        isExpense = type == TransactionType.EXPENSE,
+        label = "",
+        animationKey = comparison,
     )
 }
 
