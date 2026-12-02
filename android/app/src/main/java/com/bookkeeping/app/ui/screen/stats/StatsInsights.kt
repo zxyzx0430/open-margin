@@ -483,3 +483,33 @@ private fun dayKey(timestampMs: Long, timeZone: TimeZone): Long {
         (calendar.get(Calendar.MONTH) + 1).toLong() * 100L +
         calendar.get(Calendar.DAY_OF_MONTH).toLong()
 }
+
+/**
+ * 把「本期 vs 某个基线」算成同一份 [YoYComparison]，供同比卡切换参照系。
+ *
+ * [monthsBack] 为 null 表示上年同期；1/2/3 表示本年内往前数第几个月。
+ * 往前数越界（例如 1 月没有上月）时基线记 0，deltaRatio 返回 null ——
+ * 「没有可比对象」和「基线是 0 元」在界面上都必须读作无数据，不能编一个百分比。
+ */
+fun computeBaselineComparison(
+    monthlyTotals: List<MonthlyTotal>,
+    currentMonthKey: String,
+    monthsBack: Int?,
+    lastYearMonthlyTotals: List<MonthlyTotal> = emptyList(),
+): YoYComparison {
+    val month = parseMonthKey(currentMonthKey)?.month
+        ?: return YoYComparison(currentCents = 0L, lastYearCents = 0L, deltaRatio = null)
+    val currentCents = monthlyTotals.filter { it.month == month }.sumOf { it.totalCents }
+    val baselineCents = if (monthsBack == null) {
+        lastYearMonthlyTotals.filter { it.month == month }.sumOf { it.totalCents }
+    } else {
+        val targetMonth = month - monthsBack
+        if (targetMonth < 1) 0L else monthlyTotals.filter { it.month == targetMonth }.sumOf { it.totalCents }
+    }
+    val deltaRatio = if (baselineCents > 0L) {
+        (currentCents - baselineCents).toFloat() / baselineCents.toFloat()
+    } else {
+        null
+    }
+    return YoYComparison(currentCents, baselineCents, deltaRatio)
+}

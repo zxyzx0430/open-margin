@@ -96,6 +96,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -232,17 +233,36 @@ fun StatsScreen(
     // 同比的柱子标签要用「年月」而不是「今年/去年」：用户选的是月视图，
     // 写「今年」会让人以为柱子是全年总额。这里直接用月份键，中英文都不会歧义。
     val yoyCurrentLabel = selectedMonth
-    val yoyPreviousLabel = remember(selectedMonth) {
-        BudgetMonth.parse(selectedMonth)
-            ?.let { BudgetMonth.keyOf(it.year - 1, it.month) }
-            ?: selectedMonth
+    // 0/1/2 = 往前 1/2/3 个月，3 = 上年同期。默认保持原来的「去年同月」。
+    var yoyBaseline by rememberSaveable { mutableIntStateOf(3) }
+    val yoyMonthsBack: Int? = when (yoyBaseline) {
+        0 -> 1
+        1 -> 2
+        2 -> 3
+        else -> null
+    }
+    val yoyPreviousLabel = remember(selectedMonth, yoyBaseline) {
+        val parsed = BudgetMonth.parse(selectedMonth)
+        when {
+            parsed == null -> selectedMonth
+            yoyMonthsBack == null -> BudgetMonth.keyOf(parsed.year - 1, parsed.month)
+            parsed.month - yoyMonthsBack < 1 -> tr("上一年无数据")
+            else -> BudgetMonth.keyOf(parsed.year, parsed.month - yoyMonthsBack!!)
+        }
+    }
+    val yoyCaption = when (yoyBaseline) {
+        0 -> tr("较上月")
+        1 -> tr("较前 2 个月")
+        2 -> tr("较前 3 个月")
+        else -> tr("较去年同月")
     }
 
-    val yoy = remember(monthlyTotals, lastYearMonthlyTotals, selectedMonth, period) {
+    val yoy = remember(monthlyTotals, lastYearMonthlyTotals, selectedMonth, period, yoyBaseline) {
         if (period == StatsPeriod.MONTH) {
-            computeYoY(
+            computeBaselineComparison(
                 monthlyTotals = monthlyTotals,
                 currentMonthKey = selectedMonth,
+                monthsBack = yoyMonthsBack,
                 lastYearMonthlyTotals = lastYearMonthlyTotals,
             )
         } else {
@@ -434,7 +454,15 @@ fun StatsScreen(
                                             yoy = yoy,
                                             currentLabel = yoyCurrentLabel,
                                             previousLabel = yoyPreviousLabel,
-                                            deltaCaption = tr("较去年同月"),
+                                            deltaCaption = yoyCaption,
+                                            baselineOptions = listOf(
+                                                tr("上月"),
+                                                tr("前2"),
+                                                tr("前3"),
+                                                tr("去年"),
+                                            ),
+                                            selectedBaseline = yoyBaseline,
+                                            onSelectBaseline = { yoyBaseline = it },
                                         )
                                     }
                                 }
@@ -2885,10 +2913,16 @@ private fun AnimatedRatioBar(
             .clip(RoundedCornerShape(50))
             .background(QingSurfaceVariant),
     ) {
+        // 用 scaleX 而不是 fillMaxWidth(fraction)：改宽度每帧都会触发布局，
+        // 改缩放只走绘制阶段。账本页一屏十几根条，这一项省下来的正是掉帧来源。
         Box(
             modifier = Modifier
-                .fillMaxWidth(filled)
+                .fillMaxWidth()
                 .height(barHeight)
+                .graphicsLayer {
+                    scaleX = filled
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                }
                 .clip(RoundedCornerShape(50))
                 .background(color),
         )
