@@ -42,18 +42,21 @@ class TransactionDiagnosticRetentionTest {
             .toSet()
 
         // v11 added three nullable explanation columns, v12 one nullable raw-text
-        // column. The guard stays hard: no binary payload may ever appear here
-        // (screenshot bytes, audio, a whole import file). Raw text is deliberate
-        // and user-approved — it is the原文 a user needs to report a bug, is
-        // bounded to 4000 chars, stays local and can be erased from the log page.
+        // column, v16 one nullable failure-geometry column. The guard stays hard:
+        // no binary payload may ever appear here (screenshot bytes, audio, a whole
+        // import file). Raw text is deliberate and user-approved — it is the原文 a
+        // user needs to report a bug, is bounded to 4000 chars, stays local and can
+        // be erased from the log page. geometryDump is the same kind of payload
+        // (OCR row text plus rectangles), written only for a zero-card page, under
+        // the same 4000-char bound, and erased by the same one action.
         assertEquals(
             setOf(
                 "eventId", "attemptId", "transactionId", "occurredAtMs", "stage", "result", "details",
-                "callSite", "inputSummary", "outputSummary", "rawText",
+                "callSite", "inputSummary", "outputSummary", "rawText", "geometryDump",
             ),
             fields,
         )
-        listOf("callSite", "inputSummary", "outputSummary", "rawText").forEach { name ->
+        listOf("callSite", "inputSummary", "outputSummary", "rawText", "geometryDump").forEach { name ->
             val field = TransactionDiagnosticEventEntity::class.java.getDeclaredField(name)
             assertEquals("$name must be nullable text", String::class.java, field.type)
             assertFalse("$name must not be a primitive", field.type.isPrimitive)
