@@ -1994,6 +1994,7 @@ internal object EnglishUiText {
         "今年" to "This year",
         "去年" to "Last year",
         "较去年" to "vs. last year",
+        "较去年同月" to "vs. same month last year",
         "去年无数据" to "No data last year",
         "持平" to "Flat",
         "新增" to "New",
