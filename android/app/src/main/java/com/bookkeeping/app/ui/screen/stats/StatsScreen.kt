@@ -114,13 +114,14 @@ import com.bookkeeping.app.data.local.entity.TransactionType
 import com.bookkeeping.app.data.subscription.MonthlyForecastPoint
 import com.bookkeeping.app.i18n.AppLanguage
 import com.bookkeeping.app.i18n.tr
+import com.bookkeeping.app.ui.components.AnimatedAmountText
+import com.bookkeeping.app.ui.components.AnimatedTrendBadge
 import com.bookkeeping.app.ui.components.AutoSizeAmountText
 import com.bookkeeping.app.ui.components.CategoryIcon
 import com.bookkeeping.app.ui.components.MonthPickerDialog
 import com.bookkeeping.app.ui.components.SectionHeader
 import com.bookkeeping.app.ui.components.formatCny
 import com.bookkeeping.app.ui.theme.QingBackground
-import com.bookkeeping.app.ui.theme.QingExpense
 import com.bookkeeping.app.ui.theme.QingIncome
 import com.bookkeeping.app.ui.theme.QingMint
 import com.bookkeeping.app.ui.theme.QingMintSoft
@@ -1399,8 +1400,12 @@ private fun StatsSummaryCard(
             style = MaterialTheme.typography.labelMedium,
             color = mutedOnContainer,
         )
-        AutoSizeAmountText(
-            text = formatCny(totalCents),
+        // 总金额是整页的视觉锚点：进页面从 0 滚到本期总额，换月/换收支方向时
+        // 也会重新计数，比数字直接跳变更容易让人确认自己看的是新周期。
+        // 不传 animationKey：默认 key 就是金额本身，金额没变不重播，
+        // 避免每次数据刷新都把用户已经读到的数字抹回 0。
+        AnimatedAmountText(
+            targetCents = totalCents,
             style = QingTypeTokens.heroAmount,
             color = totalColor,
             fontWeight = FontWeight.Bold,
@@ -1416,8 +1421,10 @@ private fun StatsSummaryCard(
                 label = if (income) tr("日均收入") else tr("日均支出"),
                 modifier = Modifier.weight(1f),
             ) {
-                AutoSizeAmountText(
-                    text = formatCny(dailyAverageCents),
+                // 日均和总金额同为「金额读数」，滚动规则保持一致；字号仍用 titleMedium，
+                // 不抢总金额的层级。
+                AnimatedAmountText(
+                    targetCents = dailyAverageCents,
                     style = MaterialTheme.typography.titleMedium,
                     color = qingColors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
@@ -1428,12 +1435,18 @@ private fun StatsSummaryCard(
                 label = tr("结余"),
                 modifier = Modifier.weight(1f),
             ) {
-                AutoSizeAmountText(
-                    text = (if (balanceCents >= 0) "+" else "−") + formatCny(abs(balanceCents)),
+                // 正负号不参与滚动：只把绝对值交给 AnimatedAmountText，符号由 formatter
+                // 按当前结余补回去。否则负数会被逐帧插值（−100 → +50 之类），
+                // 读数会穿过 0，滚动中甚至短暂显示成相反的符号。
+                AnimatedAmountText(
+                    targetCents = abs(balanceCents),
                     style = MaterialTheme.typography.titleMedium,
                     color = if (balanceCents >= 0) QingAmountIncome else QingAmountExpense,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Start,
+                    formatter = { cents ->
+                        (if (balanceCents >= 0) "+" else "−") + formatCny(cents)
+                    },
                 )
             }
         }
@@ -1579,25 +1592,17 @@ private fun DaySummaryMetric(
 
 @Composable
 private fun ComparisonValue(comparison: MonthComparison, type: TransactionType) {
-    val percent = comparison.percentChange
-    if (percent == null) {
-        Text(
-            text = "—",
-            style = MaterialTheme.typography.titleMedium,
-            color = QingTextSecondary,
-            fontWeight = FontWeight.SemiBold,
-        )
-        return
-    }
-    val improved = if (type == TransactionType.EXPENSE) percent <= 0f else percent >= 0f
-    val color = if (improved) QingIncome else QingExpense
-    Text(
-        text = (if (percent >= 0f) "↑ " else "↓ ") +
-            String.format(Locale.CHINA, "%.1f%%", abs(percent)),
-        style = MaterialTheme.typography.titleMedium,
-        color = color,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
+    // 统一交给 AnimatedTrendBadge：箭头、一位小数，以及「支出涨=红 / 收入涨=绿」的
+    // 颜色语义都收在组件里，统计页不再维护第二套环比渲染，两处对同一个百分比的
+    // 精度与配色不会漂移。徽章还会等 KPI 数字滚完再弹入，读起来因果更顺。
+    // label 传空串：外层 SummaryMetric 已经有「较上月 / 较上一年」标签，
+    // 这里只要箭头和百分比，避免同一行出现两遍「较上月」。
+    // animationKey 用 comparison：换月时即使百分比恰好相同，也重播一次入场。
+    AnimatedTrendBadge(
+        percentChange = comparison.percentChange,
+        isExpense = type == TransactionType.EXPENSE,
+        label = "",
+        animationKey = comparison,
     )
 }
 
