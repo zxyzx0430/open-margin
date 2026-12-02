@@ -79,6 +79,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -294,175 +295,178 @@ fun StatsScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = { QingLargeTitle(tr("统计"), titleCollapse) },
     ) { innerPadding ->
-        LazyColumn(
-            state = statsListState,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp + LocalQingChromeOverlap.current),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "stats_tab_bar") {
-                StatsTabBar(
-                    selected = selectedTab,
-                    onSelect = viewModel::setSelectedTab,
-                )
-            }
-
-            item(key = "stats_tab_body") {
-                val decel = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
-                AnimatedContent(
-                    targetState = selectedTab,
-                    label = "stats_tab_transition",
-                    transitionSpec = {
-                        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                        (slideInHorizontally(tween(160, easing = decel)) { (it * 0.06f * dir).toInt() } +
-                            fadeIn(tween(160, easing = decel))) togetherWith
-                            (slideOutHorizontally(tween(130, easing = decel)) { -(it * 0.04f * dir).toInt() } +
-                                fadeOut(tween(130, easing = decel)))
-                    },
-                ) { tab ->
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (tab != StatsTab.SUBSCRIPTION) {
-                            CompactPeriodFilterBar(
-                                period = period,
-                                selectedMonth = selectedMonth,
-                                selectedYear = selectedYear,
-                                selectedDate = selectedDate,
-                                onSelectPeriod = viewModel::setPeriod,
-                                onOpenMonthPicker = { showMonthPicker = true },
-                                onPreviousYear = { viewModel.shiftYear(-1) },
-                                onNextYear = { viewModel.shiftYear(1) },
-                                onPreviousDay = { viewModel.shiftDay(-1) },
-                                onNextDay = { viewModel.shiftDay(1) },
-                                onOpenDayPicker = { showDayPicker = true },
-                            )
-                            if (period == StatsPeriod.DAY) {
-                                DayStatsSummaryCard(
-                                    summary = selectedDaySummary,
-                                )
-                            } else {
-                                StatsSummaryCard(
-                                    totalCents = totalCents,
-                                    dailyAverageCents = dailyAverage,
-                                    balanceCents = balanceCents,
-                                    comparison = comparison,
-                                    type = viewingType,
+        // 把滚动状态传给卡片：滚动过程中不播入场动画，等惯性停下再依次长出来。
+        CompositionLocalProvider(LocalStatsListState provides statsListState) {
+            LazyColumn(
+                state = statsListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp + LocalQingChromeOverlap.current),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "stats_tab_bar") {
+                    StatsTabBar(
+                        selected = selectedTab,
+                        onSelect = viewModel::setSelectedTab,
+                    )
+                }
+    
+                item(key = "stats_tab_body") {
+                    val decel = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        label = "stats_tab_transition",
+                        transitionSpec = {
+                            val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                            (slideInHorizontally(tween(160, easing = decel)) { (it * 0.06f * dir).toInt() } +
+                                fadeIn(tween(160, easing = decel))) togetherWith
+                                (slideOutHorizontally(tween(130, easing = decel)) { -(it * 0.04f * dir).toInt() } +
+                                    fadeOut(tween(130, easing = decel)))
+                        },
+                    ) { tab ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (tab != StatsTab.SUBSCRIPTION) {
+                                CompactPeriodFilterBar(
                                     period = period,
+                                    selectedMonth = selectedMonth,
+                                    selectedYear = selectedYear,
+                                    selectedDate = selectedDate,
+                                    onSelectPeriod = viewModel::setPeriod,
+                                    onOpenMonthPicker = { showMonthPicker = true },
+                                    onPreviousYear = { viewModel.shiftYear(-1) },
+                                    onNextYear = { viewModel.shiftYear(1) },
+                                    onPreviousDay = { viewModel.shiftDay(-1) },
+                                    onNextDay = { viewModel.shiftDay(1) },
+                                    onOpenDayPicker = { showDayPicker = true },
                                 )
-                            }
-                            // 进度双轨条紧跟汇总卡：先看「花了多少」，再看「相对预算和时间到哪了」，
-                            // 是同一组认知里的先后关系，不该被环图隔开。
-                            if (isFinancial && monthPace != null && !stats.isEmpty()) {
-                                MonthPaceCard(
-                                    pace = monthPace,
-                                    budgetCents = monthlyBudgetCents,
-                                )
-                            }
-                            if (stats.isEmpty()) {
-                                EmptyStatsCard(
-                                    type = viewingType,
-                                    period = period,
-                                    onOpenLedger = { onOpenLedger(ledgerDrilldown()) },
-                                )
-                            } else {
-                                CategoryDonutCard(
-                                    stats = stats,
-                                    totalCents = totalCents,
-                                    type = viewingType,
-                                    onCategoryClick = { selectedCategory = it },
-                                )
-                                if (isAccountMostlyUncategorized) {
-                                    CollapsedAccountDistributionHint()
-                                } else if (accountStats.isNotEmpty()) {
-                                    AccountDistributionCard(
-                                        accountStats = accountStats,
-                                        type = viewingType,
-                                        expanded = accountsExpanded,
-                                        onToggleExpanded = { accountsExpanded = !accountsExpanded },
-                                        onAccountClick = { accountKey ->
-                                            onOpenLedger(ledgerDrilldown(account = accountKey))
-                                        },
+                                if (period == StatsPeriod.DAY) {
+                                    DayStatsSummaryCard(
+                                        summary = selectedDaySummary,
                                     )
-                                }
-                                when (period) {
-                                    StatsPeriod.MONTH -> DailyTrendCard(
-                                        dailyTotals = dailyTotals,
+                                } else {
+                                    StatsSummaryCard(
+                                        totalCents = totalCents,
                                         dailyAverageCents = dailyAverage,
-                                        monthKey = selectedMonth,
-                                        onOpenLedger = { day ->
-                                            selectedTrendDay = day
-                                        },
-                                    )
-                                    StatsPeriod.YEAR -> MonthlyTrendCard(
-                                        monthlyTotals = monthlyTotals,
-                                        year = selectedYear,
+                                        balanceCents = balanceCents,
+                                        comparison = comparison,
                                         type = viewingType,
-                                    )
-                                    StatsPeriod.DAY -> Unit
-                                }
-                                // 分类变化榜接在趋势图之后：先看「整体走势」，再下钻到「哪个分类在变」。
-                                // 空列表时 CategoryShiftCard 内部直接 return，不会留一张空卡片。
-                                if (categoryShifts.isNotEmpty()) {
-                                    CategoryShiftCard(shifts = categoryShifts)
-                                }
-                                // 频次回答「花了几次」，是趋势（花了多少）之外的另一个维度。
-                                if (spendRhythm.txCount > 0) {
-                                    SpendRhythmCard(rhythm = spendRhythm)
-                                }
-                                // 同比放最后：它是最「远」的参照系，放在已经看完本期数据之后才不打断节奏。
-                                if (yoy != null) {
-                                    YoYCard(
-                                        yoy = yoy,
-                                        currentLabel = yoyCurrentLabel,
-                                        previousLabel = yoyPreviousLabel,
-                                        deltaCaption = tr("较去年同月"),
+                                        period = period,
                                     )
                                 }
-                            }
-                        } else {
-                            if (subscriptionStats.activeCount == 0) {
-                                SubscriptionEmptyGuideCard(
-                                    recurringCandidateCount = subscriptionStats.recurringCandidateCount,
-                                    onDiscoverClick = { onOpenSubscriptions(false) },
-                                    onAddClick = { onOpenSubscriptions(false) },
-                                )
+                                // 进度双轨条紧跟汇总卡：先看「花了多少」，再看「相对预算和时间到哪了」，
+                                // 是同一组认知里的先后关系，不该被环图隔开。
+                                if (isFinancial && monthPace != null && !stats.isEmpty()) {
+                                    MonthPaceCard(
+                                        pace = monthPace,
+                                        budgetCents = monthlyBudgetCents,
+                                    )
+                                }
+                                if (stats.isEmpty()) {
+                                    EmptyStatsCard(
+                                        type = viewingType,
+                                        period = period,
+                                        onOpenLedger = { onOpenLedger(ledgerDrilldown()) },
+                                    )
+                                } else {
+                                    CategoryDonutCard(
+                                        stats = stats,
+                                        totalCents = totalCents,
+                                        type = viewingType,
+                                        onCategoryClick = { selectedCategory = it },
+                                    )
+                                    if (isAccountMostlyUncategorized) {
+                                        CollapsedAccountDistributionHint()
+                                    } else if (accountStats.isNotEmpty()) {
+                                        AccountDistributionCard(
+                                            accountStats = accountStats,
+                                            type = viewingType,
+                                            expanded = accountsExpanded,
+                                            onToggleExpanded = { accountsExpanded = !accountsExpanded },
+                                            onAccountClick = { accountKey ->
+                                                onOpenLedger(ledgerDrilldown(account = accountKey))
+                                            },
+                                        )
+                                    }
+                                    when (period) {
+                                        StatsPeriod.MONTH -> DailyTrendCard(
+                                            dailyTotals = dailyTotals,
+                                            dailyAverageCents = dailyAverage,
+                                            monthKey = selectedMonth,
+                                            onOpenLedger = { day ->
+                                                selectedTrendDay = day
+                                            },
+                                        )
+                                        StatsPeriod.YEAR -> MonthlyTrendCard(
+                                            monthlyTotals = monthlyTotals,
+                                            year = selectedYear,
+                                            type = viewingType,
+                                        )
+                                        StatsPeriod.DAY -> Unit
+                                    }
+                                    // 分类变化榜接在趋势图之后：先看「整体走势」，再下钻到「哪个分类在变」。
+                                    // 空列表时 CategoryShiftCard 内部直接 return，不会留一张空卡片。
+                                    if (categoryShifts.isNotEmpty()) {
+                                        CategoryShiftCard(shifts = categoryShifts)
+                                    }
+                                    // 频次回答「花了几次」，是趋势（花了多少）之外的另一个维度。
+                                    if (spendRhythm.txCount > 0) {
+                                        SpendRhythmCard(rhythm = spendRhythm)
+                                    }
+                                    // 同比放最后：它是最「远」的参照系，放在已经看完本期数据之后才不打断节奏。
+                                    if (yoy != null) {
+                                        YoYCard(
+                                            yoy = yoy,
+                                            currentLabel = yoyCurrentLabel,
+                                            previousLabel = yoyPreviousLabel,
+                                            deltaCaption = tr("较去年同月"),
+                                        )
+                                    }
+                                }
                             } else {
-                                SubscriptionSummaryCard(
-                                    state = subscriptionStats,
-                                    onOpenAllSubscriptions = { onOpenSubscriptions(false) },
-                                )
-                                if (subscriptionStats.pendingCancelCount > 0) {
-                                    SubscriptionPendingCancelBanner(
-                                        pendingCancelCount = subscriptionStats.pendingCancelCount,
-                                        monthlySavingsCents = subscriptionStats.pendingCancelMonthlySavingsCents,
-                                        onClick = { onOpenSubscriptions(true) },
+                                if (subscriptionStats.activeCount == 0) {
+                                    SubscriptionEmptyGuideCard(
+                                        recurringCandidateCount = subscriptionStats.recurringCandidateCount,
+                                        onDiscoverClick = { onOpenSubscriptions(false) },
+                                        onAddClick = { onOpenSubscriptions(false) },
                                     )
-                                }
-                                SubscriptionForecastCard(
-                                    forecast = subscriptionStats.forecast12Months,
-                                    peakMonth = subscriptionStats.peakMonth,
-                                )
-                                if (subscriptionStats.topSubscriptions.isNotEmpty()) {
-                                    SubscriptionRankingCard(
-                                        items = subscriptionStats.topSubscriptions,
-                                        onOpenAll = { onOpenSubscriptions(false) },
+                                } else {
+                                    SubscriptionSummaryCard(
+                                        state = subscriptionStats,
+                                        onOpenAllSubscriptions = { onOpenSubscriptions(false) },
                                     )
-                                }
-                                if (subscriptionStats.channelBreakdown.isNotEmpty()) {
-                                    SubscriptionBreakdownCard(
-                                        title = bilingual("按扣款渠道分布", "By Payment Channel"),
-                                        items = subscriptionStats.channelBreakdown,
+                                    if (subscriptionStats.pendingCancelCount > 0) {
+                                        SubscriptionPendingCancelBanner(
+                                            pendingCancelCount = subscriptionStats.pendingCancelCount,
+                                            monthlySavingsCents = subscriptionStats.pendingCancelMonthlySavingsCents,
+                                            onClick = { onOpenSubscriptions(true) },
+                                        )
+                                    }
+                                    SubscriptionForecastCard(
+                                        forecast = subscriptionStats.forecast12Months,
+                                        peakMonth = subscriptionStats.peakMonth,
                                     )
-                                }
-                                if (subscriptionStats.cadenceBreakdown.isNotEmpty()) {
-                                    SubscriptionBreakdownCard(
-                                        title = bilingual("按周期分布", "By Billing Cycle"),
-                                        items = subscriptionStats.cadenceBreakdown,
-                                    )
+                                    if (subscriptionStats.topSubscriptions.isNotEmpty()) {
+                                        SubscriptionRankingCard(
+                                            items = subscriptionStats.topSubscriptions,
+                                            onOpenAll = { onOpenSubscriptions(false) },
+                                        )
+                                    }
+                                    if (subscriptionStats.channelBreakdown.isNotEmpty()) {
+                                        SubscriptionBreakdownCard(
+                                            title = bilingual("按扣款渠道分布", "By Payment Channel"),
+                                            items = subscriptionStats.channelBreakdown,
+                                        )
+                                    }
+                                    if (subscriptionStats.cadenceBreakdown.isNotEmpty()) {
+                                        SubscriptionBreakdownCard(
+                                            title = bilingual("按周期分布", "By Billing Cycle"),
+                                            items = subscriptionStats.cadenceBreakdown,
+                                        )
+                                    }
                                 }
                             }
                         }

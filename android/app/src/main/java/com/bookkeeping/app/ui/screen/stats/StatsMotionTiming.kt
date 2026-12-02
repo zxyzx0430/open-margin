@@ -7,4 +7,4 @@ package com.bookkeeping.app.ui.screen.stats
  * 「页面还没停稳、数字先跑了」。全页统一用同一个延迟，保证同一屏里的
  * 金额是「一起开始、一起结束」，不会出现有的已经跑完、有的还在数。
  */
-internal const val StatsAmountStartDelayMs = 200L
+internal const val StatsAmountStartDelayMs = 120L

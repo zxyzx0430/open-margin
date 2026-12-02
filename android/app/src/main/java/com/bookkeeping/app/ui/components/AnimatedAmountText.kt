@@ -80,7 +80,10 @@ fun AnimatedAmountText(
         range = from to targetCents
         if (from != targetCents) {
             animated.snapTo(from.toFloat())
-            animated.animateTo(targetCents.toFloat(), QingMotion.springBouncy.spec())
+            // 用单调 tween 而不是 0.55 阻尼的弹簧：弹簧冲过终值会被 clamp 裁掉，
+            // 回落时又会掉到终值以下（¥3,504 短暂变成 ¥3,448 再弹回），
+            // 读起来像数字在抖。金额是读数，不是装饰。
+            animated.animateTo(targetCents.toFloat(), QingMotion.kpiTween(reduceMotion))
         }
     }
 

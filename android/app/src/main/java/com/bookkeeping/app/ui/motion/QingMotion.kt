@@ -82,6 +82,19 @@ object QingMotion {
         if (reduceMotion) snap()
         else tween(durationMillis = durationKpi, easing = FastOutSlowInEasing)
 
+    /** 260ms：条形生长的时长。 */
+    const val durationBar = 260
+
+    /**
+     * 条形生长用这条：**不要用弹簧**。
+     *
+     * 弹簧会冲过目标约 3%，而条形的填充比例被裁在 0..1 —— 满载的条冲到 1.0 就停住，
+     * 等弹簧回落又缩一点回去，看起来像「长到满又抽了一下」。改用 tween 既单调又跟手。
+     */
+    fun <T> barTween(reduceMotion: Boolean = false): FiniteAnimationSpec<T> =
+        if (reduceMotion) snap()
+        else tween(durationMillis = durationBar, easing = FastOutSlowInEasing)
+
     /**
      * 第 [index] 个元素延迟多久入场。
      *

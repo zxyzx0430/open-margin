@@ -178,7 +178,7 @@ fun MonthPaceCard(
 
     val timeProgress by animateFloatAsState(
         targetValue = if (timeStarted) pace.timeRatio.coerceIn(0f, 1f) else 0f,
-        animationSpec = QingMotion.springSoft.spec(reduceMotion),
+        animationSpec = QingMotion.barTween(reduceMotion),
         label = "monthPaceTime",
     )
     val spendProgress by animateFloatAsState(
@@ -188,7 +188,7 @@ fun MonthPaceCard(
         } else {
             0f
         },
-        animationSpec = QingMotion.springSoft.spec(reduceMotion),
+        animationSpec = QingMotion.barTween(reduceMotion),
         label = "monthPaceSpend",
     )
 
@@ -365,7 +365,7 @@ private fun CategoryShiftRow(
         } else {
             0f
         },
-        animationSpec = QingMotion.springSoft.spec(reduceMotion),
+        animationSpec = QingMotion.barTween(reduceMotion),
         label = "categoryShiftBar$index",
     )
 
@@ -590,12 +590,12 @@ fun YoYCard(
     }
     val currentRise by animateFloatAsState(
         targetValue = if (started) currentFraction else 0f,
-        animationSpec = QingMotion.springSoft.spec(reduceMotion),
+        animationSpec = QingMotion.barTween(reduceMotion),
         label = "yoyCurrentBar",
     )
     val lastYearRise by animateFloatAsState(
         targetValue = if (started) lastYearFraction else 0f,
-        animationSpec = QingMotion.springSoft.spec(reduceMotion),
+        animationSpec = QingMotion.barTween(reduceMotion),
         label = "yoyLastYearBar",
     )
 
