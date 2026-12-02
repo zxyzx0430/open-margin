@@ -159,6 +159,55 @@ class DiagnosticMigrationTest {
         assertNull(legacy.outputSummary)
     }
 
+    @Test
+    fun `migration 15 to 16 adds one nullable geometry dump column`() {
+        val statements = execSqlOf(BookkeepingDatabase.MIGRATION_15_16)
+
+        assertEquals(
+            listOf("ALTER TABLE transaction_diagnostic_events ADD COLUMN geometryDump TEXT"),
+            statements,
+        )
+        statements.forEach { sql ->
+            assertFalse("geometryDump must stay nullable", sql.contains("NOT NULL"))
+            assertFalse("old rows must not be backfilled", sql.contains("DEFAULT"))
+            assertFalse(sql.contains("DROP"))
+            assertFalse(sql.contains("DELETE"))
+        }
+    }
+
+    @Test
+    fun `v16 is the registered schema version`() {
+        val source = databaseSource()
+        assertTrue(
+            "version must be bumped to 16",
+            Regex("""version\s*=\s*16""").containsMatchIn(source),
+        )
+        assertTrue(
+            "MIGRATION_15_16 must exist",
+            Regex("""val MIGRATION_15_16\s*=\s*object\s*:\s*Migration\(15,\s*16\)""").containsMatchIn(source),
+        )
+        assertTrue(
+            "MIGRATION_15_16 must be part of the addMigrations chain",
+            Regex("""addMigrations\([^)]*MIGRATION_15_16""").containsMatchIn(source),
+        )
+    }
+
+    @Test
+    fun `a diagnostic row written before v16 leaves geometryDump null`() {
+        val legacy = TransactionDiagnosticEventEntity(
+            eventId = "event-2",
+            attemptId = "attempt-2",
+            transactionId = null,
+            occurredAtMs = 1_800_000_000_000L,
+            stage = "parse",
+            result = "warning",
+            details = "OCR did not identify transaction fields",
+        )
+
+        assertNull(legacy.rawText)
+        assertNull(legacy.geometryDump)
+    }
+
     /** Unit tests run with the module directory as CWD, but walk up if they don't. */
     private fun databaseSource(): String {
         val relative = "src/main/java/com/bookkeeping/app/data/local/BookkeepingDatabase.kt"

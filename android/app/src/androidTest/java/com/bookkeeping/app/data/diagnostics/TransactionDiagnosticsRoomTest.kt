@@ -1239,7 +1239,7 @@ class TransactionDiagnosticsRoomTest {
         }
 
         val database = Room.databaseBuilder(context, BookkeepingDatabase::class.java, databaseName)
-            .addMigrations(BookkeepingDatabase.MIGRATION_8_9, BookkeepingDatabase.MIGRATION_9_10, BookkeepingDatabase.MIGRATION_10_11, BookkeepingDatabase.MIGRATION_11_12, BookkeepingDatabase.MIGRATION_12_13, BookkeepingDatabase.MIGRATION_13_14, BookkeepingDatabase.MIGRATION_14_15)
+            .addMigrations(BookkeepingDatabase.MIGRATION_8_9, BookkeepingDatabase.MIGRATION_9_10, BookkeepingDatabase.MIGRATION_10_11, BookkeepingDatabase.MIGRATION_11_12, BookkeepingDatabase.MIGRATION_12_13, BookkeepingDatabase.MIGRATION_13_14, BookkeepingDatabase.MIGRATION_14_15, BookkeepingDatabase.MIGRATION_15_16)
             .build()
         try {
             val transaction = database.transactionDao().getById(501L)

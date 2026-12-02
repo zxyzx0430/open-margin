@@ -49,11 +49,19 @@ internal data class DiagnosticExportContext(
     val captureStrategy: String = "",
     val notificationReconnect24h: Int = 0,
     val screenshotThrottled24h: Boolean = false,
+    /** "1080x2400 px" from the context's display metrics; blank when unavailable. */
+    val screenResolution: String = "",
+    /** "440 dpi (density=2.75)"; blank when unavailable. */
+    val screenDensity: String = "",
+    /** Configured OCR engine plus the backend of the most recent page. */
+    val ocrEngineSummary: String = "",
 )
 
 internal object DiagnosticExportFormatter {
     const val RAW_TEXT_EXPORT_LIMIT = 2_000
     private const val MAX_PENDING_SNAPSHOT_ROWS = 30
+    /** Longest history of failed-geometry dumps one export prints. */
+    private const val MAX_GEOMETRY_EVENTS = 20
 
     fun defaultFileName(nowMs: Long = System.currentTimeMillis()): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(nowMs))
@@ -80,6 +88,15 @@ internal object DiagnosticExportFormatter {
             appendLine("---------- [1/4] 环境与配置快照 ----------")
             appendLine("应用版本: ${meta.appVersion} (${meta.packageName})")
             appendLine("设备系统: ${meta.deviceInfo}")
+            if (meta.screenResolution.isNotBlank()) {
+                appendLine("屏幕分辨率: ${meta.screenResolution}")
+            }
+            if (meta.screenDensity.isNotBlank()) {
+                appendLine("显示密度: ${meta.screenDensity}")
+            }
+            if (meta.ocrEngineSummary.isNotBlank()) {
+                appendLine("OCR 引擎: ${meta.ocrEngineSummary}")
+            }
             if (meta.romDisplay.isNotBlank()) {
                 appendLine("ROM 构建标识 (Build.DISPLAY): ${meta.romDisplay}")
             }
@@ -274,6 +291,35 @@ internal object DiagnosticExportFormatter {
                     idx++
                 }
             }
+
+            // Section 5: 失败几何证据链（仅失败事件带 dump 时出现）
+            // The four headers above are pinned by existing exports/tests, so this
+            // appended section carries its own ordinal instead of renumbering them.
+            val geometryEvents = eventsNewestFirst.filter { !it.geometryDump.isNullOrBlank() }
+            if (geometryEvents.isNotEmpty()) {
+                appendLine()
+                appendLine("---------- [5] 失败几何证据链 (${geometryEvents.size} 条) ----------")
+                if (!includeRawText) {
+                    appendLine("(原始正文已脱敏：行文本隐藏，坐标/分组/判定保留)")
+                }
+                geometryEvents.take(MAX_GEOMETRY_EVENTS).forEach { event ->
+                    appendLine(
+                        "[${timeFmt.format(Date(event.occurredAtMs))}] attempt=${event.attemptId} " +
+                            "stage=${event.stage}/${event.result}",
+                    )
+                    val dump = event.geometryDump.orEmpty()
+                    val rendered = if (includeRawText) dump else redactGeometryDump(dump)
+                    rendered.lineSequence().forEach { line ->
+                        appendLine(if (line.isBlank()) "" else "  $line")
+                    }
+                }
+                if (geometryEvents.size > MAX_GEOMETRY_EVENTS) {
+                    appendLine(
+                        "(仅显示最近 $MAX_GEOMETRY_EVENTS 条，其余 " +
+                            "${geometryEvents.size - MAX_GEOMETRY_EVENTS} 条省略)",
+                    )
+                }
+            }
         }
     }
 
@@ -307,6 +353,19 @@ internal object DiagnosticExportFormatter {
         val headLength = (maxChars - suffix.length).coerceAtLeast(0)
         return raw.take(headLength) + suffix
     }
+
+    /**
+     * Hide OCR row text while keeping rectangles, groups and verdicts.
+     *
+     * The dump's row shape is `#0 "text" (l,t)-(r,b)`, and PaymentCardTrace
+     * replaces a quote inside the text with `'`, so each quoted span is exactly
+     * one OCR row. The structure is what a geometry diagnosis needs; the text
+     * obeys the same "包含原始正文" switch as rawText.
+     */
+    internal fun redactGeometryDump(dump: String): String =
+        Regex("\"([^\"]*)\"").replace(dump) { match ->
+            "\"[已脱敏 ${match.groupValues[1].length} 字]\""
+        }
 
     private fun formatFilterLine(meta: DiagnosticExportContext): String {
         if (meta.exportAll) {
@@ -395,6 +454,31 @@ internal object DiagnosticExportFormatter {
             File(appContext.filesDir, "crash-last.txt").takeIf { it.isFile }?.readText()
         }.getOrNull()
 
+        // Screen size and OCR backend are what turn "the geometry was wrong"
+        // into a reproducible report; both are read, never invented.
+        val displayMetrics = appContext.resources.displayMetrics
+        val screenResolution = if (displayMetrics.widthPixels > 0 && displayMetrics.heightPixels > 0) {
+            "${displayMetrics.widthPixels}x${displayMetrics.heightPixels} px"
+        } else {
+            ""
+        }
+        val screenDensity = if (displayMetrics.densityDpi > 0) {
+            "${displayMetrics.densityDpi} dpi (density=${displayMetrics.density})"
+        } else {
+            ""
+        }
+        // Entries are stored newest-first, so the first ocr_timing is the latest.
+        val lastOcrBackend = serviceHealthEntries
+            .firstOrNull {
+                it.channel == ServiceHealthLog.CHANNEL_ACCESSIBILITY && it.event == "ocr_timing"
+            }
+            ?.detail
+            ?.let { detail -> Regex("""backend=([^,\s]+)""").find(detail)?.groupValues?.get(1) }
+        val ocrEngineSummary = buildString {
+            append("PaddleOCR V6 Tiny (models/v6, arm64) → ML Kit 兜底")
+            if (!lastOcrBackend.isNullOrBlank()) append("；最近一次识别 backend=$lastOcrBackend")
+        }
+
         return DiagnosticExportContext(
             appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
             packageName = appContext.packageName,
@@ -420,6 +504,9 @@ internal object DiagnosticExportFormatter {
             captureStrategy = romProfile.captureStrategy,
             notificationReconnect24h = reconnect24h,
             screenshotThrottled24h = throttled24h,
+            screenResolution = screenResolution,
+            screenDensity = screenDensity,
+            ocrEngineSummary = ocrEngineSummary,
         )
     }
 }

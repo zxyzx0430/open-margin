@@ -19,8 +19,12 @@ interface TransactionDiagnosticDao {
      * Erase every stored raw input in one statement. Summaries, stages, results
      * and the seven-day retention are untouched: only the payload goes away, so
      * the log stays readable while the phone stops holding notification bodies.
+     * geometryDump is cleared too — it quotes OCR line text.
      */
-    @Query("UPDATE transaction_diagnostic_events SET rawText = NULL WHERE rawText IS NOT NULL")
+    @Query(
+        "UPDATE transaction_diagnostic_events SET rawText = NULL, geometryDump = NULL " +
+            "WHERE rawText IS NOT NULL OR geometryDump IS NOT NULL",
+    )
     suspend fun clearRawText(): Int
 
     @Query("""

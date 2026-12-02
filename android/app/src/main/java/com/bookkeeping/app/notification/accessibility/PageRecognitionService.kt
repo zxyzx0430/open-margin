@@ -790,6 +790,15 @@ open class PageRecognitionService : AccessibilityService() {
                                             // Distinguish engine failure, empty OCR and insufficient
                                             // evidence without relaxing any transaction parsing rules.
                                             outcome = if (history) "history_page" else OcrPageOutcomePolicy.noCandidate(result.error != null, result.isEmpty, cards.size)
+                                            // Failure-only geometry evidence: a zero-card page is
+                                            // exactly what the 500-char summary cannot explain, and
+                                            // the dump quotes OCR line text, so a successful
+                                            // capture never stores one.
+                                            val geometryDump = if (cards.isEmpty() && lines.isNotEmpty()) {
+                                                ocrTrace.geometryDumpOrNull()
+                                            } else {
+                                                null
+                                            }
                                             repository.recordDiagnostic(
                                                 attemptId = attemptId,
                                                 stage = TransactionDiagnostics.STAGE_PARSE,
@@ -812,6 +821,7 @@ open class PageRecognitionService : AccessibilityService() {
                                                 // invented payload — and DiagnosticRawText keeps the
                                                 // existing 4000-char bound.
                                                 rawText = DiagnosticRawText.ocrText(result.lines.map { it.text }),
+                                                geometryDump = geometryDump,
                                             )
                                         }
                                     }

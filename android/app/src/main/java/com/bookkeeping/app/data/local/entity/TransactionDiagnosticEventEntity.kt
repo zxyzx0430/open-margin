@@ -46,4 +46,12 @@ data class TransactionDiagnosticEventEntity(
      * action. Never image bytes, audio, or a whole import file.
      */
     val rawText: String? = null,
+    /**
+     * Failure-only geometry evidence: every OCR row with its rectangle, which
+     * group it landed in and the rule each group died on. Written only when a
+     * page produced no card, so a `cards=0` report can be diagnosed without a
+     * screenshot. Bounded by the writer (4000 chars) and erased together with
+     * [rawText] because it carries OCR line text.
+     */
+    val geometryDump: String? = null,
 )

@@ -25,7 +25,7 @@ import com.bookkeeping.app.data.local.entity.TransactionEntity
         TransactionDiagnosticEventEntity::class,
         SubscriptionEntity::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = false  // 不导出 schema 文件；正式上线建议开
 )
 abstract class BookkeepingDatabase : RoomDatabase() {
@@ -63,8 +63,16 @@ abstract class BookkeepingDatabase : RoomDatabase() {
                     MIGRATION_12_13,
                     MIGRATION_13_14,
                     MIGRATION_14_15,
+                    MIGRATION_15_16,
                 )
                 .build()
+
+        // v16: failure-only OCR geometry evidence chain on the diagnostics table.
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transaction_diagnostic_events ADD COLUMN geometryDump TEXT")
+            }
+        }
 
         val MIGRATION_14_15 = object : Migration(14, 15) {
             override fun migrate(db: SupportSQLiteDatabase) {
