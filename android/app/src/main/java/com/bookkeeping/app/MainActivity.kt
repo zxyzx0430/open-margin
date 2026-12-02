@@ -27,6 +27,8 @@ import com.bookkeeping.app.data.settings.SettingsPreferences
 import com.bookkeeping.app.i18n.tr
 import com.bookkeeping.app.notification.CaptureNotificationOpenContract
 import com.bookkeeping.app.notification.CaptureNotificationOpenRequest
+import com.bookkeeping.app.notification.CaptureReviewOpenContract
+import com.bookkeeping.app.notification.CaptureReviewOpenRequest
 import com.bookkeeping.app.notification.KeepAliveService
 import com.bookkeeping.app.ui.navigation.RootNavigation
 import com.bookkeeping.app.ui.theme.BookkeepingAppTheme
@@ -44,6 +46,10 @@ class MainActivity : AppCompatActivity() {
     private val pendingTransactionId = MutableStateFlow<CaptureNotificationOpenRequest?>(null)
     private var transactionOpenSequence = 0L
 
+    // Same pattern for a pending-review notification: which candidate plus a sequence.
+    private val pendingReviewCandidate = MutableStateFlow<CaptureReviewOpenRequest?>(null)
+    private var reviewOpenSequence = 0L
+
     // Android 13+ 必须运行时申请 POST_NOTIFICATIONS，否则前台服务的常驻通知不可见
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -52,6 +58,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updatePendingTransactionId(intent)
+        updatePendingReviewCandidate(intent)
         val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val transparent = Color.TRANSPARENT
@@ -82,6 +89,7 @@ class MainActivity : AppCompatActivity() {
 
         setContent {
             val notificationTransactionOpen by pendingTransactionId.collectAsState()
+            val notificationReviewOpen by pendingReviewCandidate.collectAsState()
             BookkeepingAppTheme {
                 var showPermissionIntro by remember {
                     mutableStateOf(showNotificationPermissionIntro)
@@ -94,6 +102,8 @@ class MainActivity : AppCompatActivity() {
                     },
                     notificationTransactionOpen = notificationTransactionOpen,
                     onNotificationTransactionOpenConsumed = ::consumeNotificationTransactionOpen,
+                    notificationReviewOpen = notificationReviewOpen,
+                    onNotificationReviewOpenConsumed = ::consumeNotificationReviewOpen,
                 )
                 if (onboardingResolved && showPermissionIntro) {
                     AlertDialog(
@@ -131,6 +141,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         updatePendingTransactionId(intent)
+        updatePendingReviewCandidate(intent)
     }
 
     private fun updatePendingTransactionId(intent: Intent) {
@@ -158,6 +169,33 @@ class MainActivity : AppCompatActivity() {
         pendingTransactionId.value = null
         // Prevent Activity recreation from replaying an already-consumed launch intent.
         intent?.removeExtra(CaptureNotificationOpenContract.EXTRA_TRANSACTION_ID)
+    }
+
+    private fun updatePendingReviewCandidate(intent: Intent) {
+        val candidateId = CaptureReviewOpenContract.candidateIdFromExtra(
+            hasExtra = intent.hasExtra(CaptureReviewOpenContract.EXTRA_CANDIDATE_ID),
+            getStringExtra = {
+                intent.getStringExtra(CaptureReviewOpenContract.EXTRA_CANDIDATE_ID)
+            },
+        )?.takeIf { it.isNotBlank() }
+        if (candidateId == null) {
+            pendingReviewCandidate.value = null
+            return
+        }
+        reviewOpenSequence += 1L
+        pendingReviewCandidate.value = CaptureReviewOpenRequest(
+            candidateId = candidateId,
+            sequence = reviewOpenSequence,
+        )
+    }
+
+    private fun consumeNotificationReviewOpen(sequence: Long) {
+        val pending = pendingReviewCandidate.value ?: return
+        if (pending.sequence != sequence) return
+
+        pendingReviewCandidate.value = null
+        // Prevent Activity recreation from replaying an already-consumed launch intent.
+        intent?.removeExtra(CaptureReviewOpenContract.EXTRA_CANDIDATE_ID)
     }
 
     override fun onStart() {

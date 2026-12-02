@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -13,6 +14,7 @@ import com.bookkeeping.app.MainActivity
 import com.bookkeeping.app.R
 import com.bookkeeping.app.i18n.AppLanguage
 import com.bookkeeping.app.i18n.tr
+import com.bookkeeping.app.notification.CaptureReviewOpenContract
 import com.bookkeeping.app.notification.capture.CaptureCandidate
 import com.bookkeeping.app.ui.screen.capture.CaptureReviewMapping
 import java.text.SimpleDateFormat
@@ -24,7 +26,6 @@ object ScreenshotReviewNotifier {
     const val CHANNEL_ID = "screenshot_review_channel"
     private const val NOTIFICATION_ID = 2400
     private const val STORAGE_FULL_NOTIFICATION_ID = 2401
-    private const val OPEN_REVIEW_REQUEST = 2402
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -84,18 +85,21 @@ object ScreenshotReviewNotifier {
         }
         val book = actionIntent(context, candidate, ScreenshotReviewReceiver.ACTION_BOOK)
         val ignore = actionIntent(context, candidate, ScreenshotReviewReceiver.ACTION_IGNORE)
-        val review = if (ScreenshotReviewNotificationPolicy.Action.OPEN_REVIEW in availableActions) {
-            PendingIntent.getActivity(
-                context,
-                candidate.candidateId.hashCode() xor OPEN_REVIEW_REQUEST,
-                Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        } else {
-            null
-        }
+        // A body tap always opens the app on this candidate. Quick actions are
+        // shortcuts, never the only way in: a notification that ignores a tap
+        // reads as broken even when its buttons work.
+        val review = PendingIntent.getActivity(
+            context,
+            CaptureReviewOpenContract.requestCode(candidate.candidateId),
+            Intent(context, MainActivity::class.java).apply {
+                data = Uri.parse("open-margin://review-candidate/${candidate.candidateId}")
+                putExtra(CaptureReviewOpenContract.EXTRA_CANDIDATE_ID, candidate.candidateId)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val detail = buildString {
             append(candidateDetails(candidate))
             if (candidates.size > 1) {
@@ -111,8 +115,8 @@ object ScreenshotReviewNotifier {
             .setOngoing(false)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
-        if (review != null) {
-            builder.setContentIntent(review)
+        builder.setContentIntent(review)
+        if (ScreenshotReviewNotificationPolicy.Action.OPEN_REVIEW in availableActions) {
             builder.addAction(0, tr("打开待确认列表"), review)
         } else {
             if (ScreenshotReviewNotificationPolicy.Action.RECORD in availableActions) {

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.shape.CircleShape
@@ -66,6 +67,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.bookkeeping.app.data.local.entity.TransactionCategory
 import com.bookkeeping.app.i18n.tr
+import com.bookkeeping.app.notification.CaptureReviewOpenRequest
 import com.bookkeeping.app.notification.capture.CaptureCandidate
 import com.bookkeeping.app.notification.capture.ScreenshotCapturePolicy
 import com.bookkeeping.app.ui.components.QingConfirmationSheet
@@ -94,6 +96,7 @@ import java.util.Locale
 @Composable
 fun CaptureReviewDialog(
     onDismiss: () -> Unit,
+    focusRequest: CaptureReviewOpenRequest? = null,
     viewModel: CaptureReviewViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
@@ -101,6 +104,25 @@ fun CaptureReviewDialog(
     // 传输略图等于把模糊放大，用户点开是要看清商户名的。
     var previewState by remember { mutableStateOf(CaptureImagePreviewState()) }
     var confirmIgnoreAll by remember { mutableStateOf(false) }
+    val pendingListState = rememberLazyListState()
+    var highlightedCandidateId by remember { mutableStateOf<String?>(null) }
+    var handledFocusSequence by remember { mutableStateOf<Long?>(null) }
+    // 从通知点进来时，列表可能很长：滚到那一笔并短暂高亮，别让用户自己找。
+    LaunchedEffect(focusRequest, state.pending) {
+        val request = focusRequest ?: return@LaunchedEffect
+        if (handledFocusSequence == request.sequence) return@LaunchedEffect
+        val index = state.pending.indexOfFirst { it.candidateId == request.candidateId }
+        // 已经记入/忽略的候选不在列表里：照常打开弹窗，只是没有可聚焦的卡。
+        if (index < 0) return@LaunchedEffect
+        pendingListState.animateScrollToItem(index)
+        highlightedCandidateId = request.candidateId
+        handledFocusSequence = request.sequence
+    }
+    LaunchedEffect(highlightedCandidateId) {
+        val id = highlightedCandidateId ?: return@LaunchedEffect
+        delay(4_000L)
+        if (highlightedCandidateId == id) highlightedCandidateId = null
+    }
 
     if (confirmIgnoreAll) {
         QingConfirmationSheet(
@@ -329,12 +351,14 @@ fun CaptureReviewDialog(
                 } else {
                     LazyColumn(
                         modifier = Modifier.weight(1f),
+                        state = pendingListState,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(state.pending, key = { it.candidateId }) { candidate ->
                             CaptureCandidateCard(
                                 candidate = candidate,
                                 busy = state.busy || candidate.candidateId in state.busyIds,
+                                highlighted = candidate.candidateId == highlightedCandidateId,
                                 onOpenPreview = {
                                     // 只记路径；位图由预览自己按这个路径读原图。
                                     previewState = previewState.onThumbnailTapped(
@@ -368,6 +392,7 @@ fun CaptureReviewDialog(
 private fun CaptureCandidateCard(
     candidate: CaptureCandidate,
     busy: Boolean,
+    highlighted: Boolean = false,
     onOpenPreview: () -> Unit,
     onApprove: (String, TransactionCategory, String?, Boolean, String) -> Unit,
     onIgnore: () -> Unit,
@@ -427,10 +452,20 @@ private fun CaptureCandidateCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = QingSurface),
+        colors = CardDefaults.cardColors(
+            containerColor = if (highlighted) {
+                QingPrimaryContainer.copy(alpha = 0.55f)
+            } else {
+                QingSurface
+            },
+        ),
         border = BorderStroke(
-            width = 1.dp,
-            color = if (hasWarningNotice) QingWarning.copy(alpha = 0.35f) else QingOutline,
+            width = if (highlighted) 2.dp else 1.dp,
+            color = when {
+                highlighted -> QingPrimary
+                hasWarningNotice -> QingWarning.copy(alpha = 0.35f)
+                else -> QingOutline
+            },
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
     ) {

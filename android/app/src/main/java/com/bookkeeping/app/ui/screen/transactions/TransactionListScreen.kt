@@ -126,6 +126,7 @@ import com.bookkeeping.app.i18n.AppLanguage
 import com.bookkeeping.app.i18n.tr
 import com.bookkeeping.app.notification.CaptureConnectionState
 import com.bookkeeping.app.notification.CaptureHealth
+import com.bookkeeping.app.notification.CaptureReviewOpenRequest
 import com.bookkeeping.app.notification.KeepAliveService
 import com.bookkeeping.app.notification.NotificationListenerHelper
 import com.bookkeeping.app.sync.SyncResultCode
@@ -190,6 +191,9 @@ fun TransactionListScreen(
     onOpenBillImport: () -> Unit = {},
     drilldown: StatsLedgerDrilldown? = null,
     onDrilldownConsumed: () -> Unit = {},
+    // 待确认通知点开后要聚焦的那一笔；消费后由外层置空。
+    reviewFocusRequest: CaptureReviewOpenRequest? = null,
+    onReviewFocusConsumed: () -> Unit = {},
     onOpenDetail: (Long) -> Unit = {},
     // 账单页「发现新版本」横幅的「查看」：跳到设置页关于与更新卡片。
     onOpenUpdateSettings: () -> Unit = {},
@@ -232,6 +236,16 @@ fun TransactionListScreen(
     var addDialogQuickEntry by remember { mutableStateOf("") }
     var addDialogDiagnosticAttemptId by remember { mutableStateOf<String?>(null) }
     var showCaptureReview by remember { mutableStateOf(false) }
+    // 通知带来的聚焦请求留在本地：外层消费后会把参数置空，弹窗仍要记得聚焦哪一笔。
+    var dialogReviewFocus by remember { mutableStateOf<CaptureReviewOpenRequest?>(null) }
+    LaunchedEffect(reviewFocusRequest) {
+        val request = reviewFocusRequest ?: return@LaunchedEffect
+        captureReviewViewModel.refresh()
+        captureReviewViewModel.showIgnored(false)
+        dialogReviewFocus = request
+        showCaptureReview = true
+        onReviewFocusConsumed()
+    }
     var showCategorySheet by remember { mutableStateOf(false) }
     var showVoiceHint by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<TransactionEntity?>(null) }
@@ -916,7 +930,12 @@ fun TransactionListScreen(
 
     if (showCaptureReview) {
         CaptureReviewDialog(
-            onDismiss = { showCaptureReview = false },
+            onDismiss = {
+                showCaptureReview = false
+                // 本次通知的聚焦只对这次打开有效，别在下次从横幅进入时重放。
+                dialogReviewFocus = null
+            },
+            focusRequest = dialogReviewFocus,
             viewModel = captureReviewViewModel,
         )
     }
