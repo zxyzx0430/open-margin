@@ -55,6 +55,8 @@ import com.bookkeeping.app.ui.components.WalletCardSurface
 import com.bookkeeping.app.ui.components.categoryDisplayName
 import com.bookkeeping.app.ui.components.formatCny
 import com.bookkeeping.app.ui.motion.QingMotion
+import com.bookkeeping.app.ui.theme.QingMintSoft
+import com.bookkeeping.app.ui.theme.QingPrimaryDeep
 import com.bookkeeping.app.ui.theme.QingExpense
 import com.bookkeeping.app.ui.theme.QingIncome
 import com.bookkeeping.app.ui.theme.QingPrimary
