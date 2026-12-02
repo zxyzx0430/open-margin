@@ -68,6 +68,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.bookkeeping.app.notification.CaptureNotificationOpenRequest
+import com.bookkeeping.app.notification.CaptureReviewOpenRequest
 import com.bookkeeping.app.notification.NotificationListenerHelper
 import com.bookkeeping.app.i18n.AppLanguage
 import com.bookkeeping.app.onboarding.OnboardingViewModel
@@ -150,6 +151,8 @@ fun RootNavigation(
     onOnboardingVisibilityChanged: (Boolean) -> Unit = {},
     notificationTransactionOpen: CaptureNotificationOpenRequest? = null,
     onNotificationTransactionOpenConsumed: (Long) -> Unit = {},
+    notificationReviewOpen: CaptureReviewOpenRequest? = null,
+    onNotificationReviewOpenConsumed: (Long) -> Unit = {},
 ) {
     val navController = rememberNavController()
     var pendingLedgerDrilldown by remember { mutableStateOf<StatsLedgerDrilldown?>(null) }
@@ -239,6 +242,26 @@ fun RootNavigation(
         // Drop notification opens during onboarding; do not replay them after the tour.
         if (tour != TourState.Showing) openTransaction(request.transactionId)
         onNotificationTransactionOpenConsumed(request.sequence)
+    }
+    // A pending-review notification lands on the ledger tab with its own card focused.
+    var reviewFocusRequest by remember { mutableStateOf<CaptureReviewOpenRequest?>(null) }
+    LaunchedEffect(notificationReviewOpen, tour) {
+        val request = notificationReviewOpen ?: return@LaunchedEffect
+        if (tour == TourState.Loading) return@LaunchedEffect
+
+        if (tour != TourState.Showing) {
+            // The review dialog lives on the ledger tab; close any detail sheet over it.
+            activeDetailId = null
+            if (navController.currentDestination?.route != BottomNavItem.Transactions.route) {
+                navController.navigate(BottomNavItem.Transactions.route) {
+                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+            reviewFocusRequest = request
+        }
+        onNotificationReviewOpenConsumed(request.sequence)
     }
     // 长按 FAB 达到录音阈值就打开面板；开着的时候禁掉 FAB 的新按压。
     var voiceSheetOpen by remember { mutableStateOf(false) }
@@ -363,6 +386,8 @@ fun RootNavigation(
                         drilldown = pendingLedgerDrilldown,
                         onDrilldownConsumed = { pendingLedgerDrilldown = null },
                         onOpenDetail = ::openTransaction,
+                        reviewFocusRequest = reviewFocusRequest,
+                        onReviewFocusConsumed = { reviewFocusRequest = null },
                         onOpenUpdateSettings = {
                             focusUpdateSettings = true
                             navController.navigate(BottomNavItem.Settings.route) {
