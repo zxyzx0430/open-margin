@@ -15,7 +15,9 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = 65
-        versionName = "1.48.4"
+        // CI 会传 -PopenMarginVersionName=1.48.4-<sha>：所有 debug 包原本都叫
+        // 1.48.4(65)，装完根本分不清装的是哪一版，验收时白折腾。
+        versionName = (project.findProperty("openMarginVersionName") as String?) ?: "1.48.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["openMarginProfileable"] = "false"
