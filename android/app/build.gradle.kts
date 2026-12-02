@@ -15,15 +15,23 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = 65
-        // CI 会传 -PopenMarginVersionName=1.48.4-<sha>：所有 debug 包原本都叫
-        // 1.48.4(65)，装完根本分不清装的是哪一版，验收时白折腾。
-        versionName = (project.findProperty("openMarginVersionName") as String?) ?: "1.48.4"
+        // 注意：不要往 versionName 里塞 sha。ReleaseVersion 会用版本号解析
+        // 「v1.48.4」这类 tag，带后缀会直接让版本比较全部失效（已踩过）。
+        // 构建标识走独立的 BUILD_STAMP，只用于验收时人眼对号。
+        versionName = "1.48.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["openMarginProfileable"] = "false"
 
         // 主动截图监听（MediaStore 新截图）默认关闭；GitHub 实验版构建显式开启；
         // Play 不传该参数。分享与选图不受影响。
+        // CI 注入 -PopenMarginBuildStamp=<commit 短 sha>；本地构建是 dev。
+        buildConfigField(
+            "String",
+            "BUILD_STAMP",
+            "\"" + ((project.findProperty("openMarginBuildStamp") as String?) ?: "dev") + "\"",
+        )
+
         buildConfigField(
             "boolean",
             "SCREENSHOT_WATCHER_AVAILABLE",

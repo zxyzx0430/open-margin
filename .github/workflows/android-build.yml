@@ -51,7 +51,7 @@ jobs:
         run: |
           chmod +x gradlew
           # GitHub 实验版显式开启主动截图监听；默认 false，Play 构建不传该参数。
-          ./gradlew --no-daemon --max-workers=2 --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -PopenMarginScreenshotWatcher=true -PopenMarginVersionName="1.48.4-${GITHUB_SHA::7}" testDebugUnitTest assembleDebug
+          ./gradlew --no-daemon --max-workers=2 --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -PopenMarginScreenshotWatcher=true -PopenMarginBuildStamp="${GITHUB_SHA::7}" testDebugUnitTest assembleDebug
       - name: Build unsigned Release APK
         working-directory: android
         run: |
