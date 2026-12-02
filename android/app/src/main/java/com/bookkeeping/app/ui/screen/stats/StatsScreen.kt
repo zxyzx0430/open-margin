@@ -123,6 +123,7 @@ import com.bookkeeping.app.data.subscription.MonthlyForecastPoint
 import com.bookkeeping.app.i18n.AppLanguage
 import com.bookkeeping.app.i18n.tr
 import com.bookkeeping.app.ui.components.AnimatedAmountText
+import com.bookkeeping.app.ui.components.AnimatedPercentText
 import com.bookkeeping.app.ui.components.AnimatedTrendBadge
 import com.bookkeeping.app.ui.components.AutoSizeAmountText
 import com.bookkeeping.app.ui.components.CategoryIcon
@@ -1295,10 +1296,13 @@ private fun SubscriptionRankingCard(
                                 startDelayMillis = StatsAmountStartDelayMs,
                                 formatter = { formatCny(it) + "/月" },
                             )
-                            Text(
-                                text = "${(item.percentage * 100f).toInt()}%",
+                            AnimatedPercentText(
+                                fraction = item.percentage,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = QingTextSecondary,
+                                revealed = revealed,
+                                startDelayMillis = StatsAmountStartDelayMs +
+                                    QingMotion.staggerDelayMillis(index).toLong(),
                             )
                         }
                     }
@@ -1346,12 +1350,25 @@ private fun SubscriptionBreakdownCard(
                             fontWeight = FontWeight.Medium,
                             color = QingText,
                         )
-                        Text(
-                            text = "${formatCny(item.monthlyCnyCents)}/月 · ${(item.percentage * 100f).toInt()}%",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.SemiBold,
-                            color = QingPrimaryDeep,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "${formatCny(item.monthlyCnyCents)}/月 · ",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
+                                color = QingPrimaryDeep,
+                                maxLines = 1,
+                            )
+                            // 条在长的同时百分比从 0 数上去：一个动作两处表达
+                            AnimatedPercentText(
+                                fraction = item.percentage,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
+                                color = QingPrimaryDeep,
+                                revealed = revealed,
+                                startDelayMillis = StatsAmountStartDelayMs +
+                                    QingMotion.staggerDelayMillis(index).toLong(),
+                            )
+                        }
                     }
                     AnimatedRatioBar(
                         ratio = item.percentage,
@@ -1408,7 +1425,8 @@ private fun SubscriptionForecastCard(
                 if (peakMonth != null) {
                     // 850ms ≈ 柱子生长结束；峰值结论比柱子晚一步出现，
                     // 先给证据再给判断，不然胶囊会像提前剧透。
-                    val peakAppear by animateFloatAsState(
+                    // 同 AnimatedRatioBar：State 在绘制期读，避免每帧重组标题行
+                    val peakAppear = animateFloatAsState(
                         targetValue = if (revealed) 1f else 0f,
                         animationSpec = tween(
                             durationMillis = 260,
@@ -1429,10 +1447,10 @@ private fun SubscriptionForecastCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .graphicsLayer {
-                                alpha = peakAppear
+                                alpha = peakAppear.value
                                 // 0.94 → 1 的轻微放大：像被「放」上去，不是淡出来
-                                scaleX = 0.94f + 0.06f * peakAppear
-                                scaleY = 0.94f + 0.06f * peakAppear
+                                scaleX = 0.94f + 0.06f * peakAppear.value
+                                scaleY = 0.94f + 0.06f * peakAppear.value
                             }
                             .clip(RoundedCornerShape(50))
                             .background(QingWarningContainer)
@@ -2901,7 +2919,9 @@ private fun AnimatedRatioBar(
 ) {
     val reduceMotion = rememberReduceMotion()
     val target = if (revealed) ratio.coerceIn(0.03f, 1f) else 0f
-    val filled by animateFloatAsState(
+    // 用 State 而不是 by 委托：在 graphicsLayer 里读 .value，
+    // 动画走绘制阶段，不触发重组（by 会在组合期解包，每帧重组一次）。
+    val filled = animateFloatAsState(
         targetValue = target,
         animationSpec = QingMotion.barTween<Float>(reduceMotion, delayMillis),
         label = "subscription-ratio-bar",
@@ -2920,7 +2940,7 @@ private fun AnimatedRatioBar(
                 .fillMaxWidth()
                 .height(barHeight)
                 .graphicsLayer {
-                    scaleX = filled
+                    scaleX = filled.value
                     transformOrigin = TransformOrigin(0f, 0.5f)
                 }
                 .clip(RoundedCornerShape(50))
