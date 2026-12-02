@@ -206,7 +206,9 @@ fun StatsScreen(
         }
     }
 
-    // 分类环比：日视图比前一天、月视图比上月、年视图比去年，与总额环比同口径。
+    // 分类环比：月视图比上月、年视图比去年。
+    // 日视图不做：单日之间的分类构成差异极大（今天没坐车、昨天没吃饭），
+    // 逐日对比会大量冒出「新增 / 消失」，噪音盖过信息。
     val categoryShifts = remember(core.categories, previousCategoryStats, period) {
         if (period == StatsPeriod.DAY) {
             emptyList()
