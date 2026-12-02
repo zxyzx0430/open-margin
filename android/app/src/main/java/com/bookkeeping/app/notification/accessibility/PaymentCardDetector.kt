@@ -425,7 +425,9 @@ object PaymentCardDetector {
                     cards
                 } else {
                     val (parsed, reject) = parseCardTraced(source, group, pageText, capturedAtMs, pageIdentity)
-                    if (parsed == null) outcome = reject
+                    // Keep the real path visible: a card recovered through page-level
+                    // payment context must not be reported as a plain "ok".
+                    outcome = reject
                     listOfNotNull(
                         if (!geometriesUsable) parsed?.copy(reviewRequired = true) else parsed,
                     )
@@ -727,7 +729,7 @@ object PaymentCardDetector {
             cardKey = cardKey,
             completionExplicit = completionExplicit(classification, joined),
             directionExplicit = classification.direction != PaymentDirection.UNKNOWN,
-        ) to PaymentCardReject.OK
+        ) to classifyOutcome
     }
 
     private fun completionExplicit(classification: Classification, joined: String): Boolean {
@@ -821,7 +823,43 @@ object PaymentCardDetector {
             return payment to
                 (if (payment == null) PaymentCardReject.CLASSIFY_NULL_PAYMENT_WITHOUT_CONTEXT else PaymentCardReject.OK)
         }
+        // Geometry grouping can split a payment page's status line away from the
+        // amount (status at the top, huge amount mid-screen, merchant below, gap
+        // wider than screenHeight/12). The amount group then carries no payment
+        // marker and used to fall through to the bill classifier, which needs a
+        // "账单/交易记录" marker that a payment-success page never has. Recover
+        // only when BOTH guards hold: a STRONG completed-payment marker on the page
+        // AND a merchant candidate in this very group. Both are load-bearing
+        // (verified by mutation): dropping the marker books pending pages, dropping
+        // the merchant produces merchant-less cards. A group with no amount of its
+        // own cannot reach here with a card anyway, because classifyPayment requires
+        // an amount and returns null otherwise, so no third guard is needed.
+        if (pageContextPaymentEvidence(lines, pageText)) {
+            val payment = classifyPayment(lines, joined)
+            if (payment != null) {
+                // The page states a completed payment, and this group owns both the
+                // amount and the merchant; promote UNKNOWN to COMPLETED so the card
+                // is bookable instead of silently dropped by the isFinal gate.
+                return payment.copy(status = PaymentCardStatus.COMPLETED, nonFinalReason = null) to
+                    PaymentCardReject.PAGE_CONTEXT_PAYMENT
+            }
+            return null to PaymentCardReject.CLASSIFY_NULL_PAYMENT_WITHOUT_CONTEXT
+        }
         return classifyBillTraced(lines, joined, pageText)
+    }
+
+    /**
+     * Guards for the split-status-line recovery. Both clauses are required; see the
+     * call site for why a group-amount clause would be dead code.
+     */
+    private fun pageContextPaymentEvidence(
+        lines: List<BillTextLine>,
+        pageText: String,
+    ): Boolean {
+        // Only a STRONG completed marker may promote a card. PAYMENT_CONTEXT_MARKERS
+        // also contains "支付中/付款中/支付处理中", which must never be booked.
+        if (STRONG_COMPLETED_PAYMENT.none { pageText.contains(it) }) return false
+        return merchantCandidates(lines, PaymentCardKind.PAYMENT).isNotEmpty()
     }
 
     private fun classifyFailed(

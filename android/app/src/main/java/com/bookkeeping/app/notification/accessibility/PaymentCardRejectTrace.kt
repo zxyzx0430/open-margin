@@ -99,6 +99,8 @@ object PaymentCardReject {
     const val AMOUNT_NOT_POSITIVE = "amount_not_positive"
     const val BILL_WITHOUT_MERCHANT = "bill_without_merchant"
     const val DROPPED_BY_CONSOLIDATION = "dropped_by_consolidation"
+    /** Recovered via page-level payment context after geometry split the status line away. */
+    const val PAGE_CONTEXT_PAYMENT = "page_context_payment"
 
     /** A failed payment marker on the row; [PaymentCardDetector.classify] returns null. */
     const val CLASSIFY_NULL_FAILURE_MARKER = "$CLASSIFY_NULL:failure_marker"
