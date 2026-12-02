@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bookkeeping.app.data.budget.BudgetCalculations
 import com.bookkeeping.app.data.budget.BudgetMonth
+import com.bookkeeping.app.data.budget.BudgetPreferences
 import com.bookkeeping.app.data.budget.MonthComparison
 import com.bookkeeping.app.data.local.entity.SubscriptionEntity
 import com.bookkeeping.app.data.local.entity.TransactionCategory
@@ -377,6 +378,7 @@ class StatsViewModel @Inject constructor(
     private val repository: TransactionRepository,
     private val subscriptionRepository: SubscriptionRepository,
     private val fxRatesStore: SubscriptionFxRates,
+    private val budgetPreferences: BudgetPreferences,
 ) : ViewModel() {
 
     init {
@@ -551,6 +553,56 @@ class StatsViewModel @Inject constructor(
         SharingStarted.WhileSubscribed(30_000),
         MonthComparison(0L, 0L, null),
     )
+
+    /**
+     * 上一周期的分类明细，供「分类环比榜」使用。
+     *
+     * 为什么要单独开一条流而不是复用 previousPeriodTotalCents：
+     * 那条只给了总额，而环比榜要的是「餐饮 +32%、交通 −15%」这种分项变化，
+     * 缺了上一期分项就只能显示「无数据」，榜单会整张空掉。
+     *
+     * 复用与 previousPeriodTotalCents 完全相同的区间口径（同一个月/年/日的上一期），
+     * 避免出现「总额对得上但分项对不上」的错位。
+     */
+    val previousCategoryStats: StateFlow<List<CategoryStat>> =
+        combine(_selectedMonth, _selectedDate, _period) { month, date, period ->
+            Triple(month, date, period)
+        }
+            .flatMapLatest { (month, date, period) ->
+                val range = when (period) {
+                    StatsPeriod.DAY -> StatsAggregation.dateRange(
+                        StatsAggregation.shiftDate(date, -1),
+                    )
+                    StatsPeriod.MONTH -> BudgetMonth.range(BudgetMonth.previousKey(month))
+                    StatsPeriod.YEAR -> {
+                        val year = yearOf(month)
+                        if (year > MIN_YEAR) StatsAggregation.yearRange(year - 1) else 0L to 0L
+                    }
+                }
+                combine(
+                    repository.observeBetween(range.first, range.second),
+                    _viewingType,
+                ) { transactions, type ->
+                    StatsAggregation.categoryStats(transactions, type)
+                }
+            }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
+
+    /**
+     * 本月预算总额，0 表示用户没设过预算。
+     *
+     * 「进度双轨条」要拿它算 spendRatio；为 0 时卡片只显示时间进度，
+     * 不会凭空造一个 0% 消费进度骗用户。
+     *
+     * 用 observe(month) 而不是 observe()：用户在预算页切到别的月份时，
+     * 这里要跟着当前选中的月份走，否则会出现「统计页显示 11 月、预算却是 12 月的」错位。
+     */
+    val monthlyBudgetCents: StateFlow<Long> = _selectedMonth
+        .flatMapLatest { month -> budgetPreferences.observe(month) }
+        .map { it.monthlyTotalCents }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), 0L)
 
     val accountStats: StateFlow<List<AccountStat>> = coreUiState.map { it.accounts }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
