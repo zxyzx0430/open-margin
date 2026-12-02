@@ -91,9 +91,16 @@ object QingMotion {
      * 弹簧会冲过目标约 3%，而条形的填充比例被裁在 0..1 —— 满载的条冲到 1.0 就停住，
      * 等弹簧回落又缩一点回去，看起来像「长到满又抽了一下」。改用 tween 既单调又跟手。
      */
-    fun <T> barTween(reduceMotion: Boolean = false): FiniteAnimationSpec<T> =
+    fun <T> barTween(
+        reduceMotion: Boolean = false,
+        delayMillis: Int = 0,
+    ): FiniteAnimationSpec<T> =
         if (reduceMotion) snap()
-        else tween(durationMillis = durationBar, easing = FastOutSlowInEasing)
+        else tween(
+            durationMillis = durationBar,
+            delayMillis = delayMillis,
+            easing = FastOutSlowInEasing,
+        )
 
     /**
      * 第 [index] 个元素延迟多久入场。

@@ -26,6 +26,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -134,6 +135,7 @@ import com.bookkeeping.app.ui.theme.QingPrimaryContainer
 import com.bookkeeping.app.ui.theme.QingPrimaryDeep
 import com.bookkeeping.app.ui.theme.QingSurface
 import com.bookkeeping.app.ui.theme.QingSurfaceVariant
+import com.bookkeeping.app.ui.theme.rememberReduceMotion
 import com.bookkeeping.app.ui.theme.QingText
 import com.bookkeeping.app.ui.theme.QingTextSecondary
 import com.bookkeeping.app.ui.theme.QingWarning
@@ -906,11 +908,14 @@ private fun SubscriptionSummaryCard(
     onOpenAllSubscriptions: () -> Unit,
 ) {
     val mutedOnContainer = QingPrimaryDeep.copy(alpha = 0.72f)
+    // 订阅页和支出页共用一套入场语言：滚进视口才播，金额从 0 滚起来。
+    val (revealModifier, revealed) = rememberViewportReveal()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(QingPrimaryContainer)
+            .then(revealModifier)
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -945,11 +950,12 @@ private fun SubscriptionSummaryCard(
                 )
             }
         }
-        AutoSizeAmountText(
-            text = formatCny(state.monthlyTotalCnyCents),
+        AnimatedAmountText(
+            targetCents = if (revealed) state.monthlyTotalCnyCents else 0L,
             style = MaterialTheme.typography.headlineMedium,
             color = QingPrimaryDeep,
             fontWeight = FontWeight.Bold,
+            startDelayMillis = StatsAmountStartDelayMs,
         )
         HorizontalDivider(
             color = QingPrimaryDeep.copy(alpha = 0.12f),
@@ -977,29 +983,37 @@ private fun SubscriptionSummaryCard(
                 label = bilingual("折合年费", "Annualized"),
                 modifier = Modifier.weight(1f),
             ) {
-                AutoSizeAmountText(
-                    text = formatCny(state.monthlyTotalCnyCents * 12L),
+                AnimatedAmountText(
+                    targetCents = if (revealed) state.monthlyTotalCnyCents * 12L else 0L,
                     style = MaterialTheme.typography.titleMedium,
                     color = QingPrimaryDeep,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Start,
+                    startDelayMillis = StatsAmountStartDelayMs,
                 )
             }
             SummaryMetric(
                 label = bilingual("最高月费", "Highest/mo"),
                 modifier = Modifier.weight(1f),
             ) {
-                AutoSizeAmountText(
-                    text = if (state.mostExpensiveMonthlyCnyCents > 0L) {
-                        formatCny(state.mostExpensiveMonthlyCnyCents)
-                    } else {
-                        "—"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = QingPrimaryDeep,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Start,
-                )
+                // 没有订阅时显示破折号而不是 ¥0.00：0 元和「没有数据」是两件事。
+                if (state.mostExpensiveMonthlyCnyCents > 0L) {
+                    AnimatedAmountText(
+                        targetCents = if (revealed) state.mostExpensiveMonthlyCnyCents else 0L,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = QingPrimaryDeep,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Start,
+                        startDelayMillis = StatsAmountStartDelayMs,
+                    )
+                } else {
+                    Text(
+                        text = "—",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = QingPrimaryDeep,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }
@@ -1009,8 +1023,9 @@ private fun SubscriptionSummaryCard(
 private fun SubscriptionStructureGrid(
     state: SubscriptionStatsState,
 ) {
+    val (revealModifier, revealed) = rememberViewportReveal()
     WalletCardSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(revealModifier),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1034,6 +1049,8 @@ private fun SubscriptionStructureGrid(
                 SubscriptionStructureCell(
                     label = bilingual("平均每项月费", "Avg Monthly Cost"),
                     value = formatCny(state.averageMonthlyCnyCents),
+                    cents = state.averageMonthlyCnyCents,
+                    revealed = revealed,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1045,6 +1062,8 @@ private fun SubscriptionStructureGrid(
                 SubscriptionStructureCell(
                     label = bilingual("最高月费订阅", "Highest Monthly"),
                     value = formatCny(state.mostExpensiveMonthlyCnyCents),
+                    cents = state.mostExpensiveMonthlyCnyCents,
+                    revealed = revealed,
                     subValue = state.mostExpensiveName,
                     modifier = Modifier.weight(1f),
                 )
@@ -1064,6 +1083,9 @@ private fun SubscriptionStructureCell(
     value: String,
     modifier: Modifier = Modifier,
     subValue: String? = null,
+    /** 金额型数值传分，走滚动；计数型（「3 项」）留 null，直接显示文本。 */
+    cents: Long? = null,
+    revealed: Boolean = false,
 ) {
     Column(
         modifier = modifier.padding(vertical = 2.dp),
@@ -1076,13 +1098,24 @@ private fun SubscriptionStructureCell(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        AutoSizeAmountText(
-            text = value,
-            style = MaterialTheme.typography.titleMedium,
-            color = QingText,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Start,
-        )
+        if (cents != null) {
+            AnimatedAmountText(
+                targetCents = if (revealed) cents else 0L,
+                style = MaterialTheme.typography.titleMedium,
+                color = QingText,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Start,
+                startDelayMillis = StatsAmountStartDelayMs,
+            )
+        } else {
+            AutoSizeAmountText(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                color = QingText,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Start,
+            )
+        }
         if (!subValue.isNullOrBlank()) {
             Text(
                 text = subValue,
@@ -1147,8 +1180,9 @@ private fun SubscriptionRankingCard(
     items: List<SubscriptionRankItem>,
     onOpenAll: () -> Unit,
 ) {
+    val (revealModifier, revealed) = rememberViewportReveal()
     WalletCardSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(revealModifier),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1176,7 +1210,7 @@ private fun SubscriptionRankingCard(
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
-            items.forEach { item ->
+            items.forEachIndexed { index, item ->
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1201,11 +1235,14 @@ private fun SubscriptionRankingCard(
                         }
                         Spacer(Modifier.width(8.dp))
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "${formatCny(item.monthlyCnyCents)}/月",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            AnimatedAmountText(
+                                targetCents = if (revealed) item.monthlyCnyCents else 0L,
+                                style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = QingText,
+                                textAlign = TextAlign.End,
+                                startDelayMillis = StatsAmountStartDelayMs,
+                                formatter = { formatCny(it) + "/月" },
                             )
                             Text(
                                 text = "${(item.percentage * 100f).toInt()}%",
@@ -1214,21 +1251,12 @@ private fun SubscriptionRankingCard(
                             )
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(QingSurfaceVariant),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(item.percentage.coerceIn(0.03f, 1f))
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(if (item.pendingCancel) QingWarning else QingPrimary),
-                        )
-                    }
+                    AnimatedRatioBar(
+                        ratio = item.percentage,
+                        revealed = revealed,
+                        delayMillis = QingMotion.staggerDelayMillis(index),
+                        color = if (item.pendingCancel) QingWarning else QingPrimary,
+                    )
                 }
             }
         }
@@ -1240,8 +1268,9 @@ private fun SubscriptionBreakdownCard(
     title: String,
     items: List<SubscriptionBreakdownItem>,
 ) {
+    val (revealModifier, revealed) = rememberViewportReveal()
     WalletCardSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(revealModifier),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1253,7 +1282,7 @@ private fun SubscriptionBreakdownCard(
                 fontWeight = FontWeight.SemiBold,
                 color = QingText,
             )
-            items.forEach { item ->
+            items.forEachIndexed { index, item ->
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1273,21 +1302,12 @@ private fun SubscriptionBreakdownCard(
                             color = QingPrimaryDeep,
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(QingSurfaceVariant),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(item.percentage.coerceIn(0.03f, 1f))
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(QingPrimary.copy(alpha = 0.78f)),
-                        )
-                    }
+                    AnimatedRatioBar(
+                        ratio = item.percentage,
+                        revealed = revealed,
+                        delayMillis = QingMotion.staggerDelayMillis(index),
+                        color = QingPrimary.copy(alpha = 0.78f),
+                    )
                 }
             }
         }
@@ -1310,9 +1330,10 @@ private fun SubscriptionForecastCard(
     }
     var selectedIndex by remember(forecast) { mutableIntStateOf(defaultSelectedIndex) }
     val selectedPoint = forecast.getOrNull(selectedIndex)
+    val (revealModifier, revealed) = rememberViewportReveal()
 
     WalletCardSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(revealModifier),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1351,6 +1372,7 @@ private fun SubscriptionForecastCard(
                 peakMonth = peakMonth,
                 selectedIndex = selectedIndex,
                 onSelectIndex = { selectedIndex = it },
+                revealed = revealed,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(172.dp),
@@ -1373,12 +1395,14 @@ private fun SubscriptionForecastCard(
                         style = MaterialTheme.typography.labelMedium,
                         color = QingPrimaryDeep,
                     )
-                    AutoSizeAmountText(
-                        text = formatCny(selectedPoint.totalCnyCents),
+                    AnimatedAmountText(
+                        targetCents = selectedPoint.totalCnyCents,
                         style = MaterialTheme.typography.labelLarge,
                         color = QingPrimaryDeep,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.End,
+                        // 换选中的月份要重滚，否则数字会保持上一个月的值不变
+                        animationKey = "${selectedPoint.year}-${selectedPoint.month}",
                     )
                 }
             }
@@ -1393,6 +1417,7 @@ private fun SubscriptionForecastBarChart(
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    revealed: Boolean = false,
 ) {
     if (forecast.isEmpty()) return
     val maxCents = forecast.maxOfOrNull { it.totalCentsOrZero() }?.coerceAtLeast(1L) ?: 1L
@@ -1402,6 +1427,13 @@ private fun SubscriptionForecastBarChart(
     val selectedBarColor = QingPrimary
     val peakBarColor = QingPrimaryDeep
     val chartDesc = bilingual("未来 12 个月续费预测柱状图", "12-month subscription renewal forecast chart")
+    // 整张图共用一个进度（900ms 内走完），每根柱子按 index × 55ms 错峰起步，
+    // 和支出页日柱图同一套节奏；不做单柱独立弹簧，31 根柱会变成 31 个动画对象。
+    val grow by animateFloatAsState(
+        targetValue = if (revealed) 1f else 0f,
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "forecast-grow",
+    )
 
     Canvas(
         modifier = modifier
@@ -1461,7 +1493,8 @@ private fun SubscriptionForecastBarChart(
 
         forecast.forEachIndexed { index, point ->
             val x = leftPad + index * slot + (slot - barWidth) / 2f
-            val ratio = point.totalCnyCents.toFloat() / maxCents.toFloat()
+            val itemProgress = (((grow * 900f) - index * 55f) / 260f).coerceIn(0f, 1f)
+            val ratio = (point.totalCnyCents.toFloat() / maxCents.toFloat()) * itemProgress
             val barHeight = (ratio * chartHeight).coerceAtLeast(
                 if (point.totalCnyCents > 0L) 3.dp.toPx() else 0f,
             )
@@ -2748,4 +2781,42 @@ private fun ChartStyleChip(
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),
     )
+}
+
+/**
+ * 订阅页的比例条：进入视口后从 0 长到目标宽度。
+ *
+ * 参数刻意和支出页柱子保持一致（barTween，无过冲），因为订阅页原先所有条
+ * 都是「一出现就是终宽」，切过去像是两个不同的 App 拼起来的。
+ */
+@Composable
+private fun AnimatedRatioBar(
+    ratio: Float,
+    revealed: Boolean,
+    delayMillis: Int,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val reduceMotion = rememberReduceMotion()
+    val target = if (revealed) ratio.coerceIn(0.03f, 1f) else 0f
+    val filled by animateFloatAsState(
+        targetValue = target,
+        animationSpec = QingMotion.barTween<Float>(reduceMotion, delayMillis),
+        label = "subscription-ratio-bar",
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(RoundedCornerShape(50))
+            .background(QingSurfaceVariant),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(filled)
+                .height(6.dp)
+                .clip(RoundedCornerShape(50))
+                .background(color),
+        )
+    }
 }
