@@ -133,8 +133,13 @@ internal object CaptureStatusNotifier {
         content: CaptureStatusContent,
     ): Notification {
         val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        // NEW_TASK 不是可选项：这条是 startForeground() 的前台服务通知，点击由
+        // KeepAliveService（Service 上下文，没有可用任务栈）发出。缺了它系统会静默
+        // 丢弃这次启动，用户看到的就是「点了完全没反应」。
         val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val contentIntent = PendingIntent.getActivity(context, 0, openIntent, pendingFlags)
 

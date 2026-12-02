@@ -68,8 +68,12 @@ class SubscriptionReminderWorker(
         ensureChannel(applicationContext)
 
         val reminderPrefs = applicationContext.getSharedPreferences(REMINDER_PREFS, Context.MODE_PRIVATE)
+        // NEW_TASK 必需：提醒由 WorkManager 在后台发出（无可用任务栈），缺了它系统
+        // 会静默丢弃这次启动，用户点了通知毫无反应。
         val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
             applicationContext,
