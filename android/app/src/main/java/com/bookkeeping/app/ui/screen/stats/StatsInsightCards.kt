@@ -91,9 +91,6 @@ import kotlin.math.sin
 /** 进度条高度。8dp 在 20dp 卡片内边距里足够看清，又不会把卡片撑得比内容还高。 */
 private val PaceBarHeight = 8.dp
 
-/** 分类条更细：它只是辅助读数，主角是上面的分类名和金额。 */
-private val ShiftBarHeight = 6.dp
-
 /**
  * 同比条高度。10dp 的横条在卡片里读起来是「进度」，和「分类变化 / 按账户分布」一致；
  * 原来的 92dp 竖柱会在右侧空出一大片，卡片重心全压在左边。
@@ -308,133 +305,6 @@ private fun PaceBarRow(
  *
  * @param shifts 计算层过滤并排序后的变动列表；空列表时整张卡片不渲染。
  */
-@Composable
-fun CategoryShiftCard(
-    shifts: List<CategoryShift>,
-    modifier: Modifier = Modifier,
-) {
-    // 空榜单不占位：没有明显变化时页面应该更短，而不是留一张写着「暂无数据」的卡。
-    if (shifts.isEmpty()) return
-
-    // 条长基准取本期金额的最大值（不是变化幅度），这样条长表达的是「这个分类现在多大」，
-    // 百分比表达的是「涨跌多猛」，两个维度分开读不会互相干扰。
-    val maxCurrentCents = remember(shifts) {
-        shifts.maxOfOrNull { it.currentCents }?.coerceAtLeast(1L) ?: 1L
-    }
-
-    // 整张卡进入视口后才开始逐条生长；每条再各自错峰，
-    // 避免用户在页面上方时这一串已经全部长完。
-    val (revealModifier, revealed) = rememberViewportReveal()
-
-    InsightCard(title = tr("分类变化"), modifier = modifier.then(revealModifier)) {
-        shifts.forEachIndexed { index, shift ->
-            CategoryShiftRow(
-                shift = shift,
-                maxCurrentCents = maxCurrentCents,
-                index = index,
-                revealed = revealed,
-            )
-        }
-    }
-}
-
-@Composable
-private fun CategoryShiftRow(
-    shift: CategoryShift,
-    maxCurrentCents: Long,
-    index: Int,
-    revealed: Boolean,
-) {
-    val reduceMotion = rememberReduceMotion()
-    // 每条延迟 index * 60ms：一屏 5 条合计多花 240ms，看得出一条条长出来，
-    // 又不至于最后一条等太久。
-    var started by remember(shift) { mutableStateOf(reduceMotion) }
-    LaunchedEffect(shift, reduceMotion, revealed) {
-        if (reduceMotion) {
-            started = true
-            return@LaunchedEffect
-        }
-        if (!revealed) return@LaunchedEffect
-        delay(QingMotion.staggerDelayMillis(index).toLong())
-        started = true
-    }
-
-    val fraction by animateFloatAsState(
-        targetValue = if (started) {
-            (shift.currentCents.toFloat() / maxCurrentCents.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        },
-        animationSpec = QingMotion.barTween(reduceMotion),
-        label = "categoryShiftBar$index",
-    )
-
-    // 分类名以枚举名（"FOOD"）存在数据类里，UI 才转成枚举取中文名；
-    // 未知值兜底到 OTHER，脏数据不会让整张卡崩掉。
-    val category = remember(shift.category) { categoryOf(shift.category) }
-    val deltaUp = shift.deltaCents >= 0L
-    // 支出上涨是坏事 → 红；下降是好事 → 绿。和 AnimatedTrendBadge 同一套语义，
-    // 不另造红绿，否则同一个「涨」在两处会显示成两种颜色。
-    val deltaColor = if (deltaUp) QingExpense else QingIncome
-
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = tr(category.displayName),
-                style = MaterialTheme.typography.bodyMedium,
-                color = QingText,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            // 金额与下方条同步：条在长、数字也在滚，延迟再叠上本行错峰，
-            // 视觉上是「这一条整体长出来」而不是「条动了、数字没动」。
-            AnimatedAmountText(
-                targetCents = shift.currentCents,
-                style = MaterialTheme.typography.labelMedium,
-                color = QingText,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(min = 68.dp, max = 92.dp),
-                startDelayMillis = StatsAmountStartDelayMs +
-                    QingMotion.staggerDelayMillis(index).toLong(),
-            )
-            Text(
-                text = deltaText(shift),
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                color = deltaColor,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                modifier = Modifier.width(56.dp),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(ShiftBarHeight)
-                .clip(RoundedCornerShape(QingRadiusTokens.radiusPill))
-                // 轨道用页面已有的 QingSurfaceVariant：和「月度趋势」的条同色，
-                // 不用更浅的 outlineVariant（7% 透明度在白卡上几乎看不见）。
-                .background(QingSurfaceVariant),
-        ) {
-            Box(
-                modifier = Modifier
-                    // springSoft 会过冲约 3%，条长也要夹在 0..1，否则会画出轨道右边缘。
-                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(QingRadiusTokens.radiusPill))
-                    // 统一用主色：这张卡讲的是「变化幅度」，条形只承担「本期金额大小」，
-                    // 六种分类色 + 红绿箭头 + 黑色金额叠在一起太杂；分类身份由左侧名称承担。
-                    .background(QingPrimary),
-            ) {}
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // 3) 消费频次
@@ -723,10 +593,6 @@ private fun YoYRow(
 // 小工具（纯函数，不碰 Compose 状态）
 // ---------------------------------------------------------------------------
 
-/** 稳定枚举名 → 分类枚举。脏数据兜底到 OTHER，和项目里其它 valueOf 的用法一致。 */
-private fun categoryOf(stableName: String): TransactionCategory =
-    runCatching { TransactionCategory.valueOf(stableName) }.getOrDefault(TransactionCategory.OTHER)
-
 /**
  * 涨跌幅文案。
  *
@@ -734,11 +600,6 @@ private fun categoryOf(stableName: String): TransactionCategory =
  * 直接格式化会得到「↑ 340282346638528860000000000000000000000.0%」，所以先看
  * [CategoryShift.isNewCategory] 改成「新增」。
  */
-private fun deltaText(shift: CategoryShift): String = when {
-    shift.isNewCategory -> tr("新增")
-    shift.deltaCents >= 0L -> "↑ " + percentText(abs(shift.deltaRatio))
-    else -> "↓ " + percentText(abs(shift.deltaRatio))
-}
 
 /** 百分比：<100% 保留一位小数，>=100% 取整，避免「↑ 1234.5%」把行撑爆。 */
 private fun percentText(fraction: Float): String =

@@ -184,11 +184,6 @@ fun StatsScreen(
     // ── 统计页洞察卡片的数据源 ──────────────────────────────────────────
     // 四个新维度都从已有数据现算，不新增数据库查询：计算函数是纯函数，
     // 放在 remember 里按输入变化重算，避免每次重组都跑一遍分组。
-    val previousCategoryStats = if (isFinancial) {
-        viewModel.previousCategoryStats.collectAsState().value
-    } else {
-        viewModel.previousCategoryStats.value
-    }
     val monthlyBudgetCents = if (isFinancial) {
         viewModel.monthlyBudgetCents.collectAsState().value
     } else {
@@ -205,20 +200,6 @@ fun StatsScreen(
             )
         } else {
             null
-        }
-    }
-
-    // 分类环比：月视图比上月、年视图比去年。
-    // 日视图不做：单日之间的分类构成差异极大（今天没坐车、昨天没吃饭），
-    // 逐日对比会大量冒出「新增 / 消失」，噪音盖过信息。
-    val categoryShifts = remember(core.categories, previousCategoryStats, period) {
-        if (period == StatsPeriod.DAY) {
-            emptyList()
-        } else {
-            computeCategoryShifts(
-                current = core.categories,
-                previous = previousCategoryStats,
-            )
         }
     }
 
@@ -406,11 +387,6 @@ fun StatsScreen(
                                             type = viewingType,
                                         )
                                         StatsPeriod.DAY -> Unit
-                                    }
-                                    // 分类变化榜接在趋势图之后：先看「整体走势」，再下钻到「哪个分类在变」。
-                                    // 空列表时 CategoryShiftCard 内部直接 return，不会留一张空卡片。
-                                    if (categoryShifts.isNotEmpty()) {
-                                        CategoryShiftCard(shifts = categoryShifts)
                                     }
                                     // 频次回答「花了几次」，是趋势（花了多少）之外的另一个维度。
                                     if (spendRhythm.txCount > 0) {
