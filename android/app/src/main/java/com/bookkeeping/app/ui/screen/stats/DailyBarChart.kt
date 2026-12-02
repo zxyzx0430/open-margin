@@ -74,6 +74,11 @@ fun DailyBarChart(
     dailyAverageCents: Long? = null,
     /** 呈现方式；默认柱状图，折线图由用户在卡片右上角切换。 */
     style: DailyChartStyle = DailyChartStyle.BARS,
+    /**
+     * 哪些刻度要写字。日视图是 1/5/10…，月视图是奇数月——
+     * 12 个月全写会在 360dp 上挤成一排，靠这个谓词区分，不必复制整张图。
+     */
+    labelEvery: (Int) -> Boolean = { day -> day == 1 || day % 5 == 0 },
 ) {
     if (dailyTotals.isEmpty()) return
 
@@ -306,7 +311,7 @@ fun DailyBarChart(
                 )
             }
             }
-            if (item.day == 1 || item.day % 5 == 0) {
+            if (labelEvery(item.day)) {
                 dayPaint.color = labelColor.toArgb()
                 drawContext.canvas.nativeCanvas.drawText(
                     item.day.toString(),

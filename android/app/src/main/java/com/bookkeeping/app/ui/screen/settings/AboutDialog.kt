@@ -46,7 +46,9 @@ internal fun AboutDialog(onDismiss: () -> Unit) {
             color = QingPrimaryContainer,
         ) {
             Text(
-                text = "${tr("版本")} ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                // 尾部带构建戳：debug 包的版本号永远是 1.48.4(65)，
+                // 验收时唯一能区分「装的是哪一次构建」的就是这个短 sha。
+                text = "${tr("版本")} ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE} · ${BuildConfig.BUILD_STAMP})",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Medium,
                 color = QingPrimary,

@@ -1362,15 +1362,20 @@ private fun SubscriptionForecastCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(
+            // 标题与峰值放同一行：峰值是对这张图的结论，不是副标题，
+            // 单起一行会把标题下面的空间吃掉，还得再占一次视线。
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = bilingual("未来 12 个月续费预测", "12-Month Renewal Forecast"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = QingText,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
                 )
                 if (peakMonth != null) {
                     // 850ms ≈ 柱子生长结束；峰值结论比柱子晚一步出现，
@@ -1386,8 +1391,8 @@ private fun SubscriptionForecastCard(
                     )
                     Text(
                         text = bilingual(
-                            "峰值：${peakMonth.year}年${peakMonth.month}月 ${formatCny(peakMonth.totalCnyCents)}",
-                            "Peak: ${yearMonthShortLabel(peakMonth.year, peakMonth.month)} ${formatCny(peakMonth.totalCnyCents)}",
+                            "峰值 ${peakMonth.year}年${peakMonth.month}月",
+                            "Peak ${yearMonthShortLabel(peakMonth.year, peakMonth.month)}",
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = QingWarning,
@@ -2065,10 +2070,20 @@ private fun MonthlyTrendCard(
     type: TransactionType,
 ) {
     if (monthlyTotals.isEmpty()) return
-    val shape = RoundedCornerShape(22.dp)
     val amountColor = if (type == TransactionType.INCOME) QingAmountIncome else QingAmountExpense
-    val maxCents = monthlyTotals.maxOfOrNull { it.totalCents }?.coerceAtLeast(1L) ?: 1L
     val (revealModifier, revealed) = rememberViewportReveal()
+    var lineMode by rememberSaveable(year) { mutableStateOf(false) }
+    val chartStyle = if (lineMode) DailyChartStyle.LINE else DailyChartStyle.BARS
+    // 复用日柱图：MonthlyTotal 的 month 正好是 1..12，喂给 DailyTotal.day 就能
+    // 得到完全一致的柱宽、圆角、交错生长和折线；月度趋势原先那排横向进度条
+    // 是全页唯一竖不起来的图，放在日柱图旁边像两个 App。
+    val series = remember(monthlyTotals) {
+        monthlyTotals.map { DailyTotal(day = it.month, totalCents = it.totalCents) }
+    }
+    val monthlyAverage = remember(monthlyTotals) {
+        if (monthlyTotals.isEmpty()) 0L else monthlyTotals.sumOf { it.totalCents } / monthlyTotals.size
+    }
+
     WalletCardSurface(
         modifier = Modifier.fillMaxWidth().then(revealModifier),
     ) {
@@ -2086,52 +2101,42 @@ private fun MonthlyTrendCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(
-                    text = yearLabel(year),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = QingPrimaryDeep,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(QingMintSoft)
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                )
-            }
-            monthlyTotals.forEachIndexed { index, item ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.padding(end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        ChartStyleChip(text = tr("柱"), selected = !lineMode) { lineMode = false }
+                        ChartStyleChip(text = tr("线"), selected = lineMode) { lineMode = true }
+                    }
                     Text(
-                        text = monthShortLabel(item.month),
+                        text = yearLabel(year),
                         style = MaterialTheme.typography.labelSmall,
-                        color = QingTextSecondary,
-                        modifier = Modifier.width(34.dp),
-                        maxLines = 1,
-                    )
-                    AnimatedRatioBar(
-                        ratio = item.totalCents.toFloat() / maxCents.toFloat(),
-                        revealed = revealed,
-                        delayMillis = QingMotion.staggerDelayMillis(index),
-                        color = amountColor,
-                        modifier = Modifier.weight(1f),
-                        barHeight = 8.dp,
-                    )
-                    AnimatedAmountText(
-                        targetCents = if (revealed) item.totalCents else 0L,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (item.totalCents > 0L) amountColor else QingTextSecondary,
-                        fontWeight = if (item.totalCents > 0L) {
-                            FontWeight.SemiBold
-                        } else {
-                            FontWeight.Normal
-                        },
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.width(88.dp),
-                        startDelayMillis = StatsAmountStartDelayMs +
-                            QingMotion.staggerDelayMillis(index).toLong(),
+                        color = QingPrimaryDeep,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(QingMintSoft)
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
                     )
                 }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp),
+            ) {
+                DailyBarChart(
+                    dailyTotals = series,
+                    monthKey = year.toString(),
+                    dayText = { month -> "$month 月" },
+                    modifier = Modifier.fillMaxSize(),
+                    barColor = amountColor.copy(alpha = 0.30f),
+                    selectedColor = amountColor,
+                    dailyAverageCents = monthlyAverage,
+                    style = chartStyle,
+                    labelEvery = { month -> month % 2 == 1 },
+                )
             }
         }
     }
