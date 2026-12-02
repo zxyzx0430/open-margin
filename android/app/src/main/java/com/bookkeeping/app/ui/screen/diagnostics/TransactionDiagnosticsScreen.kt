@@ -73,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.bookkeeping.app.capture.screenshot.ScreenshotWatchController
+import com.bookkeeping.app.data.diagnostics.DiagnosticScreenshotPolicy
+import com.bookkeeping.app.data.diagnostics.DiagnosticScreenshotStore
 import com.bookkeeping.app.data.diagnostics.ServiceHealthEntry
 import com.bookkeeping.app.data.diagnostics.ServiceHealthLog
 import com.bookkeeping.app.data.local.entity.TransactionDiagnosticEventEntity
@@ -146,30 +148,33 @@ fun TransactionDiagnosticsScreen(
     var confirmClearRawText by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var exportIncludeRawText by remember { mutableStateOf(true) }
+    // Deliberately not persisted: the user asked for "no persistence, all on by
+    // default", so each visit to this sheet starts with the most useful export.
+    var exportIncludeScreenshot by remember { mutableStateOf(true) }
     var exportAll by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var feedbackDescription by remember { mutableStateOf("") }
     var feedbackContact by remember { mutableStateOf("") }
     var feedbackReceipt by remember { mutableStateOf<FeedbackUploadResult?>(null) }
     var feedbackUploadFailed by remember { mutableStateOf(false) }
-    var pendingSaveContent by remember { mutableStateOf<String?>(null) }
+    var pendingSaveExport by remember { mutableStateOf<PreparedExport?>(null) }
 
     LaunchedEffect(Unit) {
         overview = loadCaptureOverview(context)
     }
 
+    // The save target may be a .txt or a .zip, so the contract cannot pin one
+    // MIME type; the file name the user sees carries the real hint.
     val saveDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain"),
+        contract = ActivityResultContracts.CreateDocument("*/*"),
     ) { uri ->
-        val content = pendingSaveContent
-        pendingSaveContent = null
-        if (uri == null || content == null) return@rememberLauncherForActivityResult
+        val prepared = pendingSaveExport
+        pendingSaveExport = null
+        if (uri == null || prepared == null) return@rememberLauncherForActivityResult
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(content.toByteArray(Charsets.UTF_8))
-                    } ?: error("openOutputStream returned null")
+                    writePreparedExport(context, prepared, uri)
                 }.isSuccess
             }
             viewModel.publishNotice(if (saved) "诊断日志已保存" else "保存失败，请重试")
@@ -493,6 +498,57 @@ fun TransactionDiagnosticsScreen(
                         )
                     }
                 }
+                // Screenshots carry the status bar, balances and order numbers.
+                // Default on is the user's explicit choice; turning it off must
+                // drop the pictures from the archive entirely, which the summary
+                // line below states before anything is generated.
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    onClick = { if (!exporting) exportIncludeScreenshot = !exportIncludeScreenshot },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = tr("附带失败页面截图"),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = tr("默认开启；仅包含识别失败的页面，最长边压到 720px，本机最多 20 张、7 天"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = exportIncludeScreenshot,
+                            onCheckedChange = { exportIncludeScreenshot = it },
+                            enabled = !exporting,
+                        )
+                    }
+                }
+                Text(
+                    // The four possible sentences are fixed strings, so they are
+                    // translated by exact match like every other label.
+                    text = tr(
+                        exportSummaryLine(
+                            includeRawText = exportIncludeRawText,
+                            includeScreenshot = exportIncludeScreenshot,
+                        ),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(modifier = Modifier.height(2.dp))
                 OutlinedTextField(
                     value = feedbackDescription,
@@ -525,35 +581,38 @@ fun TransactionDiagnosticsScreen(
                         feedbackUploadFailed = false
                         scope.launch {
                             try {
-                                val fileName = DiagnosticExportFormatter.defaultFileName()
+                                val prepared = prepareExport(
+                                    context = context,
+                                    viewModel = viewModel,
+                                    exportAll = exportAll,
+                                    channelFilter = if (exportAll) DiagnosticChannelFilter.ALL else state.channelFilter,
+                                    outcomeFilter = if (exportAll) DiagnosticOutcomeFilter.ALL else state.outcomeFilter,
+                                    query = if (exportAll) "" else state.query,
+                                    includeRawText = exportIncludeRawText,
+                                    // The upload endpoint carries text only, so the
+                                    // txt must not promise pictures a developer
+                                    // cannot receive. The switch stays on and the
+                                    // notice points at 本地分享 instead.
+                                    includeScreenshot = false,
+                                )
+                                if (prepared.availableShotCount > 0) {
+                                    // The txt already excludes the pictures; say
+                                    // where they can be sent instead of dropping
+                                    // them silently.
+                                    viewModel.publishNotice("发送通道只接受文本，截图请用「本地分享」")
+                                }
                                 val uploadResult = withContext(Dispatchers.IO) {
-                                    val events = viewModel.loadEventsForExport(exportAll = exportAll)
-                                    val ledgerDupCount = viewModel.countLedgerPossibleDuplicates()
-                                    val meta = DiagnosticExportFormatter.collectMeta(
-                                        context = context,
-                                        selectedTransactionId = null,
-                                        query = if (exportAll) "" else state.query,
-                                        channelFilter = if (exportAll) DiagnosticChannelFilter.ALL else state.channelFilter,
-                                        outcomeFilter = if (exportAll) DiagnosticOutcomeFilter.ALL else state.outcomeFilter,
-                                        exportAll = exportAll,
-                                        ledgerPossibleDuplicateCount = ledgerDupCount,
-                                    )
-                                    val report = DiagnosticExportFormatter.format(
-                                        meta = meta,
-                                        eventsNewestFirst = events,
-                                        includeRawText = exportIncludeRawText,
-                                    )
                                     val deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
                                     val androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
                                     DiagnosticFeedbackUploader.upload(
-                                        logText = report,
+                                        logText = prepared.text,
                                         description = feedbackDescription,
                                         contact = feedbackContact,
                                         appVersion = BuildConfig.VERSION_NAME,
                                         versionCode = BuildConfig.VERSION_CODE,
                                         deviceModel = deviceModel,
                                         androidVersion = androidVersion,
-                                        fileName = fileName,
+                                        fileName = prepared.fileName,
                                     )
                                 }
                                 if (uploadResult.ok) {
@@ -595,27 +654,27 @@ fun TransactionDiagnosticsScreen(
                             exporting = true
                             scope.launch {
                                 try {
-                                    val report = withContext(Dispatchers.IO) {
-                                        val events = viewModel.loadEventsForExport(exportAll = exportAll)
-                                        val ledgerDupCount = viewModel.countLedgerPossibleDuplicates()
-                                        val meta = DiagnosticExportFormatter.collectMeta(
-                                            context = context,
-                                            selectedTransactionId = null,
-                                            query = if (exportAll) "" else state.query,
-                                            channelFilter = if (exportAll) DiagnosticChannelFilter.ALL else state.channelFilter,
-                                            outcomeFilter = if (exportAll) DiagnosticOutcomeFilter.ALL else state.outcomeFilter,
-                                            exportAll = exportAll,
-                                            ledgerPossibleDuplicateCount = ledgerDupCount,
-                                        )
-                                        DiagnosticExportFormatter.format(
-                                            meta = meta,
-                                            eventsNewestFirst = events,
-                                            includeRawText = exportIncludeRawText,
-                                        )
-                                    }
-                                    pendingSaveContent = report
+                                    val prepared = prepareExport(
+                                        context = context,
+                                        viewModel = viewModel,
+                                        exportAll = exportAll,
+                                        channelFilter = if (exportAll) DiagnosticChannelFilter.ALL else state.channelFilter,
+                                        outcomeFilter = if (exportAll) DiagnosticOutcomeFilter.ALL else state.outcomeFilter,
+                                        query = if (exportAll) "" else state.query,
+                                        includeRawText = exportIncludeRawText,
+                                        includeScreenshot = exportIncludeScreenshot,
+                                    )
+                                    pendingSaveExport = prepared
                                     showExportDialog = false
-                                    saveDocumentLauncher.launch(DiagnosticExportFormatter.defaultFileName())
+                                    // The system picker shows this name, so a user
+                                    // who asked for screenshots sees ".zip".
+                                    saveDocumentLauncher.launch(
+                                        if (prepared.withShots) {
+                                            DiagnosticArchive.archiveNameFor(prepared.fileName)
+                                        } else {
+                                            prepared.fileName
+                                        },
+                                    )
                                 } catch (_: Exception) {
                                     viewModel.publishNotice("导出失败，请重试")
                                 } finally {
@@ -636,26 +695,32 @@ fun TransactionDiagnosticsScreen(
                             exporting = true
                             scope.launch {
                                 try {
-                                    val fileName = DiagnosticExportFormatter.defaultFileName()
+                                    val prepared = prepareExport(
+                                        context = context,
+                                        viewModel = viewModel,
+                                        exportAll = exportAll,
+                                        channelFilter = if (exportAll) DiagnosticChannelFilter.ALL else state.channelFilter,
+                                        outcomeFilter = if (exportAll) DiagnosticOutcomeFilter.ALL else state.outcomeFilter,
+                                        query = if (exportAll) "" else state.query,
+                                        includeRawText = exportIncludeRawText,
+                                        includeScreenshot = exportIncludeScreenshot,
+                                    )
                                     val shareFile = withContext(Dispatchers.IO) {
-                                        val events = viewModel.loadEventsForExport(exportAll = exportAll)
-                                        val ledgerDupCount = viewModel.countLedgerPossibleDuplicates()
-                                        val meta = DiagnosticExportFormatter.collectMeta(
-                                            context = context,
-                                            selectedTransactionId = null,
-                                            query = if (exportAll) "" else state.query,
-                                            channelFilter = if (exportAll) DiagnosticChannelFilter.ALL else state.channelFilter,
-                                            outcomeFilter = if (exportAll) DiagnosticOutcomeFilter.ALL else state.outcomeFilter,
-                                            exportAll = exportAll,
-                                            ledgerPossibleDuplicateCount = ledgerDupCount,
-                                        )
-                                        val report = DiagnosticExportFormatter.format(
-                                            meta = meta,
-                                            eventsNewestFirst = events,
-                                            includeRawText = exportIncludeRawText,
-                                        )
                                         val dir = File(context.cacheDir, "diagnostics").apply { mkdirs() }
-                                        File(dir, fileName).apply { writeText(report, Charsets.UTF_8) }
+                                        if (!prepared.withShots) {
+                                            File(dir, prepared.fileName)
+                                                .apply { writeText(prepared.text, Charsets.UTF_8) }
+                                        } else {
+                                            val zip = File(dir, DiagnosticArchive.archiveNameFor(prepared.fileName))
+                                            val result = DiagnosticArchive.build(
+                                                targetZip = zip,
+                                                textFileName = prepared.fileName,
+                                                text = prepared.text,
+                                                filesDir = context.applicationContext.filesDir,
+                                                shotAttemptIds = prepared.shotAttemptIds,
+                                            )
+                                            result.archive ?: error(result.error ?: "archive failed")
+                                        }
                                     }
                                     val uri = FileProvider.getUriForFile(
                                         context,
@@ -663,9 +728,9 @@ fun TransactionDiagnosticsScreen(
                                         shareFile,
                                     )
                                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
+                                        type = DiagnosticArchive.mimeTypeFor(shareFile.name)
                                         putExtra(Intent.EXTRA_STREAM, uri)
-                                        putExtra(Intent.EXTRA_SUBJECT, fileName)
+                                        putExtra(Intent.EXTRA_SUBJECT, shareFile.name)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
                                     showExportDialog = false
@@ -1259,6 +1324,126 @@ private fun resultColor(result: String) = when (result) {
     "warning" -> MaterialTheme.colorScheme.tertiary
     "started" -> MaterialTheme.colorScheme.onSurfaceVariant
     else -> MaterialTheme.colorScheme.primary
+}
+
+/**
+ * The one line a user reads before pressing export.
+ *
+ * It must state exactly what will leave the phone: raw text, coordinates and
+ * pictures each have their own switch, and the coordinate row is unconditional
+ * because the geometry chain is always exported.
+ */
+internal fun exportSummaryLine(includeRawText: Boolean, includeScreenshot: Boolean): String {
+    val tick: (Boolean) -> String = { if (it) "✓" else "✗" }
+    return "本次导出将包含: 文本 ${tick(includeRawText)}  坐标 ✓  截图 ${tick(includeScreenshot)}" +
+        if (includeScreenshot) "（保存/分享为 zip）" else "（纯 txt）"
+}
+
+/** One prepared export: the txt, the attempts it may carry pictures for, and the name. */
+private data class PreparedExport(
+    val text: String,
+    val fileName: String,
+    /** Empty when the screenshot switch is off — then the export stays a plain txt. */
+    val shotAttemptIds: Set<String>,
+    /**
+     * How many pictures exist for this export *regardless of the switch*.
+     *
+     * The upload button needs this: it must stay a plain txt, but the user still
+     * has to be told that pictures exist and where to send them.
+     */
+    val availableShotCount: Int,
+) {
+    val withShots: Boolean get() = shotAttemptIds.isNotEmpty()
+}
+
+/**
+ * Build the export once, for all three buttons.
+ *
+ * Eligibility comes from the rows ([DiagnosticScreenshotPolicy]) *and* the
+ * switch: with the switch off the set is empty, which is what keeps the txt a
+ * plain txt and the archive a single file. The pictures are also pruned here so
+ * an export never ships a picture that outlived its window.
+ */
+private suspend fun prepareExport(
+    context: Context,
+    viewModel: TransactionDiagnosticsViewModel,
+    exportAll: Boolean,
+    channelFilter: DiagnosticChannelFilter,
+    outcomeFilter: DiagnosticOutcomeFilter,
+    query: String,
+    includeRawText: Boolean,
+    includeScreenshot: Boolean,
+): PreparedExport = withContext(Dispatchers.IO) {
+    val events = viewModel.loadEventsForExport(exportAll = exportAll)
+    val ledgerDupCount = viewModel.countLedgerPossibleDuplicates()
+    val meta = DiagnosticExportFormatter.collectMeta(
+        context = context,
+        selectedTransactionId = null,
+        query = query,
+        channelFilter = channelFilter,
+        outcomeFilter = outcomeFilter,
+        exportAll = exportAll,
+        ledgerPossibleDuplicateCount = ledgerDupCount,
+    )
+    val filesDir = context.applicationContext.filesDir
+    // Prune first: the manifest must list only what the archive can hold.
+    runCatching { DiagnosticScreenshotStore.prune(filesDir) }
+    val available = DiagnosticScreenshotPolicy.eligible(events)
+        .filterTo(LinkedHashSet()) { DiagnosticScreenshotStore.read(filesDir, it) != null }
+    // The switch decides what the txt promises; existence decides what exists.
+    val shots = if (includeScreenshot) available else emptySet()
+    val result = DiagnosticExportFormatter.formatWithReport(
+        meta = meta,
+        eventsNewestFirst = events,
+        includeRawText = includeRawText,
+        shotAttemptIds = shots,
+    )
+    PreparedExport(
+        text = result.text,
+        fileName = DiagnosticExportFormatter.defaultFileName(),
+        shotAttemptIds = shots,
+        availableShotCount = available.size,
+    )
+}
+
+/**
+ * Write [prepared] to the user-chosen [uri]: a zip when pictures are included,
+ * otherwise the plain txt that this button has always produced.
+ *
+ * A zip is built in the cache first (the archive writer owns its own file), then
+ * streamed to the destination — reading back from the SAF uri as a file is not
+ * possible, so a copy is the only correct order.
+ */
+private fun writePreparedExport(
+    context: Context,
+    prepared: PreparedExport,
+    uri: android.net.Uri,
+): Boolean {
+    if (!prepared.withShots) {
+        val wrote = context.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(prepared.text.toByteArray(Charsets.UTF_8))
+        } != null
+        if (!wrote) error("openOutputStream returned null")
+        return true
+    }
+    val dir = File(context.cacheDir, "diagnostics").apply { mkdirs() }
+    val zip = File(dir, DiagnosticArchive.archiveNameFor(prepared.fileName))
+    val result = DiagnosticArchive.build(
+        targetZip = zip,
+        textFileName = prepared.fileName,
+        text = prepared.text,
+        filesDir = context.applicationContext.filesDir,
+        shotAttemptIds = prepared.shotAttemptIds,
+    )
+    val archive = result.archive ?: error(result.error ?: "archive failed")
+    try {
+        context.contentResolver.openOutputStream(uri)?.use { out ->
+            archive.inputStream().use { input -> input.copyTo(out) }
+        } ?: error("openOutputStream returned null")
+    } finally {
+        archive.delete()
+    }
+    return true
 }
 
 @Composable

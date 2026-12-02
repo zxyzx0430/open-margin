@@ -172,7 +172,10 @@ class DiagnosticHeadBlockExportTest {
                 pageIdentity = "ALIPAY_BILL",
                 amountCents = 400,
                 merchantCandidates = listOf("蜜雪冰城940988店"),
+                orderId = null,
                 capturedAtMs = now,
+                screenshotPath = null,
+                confidence = 0.9f,
                 reason = "OCR payment candidates held for individual review",
             ),
             CaptureCandidate(
@@ -181,7 +184,10 @@ class DiagnosticHeadBlockExportTest {
                 amountCents = 400,
                 // A placeholder is not a merchant.
                 merchantCandidates = listOf("未知商户"),
+                orderId = null,
                 capturedAtMs = now + 1_000,
+                screenshotPath = null,
+                confidence = 0.9f,
                 reason = "OCR payment candidates held for individual review",
             ),
         )
@@ -214,7 +220,10 @@ class DiagnosticHeadBlockExportTest {
                 pageIdentity = "ALIPAY_BILL",
                 amountCents = 888,
                 merchantCandidates = listOf("幸福里广场店"),
+                orderId = null,
                 capturedAtMs = now,
+                screenshotPath = null,
+                confidence = 0.9f,
                 reason = "OCR payment candidates held for individual review",
             ),
         )

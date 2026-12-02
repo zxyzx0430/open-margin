@@ -799,6 +799,19 @@ open class PageRecognitionService : AccessibilityService() {
                                             } else {
                                                 null
                                             }
+                                            // Same failure-only rule for the picture: a page that
+                                            // produced no card is the one a developer cannot
+                                            // reconstruct, and the bitmap is still live here. A
+                                            // history list is a correct skip, so it stores none.
+                                            val shotSaved = if (cards.isEmpty() && !history) {
+                                                DiagnosticFailureShots.store(
+                                                    context = applicationContext,
+                                                    attemptId = attemptId,
+                                                    bitmap = bitmap,
+                                                )
+                                            } else {
+                                                false
+                                            }
                                             repository.recordDiagnostic(
                                                 attemptId = attemptId,
                                                 stage = TransactionDiagnostics.STAGE_PARSE,
@@ -812,7 +825,10 @@ open class PageRecognitionService : AccessibilityService() {
                                                     "empty_text" -> "OCR returned no text"
                                                     "no_transaction_cards" -> "OCR did not identify transaction fields"
                                                     else -> "OCR did not identify one completed bill"
-                                                }) + " | " + ocrTrace.summarize(),
+                                                }) + " | " + ocrTrace.summarize() +
+                                                    // Only appended when a picture really exists, so the
+                                                    // export's manifest and the archive cannot disagree.
+                                                    (if (shotSaved) " | shot=1" else ""),
                                                 outputSummary = "lines=${result.lines.size}, cards=${cards.size}",
                                                 // The page text the parser was given, one line per OCR
                                                 // line in engine order, so "did not identify transaction
