@@ -968,6 +968,19 @@ internal object EnglishUiText {
         "包含应用版本、机型、权限健康快照、诊断链路及最近崩溃堆栈；仅在你确认保存或发送时本地生成，不会自动上传。" to "Includes app version, device info, permission health, diagnostic timeline and latest crash trace. Generated locally only when you save or share; never uploaded automatically.",
         "附带原始抓取文本" to "Include raw captured text",
         "默认开启，以提高排障准确度；可关闭仅导出脱敏摘要" to "On by default for accurate debugging; turn off to export redacted summaries only",
+        "附带失败页面截图" to "Include failed-page screenshots",
+        "默认开启；仅包含识别失败的页面，最长边压到 720px，本机最多 20 张、7 天" to
+            "On by default. Only pages that failed recognition are included; longest edge 720px, at most 20 shots kept locally for 7 days",
+        "本次导出将包含: 文本 ✓  坐标 ✓  截图 ✓（保存/分享为 zip）" to
+            "This export will include: text ✓  coordinates ✓  screenshots ✓ (saved/shared as a zip)",
+        "本次导出将包含: 文本 ✓  坐标 ✓  截图 ✗（纯 txt）" to
+            "This export will include: text ✓  coordinates ✓  screenshots ✗ (plain txt)",
+        "本次导出将包含: 文本 ✗  坐标 ✓  截图 ✓（保存/分享为 zip）" to
+            "This export will include: text ✗  coordinates ✓  screenshots ✓ (saved/shared as a zip)",
+        "本次导出将包含: 文本 ✗  坐标 ✓  截图 ✗（纯 txt）" to
+            "This export will include: text ✗  coordinates ✓  screenshots ✗ (plain txt)",
+        "发送通道只接受文本，截图请用「本地分享」" to
+            "The upload channel accepts text only. Use Share bundle to include screenshots.",
         "保存到文件" to "Save to file",
         "分享给开发者" to "Share bundle",
         "分享诊断日志" to "Share diagnostic logs",

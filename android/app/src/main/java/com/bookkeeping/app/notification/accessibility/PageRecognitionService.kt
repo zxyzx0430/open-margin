@@ -790,6 +790,28 @@ open class PageRecognitionService : AccessibilityService() {
                                             // Distinguish engine failure, empty OCR and insufficient
                                             // evidence without relaxing any transaction parsing rules.
                                             outcome = if (history) "history_page" else OcrPageOutcomePolicy.noCandidate(result.error != null, result.isEmpty, cards.size)
+                                            // Failure-only geometry evidence: a zero-card page is
+                                            // exactly what the 500-char summary cannot explain, and
+                                            // the dump quotes OCR line text, so a successful
+                                            // capture never stores one.
+                                            val geometryDump = if (cards.isEmpty() && lines.isNotEmpty()) {
+                                                ocrTrace.geometryDumpOrNull()
+                                            } else {
+                                                null
+                                            }
+                                            // Same failure-only rule for the picture: a page that
+                                            // produced no card is the one a developer cannot
+                                            // reconstruct, and the bitmap is still live here. A
+                                            // history list is a correct skip, so it stores none.
+                                            val shotSaved = if (cards.isEmpty() && !history) {
+                                                DiagnosticFailureShots.store(
+                                                    context = applicationContext,
+                                                    attemptId = attemptId,
+                                                    bitmap = bitmap,
+                                                )
+                                            } else {
+                                                false
+                                            }
                                             repository.recordDiagnostic(
                                                 attemptId = attemptId,
                                                 stage = TransactionDiagnostics.STAGE_PARSE,
@@ -803,7 +825,10 @@ open class PageRecognitionService : AccessibilityService() {
                                                     "empty_text" -> "OCR returned no text"
                                                     "no_transaction_cards" -> "OCR did not identify transaction fields"
                                                     else -> "OCR did not identify one completed bill"
-                                                }) + " | " + ocrTrace.summarize(),
+                                                }) + " | " + ocrTrace.summarize() +
+                                                    // Only appended when a picture really exists, so the
+                                                    // export's manifest and the archive cannot disagree.
+                                                    (if (shotSaved) " | shot=1" else ""),
                                                 outputSummary = "lines=${result.lines.size}, cards=${cards.size}",
                                                 // The page text the parser was given, one line per OCR
                                                 // line in engine order, so "did not identify transaction
@@ -812,6 +837,7 @@ open class PageRecognitionService : AccessibilityService() {
                                                 // invented payload — and DiagnosticRawText keeps the
                                                 // existing 4000-char bound.
                                                 rawText = DiagnosticRawText.ocrText(result.lines.map { it.text }),
+                                                geometryDump = geometryDump,
                                             )
                                         }
                                     }

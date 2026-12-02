@@ -1438,6 +1438,7 @@ class TransactionRepository @Inject constructor(
         inputSummary: String? = null,
         outputSummary: String? = null,
         rawText: String? = null,
+        geometryDump: String? = null,
     ) = diagnostics.record(
         attemptId = attemptId,
         stage = stage,
@@ -1448,6 +1449,7 @@ class TransactionRepository @Inject constructor(
         inputSummary = inputSummary,
         outputSummary = outputSummary,
         rawText = rawText,
+        geometryDump = geometryDump,
     )
 
     /**

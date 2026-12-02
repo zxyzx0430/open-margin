@@ -34,6 +34,7 @@ class TransactionDiagnostics @Inject constructor(
         inputSummary: String? = null,
         outputSummary: String? = null,
         rawText: String? = null,
+        geometryDump: String? = null,
     ) {
         try {
             try {
@@ -58,6 +59,10 @@ class TransactionDiagnostics @Inject constructor(
                     // Independent bound: the summary clip is 160 chars and would
                     // silently destroy the payload this column exists for.
                     rawText = DiagnosticRawText.store(rawText),
+                    // The producer already clips at 4000; this is the same hard
+                    // bound every stored payload gets, so a future caller cannot
+                    // bypass it.
+                    geometryDump = DiagnosticRawText.store(geometryDump),
                 ),
             )
         } catch (cancelled: CancellationException) {

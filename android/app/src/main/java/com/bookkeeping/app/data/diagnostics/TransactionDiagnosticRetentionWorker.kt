@@ -19,6 +19,11 @@ class TransactionDiagnosticRetentionWorker(
                     TransactionDiagnosticRetention.cutoffMs(System.currentTimeMillis()),
                 )
             }
+            // The pictures live on disk, not in Room, so they need their own pass;
+            // a screenshot whose row expired has nothing left to explain.
+            runCatching {
+                DiagnosticScreenshotStore.prune(applicationContext.filesDir)
+            }
             Result.success()
         } catch (_: Exception) {
             Result.retry()

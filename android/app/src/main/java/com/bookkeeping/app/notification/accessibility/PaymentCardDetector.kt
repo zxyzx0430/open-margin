@@ -384,11 +384,20 @@ object PaymentCardDetector {
         val geometriesUsable = visible.isNotEmpty() &&
             (amountLines.isEmpty() || amountLines.all { it.hasUsableGeometry(screenHeightPx) }) &&
             usableCount * 10 >= visible.size * 7
-        val groups = if (geometriesUsable) {
-            groupCards(visible.filter { it.hasUsableGeometry(screenHeightPx) }.ifEmpty { visible }, screenHeightPx)
+        // Keep the index of every row while grouping so the trace can name the
+        // exact OCR rows each group contains. The grouping rules themselves are
+        // unchanged: the indexed variant below is the only implementation.
+        val indexedVisible = visible.mapIndexed { index, line -> IndexedLine(index, line) }
+        val indexedGroups = if (geometriesUsable) {
+            groupCardsIndexed(
+                indexedVisible.filter { it.line.hasUsableGeometry(screenHeightPx) }.ifEmpty { indexedVisible },
+                screenHeightPx,
+            )
         } else {
-            groupCardsByText(visible)
+            groupCardsByTextIndexed(indexedVisible)
         }
+        val groups = indexedGroups.map { group -> group.map { it.line } }
+
         val hasPaymentPageContext = KIND_MARKERS.any { pageText.contains(it) } ||
             BILL_PAGE_MARKERS.any { pageText.contains(it) } ||
             PAYMENT_CONTEXT_MARKERS.any { pageText.contains(it) }
@@ -459,6 +468,19 @@ object PaymentCardDetector {
             groupCount = groups.size,
             groupOutcomes = finalOutcomes,
             cardsAfterConsolidation = consolidated.size,
+            screenHeightPx = screenHeightPx,
+            packageName = packageName,
+            gapThresholdPx = geometryGapThresholdPx(screenHeightPx),
+            lineDumps = visible.map { line ->
+                PaymentCardTrace.LineDump(
+                    text = line.text,
+                    top = line.top,
+                    bottom = line.bottom,
+                    left = line.left,
+                    right = line.right,
+                )
+            },
+            groupLineIndexes = indexedGroups.map { group -> group.map { it.index } },
         )
         return consolidated to trace
     }
@@ -511,19 +533,34 @@ object PaymentCardDetector {
 
     // --- grouping ----------------------------------------------------------
 
-    private fun groupCards(
-        lines: List<BillTextLine>,
+    /**
+     * A visible line plus its index in the trace's line dump. Grouping preserves
+     * the index, so a group can be reported with the exact rows it owns.
+     */
+    private data class IndexedLine(val index: Int, val line: BillTextLine)
+
+    /** The split threshold the geometry grouping uses; one definition, also reported in the trace. */
+    private fun geometryGapThresholdPx(screenHeightPx: Int): Int =
+        (screenHeightPx / 12).coerceAtLeast(120)
+
+    /**
+     * The only geometry grouping. It keeps every line's index so the trace can
+     * name the rows of each group; the split rules are exactly the previous
+     * `top/left` sort + `gap > gapThreshold` + [startsNewCard] pair.
+     */
+    private fun groupCardsIndexed(
+        lines: List<IndexedLine>,
         screenHeightPx: Int,
-    ): List<List<BillTextLine>> {
-        val sorted = lines.sortedWith(compareBy<BillTextLine> { it.top }.thenBy { it.left })
-        val gapThreshold = (screenHeightPx / 12).coerceAtLeast(120)
-        val groups = mutableListOf<MutableList<BillTextLine>>()
-        var current = mutableListOf<BillTextLine>()
+    ): List<List<IndexedLine>> {
+        val sorted = lines.sortedWith(compareBy<IndexedLine> { it.line.top }.thenBy { it.line.left })
+        val gapThreshold = geometryGapThresholdPx(screenHeightPx)
+        val groups = mutableListOf<MutableList<IndexedLine>>()
+        var current = mutableListOf<IndexedLine>()
         for (line in sorted) {
             val previous = current.lastOrNull()
-            val gap = if (previous != null) line.top - previous.bottom else 0
+            val gap = if (previous != null) line.line.top - previous.line.bottom else 0
             val splitByGap = current.isNotEmpty() && gap > gapThreshold
-            val splitByHeader = current.isNotEmpty() && startsNewCard(line, current)
+            val splitByHeader = current.isNotEmpty() && startsNewCard(line.line, current.map { it.line })
             if (splitByGap || splitByHeader) {
                 groups += current
                 current = mutableListOf()
@@ -535,11 +572,11 @@ object PaymentCardDetector {
     }
 
     /** Text order is the only usable signal when OCR rectangles are absent or invalid. */
-    private fun groupCardsByText(lines: List<BillTextLine>): List<List<BillTextLine>> {
-        val groups = mutableListOf<MutableList<BillTextLine>>()
-        var current = mutableListOf<BillTextLine>()
+    private fun groupCardsByTextIndexed(lines: List<IndexedLine>): List<List<IndexedLine>> {
+        val groups = mutableListOf<MutableList<IndexedLine>>()
+        var current = mutableListOf<IndexedLine>()
         for (line in lines) {
-            if (current.isNotEmpty() && startsNewCard(line, current)) {
+            if (current.isNotEmpty() && startsNewCard(line.line, current.map { it.line })) {
                 groups += current
                 current = mutableListOf()
             }

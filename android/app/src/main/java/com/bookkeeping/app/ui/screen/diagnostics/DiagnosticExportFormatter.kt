@@ -49,11 +49,19 @@ internal data class DiagnosticExportContext(
     val captureStrategy: String = "",
     val notificationReconnect24h: Int = 0,
     val screenshotThrottled24h: Boolean = false,
+    /** "1080x2400 px" from the context's display metrics; blank when unavailable. */
+    val screenResolution: String = "",
+    /** "440 dpi (density=2.75)"; blank when unavailable. */
+    val screenDensity: String = "",
+    /** Configured OCR engine plus the backend of the most recent page. */
+    val ocrEngineSummary: String = "",
 )
 
 internal object DiagnosticExportFormatter {
     const val RAW_TEXT_EXPORT_LIMIT = 2_000
     private const val MAX_PENDING_SNAPSHOT_ROWS = 30
+    /** Longest history of failed-geometry dumps one export prints. */
+    private const val MAX_GEOMETRY_EVENTS = 20
 
     fun defaultFileName(nowMs: Long = System.currentTimeMillis()): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(nowMs))
@@ -65,21 +73,64 @@ internal object DiagnosticExportFormatter {
         eventsNewestFirst: List<TransactionDiagnosticEventEntity>,
         includeRawText: Boolean,
         exportedAtMs: Long = System.currentTimeMillis(),
-    ): String {
+        /** Attempt ids whose failure screenshot is included in this export. */
+        shotAttemptIds: Set<String> = emptySet(),
+    ): String = formatWithReport(
+        meta = meta,
+        eventsNewestFirst = eventsNewestFirst,
+        includeRawText = includeRawText,
+        exportedAtMs = exportedAtMs,
+        shotAttemptIds = shotAttemptIds,
+    ).text
+
+    /**
+     * The same text plus the head-block report, so a caller that needs the counts
+     * (the export dialog's summary line) never parses them back out of the text.
+     */
+    fun formatWithReport(
+        meta: DiagnosticExportContext,
+        eventsNewestFirst: List<TransactionDiagnosticEventEntity>,
+        includeRawText: Boolean,
+        exportedAtMs: Long = System.currentTimeMillis(),
+        shotAttemptIds: Set<String> = emptySet(),
+    ): DiagnosticExportResult {
         val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val stepFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
         val attempts = DiagnosticTimeline.build(eventsNewestFirst.asReversed())
-        return buildString {
+        val incidentReport = DiagnosticIncidentTimeline.build(
+            attempts = attempts,
+            shotAttemptIds = shotAttemptIds,
+        )
+        val text = buildString {
             appendLine("========== 清衡诊断排障包 ==========")
             appendLine("导出时间: ${timeFmt.format(Date(exportedAtMs))}")
             appendLine("包含原始正文: ${if (includeRawText) "是（单条上限 $RAW_TEXT_EXPORT_LIMIT 字）" else "否（已脱敏）"}")
             appendLine(formatFilterLine(meta))
             appendLine()
 
+            // 一页结论 + 事件时间线: appended above the pinned four sections so a
+            // developer reads the answer before the evidence. Both numbers come
+            // from the attempts this same call just built.
+            val scopeLine = "统计口径: 按采集链路(attempt)计，时间窗 " +
+                "${DiagnosticIncidentTimeline.SAME_EVENT_WINDOW_MS / 60_000} 分钟聚合同一笔支付"
+            DiagnosticIncidentTimeline.renderHead(incidentReport, scopeLine).forEach { line ->
+                appendLine(line)
+            }
+            appendLine()
+
             // Section 1: 环境与配置快照
             appendLine("---------- [1/4] 环境与配置快照 ----------")
             appendLine("应用版本: ${meta.appVersion} (${meta.packageName})")
             appendLine("设备系统: ${meta.deviceInfo}")
+            if (meta.screenResolution.isNotBlank()) {
+                appendLine("屏幕分辨率: ${meta.screenResolution}")
+            }
+            if (meta.screenDensity.isNotBlank()) {
+                appendLine("显示密度: ${meta.screenDensity}")
+            }
+            if (meta.ocrEngineSummary.isNotBlank()) {
+                appendLine("OCR 引擎: ${meta.ocrEngineSummary}")
+            }
             if (meta.romDisplay.isNotBlank()) {
                 appendLine("ROM 构建标识 (Build.DISPLAY): ${meta.romDisplay}")
             }
@@ -161,15 +212,36 @@ internal object DiagnosticExportFormatter {
                 appendLine("待确认明细: (空)")
             } else {
                 appendLine("最近待确认明细 (最多 $MAX_PENDING_SNAPSHOT_ROWS 条):")
+                // Which candidates sit in a group of two or more identical
+                // (package|kind|amount) rows; the developer needs to know which
+                // line is part of a pile-up, not just that a group exists.
+                val duplicateMembers = duplicateGroups
+                    .flatMap { group ->
+                        pending.filter {
+                            "${it.packageName ?: "unknown"}|${it.kind}|" +
+                                "${it.amountCents?.toString() ?: "null"}" == group.key
+                        }
+                    }
+                    .mapTo(HashSet()) { it.candidateId }
                 latestPending.forEach { candidate ->
                     val amountText = candidate.amountCents?.let { cents ->
                         DiagnosticSummary.amount(candidate.direction, cents, candidate.transactionCurrency)
                     } ?: "未知金额"
                     val sourceLabel = "${candidate.intakeMethod}/${candidate.packageName ?: candidate.paymentPlatform}"
+                    // Appended only: merchant and the duplicate flag are the two
+                    // facts the old line was missing. A candidate without a real
+                    // merchant prints 商户未知 rather than an empty field.
+                    val merchantText = pendingMerchantOf(candidate) ?: "未知"
+                    val duplicateFlag = if (candidate.candidateId in duplicateMembers) {
+                        "是（同组重复堆积）"
+                    } else {
+                        "否"
+                    }
                     appendLine(
                         "  ${timeFmt.format(Date(candidate.capturedAtMs))} | $sourceLabel | " +
                             "${candidate.kind} | ${candidate.direction} | $amountText | " +
-                            "${candidate.reason} | ${candidate.pageIdentity}",
+                            "${candidate.reason} | ${candidate.pageIdentity} | " +
+                            "商户=$merchantText | 疑似重复组=$duplicateFlag",
                     )
                 }
             }
@@ -274,8 +346,56 @@ internal object DiagnosticExportFormatter {
                     idx++
                 }
             }
+
+            // Section 5: 失败几何证据链（仅失败事件带 dump 时出现）
+            // The four headers above are pinned by existing exports/tests, so this
+            // appended section carries its own ordinal instead of renumbering them.
+            val geometryEvents = eventsNewestFirst.filter { !it.geometryDump.isNullOrBlank() }
+            if (geometryEvents.isNotEmpty()) {
+                appendLine()
+                appendLine("---------- [5] 失败几何证据链 (${geometryEvents.size} 条) ----------")
+                if (!includeRawText) {
+                    appendLine("(原始正文已脱敏：行文本隐藏，坐标/分组/判定保留)")
+                }
+                geometryEvents.take(MAX_GEOMETRY_EVENTS).forEach { event ->
+                    appendLine(
+                        "[${timeFmt.format(Date(event.occurredAtMs))}] attempt=${event.attemptId} " +
+                            "stage=${event.stage}/${event.result}",
+                    )
+                    val dump = event.geometryDump.orEmpty()
+                    val rendered = if (includeRawText) dump else redactGeometryDump(dump)
+                    rendered.lineSequence().forEach { line ->
+                        appendLine(if (line.isBlank()) "" else "  $line")
+                    }
+                }
+                if (geometryEvents.size > MAX_GEOMETRY_EVENTS) {
+                    appendLine(
+                        "(仅显示最近 $MAX_GEOMETRY_EVENTS 条，其余 " +
+                            "${geometryEvents.size - MAX_GEOMETRY_EVENTS} 条省略)",
+                    )
+                }
+            }
+
+            // Screenshot manifest: one line per attempt that actually shipped a
+            // picture, so a developer can open the same-named file in the zip.
+            // Nothing is printed when no screenshot was included.
+            if (shotAttemptIds.isNotEmpty()) {
+                appendLine()
+                appendLine("---------- [6] 失败页面截图 (${shotAttemptIds.size} 张) ----------")
+                appendLine("截图目录: screenshots/（文件名 = shot_<attemptId>.jpg，与上面每条 attempt 对应）")
+                shotAttemptIds.sorted().forEach { attemptId ->
+                    appendLine("  ${DiagnosticIncidentTimeline.shotFileName(attemptId)}")
+                }
+            }
         }
+        return DiagnosticExportResult(text = text, report = incidentReport)
     }
+
+    /** The finished text plus the head-block numbers it was built from. */
+    internal data class DiagnosticExportResult(
+        val text: String,
+        val report: DiagnosticIncidentTimeline.Report,
+    )
 
     internal data class DuplicateGroupSummary(
         val key: String,
@@ -307,6 +427,36 @@ internal object DiagnosticExportFormatter {
         val headLength = (maxChars - suffix.length).coerceAtLeast(0)
         return raw.take(headLength) + suffix
     }
+
+    /**
+     * The first merchant name a pending candidate actually carries.
+     *
+     * `merchantCandidates` is an OCR-derived list; a placeholder (`微信支付`,
+     * `未知商户`, …) means the page had no name, so it is dropped instead of
+     * being reported as a merchant. Mirrors CaptureMergePolicy's list.
+     */
+    internal fun pendingMerchantOf(candidate: CaptureCandidate): String? =
+        candidate.merchantCandidates
+            .map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && it !in PLACEHOLDER_PENDING_MERCHANTS }
+            ?.let { if (it.length <= 40) it else it.take(39) + "…" }
+
+    private val PLACEHOLDER_PENDING_MERCHANTS = setOf(
+        "微信支付", "支付宝", "微信", "云闪付", "未知商户", "未知商家", "其他", "账单", "页面",
+    )
+
+    /**
+     * Hide OCR row text while keeping rectangles, groups and verdicts.
+     *
+     * The dump's row shape is `#0 "text" (l,t)-(r,b)`, and PaymentCardTrace
+     * replaces a quote inside the text with `'`, so each quoted span is exactly
+     * one OCR row. The structure is what a geometry diagnosis needs; the text
+     * obeys the same "包含原始正文" switch as rawText.
+     */
+    internal fun redactGeometryDump(dump: String): String =
+        Regex("\"([^\"]*)\"").replace(dump) { match ->
+            "\"[已脱敏 ${match.groupValues[1].length} 字]\""
+        }
 
     private fun formatFilterLine(meta: DiagnosticExportContext): String {
         if (meta.exportAll) {
@@ -395,6 +545,31 @@ internal object DiagnosticExportFormatter {
             File(appContext.filesDir, "crash-last.txt").takeIf { it.isFile }?.readText()
         }.getOrNull()
 
+        // Screen size and OCR backend are what turn "the geometry was wrong"
+        // into a reproducible report; both are read, never invented.
+        val displayMetrics = appContext.resources.displayMetrics
+        val screenResolution = if (displayMetrics.widthPixels > 0 && displayMetrics.heightPixels > 0) {
+            "${displayMetrics.widthPixels}x${displayMetrics.heightPixels} px"
+        } else {
+            ""
+        }
+        val screenDensity = if (displayMetrics.densityDpi > 0) {
+            "${displayMetrics.densityDpi} dpi (density=${displayMetrics.density})"
+        } else {
+            ""
+        }
+        // Entries are stored newest-first, so the first ocr_timing is the latest.
+        val lastOcrBackend = serviceHealthEntries
+            .firstOrNull {
+                it.channel == ServiceHealthLog.CHANNEL_ACCESSIBILITY && it.event == "ocr_timing"
+            }
+            ?.detail
+            ?.let { detail -> Regex("""backend=([^,\s]+)""").find(detail)?.groupValues?.get(1) }
+        val ocrEngineSummary = buildString {
+            append("PaddleOCR V6 Tiny (models/v6, arm64) → ML Kit 兜底")
+            if (!lastOcrBackend.isNullOrBlank()) append("；最近一次识别 backend=$lastOcrBackend")
+        }
+
         return DiagnosticExportContext(
             appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
             packageName = appContext.packageName,
@@ -420,6 +595,9 @@ internal object DiagnosticExportFormatter {
             captureStrategy = romProfile.captureStrategy,
             notificationReconnect24h = reconnect24h,
             screenshotThrottled24h = throttled24h,
+            screenResolution = screenResolution,
+            screenDensity = screenDensity,
+            ocrEngineSummary = ocrEngineSummary,
         )
     }
 }

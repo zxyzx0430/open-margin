@@ -273,6 +273,8 @@ class DiagnosticRawTextTest {
 
         assertEquals("all rows lose their raw text, including already-empty ones", 3, cleared)
         assertTrue(dao.rows.all { it.rawText == null })
+        // The geometry dump quotes OCR line text too, so it is erased with it.
+        assertTrue(dao.rows.all { it.geometryDump == null })
         // Everything a user reads to trace a chain survives.
         assertEquals(listOf("a", "b", "c"), dao.rows.map { it.eventId })
         assertEquals(listOf("capture", "parse", "save"), dao.rows.map { it.stage })
@@ -347,6 +349,21 @@ class DiagnosticRawTextTest {
             "the no-candidate diagnostic must carry the recognised page text, got: $arguments",
             arguments.contains("rawText = DiagnosticRawText."),
         )
+        assertTrue(
+            "the no-candidate diagnostic must carry the failure geometry dump, got: $arguments",
+            arguments.contains("geometryDump = geometryDump"),
+        )
+        // The dump is failure-only: a page that produced a card must not store one.
+        val dumpBlockAt = text.indexOf("ocrTrace.geometryDumpOrNull()")
+        assertTrue("the dump must be produced from the trace", dumpBlockAt > 0)
+        val guard = text.substring(
+            text.lastIndexOf("if (cards.isEmpty()", dumpBlockAt),
+            dumpBlockAt,
+        )
+        assertTrue(
+            "geometry dump must be gated on an empty card list, got: $guard",
+            guard.contains("cards.isEmpty()") && guard.contains("lines.isNotEmpty()"),
+        )
     }
 }
 
@@ -400,7 +417,7 @@ private class RecordingDiagnosticDao : TransactionDiagnosticDao {
 
     override suspend fun clearRawText(): Int {
         inserted.indices.forEach { index ->
-            inserted[index] = inserted[index].copy(rawText = null)
+            inserted[index] = inserted[index].copy(rawText = null, geometryDump = null)
         }
         return inserted.size
     }
@@ -429,7 +446,7 @@ private class InMemoryDiagnosticDao(
     override suspend fun pruneBefore(cutoffMs: Long): Int = 0
 
     override suspend fun clearRawText(): Int {
-        rows = rows.map { it.copy(rawText = null) }
+        rows = rows.map { it.copy(rawText = null, geometryDump = null) }
         return rows.size
     }
 
