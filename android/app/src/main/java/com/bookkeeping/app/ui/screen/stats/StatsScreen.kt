@@ -96,6 +96,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -106,6 +107,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -984,13 +986,15 @@ private fun SubscriptionSummaryCard(
                 label = bilingual("折合年费", "Annualized"),
                 modifier = Modifier.weight(1f),
             ) {
+                // 晚 200ms：先让人读到月均，再看折合年费，这个顺序本身就是
+                // 「一个月 × 12」的解释，同时起步反而两个数字互相抢注意力。
                 AnimatedAmountText(
                     targetCents = if (revealed) state.monthlyTotalCnyCents * 12L else 0L,
                     style = MaterialTheme.typography.titleMedium,
                     color = QingPrimaryDeep,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Start,
-                    startDelayMillis = StatsAmountStartDelayMs,
+                    startDelayMillis = StatsAmountStartDelayMs + 200L,
                 )
             }
             SummaryMetric(
@@ -1052,6 +1056,7 @@ private fun SubscriptionStructureGrid(
                     value = formatCny(state.averageMonthlyCnyCents),
                     cents = state.averageMonthlyCnyCents,
                     revealed = revealed,
+                    startDelayMillis = StatsAmountStartDelayMs,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1065,6 +1070,8 @@ private fun SubscriptionStructureGrid(
                     value = formatCny(state.mostExpensiveMonthlyCnyCents),
                     cents = state.mostExpensiveMonthlyCnyCents,
                     revealed = revealed,
+                    // 第二排晚 120ms：四格从上到下依次亮起，不是四盏灯同时开
+                    startDelayMillis = StatsAmountStartDelayMs + 120L,
                     subValue = state.mostExpensiveName,
                     modifier = Modifier.weight(1f),
                 )
@@ -1087,6 +1094,7 @@ private fun SubscriptionStructureCell(
     /** 金额型数值传分，走滚动；计数型（「3 项」）留 null，直接显示文本。 */
     cents: Long? = null,
     revealed: Boolean = false,
+    startDelayMillis: Long = StatsAmountStartDelayMs,
 ) {
     Column(
         modifier = modifier.padding(vertical = 2.dp),
@@ -1106,7 +1114,7 @@ private fun SubscriptionStructureCell(
                 color = QingText,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Start,
-                startDelayMillis = StatsAmountStartDelayMs,
+                startDelayMillis = startDelayMillis,
             )
         } else {
             AutoSizeAmountText(
@@ -1351,6 +1359,17 @@ private fun SubscriptionForecastCard(
                     color = QingText,
                 )
                 if (peakMonth != null) {
+                    // 850ms ≈ 柱子生长结束；峰值结论比柱子晚一步出现，
+                    // 先给证据再给判断，不然胶囊会像提前剧透。
+                    val peakAppear by animateFloatAsState(
+                        targetValue = if (revealed) 1f else 0f,
+                        animationSpec = tween(
+                            durationMillis = 260,
+                            delayMillis = 850,
+                            easing = FastOutSlowInEasing,
+                        ),
+                        label = "peak-pill",
+                    )
                     Text(
                         text = bilingual(
                             "峰值：${peakMonth.year}年${peakMonth.month}月 ${formatCny(peakMonth.totalCnyCents)}",
@@ -1362,6 +1381,12 @@ private fun SubscriptionForecastCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
+                            .graphicsLayer {
+                                alpha = peakAppear
+                                // 0.94 → 1 的轻微放大：像被「放」上去，不是淡出来
+                                scaleX = 0.94f + 0.06f * peakAppear
+                                scaleY = 0.94f + 0.06f * peakAppear
+                            }
                             .clip(RoundedCornerShape(50))
                             .background(QingWarningContainer)
                             .padding(horizontal = 9.dp, vertical = 4.dp),
@@ -1684,8 +1709,9 @@ private fun DayStatsSummaryCard(
 ) {
     val balance = (if (summary.balanceCents >= 0) "+" else "−") +
         formatCny(abs(summary.balanceCents))
+    val (revealModifier, revealed) = rememberViewportReveal()
     WalletCardSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(revealModifier),
         hero = true,
     ) {
         Column(
@@ -1699,12 +1725,16 @@ private fun DayStatsSummaryCard(
                 DaySummaryMetric(
                     label = tr("当日支出"),
                     value = if (summary.isLoaded) formatCny(summary.expenseCents) else "—",
+                    cents = if (summary.isLoaded) summary.expenseCents else null,
+                    revealed = revealed,
                     color = QingAmountExpense,
                     modifier = Modifier.weight(1f),
                 )
                 DaySummaryMetric(
                     label = tr("当日收入"),
                     value = if (summary.isLoaded) formatCny(summary.incomeCents) else "—",
+                    cents = if (summary.isLoaded) summary.incomeCents else null,
+                    revealed = revealed,
                     color = QingAmountIncome,
                     modifier = Modifier.weight(1f),
                 )
@@ -1716,6 +1746,11 @@ private fun DayStatsSummaryCard(
                 DaySummaryMetric(
                     label = tr("当日结余"),
                     value = if (summary.isLoaded) balance else "—",
+                    // 结余可正可负：绝对值参与滚动，符号由 formatter 补，
+                    // 否则负数的滚动会经过 0 再变负，读起来像先归零再欠钱
+                    cents = if (summary.isLoaded) abs(summary.balanceCents) else null,
+                    formatter = { (if (summary.balanceCents >= 0) "+" else "−") + formatCny(it) },
+                    revealed = revealed,
                     color = if (summary.balanceCents >= 0) QingAmountIncome else QingAmountExpense,
                     modifier = Modifier.weight(1f),
                 )
@@ -1736,6 +1771,9 @@ private fun DaySummaryMetric(
     value: String,
     color: androidx.compose.ui.graphics.Color,
     modifier: Modifier,
+    cents: Long? = null,
+    formatter: ((Long) -> String)? = null,
+    revealed: Boolean = false,
 ) {
     Column(modifier = modifier) {
         Text(
@@ -1745,12 +1783,23 @@ private fun DaySummaryMetric(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        AutoSizeAmountText(
-            text = value,
-            style = MaterialTheme.typography.titleMedium,
-            color = color,
-            fontWeight = FontWeight.Bold,
-        )
+        // 金额滚，笔数（cents == null）不动：让「3 笔」也数一遍是噪音不是信息。
+        when {
+            cents == null -> AutoSizeAmountText(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                color = color,
+                fontWeight = FontWeight.Bold,
+            )
+            else -> AnimatedAmountText(
+                targetCents = if (revealed) cents else 0L,
+                style = MaterialTheme.typography.titleMedium,
+                color = color,
+                fontWeight = FontWeight.Bold,
+                startDelayMillis = StatsAmountStartDelayMs,
+                formatter = formatter ?: ::formatCny,
+            )
+        }
     }
 }
 
@@ -1784,7 +1833,8 @@ private fun CategoryDonutCard(
     var selectedCategory by remember(stats) { mutableStateOf<TransactionCategory?>(null) }
     // 分类明细已经合并进图例，所以图例一次性展示全部，不再折叠。
     val visibleStats = stats
-    WalletCardSurface(modifier = Modifier.fillMaxWidth()) {
+    val (revealModifier, revealed) = rememberViewportReveal()
+    WalletCardSurface(modifier = Modifier.fillMaxWidth().then(revealModifier)) {
         Column(
             modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1802,10 +1852,14 @@ private fun CategoryDonutCard(
                 onSliceClick = { selectedCategory = it },
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                visibleStats.forEach { stat ->
+                // 级联而不是齐滚：20 行金额同时跳数字像老虎机，逐行错开 60ms
+                // 才读得出「从多到少」的顺序。
+                visibleStats.forEachIndexed { index, stat ->
                     CategoryLegendRow(
                         stat = stat,
                         selected = stat.category == selectedCategory,
+                        revealed = revealed,
+                        index = index,
                         onClick = { onCategoryClick(stat.category) },
                     )
                 }
@@ -1822,7 +1876,13 @@ private fun CategoryDonutCard(
  * 环图与图例互相指认。
  */
 @Composable
-private fun CategoryLegendRow(stat: CategoryStat, selected: Boolean, onClick: () -> Unit) {
+private fun CategoryLegendRow(
+    stat: CategoryStat,
+    selected: Boolean,
+    onClick: () -> Unit,
+    revealed: Boolean = true,
+    index: Int = 0,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1855,13 +1915,15 @@ private fun CategoryLegendRow(stat: CategoryStat, selected: Boolean, onClick: ()
             textAlign = TextAlign.End,
             maxLines = 1,
         )
-        AutoSizeAmountText(
-            text = formatCny(stat.totalCents),
+        AnimatedAmountText(
+            targetCents = if (revealed) stat.totalCents else 0L,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.widthIn(min = 84.dp, max = 96.dp),
             color = QingText,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.End,
+            startDelayMillis = StatsAmountStartDelayMs +
+                QingMotion.staggerDelayMillis(index).toLong(),
         )
     }
 }
@@ -1992,8 +2054,9 @@ private fun MonthlyTrendCard(
     val shape = RoundedCornerShape(22.dp)
     val amountColor = if (type == TransactionType.INCOME) QingAmountIncome else QingAmountExpense
     val maxCents = monthlyTotals.maxOfOrNull { it.totalCents }?.coerceAtLeast(1L) ?: 1L
+    val (revealModifier, revealed) = rememberViewportReveal()
     WalletCardSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(revealModifier),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -2019,7 +2082,7 @@ private fun MonthlyTrendCard(
                         .padding(horizontal = 9.dp, vertical = 5.dp),
                 )
             }
-            monthlyTotals.forEach { item ->
+            monthlyTotals.forEachIndexed { index, item ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2032,28 +2095,16 @@ private fun MonthlyTrendCard(
                         modifier = Modifier.width(34.dp),
                         maxLines = 1,
                     )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(QingSurfaceVariant),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (item.totalCents > 0L) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(
-                                        item.totalCents.toFloat() / maxCents.toFloat()
-                                    )
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(50))
-                                    .background(amountColor),
-                            )
-                        }
-                    }
-                    AutoSizeAmountText(
-                        text = formatCny(item.totalCents),
+                    AnimatedRatioBar(
+                        ratio = item.totalCents.toFloat() / maxCents.toFloat(),
+                        revealed = revealed,
+                        delayMillis = QingMotion.staggerDelayMillis(index),
+                        color = amountColor,
+                        modifier = Modifier.weight(1f),
+                        barHeight = 8.dp,
+                    )
+                    AnimatedAmountText(
+                        targetCents = if (revealed) item.totalCents else 0L,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (item.totalCents > 0L) amountColor else QingTextSecondary,
                         fontWeight = if (item.totalCents > 0L) {
@@ -2063,6 +2114,8 @@ private fun MonthlyTrendCard(
                         },
                         textAlign = TextAlign.End,
                         modifier = Modifier.width(88.dp),
+                        startDelayMillis = StatsAmountStartDelayMs +
+                            QingMotion.staggerDelayMillis(index).toLong(),
                     )
                 }
             }
@@ -2797,6 +2850,7 @@ private fun AnimatedRatioBar(
     delayMillis: Int,
     color: Color,
     modifier: Modifier = Modifier,
+    barHeight: Dp = 6.dp,
 ) {
     val reduceMotion = rememberReduceMotion()
     val target = if (revealed) ratio.coerceIn(0.03f, 1f) else 0f
@@ -2808,14 +2862,14 @@ private fun AnimatedRatioBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(6.dp)
+            .height(barHeight)
             .clip(RoundedCornerShape(50))
             .background(QingSurfaceVariant),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(filled)
-                .height(6.dp)
+                .height(barHeight)
                 .clip(RoundedCornerShape(50))
                 .background(color),
         )
