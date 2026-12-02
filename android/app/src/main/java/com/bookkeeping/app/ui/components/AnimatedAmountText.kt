@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.bookkeeping.app.ui.motion.QingMotion
 import com.bookkeeping.app.ui.theme.rememberReduceMotion
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -46,6 +47,14 @@ fun AnimatedAmountText(
     textAlign: TextAlign? = null,
     minimumSizeSp: Float = AmountTextSizing.MIN_FONT_SIZE_SP,
     animationKey: Any? = targetCents,
+    /**
+     * 开始计数前的等待（毫秒）。
+     *
+     * 统计页切 Tab 时内容有 160ms 的滑入淡入，数字若同时开滚，看起来像
+     * 「页面还没到位、数字先跑了」。留一点延迟等切换停稳，时序才对得上。
+     * 默认 0：其它页面没有入场动画，不需要等。
+     */
+    startDelayMillis: Long = 0L,
     formatter: (Long) -> String = ::formatCny,
 ) {
     val reduceMotion = rememberReduceMotion()
@@ -61,6 +70,9 @@ fun AnimatedAmountText(
             range = targetCents to targetCents
             return@LaunchedEffect
         }
+        // 等页面切换动画停稳再开滚；这段时间里读数停在起点（首次进入即 ¥0），
+        // 不会出现「卡片还在滑、数字已经跑到一半」的错位。
+        if (startDelayMillis > 0L) delay(startDelayMillis)
         // 换页（key 变了）从 0 重滚，同一页里数值更新则从当前读数接着滚，
         // 后者更像里程表，不会在每次数据刷新时把用户已经读到的数字抹掉。
         val from = if (lastKey != animationKey) 0L else animated.value.roundToLong()

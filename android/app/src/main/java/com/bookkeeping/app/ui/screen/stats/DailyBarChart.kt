@@ -109,13 +109,6 @@ fun DailyBarChart(
             textSize = with(density) { 10.sp.toPx() }
         }
     }
-    val averagePaint = remember(density) {
-        Paint().apply {
-            isAntiAlias = true
-            textAlign = Paint.Align.RIGHT
-            textSize = with(density) { 9.sp.toPx() }
-        }
-    }
     val peakPaint = remember(density) {
         Paint().apply {
             isAntiAlias = true
@@ -229,18 +222,8 @@ fun DailyBarChart(
             }
         }
 
-        // 均值标注贴在线的右端上方，贴边时不越界
-        if (averageCents > 0L && overlayAlpha > 0f) {
-            averagePaint.color = labelColor.toArgb()
-            averagePaint.alpha = (255 * 0.9f * overlayAlpha).toInt()
-            val baseline = (averageY - 4.dp.toPx()).coerceAtLeast(averagePaint.textSize)
-            drawContext.canvas.nativeCanvas.drawText(
-                averageText,
-                size.width - rightPad,
-                baseline,
-                averagePaint,
-            )
-        }
+        // 均值只保留虚线，不再在线上画文字：卡片右上角已经有「日均 ¥x」的胶囊，
+        // 两处同值时既是重复，线尾的文字又会压在靠右的柱子上糊成一团。
 
         // 峰值标注：只有最高那根柱子标金额，不需要点击就能看到。
         // 和选中药丸重叠时让位——药丸本来就写着同一天的金额，两条一起画会糊成一团。
