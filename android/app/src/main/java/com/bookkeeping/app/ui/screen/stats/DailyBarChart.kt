@@ -18,8 +18,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -42,6 +48,9 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/** 每日趋势的呈现方式：柱状看「哪天有峰值」，折线看「整月的起伏形状」。 */
+enum class DailyChartStyle { BARS, LINE }
+
 /**
  * Rounded daily bar chart with a tappable day tooltip. The default selection
  * is the highest day so the card shows useful context without interaction.
@@ -63,6 +72,8 @@ fun DailyBarChart(
     // 自己的每日合计估算（总额 / 天数），保证只改这个文件也能画出均值线；
     // 上层若要跟汇总卡完全同口径，只需补一个具名参数，不必改签名以外的任何东西。
     dailyAverageCents: Long? = null,
+    /** 呈现方式；默认柱状图，折线图由用户在卡片右上角切换。 */
+    style: DailyChartStyle = DailyChartStyle.BARS,
 ) {
     if (dailyTotals.isEmpty()) return
 
@@ -73,6 +84,9 @@ fun DailyBarChart(
     val labelColor = QingTextSecondary
     val tooltipColor = QingPrimaryDeep
     val tooltipTextColor = QingSurface
+    // 折线圆点的描边色。QingSurface 是 @Composable getter，只能在组合期取，
+    // 一旦进了 Canvas 的 DrawScope 就取不到了。
+    val dotRingColor = QingSurface
     val maxDay = dailyTotals.maxByOrNull { it.totalCents }
     val nonZeroDays = dailyTotals.count { it.totalCents > 0L }
     // 日均：优先用上层给的口径，没给就用本图数据估算（与月度汇总「总额/当月天数」一致）
@@ -180,7 +194,8 @@ fun DailyBarChart(
         val averageY = topPad + chartHeight * (1f - averageRatio)
         // 柱子长到一半再淡入，避免一开场就有一条横线悬在空白图里
         val overlayAlpha = ((elapsedMs - entranceMs * 0.30f) / 320f).coerceIn(0f, 1f)
-        if (averageCents > 0L && overlayAlpha > 0f) {
+        // 柱状图：均值线先画，柱子覆盖上去；折线图：面积会把线糊住，所以留到面积之后画。
+        if (style == DailyChartStyle.BARS && averageCents > 0L && overlayAlpha > 0f) {
             drawLine(
                 color = labelColor.copy(alpha = 0.55f * overlayAlpha),
                 start = Offset(leftPad, averageY),
@@ -190,8 +205,85 @@ fun DailyBarChart(
             )
         }
 
+        if (style == DailyChartStyle.LINE) {
+            // 折线：面积在下、线在上，整条从左往右揭开。
+            // 柱状图里「花了 3 块钱的日子」只剩一根 2dp 的短柱，一屏几十根看着像撒了一地芝麻；
+            // 折线把它们连成一条连续曲线，小额波动不再各自抢眼，趋势本身才看得出来。
+            val baseY = topPad + chartHeight
+            val points = dailyTotals.mapIndexed { index, item ->
+                val ratio = (item.totalCents.toFloat() / maxCents.toFloat()).coerceIn(0f, 1f)
+                Offset(leftPad + index * slot + slot / 2f, baseY - ratio * chartHeight)
+            }
+            if (points.size >= 2) {
+                val linePath = Path().apply {
+                    moveTo(points.first().x, points.first().y)
+                    for (i in 1 until points.size) {
+                        val prev = points[i - 1]
+                        val cur = points[i]
+                        // 用水平中点当控制点：曲线不会冲过相邻点，也不会出现尖角
+                        val midX = (prev.x + cur.x) / 2f
+                        cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
+                    }
+                }
+                val reveal = (elapsedMs / (entranceMs * 0.85f)).coerceIn(0f, 1f)
+                val revealRight = leftPad + chartWidth * reveal
+                clipRect(left = 0f, top = 0f, right = revealRight, bottom = size.height) {
+                    val areaPath = Path().apply {
+                        addPath(linePath)
+                        lineTo(points.last().x, baseY)
+                        lineTo(points.first().x, baseY)
+                        close()
+                    }
+                    drawPath(
+                        path = areaPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(selectedColor.copy(alpha = 0.20f), Color.Transparent),
+                            startY = topPad,
+                            endY = baseY,
+                        ),
+                    )
+                    if (averageCents > 0L && overlayAlpha > 0f) {
+                        drawLine(
+                            color = labelColor.copy(alpha = 0.55f * overlayAlpha),
+                            start = Offset(leftPad, averageY),
+                            end = Offset(size.width - rightPad, averageY),
+                            strokeWidth = 1.dp.toPx(),
+                            pathEffect = dashEffect,
+                        )
+                    }
+                    drawPath(
+                        path = linePath,
+                        color = selectedColor,
+                        style = Stroke(
+                            width = 2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                }
+                // 只在有支出的日子画点，且只画在已经揭开的部分，避免满屏圆点
+                dailyTotals.forEachIndexed { index, item ->
+                    if (item.totalCents > 0L) {
+                        val p = points[index]
+                        if (p.x <= revealRight) {
+                            val isSelected = item.day == selectedDay
+                            drawCircle(
+                                color = if (isSelected) selectedColor else dotRingColor,
+                                radius = if (isSelected) 3.4.dp.toPx() else 1.8.dp.toPx(),
+                                center = p,
+                            )
+                            if (!isSelected) {
+                                drawCircle(color = selectedColor, radius = 1.dp.toPx(), center = p)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         dailyTotals.forEachIndexed { index, item ->
             val x = leftPad + index * slot + (slot - barWidth) / 2f
+            if (style == DailyChartStyle.BARS) {
             val ratio = item.totalCents.toFloat() / maxCents.toFloat()
             val targetHeight = (ratio * chartHeight).coerceAtLeast(
                 if (item.totalCents > 0L) 2.dp.toPx() else 0f,
@@ -202,14 +294,17 @@ fun DailyBarChart(
             val barHeight = targetHeight * grow
             val top = topPad + chartHeight - barHeight
             if (barHeight > 0.01f) {
-                // 圆角跟着动画高度走，短柱子不会被画成胶囊
-                val radius = min(6.dp.toPx(), min(barWidth / 2f, barHeight / 2f))
+                // 圆角上限收到 3dp：原来 6dp 会把「¥3 这种小额天」画成一颗颗圆点，
+                // 满屏像撒了芝麻。矮柱再压到 1dp，看起来是刻度线而不是珠子。
+                val maxRadius = if (barHeight < 3.dp.toPx()) 1.dp.toPx() else 3.dp.toPx()
+                val radius = min(maxRadius, min(barWidth / 2f, barHeight / 2f))
                 drawRoundRect(
                     color = if (item.day == selectedDay) selectedColor else barColor,
                     topLeft = Offset(x, top),
                     size = Size(barWidth, barHeight),
                     cornerRadius = CornerRadius(radius, radius),
                 )
+            }
             }
             if (item.day == 1 || item.day % 5 == 0) {
                 dayPaint.color = labelColor.toArgb()

@@ -85,6 +85,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -158,6 +159,12 @@ fun StatsScreen(
     val isFinancial = selectedTab != StatsTab.SUBSCRIPTION
     val core = if (isFinancial) viewModel.coreUiState.collectAsState().value else viewModel.coreUiState.value
     val stats = core.categories
+    // 环比拆解要上一期的分类明细；取不到就整张卡不渲染，不编数据。
+    val previousCategoryStats = if (isFinancial) {
+        viewModel.previousCategoryStats.collectAsState().value
+    } else {
+        emptyList()
+    }
     val accountStats = core.accounts
     val isAccountMostlyUncategorized = core.mostlyUncategorized
     val subscriptionStats = if (!isFinancial) viewModel.subscriptionStats.collectAsState().value else viewModel.subscriptionStats.value
@@ -236,6 +243,17 @@ fun StatsScreen(
         } else {
             null
         }
+    }
+
+    // 日视图只有一天，拆「环比」没有意义；月/年才有上一期可比。
+    val waterfall = remember(stats, previousCategoryStats, period, selectedMonth, selectedYear) {
+        if (period == StatsPeriod.DAY) null else buildWaterfall(stats, previousCategoryStats)
+    }
+    val waterfallCurrentLabel = if (period == StatsPeriod.YEAR) selectedYear.toString() else selectedMonth
+    val waterfallPreviousLabel = if (period == StatsPeriod.YEAR) {
+        (selectedYear - 1).toString()
+    } else {
+        BudgetMonth.previousKey(selectedMonth)
     }
 
     var showMonthPicker by remember { mutableStateOf(false) }
@@ -387,6 +405,19 @@ fun StatsScreen(
                                             type = viewingType,
                                         )
                                         StatsPeriod.DAY -> Unit
+                                    }
+                                    // 环比拆解紧跟在趋势后面：先看本期长什么样，再解释它为什么变了。
+                                    // 上期没有数据时不出这张卡——从 0 涨上来的百分比没有意义。
+                                    val wf = waterfall
+                                    if (wf != null && wf.previousTotalCents > 0L &&
+                                        wf.deltaCents != 0L && wf.rows.isNotEmpty()
+                                    ) {
+                                        WaterfallCard(
+                                            breakdown = wf,
+                                            previousLabel = waterfallPreviousLabel,
+                                            currentLabel = waterfallCurrentLabel,
+                                            isExpense = viewingType == TransactionType.EXPENSE,
+                                        )
                                     }
                                     // 频次回答「花了几次」，是趋势（花了多少）之外的另一个维度。
                                     if (spendRhythm.txCount > 0) {
@@ -1811,6 +1842,9 @@ private fun DailyTrendCard(
     var selectedDay by remember(dailyTotals, monthKey) {
         mutableIntStateOf(dailyTotals.maxByOrNull { it.totalCents }?.day ?: 1)
     }
+    // 图表形态只是展示偏好，不必落库；用 rememberSaveable 保证转屏、切后台回来不重置。
+    var lineMode by rememberSaveable(monthKey) { mutableStateOf(false) }
+    val chartStyle = if (lineMode) DailyChartStyle.LINE else DailyChartStyle.BARS
     WalletCardSurface(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(20.dp),
@@ -1829,6 +1863,15 @@ private fun DailyTrendCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // 柱/线切换：柱状看单日峰值，折线看整月起伏，两种都能读，让人自己选。
+                Row(
+                    modifier = Modifier.padding(end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    ChartStyleChip(text = tr("柱"), selected = !lineMode) { lineMode = false }
+                    ChartStyleChip(text = tr("线"), selected = lineMode) { lineMode = true }
+                }
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -1872,7 +1915,9 @@ private fun DailyTrendCard(
                                 }
                             }
                             val up = tappedPosition ?: return@awaitEachGesture
-                            val leftPad = 34.dp.toPx()
+                            // 必须和 DailyBarChart 画布内的 leftPad 一致（都是 4dp）。
+                            // 这里原本写 34dp，导致点第 10 天会选中第 11 天左右，越靠右偏得越多。
+                            val leftPad = 4.dp.toPx()
                             val rightPad = 4.dp.toPx()
                             val chartWidth = size.width.toFloat() - leftPad - rightPad
                             if (chartWidth <= 0f || dailyTotals.isEmpty()) return@awaitEachGesture
@@ -1889,6 +1934,8 @@ private fun DailyTrendCard(
                     monthKey = monthKey,
                     dayText = { day -> dayLabel(monthKey, day) },
                     modifier = Modifier.fillMaxSize(),
+                    dailyAverageCents = dailyAverageCents,
+                    style = chartStyle,
                 )
             }
             TextButton(
@@ -2675,4 +2722,30 @@ private fun statsDateLabel(date: StatsDate): String {
     val pattern = if (english) "MMM d, yyyy" else "yyyy年M月d日"
     val locale = if (english) Locale.ENGLISH else Locale.CHINA
     return SimpleDateFormat(pattern, locale).format(calendar.time)
+}
+
+/**
+ * 柱状 / 折线的小切换片。
+ *
+ * 做成两个窄片而不是 [QingSegmentedControl]：这里只需要在两个形态之间切，
+ * 用分段控件会把卡片标题挤没，视觉重量也过大。
+ */
+@Composable
+private fun ChartStyleChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (selected) QingPrimaryDeep else QingTextSecondary,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) QingMintSoft else Color.Transparent)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    )
 }
