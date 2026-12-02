@@ -26,7 +26,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -91,6 +90,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -1516,17 +1516,20 @@ private fun SubscriptionForecastBarChart(
     val labelColor = QingTextSecondary
     val normalBarColor = QingPrimary.copy(alpha = 0.28f)
     val selectedBarColor = QingPrimary
-    val peakBarColor = QingPrimaryDeep
     val chartDesc = bilingual("未来 12 个月续费预测柱状图", "12-month subscription renewal forecast chart")
     // 整张图共用一个进度（900ms 内走完），每根柱子按 index × 55ms 错峰起步，
     // 和支出页日柱图同一套节奏；不做单柱独立弹簧，31 根柱会变成 31 个动画对象。
-    val grow by animateFloatAsState(
+    val grow = animateFloatAsState(
         targetValue = if (revealed) 1f else 0f,
         animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
         label = "forecast-grow",
     )
 
-    Canvas(
+    val monthLanguage = AppLanguage.current()
+    val monthLabels = remember(forecast, monthLanguage) {
+        forecast.map { monthShortLabel(it.month, monthLanguage) }
+    }
+    Spacer(
         modifier = modifier
             .semantics { contentDescription = chartDesc }
             .pointerInput(forecast) {
@@ -1541,79 +1544,84 @@ private fun SubscriptionForecastBarChart(
                         onSelectIndex(idx)
                     }
                 }
+            }
+            .drawWithCache {
+                val leftPad = 38.dp.toPx()
+                val rightPad = 6.dp.toPx()
+                val topPad = 12.dp.toPx()
+                val bottomPad = 20.dp.toPx()
+                val chartWidth = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                val chartHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                val slot = chartWidth / forecast.size
+                val barWidth = (slot * 0.56f).coerceAtLeast(6f)
+
+                val axisPaint = Paint().apply {
+                    color = labelColor.toArgb()
+                    textSize = 9.sp.toPx()
+                    isAntiAlias = true
+                    textAlign = Paint.Align.RIGHT
+                }
+                val monthPaint = Paint().apply {
+                    color = labelColor.toArgb()
+                    textSize = 9.sp.toPx()
+                    isAntiAlias = true
+                    textAlign = Paint.Align.CENTER
+                }
+
+                val axisLabels = List(4) { index -> "¥${(maxCents * (3 - index) / 3) / 100}" }
+                val gridColor = outlineColor.copy(alpha = 0.7f)
+                onDrawBehind {
+                    val progress = grow.value
+                    for (i in 0..3) {
+                        val y = topPad + chartHeight * (i / 3f)
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(leftPad, y),
+                            end = Offset(leftPad + chartWidth, y),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                        drawContext.canvas.nativeCanvas.drawText(
+                            axisLabels[i],
+                            leftPad - 5.dp.toPx(),
+                            y + 3.dp.toPx(),
+                            axisPaint,
+                        )
+                    }
+
+                    forecast.forEachIndexed { index, point ->
+                        val x = leftPad + index * slot + (slot - barWidth) / 2f
+                        val itemProgress = (((progress * 900f) - index * 55f) / 260f).coerceIn(0f, 1f)
+                        val ratio = (point.totalCnyCents.toFloat() / maxCents.toFloat()) * itemProgress
+                        val barHeight = (ratio * chartHeight).coerceAtLeast(
+                            if (point.totalCnyCents > 0L) 3.dp.toPx() else 0f,
+                        )
+                        val top = topPad + chartHeight - barHeight
+                        val isPeak = peakMonth != null &&
+                            point.year == peakMonth.year &&
+                            point.month == peakMonth.month
+                        val isSelected = index == selectedIndex
+                        val color = if (isSelected) selectedBarColor else normalBarColor
+                        if (barHeight > 0f) {
+                            val radius = min(barWidth / 2f, barHeight / 2f)
+                            drawRoundRect(
+                                color = color,
+                                topLeft = Offset(x, top),
+                                size = Size(barWidth, barHeight),
+                                cornerRadius = CornerRadius(radius, radius),
+                            )
+                        }
+                        if (index % 2 == 0 || isPeak || isSelected) {
+                            drawContext.canvas.nativeCanvas.drawText(
+                                monthLabels[index],
+                                x + barWidth / 2f,
+                                size.height - 3.dp.toPx(),
+                                monthPaint,
+                            )
+                        }
+                    }
+                }
             },
-    ) {
-        val leftPad = 38.dp.toPx()
-        val rightPad = 6.dp.toPx()
-        val topPad = 12.dp.toPx()
-        val bottomPad = 20.dp.toPx()
-        val chartWidth = (size.width - leftPad - rightPad).coerceAtLeast(1f)
-        val chartHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
-        val slot = chartWidth / forecast.size
-        val barWidth = (slot * 0.56f).coerceAtLeast(6f)
-
-        val axisPaint = Paint().apply {
-            color = labelColor.toArgb()
-            textSize = 9.sp.toPx()
-            isAntiAlias = true
-            textAlign = Paint.Align.RIGHT
-        }
-        val monthPaint = Paint().apply {
-            color = labelColor.toArgb()
-            textSize = 9.sp.toPx()
-            isAntiAlias = true
-            textAlign = Paint.Align.CENTER
-        }
-
-        for (i in 0..3) {
-            val y = topPad + chartHeight * (i / 3f)
-            drawLine(
-                color = outlineColor.copy(alpha = 0.7f),
-                start = Offset(leftPad, y),
-                end = Offset(leftPad + chartWidth, y),
-                strokeWidth = 1.dp.toPx(),
-            )
-            val value = maxCents * (3 - i) / 3
-            drawContext.canvas.nativeCanvas.drawText(
-                "¥${value / 100}",
-                leftPad - 5.dp.toPx(),
-                y + 3.dp.toPx(),
-                axisPaint,
-            )
-        }
-
-        forecast.forEachIndexed { index, point ->
-            val x = leftPad + index * slot + (slot - barWidth) / 2f
-            val itemProgress = (((grow * 900f) - index * 55f) / 260f).coerceIn(0f, 1f)
-            val ratio = (point.totalCnyCents.toFloat() / maxCents.toFloat()) * itemProgress
-            val barHeight = (ratio * chartHeight).coerceAtLeast(
-                if (point.totalCnyCents > 0L) 3.dp.toPx() else 0f,
-            )
-            val top = topPad + chartHeight - barHeight
-            val isPeak = peakMonth != null &&
-                point.year == peakMonth.year &&
-                point.month == peakMonth.month
-            val isSelected = index == selectedIndex
-            val color = if (isSelected) selectedBarColor else normalBarColor
-            if (barHeight > 0f) {
-                val radius = min(barWidth / 2f, barHeight / 2f)
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(x, top),
-                    size = Size(barWidth, barHeight),
-                    cornerRadius = CornerRadius(radius, radius),
-                )
-            }
-            if (index % 2 == 0 || isPeak || isSelected) {
-                drawContext.canvas.nativeCanvas.drawText(
-                    monthShortLabel(point.month),
-                    x + barWidth / 2f,
-                    size.height - 3.dp.toPx(),
-                    monthPaint,
-                )
-            }
-        }
-    }
+    )
 }
 
 private fun MonthlyForecastPoint.totalCentsOrZero(): Long = totalCnyCents.coerceAtLeast(0L)
@@ -2831,8 +2839,8 @@ internal fun compactStatsDateLabel(
 private fun yearLabel(year: Int): String =
     if (AppLanguage.current() == AppLanguage.ENGLISH) year.toString() else "${year}年"
 
-private fun monthShortLabel(month: Int): String {
-    if (AppLanguage.current() != AppLanguage.ENGLISH) return "${month}月"
+private fun monthShortLabel(month: Int, language: String): String {
+    if (language != AppLanguage.ENGLISH) return "${month}月"
     val cal = Calendar.getInstance().apply {
         clear()
         set(Calendar.MONTH, month - 1)
