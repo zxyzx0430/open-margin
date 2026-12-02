@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bookkeeping.app.data.local.entity.TransactionCategory
 import com.bookkeeping.app.i18n.tr
+import com.bookkeeping.app.ui.components.AnimatedAmountText
 import com.bookkeeping.app.ui.components.AutoSizeAmountText
 import com.bookkeeping.app.ui.components.SectionHeader
 import com.bookkeeping.app.ui.components.WalletCardSurface
@@ -92,11 +94,11 @@ private val PaceBarHeight = 8.dp
 /** 分类条更细：它只是辅助读数，主角是上面的分类名和金额。 */
 private val ShiftBarHeight = 6.dp
 
-/** 同比柱高度。92dp 让「今年 / 去年」的高低差一眼可见，又不至于把卡片拉成一整屏。 */
-private val YoYBarHeight = 92.dp
-
-/** 同比柱宽度。比高度窄很多，读起来才像「柱」而不是「块」。 */
-private val YoYBarWidth = 30.dp
+/**
+ * 同比条高度。10dp 的横条在卡片里读起来是「进度」，和「分类变化 / 按账户分布」一致；
+ * 原来的 92dp 竖柱会在右侧空出一大片，卡片重心全压在左边。
+ */
+private val YoYTrackHeight = 10.dp
 
 // ---------------------------------------------------------------------------
 // 统一外壳
@@ -389,13 +391,17 @@ private fun CategoryShiftRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            AutoSizeAmountText(
-                text = formatCny(shift.currentCents),
+            // 金额与下方条同步：条在长、数字也在滚，延迟再叠上本行错峰，
+            // 视觉上是「这一条整体长出来」而不是「条动了、数字没动」。
+            AnimatedAmountText(
+                targetCents = shift.currentCents,
                 style = MaterialTheme.typography.labelMedium,
                 color = QingText,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.End,
                 modifier = Modifier.widthIn(min = 68.dp, max = 92.dp),
+                startDelayMillis = StatsAmountStartDelayMs +
+                    QingMotion.staggerDelayMillis(index).toLong(),
             )
             Text(
                 text = deltaText(shift),
@@ -422,9 +428,9 @@ private fun CategoryShiftRow(
                     .fillMaxWidth(fraction.coerceIn(0f, 1f))
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(QingRadiusTokens.radiusPill))
-                    // 用分类固定色：和饼图、图例、账单里的分类图标是同一份映射，
-                    // 用户扫一眼颜色就知道是哪一类，不必逐行读字。
-                    .background(categoryColor(category)),
+                    // 统一用主色：这张卡讲的是「变化幅度」，条形只承担「本期金额大小」，
+                    // 六种分类色 + 红绿箭头 + 黑色金额叠在一起太杂；分类身份由左侧名称承担。
+                    .background(QingPrimary),
             ) {}
         }
     }
@@ -464,9 +470,6 @@ fun SpendRhythmCard(
         label = "spendRhythmCount",
     )
 
-    val subLine = "${tr("日均")} ${oneDecimal(rhythm.perDayCount)} ${tr("笔")} · " +
-        "${tr("单笔均")} ${formatCny(rhythm.avgPerTxCents)}"
-
     InsightCard(title = tr("消费频次"), modifier = modifier.then(revealModifier)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -491,20 +494,50 @@ fun SpendRhythmCard(
                         modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
                     )
                 }
-                Text(
-                    text = subLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = QingTextSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // 拆成「静态标签 + 滚动金额」：大数字在滚，后面这枚均价若不动，
+                // 同一行里会出现一动一静的割裂感。
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "${tr("日均")} ${oneDecimal(rhythm.perDayCount)} ${tr("笔")} · ${tr("单笔均")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = QingTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    AnimatedAmountText(
+                        targetCents = rhythm.avgPerTxCents,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = QingTextSecondary,
+                        startDelayMillis = StatsAmountStartDelayMs,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
             }
-            RhythmSparkline(
-                rhythm = rhythm,
-                modifier = Modifier
-                    .padding(start = 12.dp)
-                    .size(width = 92.dp, height = 44.dp),
-            )
+            // 原来这里是一条由汇总值反推的装饰折线，形状是编的，看起来像随手画的噪音。
+            // 换成真实读数：单日最多几笔。数据是真的，也填补了右侧空白。
+            if (rhythm.peakDayCount > 0) {
+                Column(
+                    modifier = Modifier.padding(start = 12.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "${rhythm.peakDayCount}",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = QingText,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = tr("单日最多"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = QingTextSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
@@ -521,54 +554,6 @@ fun SpendRhythmCard(
  * - 单日峰值 / 日均 → 起伏幅度（消费越集中，波峰越尖）。
  * 同一份数据每次画出来完全一样，不会出现「每次进页面曲线都不同」的假数据感。
  */
-@Composable
-private fun RhythmSparkline(
-    rhythm: SpendRhythm,
-    modifier: Modifier = Modifier,
-) {
-    val reduceMotion = rememberReduceMotion()
-    var started by remember(rhythm) { mutableStateOf(reduceMotion) }
-    LaunchedEffect(rhythm, reduceMotion) {
-        started = true
-    }
-    val drawProgress by animateFloatAsState(
-        targetValue = if (started) 1f else 0f,
-        animationSpec = QingMotion.springSoft.spec(reduceMotion),
-        label = "rhythmSparkline",
-    )
-
-    // 颜色必须在组合作用域里取：Canvas 的 draw lambda 不是 @Composable，
-    // 在里面直接读 QingPrimary 编译不过。
-    val hasData = rhythm.txCount > 0
-    val lineColor = if (hasData) QingPrimary else QingTextSecondary.copy(alpha = 0.35f)
-    val heights = remember(rhythm) {
-        if (hasData) rhythmSparkHeights(rhythm) else List(8) { 0.5f }
-    }
-
-    Canvas(modifier = modifier) {
-        if (heights.size < 2) return@Canvas
-        val stepX = size.width / (heights.size - 1).toFloat()
-        val path = Path()
-        heights.forEachIndexed { index, height ->
-            val x = index * stepX
-            // height 是「有多高」，画布 y 轴向下，所以要翻转。
-            val y = size.height * (1f - height)
-            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        // 从左往右揭开，和卡片里其它元素的入场方向一致；clipRect 比逐个点插值便宜。
-        clipRect(right = size.width * drawProgress.coerceIn(0f, 1f)) {
-            drawPath(
-                path = path,
-                color = lineColor,
-                style = Stroke(
-                    width = 1.6.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                ),
-            )
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // 4) 同比
@@ -592,12 +577,12 @@ fun YoYCard(
     modifier: Modifier = Modifier,
 ) {
     val reduceMotion = rememberReduceMotion()
-    // 两根柱共用同一个基准，才能直接比高低；至少为 1 避免除零。
+    // 两根条共用同一个基准，才能直接比长短；至少为 1 避免除零。
     val maxCents = maxOf(yoy.currentCents, yoy.lastYearCents, 1L)
     val currentFraction = yoy.currentCents.toFloat() / maxCents.toFloat()
     val lastYearFraction = yoy.lastYearCents.toFloat() / maxCents.toFloat()
 
-    // 等卡片进入视口再升柱，理由同其他卡：同比在页面最底部，组合时就播等于永远看不到。
+    // 等卡片进入视口再长条，理由同其它卡：同比在页面底部，组合时就播等于永远看不到。
     val (revealModifier, revealed) = rememberViewportReveal()
     var started by remember(yoy) { mutableStateOf(reduceMotion) }
     LaunchedEffect(yoy, reduceMotion, revealed) {
@@ -632,29 +617,25 @@ fun YoYCard(
     }
 
     InsightCard(title = tr("同比"), modifier = modifier.then(revealModifier)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            YoYBar(
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // 横向对比条：和「分类变化 / 按账户分布」同一套读法，
+            // 不再是两根竖柱撑在左边、右边空一大片。
+            YoYRow(
                 label = currentLabel,
-                amountText = formatCny(yoy.currentCents),
+                amountCents = yoy.currentCents,
                 fraction = currentRise,
-                solid = true,
+                emphasis = true,
             )
-            YoYBar(
+            YoYRow(
                 label = previousLabel,
-                amountText = formatCny(yoy.lastYearCents),
+                amountCents = yoy.lastYearCents,
                 fraction = lastYearRise,
-                solid = false,
+                emphasis = false,
             )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(bottom = 2.dp),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
             ) {
                 Text(
                     text = deltaLabel,
@@ -663,15 +644,14 @@ fun YoYCard(
                     style = if (ratio == null) {
                         MaterialTheme.typography.bodySmall
                     } else {
-                        MaterialTheme.typography.titleLarge
+                        MaterialTheme.typography.titleMedium
                     },
                     color = deltaColor,
                     fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.End,
-                    maxLines = 2,
+                    maxLines = 1,
                 )
                 Text(
-                    text = deltaCaption,
+                    text = "  " + deltaCaption,
                     style = MaterialTheme.typography.labelSmall,
                     color = QingTextSecondary,
                     maxLines = 1,
@@ -682,78 +662,60 @@ fun YoYCard(
 }
 
 /**
- * 单根同比柱 + 金额 + 年份标签。
+ * 一条横向同比条：标签 + 金额 + 占比条。
  *
- * 空心柱用虚线描边而不是浅色填充：虚线在深浅色主题下都能读出「这是参照，
- * 不是本期数据」，也不需要再定义一个只在深色模式正确的浅色。
+ * 今年用实心主色、去年用 28% 透明度的同色：深浅区分主次，又不引入第二种颜色。
+ * 原来的虚线描边在 10dp 高的细条上会糊成噪点，所以改成透明度区分。
  */
 @Composable
-private fun YoYBar(
+private fun YoYRow(
     label: String,
-    amountText: String,
+    amountCents: Long,
     fraction: Float,
-    solid: Boolean,
-    modifier: Modifier = Modifier,
+    emphasis: Boolean,
 ) {
-    val solidColor = QingPrimary
-    val outlineColor = QingTextSecondary
-    val barShape = RoundedCornerShape(QingRadiusTokens.radiusBadge)
-
-    Column(
-        modifier = modifier.width(72.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = QingTextSecondary,
+                maxLines = 1,
+            )
+            Spacer(Modifier.weight(1f))
+            AnimatedAmountText(
+                targetCents = amountCents,
+                style = if (emphasis) {
+                    MaterialTheme.typography.titleMedium
+                } else {
+                    MaterialTheme.typography.labelLarge
+                },
+                color = if (emphasis) QingText else QingTextSecondary,
+                fontWeight = if (emphasis) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.End,
+                startDelayMillis = StatsAmountStartDelayMs,
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(YoYBarHeight),
-            contentAlignment = Alignment.BottomCenter,
+                .height(YoYTrackHeight)
+                .clip(RoundedCornerShape(QingRadiusTokens.radiusPill))
+                .background(QingSurfaceVariant),
         ) {
-            val barModifier = Modifier
-                .width(YoYBarWidth)
-                .fillMaxHeight(fraction.coerceIn(0f, 1f))
-                .clip(barShape)
-            if (solid) {
-                Box(modifier = barModifier.background(solidColor)) {}
-            } else {
-                Box(
-                    modifier = barModifier.drawBehind {
-                        // 尺寸为 0 时（动画起点 / 去年无数据）不画，否则 Stroke 会在
-                        // 0x0 的矩形上留下一个点。
-                        if (size.width <= 0f || size.height <= 0f) return@drawBehind
-                        val strokeWidth = 1.5.dp.toPx()
-                        drawRoundRect(
-                            color = outlineColor,
-                            topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f),
-                            size = Size(size.width - strokeWidth, size.height - strokeWidth),
-                            cornerRadius = CornerRadius(QingRadiusTokens.radiusBadge.toPx()),
-                            style = Stroke(
-                                width = strokeWidth,
-                                pathEffect = PathEffect.dashPathEffect(
-                                    floatArrayOf(5.dp.toPx(), 4.dp.toPx()),
-                                ),
-                            ),
-                        )
-                    },
-                ) {}
-            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(QingRadiusTokens.radiusPill))
+                    .background(
+                        if (emphasis) QingPrimary else QingPrimary.copy(alpha = 0.28f),
+                    ),
+            ) {}
         }
-        AutoSizeAmountText(
-            text = amountText,
-            style = MaterialTheme.typography.labelSmall,
-            color = QingText,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            minimumSizeSp = 9f,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = QingTextSecondary,
-            maxLines = 1,
-        )
     }
 }
 
@@ -792,21 +754,3 @@ private fun percentInt(fraction: Float): String =
 
 private fun oneDecimal(value: Float): String = String.format(Locale.CHINA, "%.1f", value)
 
-/**
- * 装饰折线的采样高度（0..1），形状由真实汇总值驱动，见 [RhythmSparkline] 的注释。
- * 两个不同频率的正弦叠加，得到不规则但完全确定的波形。
- */
-private fun rhythmSparkHeights(rhythm: SpendRhythm): List<Float> {
-    val pointCount = rhythm.activeDays.coerceIn(8, 24)
-    val burstRatio = if (rhythm.perDayCount > 0f) {
-        rhythm.peakDayCount / rhythm.perDayCount
-    } else {
-        1f
-    }
-    val amplitude = 0.10f + 0.18f * (burstRatio.coerceIn(1f, 3f) - 1f)
-    return List(pointCount) { index ->
-        val t = index.toFloat()
-        val wave = 0.65f * sin(t * 0.85f) + 0.35f * sin(t * 2.15f + 1.1f)
-        (0.5f + amplitude * wave).coerceIn(0.06f, 0.94f)
-    }
-}

@@ -711,13 +711,16 @@ private fun AccountDistributionCard(
                                 color = QingTextSecondary,
                                 maxLines = 1,
                             )
-                            AutoSizeAmountText(
-                                text = formatCny(stat.totalCents),
+                            // 列表里的金额也滚动：这一列与上方 KPI、环心是同一屏的读数，
+                            // 若只有它们是死的，滚动时会明显看出「一半在动一半不动」。
+                            AnimatedAmountText(
+                                targetCents = stat.totalCents,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (stat.isUncategorized) QingTextSecondary else QingText,
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.End,
                                 modifier = Modifier.widthIn(min = 72.dp, max = 96.dp),
+                                startDelayMillis = StatsAmountStartDelayMs,
                             )
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowRight,
@@ -1480,14 +1483,6 @@ private fun SubscriptionForecastBarChart(
 
 private fun MonthlyForecastPoint.totalCentsOrZero(): Long = totalCnyCents.coerceAtLeast(0L)
 
-/**
- * KPI 数字开始计数前的等待。
- *
- * 切 Tab 时内容有 160ms 的滑入 + 淡入，如果数字同时开滚，会显得「页面还没停稳、
- * 数字先跑了」。160ms 动画 + 40ms 缓冲，等切换落定再从头数。
- */
-private const val KpiCountStartDelayMs = 200L
-
 @Composable
 private fun StatsSummaryCard(
     totalCents: Long,
@@ -1527,7 +1522,7 @@ private fun StatsSummaryCard(
             style = QingTypeTokens.heroAmount,
             color = totalColor,
             fontWeight = FontWeight.Bold,
-            startDelayMillis = KpiCountStartDelayMs,
+            startDelayMillis = StatsAmountStartDelayMs,
         )
         Row(
             modifier = Modifier
@@ -1548,7 +1543,7 @@ private fun StatsSummaryCard(
                     color = qingColors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Start,
-                    startDelayMillis = KpiCountStartDelayMs,
+                    startDelayMillis = StatsAmountStartDelayMs,
                 )
             }
             SummaryMetric(
@@ -1564,7 +1559,7 @@ private fun StatsSummaryCard(
                     color = if (balanceCents >= 0) QingAmountIncome else QingAmountExpense,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Start,
-                    startDelayMillis = KpiCountStartDelayMs,
+                    startDelayMillis = StatsAmountStartDelayMs,
                     formatter = { cents ->
                         (if (balanceCents >= 0) "+" else "−") + formatCny(cents)
                     },
@@ -1589,11 +1584,14 @@ private fun StatsSummaryCard(
                 modifier = Modifier.weight(1f),
             ) {
                 if (comparison.previousCents > 0L) {
-                    AutoSizeAmountText(
-                        text = formatCny(comparison.previousCents),
+                    // 与上方 KPI 同延迟滚动：同一屏里的金额要么都动、要么都不动，
+                    // 只让主数值动而「上月金额」静止，视觉上会显得残缺。
+                    AnimatedAmountText(
+                        targetCents = comparison.previousCents,
                         style = MaterialTheme.typography.titleMedium,
                         color = mutedOnContainer,
                         textAlign = TextAlign.Start,
+                        startDelayMillis = StatsAmountStartDelayMs,
                     )
                 } else {
                     Text(
@@ -1725,7 +1723,7 @@ private fun ComparisonValue(comparison: MonthComparison, type: TransactionType) 
         label = "",
         // 数字本身要等 200ms 才开滚、滚 800ms，徽章再叠在它后面弹入；
         // 否则会出现「百分比已经出来了，金额还在数」的因果倒置。
-        startDelayMillis = (KpiCountStartDelayMs + QingMotion.durationKpi).toInt(),
+        startDelayMillis = (StatsAmountStartDelayMs + QingMotion.durationKpi).toInt(),
         animationKey = comparison,
     )
 }

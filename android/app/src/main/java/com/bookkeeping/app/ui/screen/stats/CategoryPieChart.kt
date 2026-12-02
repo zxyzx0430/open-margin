@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.bookkeeping.app.data.local.entity.TransactionCategory
 import com.bookkeeping.app.i18n.tr
+import com.bookkeeping.app.ui.components.AnimatedAmountText
 import com.bookkeeping.app.ui.components.AutoSizeAmountText
 import com.bookkeeping.app.ui.components.formatCny
 import com.bookkeeping.app.ui.theme.QingPrimaryDeep
@@ -313,12 +314,16 @@ fun CategoryPieChart(
             modifier = Modifier.widthIn(max = contentMaxWidth),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            AutoSizeAmountText(
-                text = formatCny(selectedSlice?.totalCents ?: totalCents),
+            // 环心金额与其它金额同样滚动；animationKey 用总额而不是选中的分类，
+            // 这样点扇区时是从当前读数滚到该分类金额（里程表手感），而不是又从 0 数一遍。
+            AnimatedAmountText(
+                targetCents = selectedSlice?.totalCents ?: totalCents,
                 style = amountStyle,
                 color = QingPrimaryDeep,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
+                startDelayMillis = StatsAmountStartDelayMs,
+                animationKey = totalCents,
             )
             Text(
                 text = if (selectedSlice != null) {
