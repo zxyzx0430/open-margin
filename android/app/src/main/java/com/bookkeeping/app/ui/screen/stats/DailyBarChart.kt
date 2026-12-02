@@ -48,6 +48,9 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/** 每日趋势的呈现方式：柱状看「哪天有峰值」，折线看「整月的起伏形状」。 */
+enum class DailyChartStyle { BARS, LINE }
+
 /**
  * Rounded daily bar chart with a tappable day tooltip. The default selection
  * is the highest day so the card shows useful context without interaction.
@@ -58,9 +61,6 @@ import kotlin.math.sqrt
  * 动画期间只触发重绘、不触发重组。
  */
 @Composable
-/** 每日趋势的呈现方式：柱状看「哪天有峰值」，折线看「整月的起伏形状」。 */
-enum class DailyChartStyle { BARS, LINE }
-
 fun DailyBarChart(
     dailyTotals: List<DailyTotal>,
     monthKey: String,
