@@ -40,25 +40,38 @@ class ScreenshotAuditTransferDetailTest {
         status: String? = "已转入零钱通",
     ): List<TextBlock> {
         val lines = buildList {
-            add("4Q1.82%0")
-            add("10:25")
-            add("2e")
+            // The real OCR splits every label from its value into separate blocks,
+            // and the page chrome carries 全部账单 next to the close button — which
+            // is also a LIST_MARKER. Both shapes are reproduced on purpose: the
+            // first version of this test used "转账时间 2026年..." on one line and
+            // therefore never caught the real failure (FB-1203-8336).
+            add("12:29.")
+            add("全部账单")
             add("X")
             add(header)
             add(amount)
-            if (status != null) add(status)
-            add("当前状态")
+            if (status != null) {
+                add("当前状态")
+                add(status)
+            }
             add("转账说明")
             add("微信转账")
-            if (transferTime != null) add("转账时间 $transferTime")
-            if (receivedTime != null) add("收款时间 $receivedTime")
-            if (orderNo != null) add("转账单号 $orderNo") 
-            add("31")
+            if (transferTime != null) {
+                add("转账时间")
+                add(transferTime)
+            }
+            if (receivedTime != null) {
+                add("收款时间")
+                add(receivedTime)
+            }
+            if (orderNo != null) {
+                add("转账单号")
+                add(orderNo)
+            }
             add("账单服务")
             add("定位到聊天位置")
             add("申请转账电子凭证")
-            add("出")
-            add("与查看往来交易")
+            add("查看往来交易")
             add("本服务由财付通提供")
         }
         return lines.mapIndexed { index, text -> block(text, index * 40) }
