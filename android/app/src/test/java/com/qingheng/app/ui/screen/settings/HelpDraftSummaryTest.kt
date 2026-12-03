@@ -17,10 +17,10 @@ class HelpDraftSummaryTest {
     @Test
     fun `summary states raw text state and the screenshot difference per action`() {
         assertEquals("含原始文本（未脱敏）；不含截图", helpSummaryLine(true, true))
-        assertEquals("仅脱敏摘要（不含原始文本）；不含截图", helpSummaryLine(true, false))
+        assertEquals("不含原始文本（只发处理步骤与结论）；不含截图", helpSummaryLine(true, false))
         assertEquals("不附带诊断日志", helpSummaryLine(false, true))
         assertEquals("含原始文本（未脱敏）；含截图（如有）", helpSummaryLine(true, true, forShare = true))
-        assertEquals("仅脱敏摘要（不含原始文本）；含截图（如有）", helpSummaryLine(true, false, forShare = true))
+        assertEquals("不含原始文本（只发处理步骤与结论）；含截图（如有）", helpSummaryLine(true, false, forShare = true))
     }
 
     @Test

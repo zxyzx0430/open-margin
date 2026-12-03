@@ -138,9 +138,9 @@ internal fun helpSummaryLine(
 ): String = when {
     !attachLogs && !forShare -> tr("不附带诊断日志")
     forShare && includeRawText -> tr("含原始文本（未脱敏）；含截图（如有）")
-    forShare -> tr("仅脱敏摘要（不含原始文本）；含截图（如有）")
+    forShare -> tr("不含原始文本（只发处理步骤与结论）；含截图（如有）")
     includeRawText -> tr("含原始文本（未脱敏）；不含截图")
-    else -> tr("仅脱敏摘要（不含原始文本）；不含截图")
+    else -> tr("不含原始文本（只发处理步骤与结论）；不含截图")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

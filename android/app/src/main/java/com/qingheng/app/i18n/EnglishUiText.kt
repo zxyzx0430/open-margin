@@ -984,8 +984,6 @@ internal object EnglishUiText {
             "Logs each step from capture to ledger (kept locally up to 7 days). Tap Export logs at the top right to send directly to the developer.",
         "导出排障日志" to "Export diagnostics",
         "包含应用版本、机型、权限健康快照、诊断链路及最近崩溃堆栈；仅在你确认保存或发送时本地生成，不会自动上传。" to "Includes app version, device info, permission health, diagnostic timeline and latest crash trace. Generated locally only when you save or share; never uploaded automatically.",
-        "附带原始抓取文本" to "Include raw captured text",
-        "默认开启，以提高排障准确度；可关闭仅导出脱敏摘要" to "On by default for accurate debugging; turn off to export redacted summaries only",
         "原始文本（未脱敏）: 包含（单条上限 2000 字）" to
             "Original text (unredacted): included (up to 2000 characters per entry)",
         "附带失败页面截图" to "Include failed-page screenshots",
@@ -1646,12 +1644,12 @@ internal object EnglishUiText {
             "On by default. Diagnostic logs are generated on this device and uploaded only when you send.",
         "不附带诊断日志" to "No diagnostic logs attached",
         "含原始文本（未脱敏）；不含截图" to "Includes original text (unredacted); no screenshots",
-        "仅脱敏摘要（不含原始文本）；不含截图" to
-            "Redacted summary only (no original text); no screenshots",
+        "不含原始文本（只发处理步骤与结论）；不含截图" to
+            "No original text (processing steps and conclusions only); no screenshots",
         "含原始文本（未脱敏）；含截图（如有）" to
             "Includes original text (unredacted); screenshots if any",
-        "仅脱敏摘要（不含原始文本）；含截图（如有）" to
-            "Redacted summary only (no original text); screenshots if any",
+        "不含原始文本（只发处理步骤与结论）；含截图（如有）" to
+            "No original text (processing steps and conclusions only); screenshots if any",
         "导出范围：" to "Export range: ",
         "全部 7 天" to "All 7 days",
         "更改" to "Change",
