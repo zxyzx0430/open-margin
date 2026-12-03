@@ -1,7 +1,6 @@
 package com.qingheng.app.ui.components
 
 import kotlin.math.roundToInt
-import kotlin.math.ceil
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.graphics.drawscope.translate
@@ -104,11 +103,14 @@ fun AutoSizeAmountText(
         content = {},
         modifier = modifier.semantics { this.text = annotated }.drawWithContent {
             val drawn = cache.result ?: return@drawWithContent
+            // 用自然宽度算平移：drawn.size.width 在带对齐约束的测量下会被撑到约束宽度，
+            // 拿它减节点宽度永远是 0，平移等于没做。
+            val glyphWidth = cache.naturalWidth.toFloat()
             val shift: Float = when (alignment) {
                 TextAlign.End, TextAlign.Right ->
-                    size.width - drawn.size.width
+                    size.width - glyphWidth
                 TextAlign.Center ->
-                    (size.width - drawn.size.width) / 2f
+                    (size.width - glyphWidth) / 2f
                 else -> 0f
             }
             if (shift <= 0f) {
@@ -121,35 +123,49 @@ fun AutoSizeAmountText(
         },
     ) { _, constraints ->
         val width = constraints.maxWidth
-        fun measure(sp: Float) = measurer.measure(
+        // 一律用无约束测量拿「自然宽度」。
+        //
+        // 之前把外层 constraints 传进 measure，带 textAlign 时 TextLayoutResult.size.width
+        // 会被撑到约束宽度（而不是字形实际占的宽度），拿它算平移量就少算一截：
+        // 图例最后一行的 ¥2.00 比上面几行右缩 27px，就是这么来的。
+        // 自然宽度只跟字符有关，跟约束无关，用它算平移才是稳的。
+        fun measure(sp: Float, c: Constraints = Constraints()) = measurer.measure(
             text = annotated,
             style = if (sp == initial) textStyle else textStyle.copy(fontSize = sp.sp),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
-            constraints = constraints,
+            constraints = c,
         )
         var font = initial
         var result = measure(font)
-        // A normal value is measured once. An overflow is corrected in this
-        // measure phase, not in a later recomposition.
-        if (result.didOverflowWidth && width > 0 && width != Constraints.Infinity) {
-            // With soft wrap disabled and Clip overflow, TextMeasurer lays out
-            // the full paragraph and constrains only TextLayoutResult.size.
-            val natural = ceil(result.multiParagraph.width).toInt()
+        var natural = result.size.width
+        // 只有真的超出可用宽度时才缩字号；这一步仍然在测量阶段一次做完。
+        if (width > 0 && width != Constraints.Infinity && natural > width) {
             font = fitAmountFontSize(font, floor, width, natural)
             result = measure(font)
-            // Never use ellipsis for monetary values. Extremely constrained
-            // layouts may need a size below the preferred floor.
-            if (result.didOverflowWidth) {
-                val naturalFloor = ceil(result.multiParagraph.width).toInt().coerceAtLeast(1)
-                font = (font * width.toFloat() / naturalFloor * 0.97f).coerceIn(1f, font)
+            natural = result.size.width
+            // 金额绝不省略号：极端窄的情况下宁可低于首选下限。
+            if (natural > width) {
+                font = (font * width.toFloat() / natural.toFloat() * 0.97f).coerceIn(1f, font)
                 result = measure(font)
+                natural = result.size.width
             }
         }
         cache.result = result
+        cache.naturalWidth = natural
+        // 需要对齐时，节点宽度取「可用下限」，让平移有地方发生；
+        // 取 maxOf(natural, minWidth) 而不是直接用 result.size.width，
+        // 就是因为后者在不同测量路径下可能不等于字形宽度。
+        val wantsAlignment = alignment == TextAlign.End || alignment == TextAlign.Right ||
+            alignment == TextAlign.Center
+        val nodeWidth = if (wantsAlignment) {
+            maxOf(natural, constraints.minWidth)
+        } else {
+            natural
+        }
         layout(
-            constraints.constrainWidth(result.size.width),
+            constraints.constrainWidth(nodeWidth),
             constraints.constrainHeight(result.size.height),
             alignmentLines = mapOf(FirstBaseline to result.firstBaseline.roundToInt(),
                 LastBaseline to result.lastBaseline.roundToInt()),
@@ -157,7 +173,11 @@ fun AutoSizeAmountText(
     }
 }
 
-private class AmountLayoutResult(var result: TextLayoutResult? = null)
+private class AmountLayoutResult(
+    var result: TextLayoutResult? = null,
+    /** 字形实际占的宽度，不含任何约束留白；平移量必须用它算。 */
+    var naturalWidth: Int = 0,
+)
 
 internal fun fitAmountFontSize(current: Float, floor: Float, available: Int, intrinsic: Int): Float {
     if (intrinsic <= 0 || available <= 0) return floor
