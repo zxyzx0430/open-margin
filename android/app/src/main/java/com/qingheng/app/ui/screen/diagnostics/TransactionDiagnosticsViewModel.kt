@@ -45,7 +45,7 @@ class TransactionDiagnosticsViewModel @Inject constructor(
         val hasMore: Boolean = false,
         /** True while the bulk "clear every raw text" write is in flight. */
         val clearingRawText: Boolean = false,
-        /** One-shot result line under the toolbar, e.g. "原始正文已清除". */
+        /** One-shot result line under the toolbar, e.g. "原始文本已清除". */
         val rawTextNotice: String? = null,
     )
 
@@ -125,7 +125,7 @@ class TransactionDiagnosticsViewModel @Inject constructor(
         clearJob = viewModelScope.launch {
             val notice = try {
                 diagnostics.clearRawText()
-                "原始正文已清除"
+                "原始文本已清除"
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

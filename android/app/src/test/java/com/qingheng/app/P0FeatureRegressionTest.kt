@@ -55,7 +55,7 @@ class P0FeatureRegressionTest {
         assertTrue(redacted.contains("IllegalStateException: test trace"))
         assertTrue(redacted.contains("attempt-1234"))
         assertFalse(redacted.contains("SECRET_RAW_NOTIFICATION_BODY"))
-        assertTrue(redacted.contains("[已脱敏"))
+        assertTrue(redacted.contains("原始文本（已脱敏）"))
 
         val withRaw = DiagnosticExportFormatter.format(meta, events, includeRawText = true, exportedAtMs = now)
         assertTrue(withRaw.contains("SECRET_RAW_NOTIFICATION_BODY"))
@@ -152,7 +152,7 @@ class P0FeatureRegressionTest {
             includeRawText = false,
             exportedAtMs = now,
         )
-        assertTrue(redactedReport.contains("[已脱敏，共 2500 字]"))
+        assertTrue(redactedReport.contains("原始文本（已脱敏）: 共 2500 字"))
     }
 
     @Test

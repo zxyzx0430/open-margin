@@ -26,9 +26,7 @@ import com.qingheng.app.ui.theme.QingTextSecondary
 @Composable
 internal fun DiagnosticsUploadPolicyDialog(onDismiss: () -> Unit) {
     val sections = listOf(
-        tr("你发送的是什么") to tr(
-            "只有你主动点「直接发送给开发者」时，才会把最近 7 天的诊断日志传到清衡的自托管服务器。内容包括：每笔账的处理步骤和失败原因；待确认账单的金额、商户名和疑似重复标记；设备型号、Android 版本、App 版本；你填写的问题描述和可选联系方式；原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。不会包含你的完整账本、截图原图、账户密码或通讯录。",
-        ),
+        tr("你发送的是什么") to tr(RawTextPolicy.UPLOAD_POLICY_PARAGRAPH),
         tr("用来做什么") to tr(
             "仅用于定位和修复你报告的问题。不用于广告、不用于训练模型，不卖给或共享给任何第三方。",
         ),

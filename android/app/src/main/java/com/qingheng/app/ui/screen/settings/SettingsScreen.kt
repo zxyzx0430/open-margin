@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.BorderStroke
@@ -138,6 +139,7 @@ import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Store
 import com.qingheng.app.data.category.CategoryCatalog
@@ -241,6 +243,9 @@ fun SettingsScreen(
     var showCategoryManager by remember { mutableStateOf(false) }
     var showSupportedScenarios by remember { mutableStateOf(false) }
     var showWebDavBackup by remember { mutableStateOf(false) }
+    // Draft lives at screen level so closing the drawer keeps what the user typed.
+    var showHelpDrawer by rememberSaveable { mutableStateOf(false) }
+    var helpDraft by rememberSaveable(stateSaver = HelpDraftSaver) { mutableStateOf(HelpDraft()) }
     var webDavSnap by remember { mutableStateOf(WebDavPrefs(context).read()) }
     val categoryCatalog = remember(context) { CategoryCatalog.get(context) }
     val allCatalogCategories by categoryCatalog.categories.collectAsState()
@@ -424,6 +429,34 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "help_feedback_entry") {
+                // One entry card, whole card clickable; the drawer owns every
+                // FAQ, feedback and export action so the list stays scannable.
+                SettingsGroupCard(onClick = { showHelpDrawer = true }) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            SettingsRowTitle(tr("帮助与反馈"))
+                            SettingsRowSubtitle(tr("常见问题、发送反馈与导出诊断日志"))
+                        }
+                        Icon(
+                            Icons.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+
             item { SettingsAppearanceSectionHeader(tr("记账与采集")) }
             item {
                 SettingsGroupCard {
@@ -594,6 +627,22 @@ fun SettingsScreen(
 
         if (showSupportedScenarios) {
             SupportedScenariosSheet(onDismiss = { showSupportedScenarios = false })
+        }
+
+        if (showHelpDrawer) {
+            HelpFeedbackDrawer(
+                draft = helpDraft,
+                onDraftChange = { helpDraft = it },
+                onSendSuccess = { sentDescription, sentContact ->
+                    // Clear only the fields the request actually carried; text
+                    // typed while it was in flight stays.
+                    helpDraft = helpDraft.copy(
+                        description = if (helpDraft.description == sentDescription) "" else helpDraft.description,
+                        contact = if (helpDraft.contact == sentContact) "" else helpDraft.contact,
+                    )
+                },
+                onDismiss = { showHelpDrawer = false },
+            )
         }
 
         if (showImportExportSheet) {

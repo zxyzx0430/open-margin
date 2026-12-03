@@ -176,7 +176,7 @@ class DiagnosticExportSwitchTest {
         // summary fields, not raw page text.
         assertTrue(text.contains("捕获 1 次"))
         assertFalse(text.contains("蜜雪冰城940988店"))
-        assertFalse(text.contains("原始正文: 蜜雪冰城"))
-        assertTrue(text.contains("原始正文: [已脱敏"))
+        assertFalse(text.contains("原始文本（未脱敏）: 蜜雪冰城"))
+        assertTrue(text.contains("原始文本（已脱敏）: 共 "))
     }
 }

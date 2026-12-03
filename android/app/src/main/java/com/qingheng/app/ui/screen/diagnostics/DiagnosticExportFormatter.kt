@@ -104,7 +104,13 @@ internal object DiagnosticExportFormatter {
         val text = buildString {
             appendLine("========== 清衡诊断排障包 ==========")
             appendLine("导出时间: ${timeFmt.format(Date(exportedAtMs))}")
-            appendLine("包含原始正文: ${if (includeRawText) "是（单条上限 $RAW_TEXT_EXPORT_LIMIT 字）" else "否（已脱敏）"}")
+            appendLine(
+                if (includeRawText) {
+                    "原始文本（未脱敏）: 包含（单条上限 $RAW_TEXT_EXPORT_LIMIT 字）"
+                } else {
+                    "原始文本（已脱敏）: 仅脱敏摘要"
+                },
+            )
             appendLine(formatFilterLine(meta))
             appendLine()
 
@@ -276,7 +282,7 @@ internal object DiagnosticExportFormatter {
                 appendLine()
             }
 
-            // Section 4: 完整诊断链路（折叠连续 Stale 同步并去重同 attempt 重复原始正文）
+            // Section 4: 完整诊断链路（折叠连续 Stale 同步并去重同 attempt 重复原始文本）
             appendLine("---------- [4/4] 完整诊断链路 (${attempts.size} 条 / ${eventsNewestFirst.size} 步) ----------")
             if (attempts.isEmpty()) {
                 appendLine("(当前筛选条件下暂无诊断事件)")
@@ -337,9 +343,9 @@ internal object DiagnosticExportFormatter {
                         if (raw != null && raw != lastPrintedRaw) {
                             lastPrintedRaw = raw
                             if (includeRawText) {
-                                appendLine("    原始正文: ${truncateRawTextForExport(raw)}")
+                                appendLine("    原始文本（未脱敏）: ${truncateRawTextForExport(raw)}")
                             } else {
-                                appendLine("    原始正文: [已脱敏，共 ${raw.length} 字]")
+                                appendLine("    原始文本（已脱敏）: 共 ${raw.length} 字")
                             }
                         }
                     }
@@ -355,7 +361,7 @@ internal object DiagnosticExportFormatter {
                 appendLine()
                 appendLine("---------- [5] 失败几何证据链 (${geometryEvents.size} 条) ----------")
                 if (!includeRawText) {
-                    appendLine("(原始正文已脱敏：行文本隐藏，坐标/分组/判定保留)")
+                    appendLine("(原始文本已脱敏：行文本隐藏，坐标/分组/判定保留)")
                 }
                 geometryEvents.take(MAX_GEOMETRY_EVENTS).forEach { event ->
                     appendLine(
@@ -451,7 +457,7 @@ internal object DiagnosticExportFormatter {
      * The dump's row shape is `#0 "text" (l,t)-(r,b)`, and PaymentCardTrace
      * replaces a quote inside the text with `'`, so each quoted span is exactly
      * one OCR row. The structure is what a geometry diagnosis needs; the text
-     * obeys the same "包含原始正文" switch as rawText.
+     * obeys the same raw-text switch as rawText.
      */
     internal fun redactGeometryDump(dump: String): String =
         Regex("\"([^\"]*)\"").replace(dump) { match ->
