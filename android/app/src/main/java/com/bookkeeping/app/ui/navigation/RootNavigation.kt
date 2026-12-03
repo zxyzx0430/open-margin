@@ -1,5 +1,13 @@
 package com.bookkeeping.app.ui.navigation
 
+import com.bookkeeping.app.ui.components.QingReceiptGestureSheet
+import com.bookkeeping.app.ui.motion.LocalReceiptAnchor
+import com.bookkeeping.app.ui.motion.LocalReceiptRowAnchors
+import com.bookkeeping.app.ui.motion.ReceiptRowAnchors
+
+import androidx.compose.ui.geometry.Rect
+import com.bookkeeping.app.ui.motion.LocalJourneyAvatarOrigin
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
@@ -53,23 +61,14 @@ import com.bookkeeping.app.ui.theme.qingColors
 import androidx.compose.runtime.CompositionLocalProvider
 import com.bookkeeping.app.data.local.entity.TransactionEntity
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.bookkeeping.app.notification.CaptureNotificationOpenRequest
 import com.bookkeeping.app.notification.CaptureReviewOpenRequest
-import com.bookkeeping.app.notification.NotificationListenerHelper
 import com.bookkeeping.app.i18n.AppLanguage
 import com.bookkeeping.app.onboarding.OnboardingViewModel
 import com.bookkeeping.app.onboarding.OnboardingWelcome
@@ -172,16 +171,11 @@ fun RootNavigation(
     val visibleRoutes = visibleEntries.mapNotNull { it.destination.route }
     val reducedMotion = rememberReduceMotion()
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val onboarding: OnboardingViewModel = hiltViewModel()
     val transactionViewModel: TransactionViewModel = hiltViewModel()
     val tour by onboarding.state.collectAsState()
-    var notificationEnabled by remember { mutableStateOf(NotificationListenerHelper.isEnabled(context)) }
-    var waitingForAccess by rememberSaveable { mutableStateOf(false) }
-    var leftForAccess by rememberSaveable { mutableStateOf(false) }
     var focusUpdateSettings by remember { mutableStateOf(false) }
-    var openAutomationSettings by remember { mutableStateOf(false) }
-    val postNotificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    var openAutomationSettings by rememberSaveable { mutableStateOf(false) }
 
     fun finishOnboarding(skipped: Boolean) {
         onboarding.complete(skipped)
@@ -196,24 +190,6 @@ fun RootNavigation(
 
     LaunchedEffect(tour) {
         if (tour != TourState.Loading) onOnboardingVisibilityChanged(tour == TourState.Showing)
-    }
-    DisposableEffect(lifecycleOwner, waitingForAccess, leftForAccess) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE && waitingForAccess) leftForAccess = true
-            if (event == Lifecycle.Event.ON_RESUME) {
-                notificationEnabled = NotificationListenerHelper.isEnabled(context)
-                if (waitingForAccess && leftForAccess) {
-                    waitingForAccess = false
-                    leftForAccess = false
-                    if (notificationEnabled && Build.VERSION.SDK_INT >= 33 &&
-                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                        postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     // Resolve the static tab list once at the top of composition. Reading it
     // lazily from inside hierarchy.any could observe a nested data object
@@ -231,9 +207,24 @@ fun RootNavigation(
     val detailInFlight = activeRoute == AppRoutes.TRANSACTION_DETAIL ||
         AppRoutes.TRANSACTION_DETAIL in visibleRoutes
     val showBottomBar = shouldShowMainChrome(activeRoute, visibleRoutes, tabRoutes)
+    val receiptRows = remember { ReceiptRowAnchors() }
     var activeDetailId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var detailAvatarOrigin by remember { mutableStateOf<Rect?>(null) }
+    var ledgerOriginId by remember { mutableStateOf<Long?>(null) }
+    var returnedLedgerDetail by remember { mutableStateOf<Pair<Long, Int>?>(null) }
     fun openTransaction(id: Long) {
+        detailAvatarOrigin = null
+        ledgerOriginId = null
         activeDetailId = id
+    }
+    fun closeTransaction(returnToRow: Boolean = true) {
+        val origin = ledgerOriginId
+        if (returnToRow && origin != null && receiptRows.visibleBounds(origin) != null) {
+            returnedLedgerDetail = origin to ((returnedLedgerDetail?.second ?: 0) + 1)
+        }
+        detailAvatarOrigin = null
+        ledgerOriginId = null
+        activeDetailId = null
     }
     LaunchedEffect(notificationTransactionOpen, tour) {
         val request = notificationTransactionOpen ?: return@LaunchedEffect
@@ -377,15 +368,24 @@ fun RootNavigation(
                     route = BottomNavItem.Transactions.route,
                 ) {
                     val visibility = this
-                    CompositionLocalProvider(LocalQingLedgerTransition provides transitionEntry?.takeIf { ledgerSharedOrigin }?.let {
-                        QingLedgerTransition(sharedScope, visibility, it.id)
-                    }) {
+                    CompositionLocalProvider(
+                        LocalReceiptRowAnchors provides receiptRows,
+                        LocalQingLedgerTransition provides transitionEntry?.takeIf { ledgerSharedOrigin }?.let {
+                            QingLedgerTransition(sharedScope, visibility, it.id)
+                        },
+                    ) {
                     TransactionListScreen(
                         viewModel = transactionViewModel,
                         onOpenBillImport = { showBillImportSheet = true },
                         drilldown = pendingLedgerDrilldown,
                         onDrilldownConsumed = { pendingLedgerDrilldown = null },
                         onOpenDetail = ::openTransaction,
+                        onLedgerDetail = { id, bounds ->
+                            ledgerOriginId = id
+                            detailAvatarOrigin = bounds
+                            activeDetailId = id
+                        },
+                        returnedLedgerDetail = returnedLedgerDetail,
                         reviewFocusRequest = reviewFocusRequest,
                         onReviewFocusConsumed = { reviewFocusRequest = null },
                         onOpenUpdateSettings = {
@@ -663,47 +663,61 @@ fun RootNavigation(
         val allTransactions by transactionViewModel.allTransactions.collectAsState()
         val detailEntry = allTransactions.firstOrNull { it.id == detailId }
         var detailEditing by remember(detailId) { mutableStateOf(false) }
-        com.bookkeeping.app.ui.components.QingGestureSheet(
-            onDismissRequest = { if (!detailEditing) activeDetailId = null },
+        val anchor = remember(detailId, detailAvatarOrigin, ledgerOriginId, receiptRows) {
+            if (detailAvatarOrigin != null && ledgerOriginId == detailId) {
+                { receiptRows.visibleBounds(detailId) }
+            } else null
+        }
+        QingReceiptGestureSheet(
+            onDismissRequest = { if (!detailEditing) closeTransaction() },
             canDismiss = !detailEditing,
-        ) {
-            com.bookkeeping.app.ui.screen.transactions.TransactionDetailScreenContent(
-                entry = detailEntry,
-                onBack = { activeDetailId = null },
-                onDeleted = { activeDetailId = null },
-                historyProvider = transactionViewModel::freshRuleHistory,
-                animateReceipt = false,
-                loadingEntry = false,
-                inBottomSheet = true,
-                onEditingChanged = { detailEditing = it },
-                onSaveMerchantRuleWithHistory = { merchant, category, update ->
-                    transactionViewModel.saveMerchantRule(merchant, category, update)
-                },
-                onSave = { current, fields -> transactionViewModel.saveTransaction(current, fields) },
-                onToggleExclude = { current ->
-                    transactionViewModel.setReviewStatus(
-                        current,
-                        if (current.remoteReviewStatus == "excluded") "unverified" else "excluded",
-                    )
-                },
-                onSaveMerchantRule = { merchant, category ->
-                    transactionViewModel.saveMerchantRule(merchant, category)
-                },
-                onDelete = { current -> transactionViewModel.delete(current) },
-                onConfirmEventTime = { current -> transactionViewModel.confirmEventTime(current) },
-                onUpdateEventTime = { current, pickedMs ->
-                    transactionViewModel.updateEventTime(current, pickedMs)
-                },
-                onApplyMerchantIcon = { current, iconKey, iconPath, applyAll ->
-                    transactionViewModel.applyMerchantIcon(
-                        transactionId = current.id,
-                        merchant = current.merchant,
-                        iconKey = iconKey,
-                        iconPath = iconPath,
-                        applyToAllHistory = applyAll,
-                    )
-                },
-            )
+            trackAvatar = anchor != null && !detailEditing,
+        ) { requestClose ->
+            CompositionLocalProvider(
+                LocalJourneyAvatarOrigin provides detailAvatarOrigin,
+                LocalReceiptAnchor provides anchor,
+            ) {
+                com.bookkeeping.app.ui.screen.transactions.TransactionDetailScreenContent(
+                    entry = detailEntry,
+                    onBack = requestClose,
+                    onDeleted = { closeTransaction(returnToRow = false) },
+                    historyProvider = transactionViewModel::freshRuleHistory,
+                    animateReceipt = false,
+                    loadingEntry = false,
+                    inBottomSheet = true,
+                    onEditingChanged = {
+                        detailEditing = it
+                        if (it) detailAvatarOrigin = null
+                    },
+                    onSaveMerchantRuleWithHistory = { merchant, category, update ->
+                        transactionViewModel.saveMerchantRule(merchant, category, update)
+                    },
+                    onSave = { current, fields -> transactionViewModel.saveTransaction(current, fields) },
+                    onToggleExclude = { current ->
+                        transactionViewModel.setReviewStatus(
+                            current,
+                            if (current.remoteReviewStatus == "excluded") "unverified" else "excluded",
+                        )
+                    },
+                    onSaveMerchantRule = { merchant, category ->
+                        transactionViewModel.saveMerchantRule(merchant, category)
+                    },
+                    onDelete = { current -> transactionViewModel.delete(current) },
+                    onConfirmEventTime = { current -> transactionViewModel.confirmEventTime(current) },
+                    onUpdateEventTime = { current, pickedMs ->
+                        transactionViewModel.updateEventTime(current, pickedMs)
+                    },
+                    onApplyMerchantIcon = { current, iconKey, iconPath, applyAll ->
+                        transactionViewModel.applyMerchantIcon(
+                            transactionId = current.id,
+                            merchant = current.merchant,
+                            iconKey = iconKey,
+                            iconPath = iconPath,
+                            applyToAllHistory = applyAll,
+                        )
+                    },
+                )
+            }
         }
     }
 
@@ -735,21 +749,10 @@ fun RootNavigation(
             OnboardingWelcome(
                 onStart = { finishOnboarding(skipped = false) },
                 onSkip = { finishOnboarding(skipped = true) },
-                onEnableAutomaticEntry = {
-                    if (!notificationEnabled) {
-                        waitingForAccess = true
-                        leftForAccess = false
-                        runCatching { NotificationListenerHelper.openSettings(context) }
-                            .onFailure {
-                                waitingForAccess = false
-                                Toast.makeText(context,
-                                    if (AppLanguage.current() == AppLanguage.ENGLISH) "Unable to open system settings"
-                                    else "无法打开系统设置", Toast.LENGTH_SHORT).show()
-                            }
-                    }
-                },
                 onOpenAutomationGuide = {
-                    finishOnboarding(skipped = false)
+                    // Keep the entire authorization flow in Settings. Opening it does
+                    // not request any system permissions until the user selects a step.
+                    onboarding.complete(skipped = false)
                     openAutomationSettings = true
                     navController.navigate(BottomNavItem.Settings.route) {
                         popUpTo(navController.graph.findStartDestination().id) { saveState = true }
@@ -761,7 +764,6 @@ fun RootNavigation(
                     finishOnboarding(skipped = false)
                     showBillImportSheet = true
                 },
-                notificationAccessEnabled = notificationEnabled,
             )
         }
     }

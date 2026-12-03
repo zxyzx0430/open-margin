@@ -1,5 +1,8 @@
 package com.bookkeeping.app.ui.screen.settings
 
+import com.bookkeeping.app.ui.motion.JourneyFold
+
+import com.bookkeeping.app.R
 import com.bookkeeping.app.onboarding.SupportedScenariosSheet
 import com.bookkeeping.app.ui.components.rememberQingTitleCollapseState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -82,6 +85,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -225,7 +229,7 @@ fun SettingsScreen(
     var syncHost by remember {
         mutableStateOf(endpointHost(syncPrefs.getString("url", "")))
     }
-    var detailDialog by remember { mutableStateOf<String?>(null) }
+    var detailDialog by rememberSaveable { mutableStateOf<String?>(null) }
     var showExportGuide by remember { mutableStateOf(false) }
     var showImportExportSheet by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
@@ -380,27 +384,45 @@ fun SettingsScreen(
                             onClick = onOpenPendingConflicts,
                         )
                     }
-                    if (permissionsExpanded) {
-                        SettingsRowDivider()
-                        PermissionStatusGroup(
-                            postNotificationsGranted = postNotificationsGranted,
-                            notificationEnabled = notificationEnabled,
-                            pageRecognitionEnabled = pageRecognitionEnabled,
-                            smsGranted = smsGranted,
-                            accessibilityHealth = accessibilityHealth,
-                            onOpenSystemNotifications = { openAppNotificationSettings(context) },
-                            onOpenNotificationSettings = {
-                                NotificationListenerHelper.openSettings(context)
-                            },
-                            onOpenPageRecognitionSettings = {
-                                runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                }
-                            },
-                            onOpenAccessibilityDetails = { detailDialog = "accessibility" },
-                            onOpenSmsSettings = { openAppDetailsSettings(context) },
-                        )
+                    JourneyFold(permissionsExpanded) {
+                        Column {
+                            SettingsRowDivider()
+                            PermissionStatusGroup(
+                                postNotificationsGranted = postNotificationsGranted,
+                                notificationEnabled = notificationEnabled,
+                                pageRecognitionEnabled = pageRecognitionEnabled,
+                                smsGranted = smsGranted,
+                                accessibilityHealth = accessibilityHealth,
+                                onOpenSystemNotifications = { openAppNotificationSettings(context) },
+                                onOpenNotificationSettings = {
+                                    NotificationListenerHelper.openSettings(context)
+                                },
+                                onOpenPageRecognitionSettings = {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                    }
+                                },
+                                onOpenAccessibilityDetails = { detailDialog = "accessibility" },
+                                onOpenSmsSettings = { openAppDetailsSettings(context) },
+                            )
+                        }
                     }
+                    SettingsRowDivider()
+                    SettingsActionRow(
+                        icon = Icons.Filled.Notifications,
+                        title = tr("自动记账向导"),
+                        subtitle = tr("通知权限与页面识别的 4 步开启向导"),
+                        onClick = { detailDialog = "automation" },
+                    )
+                    SettingsRowDivider()
+                    BackgroundConfigurationRows(
+                        batteryOptimizationMissing = batteryOptimizationMissing,
+                        onOpenBackgroundSettings = { detailDialog = "rom" },
+                        onRequestBatteryAllowlist = {
+                            requestBatteryOptimizationAllowlist(context)
+                            permissionRefreshKey++
+                        },
+                    )
                 }
             }
 
@@ -419,13 +441,6 @@ fun SettingsScreen(
                         title = tr("商户图标管理"),
                         subtitle = tr("自定义图标与一键刷新老账本"),
                         onClick = onOpenMerchantIcons,
-                    )
-                    SettingsRowDivider()
-                    SettingsActionRow(
-                        icon = Icons.Filled.Notifications,
-                        title = tr("自动记账向导"),
-                        subtitle = tr("通知权限与页面识别的 4 步开启向导"),
-                        onClick = { detailDialog = "automation" },
                     )
                     SettingsRowDivider()
                     SettingsActionRow(
@@ -532,13 +547,6 @@ fun SettingsScreen(
                     )
                     SettingsRowDivider()
                     SettingsActionRow(
-                        icon = Icons.Filled.Warning,
-                        title = tr("后台运行设置"),
-                        subtitle = tr("自启动与省电策略"),
-                        onClick = { detailDialog = "rom" },
-                    )
-                    SettingsRowDivider()
-                    SettingsActionRow(
                         icon = Icons.Filled.Info,
                         title = tr("支持场景与能力说明"),
                         subtitle = tr("查看支持的记账方式、能力边界与隐私承诺"),
@@ -552,15 +560,6 @@ fun SettingsScreen(
                         onClick = onReplayOnboarding,
                     )
                 }
-            }
-            item(key = "battery_allowlist") {
-                BatteryAllowlistCard(
-                    missing = batteryOptimizationMissing,
-                    onRequest = {
-                        requestBatteryOptimizationAllowlist(context)
-                        permissionRefreshKey++
-                    },
-                )
             }
             item(key = "about_update") {
                 AboutUpdateCard(
@@ -644,11 +643,19 @@ fun SettingsScreen(
                         },
                         onOpenAppSettings = { openAppDetailsSettings(context) },
                         onRefresh = { permissionRefreshKey++ },
-                        onOpenRomGuide = { detailDialog = "rom" },
+                        batteryOptimizationMissing = batteryOptimizationMissing,
+                        onOpenRomGuide = { detailDialog = "romFromAutomation" },
+                        onRequestBatteryAllowlist = {
+                            requestBatteryOptimizationAllowlist(context)
+                            permissionRefreshKey++
+                        },
                         onFinish = { detailDialog = null },
                     )
                 }
-                "rom" -> SettingsDetailDialog(tr("国产 ROM 后台白名单"), { detailDialog = null }) {
+                "rom", "romFromAutomation" -> SettingsDetailDialog(
+                    tr("后台运行设置"),
+                    { detailDialog = if (key == "romFromAutomation") "automation" else null },
+                ) {
                     RomGuideCard()
                 }
                 "accessibility" -> SettingsDetailDialog(tr("无障碍诊断"), { detailDialog = null }) {
@@ -782,7 +789,7 @@ private fun tryLaunchSettings(context: Context, intent: Intent): Boolean =
     runCatching { context.startActivity(intent) }.isSuccess
 
 /**
- * 只在用户主动点「一键允许后台运行」时调用，启动时不申请。
+ * 只在用户主动点击电池白名单入口时调用，启动时不申请。
  *
  * 逐级退让，任何一步失败都不影响下一步，也不崩：
  * 1. 系统原生「忽略电池优化」申请框（manifest 里有 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS）；
@@ -901,6 +908,9 @@ private fun PermissionStatusGroup(
             tone = if (postNotificationsGranted) StatusTone.POSITIVE else StatusTone.ERROR,
             onClick = onOpenSystemNotifications,
         )
+        if (!postNotificationsGranted) PermissionSetupNote(
+            tr("进入本应用的通知设置，打开「允许通知」。不开也可以手动记账。"),
+        )
         SettingsRowDivider()
         SettingsStatusRow(
             icon = Icons.Filled.Notifications,
@@ -910,6 +920,7 @@ private fun PermissionStatusGroup(
             tone = if (notificationEnabled) StatusTone.POSITIVE else StatusTone.ERROR,
             onClick = onOpenNotificationSettings,
         )
+        if (!notificationEnabled) PermissionSetupNote(numberedPermissionSteps(notificationAccessSteps()))
         SettingsRowDivider()
         SettingsStatusRow(
             icon = Icons.Filled.Visibility,
@@ -919,6 +930,14 @@ private fun PermissionStatusGroup(
             tone = if (pageRecognitionEnabled) StatusTone.POSITIVE else StatusTone.ERROR,
             onClick = onOpenPageRecognitionSettings,
         )
+        if (!pageRecognitionEnabled) PermissionSetupNote(numberedPermissionSteps(pageRecognitionSteps()))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            (!notificationEnabled || !pageRecognitionEnabled)
+        ) {
+            PermissionSetupNote(
+                tr("如果官网安装后开关是灰的：在确认安装包可信后，到「应用信息 → 右上角菜单 → 允许受限制的设置」，再回去开启。"),
+            )
+        }
         if (accessibilityHealth.state != AccessibilityConnectionState.PERMISSION_OFF) {
             SettingsRowDivider()
             SettingsStatusRow(
@@ -939,7 +958,47 @@ private fun PermissionStatusGroup(
             tone = if (smsGranted) StatusTone.POSITIVE else StatusTone.NEUTRAL,
             onClick = onOpenSmsSettings,
         )
+        if (!smsGranted) PermissionSetupNote(
+            tr("进入「应用信息 → 权限 → 短信」，选择「允许」。不用银行短信记账可以不开。"),
+        )
     }
+}
+
+@Composable
+private fun PermissionSetupNote(text: String) {
+    Text(
+        text = text,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 46.dp, bottom = 10.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+private fun numberedPermissionSteps(steps: List<String>): String =
+    steps.mapIndexed { index, line -> "${index + 1}. $line" }.joinToString("\n")
+
+@Composable
+private fun pageRecognitionSteps(): List<String> = listOf(
+    tr("进入「已下载的应用」或「已安装的服务」。"),
+    tr("找到「%s」，打开「使用服务」，在系统弹窗中确认。").format(
+        stringResource(R.string.page_recognition_service_label),
+    ),
+    tr("不用开启「%s」。开启后返回清衡，确认显示「已开启」。").format(
+        stringResource(R.string.accessibility_fallback_service_label),
+    ),
+)
+
+@Composable
+private fun notificationAccessSteps(): List<String> {
+    val context = LocalContext.current
+    val appLabel = remember(context) { context.applicationInfo.loadLabel(context.packageManager).toString() }
+    return listOf(
+        tr("在「通知使用权」或「设备和应用通知」里找到「%s」。").format(appLabel),
+        tr("打开「允许通知使用权」，在系统弹窗中确认，然后返回清衡。"),
+        tr("设置好后返回清衡，看状态是否更新。"),
+    )
 }
 
 private fun areNotificationsGranted(context: Context): Boolean {
@@ -1006,10 +1065,12 @@ private fun AutomationSetupPanel(
     onOpenAccessibilitySettings: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onRefresh: () -> Unit,
+    batteryOptimizationMissing: Boolean,
     onOpenRomGuide: () -> Unit,
+    onRequestBatteryAllowlist: () -> Unit,
     onFinish: () -> Unit,
 ) {
-    var step by remember {
+    var step by rememberSaveable {
         mutableStateOf(
             initialWizardStep(
                 notificationListenerEnabled = notificationEnabled,
@@ -1019,7 +1080,7 @@ private fun AutomationSetupPanel(
             ),
         )
     }
-    var attempted by remember { mutableStateOf(false) }
+    var attempted by rememberSaveable { mutableStateOf(false) }
     val requiredReady = requiredAutomationReady(
         notificationListenerEnabled = notificationEnabled,
         pageRecognitionEnabled = pageRecognitionEnabled,
@@ -1066,7 +1127,7 @@ private fun AutomationSetupPanel(
             stepLabel = wizardProgress(step),
             stepIndex = step.ordinal + 1,
             title = tr("开启通知使用权"),
-            body = tr("系统设置 → 通知（或 应用与通知）→ 通知使用权（或 设备和应用通知）→ 找到当前应用 → 打开允许后返回。此开关只能由你在系统设置中手动确认。"),
+            body = numberedPermissionSteps(notificationAccessSteps()),
             status = if (attempted && !notificationEnabled) {
                 tr("尚未检测到，请确认已开启后重试。")
             } else null,
@@ -1091,7 +1152,7 @@ private fun AutomationSetupPanel(
             stepLabel = wizardProgress(step),
             stepIndex = step.ordinal + 1,
             title = tr("开启页面识别"),
-            body = tr("系统设置 → 无障碍（或 辅助功能 → 更多已下载的服务）→ 找到「清衡 · 页面识别」→ 打开开关后返回。该服务已覆盖付款、转账、红包、提现和账单识别，只需开启这 1 个服务。"),
+            body = numberedPermissionSteps(pageRecognitionSteps()),
             status = if (attempted && !pageRecognitionEnabled) {
                 tr("尚未检测到，请确认已开启后重试。")
             } else null,
@@ -1152,8 +1213,12 @@ private fun AutomationSetupPanel(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton(onClick = onOpenRomGuide) {
-                Text(tr("查看 ROM 后台设置（可选）"))
+            SettingsGroupCard {
+                BackgroundConfigurationRows(
+                    batteryOptimizationMissing = batteryOptimizationMissing,
+                    onOpenBackgroundSettings = onOpenRomGuide,
+                    onRequestBatteryAllowlist = onRequestBatteryAllowlist,
+                )
             }
         }
     }
@@ -1558,56 +1623,33 @@ private fun formatHealthTime(timestampMs: Long): String =
     if (timestampMs <= 0L) tr("尚无记录")
     else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(timestampMs))
 
-/**
- * 「电池优化白名单」入口。
- *
- * 只检测、不自动弹框：未加入时显示一个按钮，点了才申请；已加入时只写一行状态，
- * 不再显示按钮。和「国产 ROM 后台白名单」那张卡并列，两者互补——这里管系统级
- * 电池优化（原生 Android / 部分 ROM），那里管各家的自启动与省电策略。
- */
+/** Shared optional settings in the top configuration group and the wizard. */
 @Composable
-private fun BatteryAllowlistCard(missing: Boolean, onRequest: () -> Unit) {
-    SettingsGroupCard {
-        if (missing) {
-            SettingsStatusRow(
-                icon = Icons.Filled.Warning,
-                title = tr("电池优化白名单"),
-                subtitle = tr("未加入白名单，系统省电时可能限制后台采集"),
-                statusText = tr("未允许"),
-                tone = StatusTone.WARNING,
-            )
-            SettingsRowDivider()
-            FilledTonalButton(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                onClick = onRequest,
-            ) {
-                Text(tr("一键允许后台运行"), maxLines = 1)
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = tr("电池优化白名单"),
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = tr("已允许后台运行"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = QingIncome,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
+private fun BackgroundConfigurationRows(
+    batteryOptimizationMissing: Boolean,
+    onOpenBackgroundSettings: () -> Unit,
+    onRequestBatteryAllowlist: () -> Unit,
+) {
+    SettingsActionRow(
+        icon = Icons.Filled.Warning,
+        title = tr("后台运行设置"),
+        subtitle = tr("自启动与省电策略") + " · " + tr("可选"),
+        onClick = onOpenBackgroundSettings,
+    )
+    PermissionSetupNote(tr("打开后按手机品牌设置自启动和省电策略。遇到后台漏记再检查即可。"))
+    SettingsRowDivider()
+    SettingsStatusRow(
+        icon = Icons.Filled.Warning,
+        title = tr("电池优化白名单"),
+        subtitle = if (batteryOptimizationMissing) tr("申请忽略电池优化") else tr("已加入白名单"),
+        statusText = if (batteryOptimizationMissing) tr("未允许") else tr("已允许"),
+        tone = if (batteryOptimizationMissing) StatusTone.NEUTRAL else StatusTone.POSITIVE,
+        // Opening settings never grants access; the system confirms the user's tap.
+        onClick = onRequestBatteryAllowlist.takeIf { batteryOptimizationMissing },
+    )
+    if (batteryOptimizationMissing) PermissionSetupNote(
+        tr("系统弹窗选「允许」。如果打开的是电池优化列表，找到本应用，选「不优化」后返回。"),
+    )
 }
 
 @Composable

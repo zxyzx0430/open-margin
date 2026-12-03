@@ -46,7 +46,11 @@ internal fun observeReduceMotion(): Boolean {
 
 /** Observe the initial down without consuming pointer events. Scrolling and
  * the existing clickable/accessibility actions retain ownership of the gesture. */
-fun Modifier.qingPressFeedback(pressedScale: Float, enabled: Boolean = true): Modifier = composed {
+fun Modifier.qingPressFeedback(
+    pressedScale: Float,
+    enabled: Boolean = true,
+    hapticOnRelease: Boolean = true,
+): Modifier = composed {
     if (!enabled) return@composed this
     val reduced = rememberReduceMotion()
     val haptics = LocalHapticFeedback.current
@@ -56,7 +60,7 @@ fun Modifier.qingPressFeedback(pressedScale: Float, enabled: Boolean = true): Mo
         QingMotionTokens.motionPress.spec(reduced),
         label = "qingPointerDownScale",
     )
-    this.pointerInput(haptics) {
+    this.pointerInput(haptics, hapticOnRelease) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             pressed = true
@@ -68,7 +72,7 @@ fun Modifier.qingPressFeedback(pressedScale: Float, enabled: Boolean = true): Mo
                         (change.pressed && change.isConsumed)) {
                         pressed = false
                     } else if (!change.pressed) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (hapticOnRelease) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         pressed = false
                     }
                 } while (pressed)

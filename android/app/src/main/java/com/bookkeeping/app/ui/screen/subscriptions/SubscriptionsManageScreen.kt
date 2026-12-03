@@ -1,5 +1,16 @@
 package com.bookkeeping.app.ui.screen.subscriptions
 
+import com.bookkeeping.app.ui.motion.journeyAvatarEntry
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.bookkeeping.app.ui.motion.LocalJourneyAvatarOrigin
+import com.bookkeeping.app.ui.motion.journeyScreenBounds
+import com.bookkeeping.app.ui.motion.journeyPulse
+
 import com.bookkeeping.app.ui.components.rememberQingTitleCollapseState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.bookkeeping.app.ui.theme.qingColors
@@ -141,6 +152,12 @@ fun SubscriptionsManageScreen(
     val fxRates by viewModel.fxRates.collectAsState()
 
     var detailSubscriptionId by remember { mutableStateOf<Long?>(null) }
+    var detailAvatarOrigin by remember { mutableStateOf<Rect?>(null) }
+    var activeDeckCard by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deckSwitchEvent by remember { mutableIntStateOf(0) }
+    var switchAnchor by remember { mutableStateOf<Pair<Long, Rect>?>(null) }
+    val deckAvatarLayouts = remember { mutableMapOf<Long, LayoutCoordinates>() }
+    val listAvatarLayouts = remember { mutableMapOf<Long, LayoutCoordinates>() }
     var editingSubscription by remember { mutableStateOf<SubscriptionEntity?>(null) }
     var creatingNew by remember { mutableStateOf(false) }
     var candidatePrefill by remember { mutableStateOf<RecurringCandidate?>(null) }
@@ -206,7 +223,14 @@ fun SubscriptionsManageScreen(
                         Icon(if (revealSearch) Icons.Filled.Close else Icons.Outlined.Search,
                             tr(if (revealSearch) "关闭搜索" else "搜索订阅"))
                     }
-                    IconButton(onClick = { walletPreferred = !walletPreferred }, enabled = walletAvailable) {
+                    IconButton(onClick = {
+                        val leaving = if (showWallet) deckAvatarLayouts else listAvatarLayouts
+                        switchAnchor = activeDeckCard?.let { id ->
+                            leaving[id]?.journeyScreenBounds()?.let { id to it }
+                        }
+                        walletPreferred = !walletPreferred
+                        deckSwitchEvent++
+                    }, enabled = walletAvailable && !revealSearch) {
                         Icon(if (showWallet) Icons.AutoMirrored.Outlined.List else Icons.Outlined.ViewAgenda,
                             tr(if (showWallet) "切换列表" else "切换卡包"))
                     }
@@ -301,7 +325,16 @@ fun SubscriptionsManageScreen(
                         WalletCardDeck(
                             subscriptions = deckCards,
                             onReorder = ::saveDeck,
-                        ) { detailSubscriptionId = it }
+                            onActiveCard = { activeDeckCard = it },
+                            onAvatarLayout = { id, coordinates ->
+                                deckAvatarLayouts.keys.retainAll(deckIds.toSet())
+                                deckAvatarLayouts[id] = coordinates
+                            },
+                            switchAnchor = switchAnchor,
+                        ) { id, origin ->
+                            detailAvatarOrigin = origin
+                            detailSubscriptionId = id
+                        }
                     }
                     Spacer(Modifier.height(4.dp))
                 }
@@ -371,7 +404,16 @@ fun SubscriptionsManageScreen(
                                 Column {
                                     subscriptions.forEachIndexed { index, sub ->
                                         if (index > 0) HorizontalDivider(Modifier.padding(start = 56.dp), thickness = 0.5.dp, color = QingOutline)
-                                        SubscriptionCompactCard(sub, fxRates) { detailSubscriptionId = sub.id }
+                                            SubscriptionCompactCard(
+                                            sub, fxRates,
+                                            pulse = if (!revealSearch && sub.id == activeDeckCard) deckSwitchEvent else 0,
+                                            switchOrigin = if (showWallet || revealSearch) null else
+                                                switchAnchor?.takeIf { it.first == sub.id }?.second,
+                                            onAvatarLayout = { if (sub.id == activeDeckCard) { listAvatarLayouts.clear(); listAvatarLayouts[sub.id] = it } },
+                                        ) { origin ->
+                                            detailAvatarOrigin = origin
+                                            detailSubscriptionId = sub.id
+                                        }
                                     }
                                 }
                             }
@@ -410,26 +452,28 @@ fun SubscriptionsManageScreen(
 
     detailSubscription?.let { sub ->
         val stats = historyStatsById[sub.id] ?: SubscriptionHistoryStats()
-        SubscriptionDetailSheet(
-            subscription = sub,
-            historyStats = stats,
-            fxRates = fxRates,
-            onDismiss = { detailSubscriptionId = null },
-            onToggleAutoRenew = { viewModel.toggleAutoRenew(sub.id) },
-            onTogglePendingCancel = { viewModel.togglePendingCancel(sub.id) },
-            onToggleNotify = { viewModel.toggleNotify(sub.id) },
-            onUpdateNotifyDaysBefore = { days -> viewModel.setNotifyDaysBefore(sub.id, days) },
-            onAdvanceToNextCycle = { viewModel.advanceToNextCycle(sub.id) },
-            onEdit = {
-                detailSubscriptionId = null
-                candidatePrefill = null
-                editingSubscription = sub
-                creatingNew = true
-            },
-            onDeactivate = { viewModel.deactivate(sub.id) },
-            onReactivate = { viewModel.reactivate(sub.id) },
-            onDelete = { viewModel.softDelete(sub.id) },
-        )
+        CompositionLocalProvider(LocalJourneyAvatarOrigin provides detailAvatarOrigin) {
+            SubscriptionDetailSheet(
+                subscription = sub,
+                historyStats = stats,
+                fxRates = fxRates,
+                onDismiss = { detailSubscriptionId = null; detailAvatarOrigin = null },
+                onToggleAutoRenew = { viewModel.toggleAutoRenew(sub.id) },
+                onTogglePendingCancel = { viewModel.togglePendingCancel(sub.id) },
+                onToggleNotify = { viewModel.toggleNotify(sub.id) },
+                onUpdateNotifyDaysBefore = { days -> viewModel.setNotifyDaysBefore(sub.id, days) },
+                onAdvanceToNextCycle = { viewModel.advanceToNextCycle(sub.id) },
+                onEdit = {
+                    detailSubscriptionId = null
+                    candidatePrefill = null
+                    editingSubscription = sub
+                    creatingNew = true
+                },
+                onDeactivate = { viewModel.deactivate(sub.id) },
+                onReactivate = { viewModel.reactivate(sub.id) },
+                onDelete = { viewModel.softDelete(sub.id) },
+            )
+        }
     }
 
     if (creatingNew) {
@@ -746,8 +790,12 @@ private fun DirtySyncBanner(dirtyCount: Int, syncStatus: String?) {
 private fun SubscriptionCompactCard(
     subscription: SubscriptionEntity,
     fxRates: Map<String, Double>,
-    onClick: () -> Unit,
+    pulse: Int = 0,
+    switchOrigin: Rect? = null,
+    onAvatarLayout: (LayoutCoordinates) -> Unit,
+    onClick: (Rect?) -> Unit,
 ) {
+    val avatarCoordinates = remember(subscription.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val cnyCents = remember(subscription, fxRates) {
         SubscriptionProjection.estimateCnyCents(subscription, fxRates)
     }
@@ -768,7 +816,9 @@ private fun SubscriptionCompactCard(
         SimpleDateFormat("M月d日", Locale.CHINA).format(Date(subscription.nextDueMs))
     }
 
-    Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)) {
+    Box(Modifier.fillMaxWidth().clickable(
+        role = Role.Button, onClick = { onClick(avatarCoordinates[0]?.journeyScreenBounds()) },
+    )) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -780,6 +830,11 @@ private fun SubscriptionCompactCard(
                 name = subscription.name,
                 active = subscription.active,
                 size = 42.dp,
+                modifier = Modifier.onGloballyPositioned {
+                    avatarCoordinates[0] = it
+                    onAvatarLayout(it)
+                }.journeyAvatarEntry(switchOrigin)
+                    .journeyPulse(pulse, pulse > 0 && switchOrigin == null),
             )
 
             Column(

@@ -1,5 +1,16 @@
 package com.bookkeeping.app.ui.screen.transactions
 
+import androidx.compose.runtime.DisposableEffect
+import com.bookkeeping.app.ui.motion.LocalReceiptRowAnchors
+
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.bookkeeping.app.ui.motion.journeyScreenBounds
+import com.bookkeeping.app.ui.motion.journeyPulse
+import com.bookkeeping.app.ui.theme.QingMotionTokens
+import com.bookkeeping.app.ui.theme.qingPressFeedback
+
 import androidx.compose.runtime.Immutable
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.getValue
@@ -76,7 +87,7 @@ fun LedgerTransactionRow(
     val model = remember(transaction, timeText) { LedgerRowUiModel.from(transaction, timeText) }
     LedgerTransactionRow(
         model, scrollTargetTransactionId, highlightedTransactionId,
-        onScrollTargetReached, onHighlightFinished, extraNote, statusBadge, onClick,
+        onScrollTargetReached, onHighlightFinished, extraNote, statusBadge, onClick = onClick,
     )
 }
 
@@ -90,8 +101,17 @@ internal fun LedgerTransactionRow(
     onHighlightFinished: (Long) -> Unit = {},
     extraNote: String? = null,
     statusBadge: Pair<String, StatusTone>? = null,
+    onAvatarPosition: ((Rect?) -> Unit)? = null,
+    returnPulse: Int = 0,
     onClick: () -> Unit,
 ) {
+    val avatarCoordinates = remember(model.id) { arrayOfNulls<LayoutCoordinates>(1) }
+    val receiptRows = LocalReceiptRowAnchors.current
+    if (onAvatarPosition != null && receiptRows != null) {
+        DisposableEffect(receiptRows, model.id) {
+            onDispose { receiptRows.unregister(model.id, avatarCoordinates[0]) }
+        }
+    }
     val category = model.category
     val type = model.type
     val sourceTag = tr(model.sourceTagKey)
@@ -132,8 +152,10 @@ internal fun LedgerTransactionRow(
                     cornerRadius = CornerRadius(14.dp.toPx()))
             }
             .then(if (bringIntoViewRequester != null) Modifier.bringIntoViewRequester(bringIntoViewRequester) else Modifier)
+            .qingPressFeedback(QingMotionTokens.rowPressedScale, hapticOnRelease = false)
             .clickable(interactionSource = null, indication = ripple(), onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onAvatarPosition?.invoke(avatarCoordinates[0]?.journeyScreenBounds())
                 onClick()
             })
             .padding(horizontal = 4.dp, vertical = 12.dp),
@@ -148,6 +170,12 @@ internal fun LedgerTransactionRow(
             size = 40.dp,
             cornerRadius = 12.dp,
             categoryKey = model.categoryKey,
+            modifier = if (onAvatarPosition == null) Modifier else Modifier
+                .onGloballyPositioned {
+                    avatarCoordinates[0] = it
+                    receiptRows?.register(model.id, it)
+                }
+                .journeyPulse(returnPulse, returnPulse > 0),
         )
         Column(
             modifier = Modifier.weight(1f),

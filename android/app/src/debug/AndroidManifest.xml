@@ -2,6 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <!-- Coexists with the original debug APK; no uninstall/data loss required. -->
-    <application android:label="无感记账·同步测试版"
+    <application android:label="${openMarginDebugAppLabel}"
         tools:replace="android:label" />
 </manifest>

@@ -1,5 +1,12 @@
 package com.bookkeeping.app.ui.screen.transactions
 
+import com.bookkeeping.app.ui.motion.receiptAvatarReturn
+
+import com.bookkeeping.app.ui.motion.journeyPulse
+
+import com.bookkeeping.app.ui.motion.LocalJourneyAvatarOrigin
+import com.bookkeeping.app.ui.motion.journeyAvatarEntry
+
 import com.bookkeeping.app.ui.navigation.LocalQingLedgerTransition
 import com.bookkeeping.app.ui.components.QingConfirmationSheet
 
@@ -573,6 +580,9 @@ private fun AmountHero(
                 category = category,
                 size = 52.dp,
                 cornerRadius = 15.dp,
+                categoryKey = entry.category,
+                modifier = Modifier.journeyAvatarEntry(LocalJourneyAvatarOrigin.current)
+                    .receiptAvatarReturn(Triple(entry.merchant, entry.merchantIconKey, entry.merchantIconPath)),
             )
             if (onAvatarClick != null) {
                 Box(
@@ -660,6 +670,7 @@ private fun FieldCard(
                         }
                         Text(
                             text = value,
+                            modifier = Modifier.journeyPulse(value, active = true),
                             fontSize = 15.sp,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,

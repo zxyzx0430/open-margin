@@ -1,5 +1,13 @@
 package com.bookkeeping.app.ui.screen.transactions
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import com.bookkeeping.app.ui.theme.rememberReduceMotion
+
+import androidx.compose.runtime.withFrameNanos
+import com.bookkeeping.app.ui.motion.journeyDrawerEntry
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -423,9 +431,16 @@ fun AddTransactionDialog(
         }
     }
 
+    // The voice sheet has already obtained final text. Do not make its handoff wait for a typing debounce.
+    LaunchedEffect(initialQuickEntry) {
+        if (initialQuickEntry.isNotBlank() && QuickEntryRule.canSubmit(initialQuickEntry)) {
+            applyQuickEntry(initialQuickEntry)
+        }
+    }
+
     // 一句话停顿约 500ms 后自动预填；清空原文不会清掉已填表单。
     LaunchedEffect(quickEntry) {
-        if (!QuickEntryRule.canSubmit(quickEntry)) return@LaunchedEffect
+        if (!QuickEntryRule.canSubmit(quickEntry) || quickEntry == initialQuickEntry) return@LaunchedEffect
         delay(500)
         applyQuickEntry(quickEntry)
     }
@@ -516,6 +531,12 @@ fun AddTransactionDialog(
             )
         },
     ) {
+        LaunchedEffect(initial?.id, initialQuickEntry) {
+            if (initial == null && initialQuickEntry.isBlank()) {
+                withFrameNanos { }
+                amountFocusRequester.requestFocus()
+            }
+        }
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -581,7 +602,7 @@ fun AddTransactionDialog(
                                 Box(contentAlignment = Alignment.CenterStart) {
                                     if (amountText.isEmpty()) {
                                         Text(
-                                            text = "0.00",
+                                            text = if (initialQuickEntry.isNotBlank()) tr("请输入金额") else "0.00",
                                             fontSize = 34.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = QingTextSecondary.copy(alpha = 0.35f),
@@ -642,10 +663,12 @@ fun AddTransactionDialog(
                 onSubmit = { raw -> applyQuickEntry(raw) },
                 previewContent = {
                     quickEntryPreview?.let { preview ->
-                        QuickEntryPreviewRow(
-                            prefill = preview,
-                            onDismiss = dismissQuickEntryPreview,
-                        )
+                        Box(Modifier.journeyDrawerEntry()) {
+                            QuickEntryPreviewRow(
+                                prefill = preview,
+                                onDismiss = dismissQuickEntryPreview,
+                            )
+                        }
                     }
                 },
                 warning = quickEntryNotice?.let {
@@ -930,12 +953,18 @@ private fun TransactionTypeSegmentedPill(
             ).forEach { (type, label) ->
                 val selected = selectedType == type
                 val activeColor = if (type == TransactionType.EXPENSE) QingExpense else QingIncome
+                val reduced = rememberReduceMotion()
+                val background by animateColorAsState(
+                    if (selected) QingSurface else Color.Transparent,
+                    animationSpec = if (reduced) snap() else tween(160),
+                    label = "entryDirection",
+                )
                 Surface(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .clickable { onSelect(type) },
                     shape = RoundedCornerShape(50),
-                    color = if (selected) QingSurface else Color.Transparent,
+                    color = background,
                     shadowElevation = if (selected) 1.dp else 0.dp,
                 ) {
                     Text(

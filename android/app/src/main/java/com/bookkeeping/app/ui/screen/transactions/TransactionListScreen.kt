@@ -1,5 +1,10 @@
 package com.bookkeeping.app.ui.screen.transactions
 
+import com.bookkeeping.app.ui.motion.JourneyFold
+
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.material3.SnackbarResult
+
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -85,6 +90,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -152,6 +158,7 @@ import com.bookkeeping.app.ui.components.AutoSizeAmountText
 import com.bookkeeping.app.ui.components.formatCny
 import com.bookkeeping.app.ui.screen.capture.CaptureReviewCard
 import com.bookkeeping.app.ui.screen.capture.CaptureReviewDialog
+import com.bookkeeping.app.ui.screen.capture.captureBookingText
 import com.bookkeeping.app.ui.screen.capture.CaptureReviewViewModel
 import com.bookkeeping.app.ui.screen.stats.AccountNormalization
 import com.bookkeeping.app.ui.screen.stats.StatsLedgerDrilldown
@@ -195,6 +202,8 @@ fun TransactionListScreen(
     reviewFocusRequest: CaptureReviewOpenRequest? = null,
     onReviewFocusConsumed: () -> Unit = {},
     onOpenDetail: (Long) -> Unit = {},
+    onLedgerDetail: ((Long, Rect?) -> Unit)? = null,
+    returnedLedgerDetail: Pair<Long, Int>? = null,
     // 账单页「发现新版本」横幅的「查看」：跳到设置页关于与更新卡片。
     onOpenUpdateSettings: () -> Unit = {},
     // 长按 FAB 达到录音阈值的落点由外部注入：RootNavigation 立刻打开录音面板并开始录音。
@@ -264,9 +273,56 @@ fun TransactionListScreen(
     var updateBannerRefresh by remember { mutableIntStateOf(0) }
     val updateInstall = rememberUpdateInstallController()
     val listState = rememberLazyListState()
+    var highestObservedId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(allTransactions, ledgerLoadState) {
+        if (ledgerLoadState != LedgerLoadState.READY) return@LaunchedEffect
+        val newest = allTransactions.maxByOrNull { it.id }
+        val previous = highestObservedId
+        highestObservedId = maxOf(previous ?: 0L, newest?.id ?: 0L)
+        if (newest != null && previous != null && newest.id > previous &&
+            newest.source in setOf("ALIPAY", "WECHAT", "BANK_SMS") &&
+            !newest.syncDeleted && newest.duplicateOfId == null &&
+            System.currentTimeMillis() - (newest.captureObservedAtMs ?: newest.timestamp) in 0L..120_000L &&
+            scrollTargetTransactionId == null && highlightedTransactionId == null
+        ) {
+            // Let the new snapshot lay out before checking whether the row is on screen.
+            delay(48)
+            if (listState.layoutInfo.visibleItemsInfo.any { it.key == "transaction:${newest.id}" }) {
+                highlightedTransactionId = newest.id
+                delay(1_400)
+                if (highlightedTransactionId == newest.id) highlightedTransactionId = null
+            }
+        }
+    }
     val titleCollapse = rememberQingTitleCollapseState(listState)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    val captureHandoff = captureReview.ledgerFeedback
+    val captureHandoffText = captureHandoff?.let { captureBookingText(it.booking.kind) }
+    val captureViewLabel = tr("查看这笔")
+    LaunchedEffect(showCaptureReview, captureHandoff?.sequence, ledgerLoadState) {
+        val feedback = captureHandoff ?: return@LaunchedEffect
+        val message = captureHandoffText ?: return@LaunchedEffect
+        if (showCaptureReview || ledgerLoadState != LedgerLoadState.READY) return@LaunchedEffect
+        val id = feedback.booking.transactionId
+        // Give Room and the lazy list time to observe the committed row. Never
+        // scroll or mutate a user's filters merely because review was closed.
+        delay(50)
+        val onScreen = id != null && listState.layoutInfo.visibleItemsInfo.any { it.key == "transaction:$id" }
+        if (onScreen) highlightedTransactionId = id
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val outcome = snackbarHostState.showSnackbar(
+                message,
+                actionLabel = captureViewLabel.takeIf { id != null },
+                withDismissAction = true,
+                duration = SnackbarDuration.Long,
+            )
+            if (outcome == SnackbarResult.ActionPerformed && id != null) onOpenDetail(id)
+        }
+        captureReviewViewModel.acknowledgeLedgerFeedback(feedback.sequence)
+    }
 
     LaunchedEffect(drilldown) {
         val request = drilldown ?: return@LaunchedEffect
@@ -612,6 +668,8 @@ fun TransactionListScreen(
                         incomeCents = if (defaultMonthHero) (currentMonthTotals?.second ?: 0L) else shownIncome,
                         monthly = defaultMonthHero || (timeFilter == LedgerTimeFilter.MONTH && exactDateFilter == null),
                         budgetCents = monthlyBudget.monthlyTotalCents,
+                        animateExpense = searchQuery.isBlank(),
+                        expenseContext = listOf(timeFilter, budgetMonth, typeFilter, categoryFilter, accountFilter, exactDateFilter),
                     )
                 } else {
                     LoadingMonthlySummaryCard()
@@ -634,7 +692,7 @@ fun TransactionListScreen(
                             contentDescription = if (statusExpanded) tr("收起") else tr("展开"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (statusExpanded) Row(
+                    JourneyFold(statusExpanded) { Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
@@ -674,13 +732,9 @@ fun TransactionListScreen(
                             )
                         }
                     }
-                }
+                } }
                 }
             }
-            }
-
-            if (!notificationListenerEnabled || !pageRecognitionEnabled) {
-                // Kept tucked inside the expandable status row instead of a loud pink banner.
             }
 
             if (siteUpdateBanner != null) {
@@ -895,7 +949,9 @@ fun TransactionListScreen(
                             onHighlightFinished = { id ->
                                 if (highlightedTransactionId == id) highlightedTransactionId = null
                             },
-                            onClick = { onOpenDetail(transaction.id) },
+                            returnPulse = returnedLedgerDetail?.takeIf { it.first == transaction.id }?.second ?: 0,
+                            onAvatarPosition = onLedgerDetail?.let { open -> { bounds -> open(transaction.id, bounds) } },
+                            onClick = { if (onLedgerDetail == null) onOpenDetail(transaction.id) },
                         )
                     }
                 }
@@ -937,6 +993,14 @@ fun TransactionListScreen(
             },
             focusRequest = dialogReviewFocus,
             viewModel = captureReviewViewModel,
+            onViewBooking = { feedback ->
+                feedback.booking.transactionId?.let { id ->
+                    captureReviewViewModel.acknowledgeLedgerFeedback(feedback.sequence)
+                    showCaptureReview = false
+                    dialogReviewFocus = null
+                    onOpenDetail(id)
+                }
+            },
         )
     }
 
@@ -987,11 +1051,17 @@ fun TransactionListScreen(
                     val inExactDateRange = exactDateFilter?.let { (start, end) ->
                         saved.timestamp >= start && saved.timestamp < end
                     } ?: true
-                    if (inExactDateRange && viewModel.isVisibleWithCurrentFilters(saved)) {
-                        scrollTargetTransactionId = saved.id
-                    }
+                    val visible = inExactDateRange && viewModel.isVisibleWithCurrentFilters(saved)
+                    if (visible) scrollTargetTransactionId = saved.id
                     snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(tr("已记录"))
+                    val feedback = if (visible) snackbarHostState.showSnackbar(tr("已记录"))
+                        else snackbarHostState.showSnackbar(
+                            tr("已记入账本，不在当前筛选中"),
+                            actionLabel = tr("查看这笔"),
+                            withDismissAction = true,
+                            duration = SnackbarDuration.Long,
+                        )
+                    if (!visible && feedback == SnackbarResult.ActionPerformed) onOpenDetail(saved.id)
                 }
             },
         )
@@ -1182,6 +1252,8 @@ private fun LedgerDayCardRow(
     highlightedTransactionId: Long?,
     onScrollTargetReached: (Long) -> Unit,
     onHighlightFinished: (Long) -> Unit,
+    onAvatarPosition: ((Rect?) -> Unit)? = null,
+    returnPulse: Int = 0,
     onClick: () -> Unit,
 ) {
     val radius = QingRadiusTokens.radiusCard
@@ -1200,6 +1272,8 @@ private fun LedgerDayCardRow(
                 highlightedTransactionId = highlightedTransactionId,
                 onScrollTargetReached = onScrollTargetReached,
                 onHighlightFinished = onHighlightFinished,
+                onAvatarPosition = onAvatarPosition,
+                returnPulse = returnPulse,
                 onClick = onClick,
             )
             if (!last) HorizontalDivider(Modifier.padding(start = 56.dp), thickness = 0.5.dp,

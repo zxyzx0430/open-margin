@@ -1,5 +1,7 @@
 package com.bookkeeping.app.ui.screen.capture
 
+import com.bookkeeping.app.ui.motion.journeyPulse
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -97,7 +99,7 @@ fun CaptureReviewCard(
                         isPending -> QingWarningContainer
                         else -> QingSurface
                     },
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(36.dp).journeyPulse(count, isPending, onFirst = true),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(

@@ -1,5 +1,15 @@
 package com.bookkeeping.app.ui.screen.budget
 
+import com.bookkeeping.app.data.budget.BudgetSettings
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import com.bookkeeping.app.ui.motion.JourneyResponse
+import com.bookkeeping.app.ui.motion.JourneyEase
+import com.bookkeeping.app.ui.motion.rememberJourneyAmount
+import com.bookkeeping.app.ui.theme.rememberReduceMotion
+
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bookkeeping.app.ui.components.rememberQingTitleCollapseState
 import com.bookkeeping.app.ui.components.QingLargeTitle
@@ -118,10 +128,15 @@ fun BudgetScreen(
     onOpenSubscriptions: (Boolean) -> Unit = {},
     viewModel: BudgetViewModel = hiltViewModel(),
 ) {
-    val budget by viewModel.budget.collectAsStateWithLifecycle()
-    val expenseByCategory by viewModel.expenseByCategory.collectAsStateWithLifecycle()
-    val summary by viewModel.summary.collectAsStateWithLifecycle()
     val selectedMonth by viewModel.selectedMonth.collectAsStateWithLifecycle()
+    val snapshot by viewModel.monthSnapshot.collectAsStateWithLifecycle()
+    val currentSnapshot = snapshot?.takeIf { it.month == selectedMonth }
+    val monthReady = currentSnapshot != null
+    val budget = currentSnapshot?.settings ?: BudgetSettings()
+    val expenseByCategory = currentSnapshot?.expenseByCategory.orEmpty()
+    val summary = currentSnapshot?.summary ?: remember(selectedMonth) {
+        BudgetCalculations.summary(selectedMonth, 0L, 0L)
+    }
     val previousMonthReference by viewModel.previousMonthExpenseReference.collectAsStateWithLifecycle()
     val monthlyLockedSubscriptionCents by viewModel.monthlyLockedSubscriptionCents.collectAsStateWithLifecycle()
     val previousMonthExpenseCents = previousMonthReference
@@ -177,6 +192,7 @@ fun BudgetScreen(
             item(key = "budget_summary") {
                 BudgetSummaryCard(
                     summary = summary,
+                    monthReady = monthReady,
                     isCurrentMonth = isCurrentMonth,
                     isFutureMonth = isFutureMonth,
                     monthlyLockedSubscriptionCents = monthlyLockedSubscriptionCents,
@@ -222,7 +238,9 @@ fun BudgetScreen(
 
             item(key = "category_list") {
                 val rows = TransactionCategory.entries.filter { it in budget.perCategory }
-                if (rows.isEmpty()) {
+                if (!monthReady) {
+                    Text(tr("正在加载预算…"), color = QingTextSecondary)
+                } else if (rows.isEmpty()) {
                     Text(
                         text = tr("还没有分类预算，点击上方“添加分类”开始。"),
                         style = MaterialTheme.typography.bodySmall,
@@ -388,6 +406,7 @@ private fun MonthSelector(
 @Composable
 private fun BudgetSummaryCard(
     summary: BudgetSummary,
+    monthReady: Boolean,
     isCurrentMonth: Boolean,
     isFutureMonth: Boolean,
     monthlyLockedSubscriptionCents: Long,
@@ -398,9 +417,26 @@ private fun BudgetSummaryCard(
     val ratio = summary.usedRatio.coerceIn(0f, 1f)
     val over = summary.spentCents > summary.budgetCents && hasBudget
     val colors = qingColors
+    val reduced = rememberReduceMotion()
+    var previousReadySummary by remember { mutableStateOf<BudgetSummary?>(null) }
+    androidx.compose.runtime.SideEffect { if (monthReady) previousReadySummary = summary }
+    val motionSummary = if (monthReady) summary else previousReadySummary
+    val motionRatio = motionSummary?.usedRatio?.coerceIn(0f, 1f) ?: 0f
+    val progress by animateFloatAsState(
+        targetValue = motionRatio,
+        animationSpec = if (reduced) snap() else tween(JourneyResponse, easing = JourneyEase),
+        label = "budgetTotalProgress",
+    )
+    val exactAmount = motionSummary?.let { kotlin.math.abs(it.remainingCents) } ?: 0L
+    val amountPhase = motionSummary?.remainingCents?.let { it < 0L }
+    val displayedAmount = rememberJourneyAmount(exactAmount, context = amountPhase)
 
     WalletCardSurface(hero = true, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(20.dp)) {
+            if (!monthReady) {
+                Text(tr("正在加载预算…"), style = MaterialTheme.typography.titleMedium, color = colors.textSecondary)
+                return@Column
+            }
             if (!hasBudget) {
                 Text(
                     text = if (isCurrentMonth) tr("本月还没有预算") else tr("该月还没有预算"),
@@ -429,14 +465,14 @@ private fun BudgetSummaryCard(
             )
             Spacer(Modifier.height(4.dp))
             AutoSizeAmountText(
-                text = formatCny(if (over) summary.spentCents - summary.budgetCents else summary.remainingCents),
+                text = formatCny(if (reduced) exactAmount else displayedAmount),
                 style = QingTypeTokens.heroAmount,
                 fontWeight = FontWeight.Bold,
                 color = if (over) colors.semanticExpense else colors.textPrimary,
             )
             Spacer(Modifier.height(14.dp))
             LinearProgressIndicator(
-                progress = { ratio },
+                progress = { if (reduced) ratio else progress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(4.dp)
@@ -587,8 +623,14 @@ private fun CategoryBudgetRow(
                 )
             }
         }
+        val reduced = rememberReduceMotion()
+        val displayedProgress by animateFloatAsState(
+            targetValue = ratio.coerceIn(0f, 1f),
+            animationSpec = if (reduced) snap() else tween(JourneyResponse, easing = JourneyEase),
+            label = "budgetCategoryProgress",
+        )
         LinearProgressIndicator(
-            progress = { ratio.coerceIn(0f, 1f) },
+            progress = { if (reduced) ratio.coerceIn(0f, 1f) else displayedProgress },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp)

@@ -2,6 +2,10 @@ package com.bookkeeping.app.ui.screen.capture
 
 import android.graphics.BitmapFactory
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -87,6 +91,7 @@ import com.bookkeeping.app.ui.theme.QingText
 import com.bookkeeping.app.ui.theme.QingTextSecondary
 import com.bookkeeping.app.ui.theme.QingWarning
 import com.bookkeeping.app.ui.theme.QingWarningContainer
+import com.bookkeeping.app.ui.theme.rememberReduceMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -99,8 +104,14 @@ fun CaptureReviewDialog(
     onDismiss: () -> Unit,
     focusRequest: CaptureReviewOpenRequest? = null,
     viewModel: CaptureReviewViewModel = hiltViewModel(),
+    onViewBooking: ((CaptureLedgerFeedback) -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsState()
+    val reduceMotion = rememberReduceMotion()
+    val displayRows = remember(state.pending, state.departures, reduceMotion) {
+        captureReviewRows(state.pending, if (reduceMotion) emptyList() else state.departures)
+    }
+    val activeIds = remember(state.pending) { state.pending.mapTo(hashSetOf()) { it.candidateId } }
     // 预览只记「当前打开哪张原图」，不再顺手把列表那张 1/4 缩小的位图传下去：
     // 传输略图等于把模糊放大，用户点开是要看清商户名的。
     var previewState by remember { mutableStateOf(CaptureImagePreviewState()) }
@@ -109,15 +120,15 @@ fun CaptureReviewDialog(
     var highlightedCandidateId by remember { mutableStateOf<String?>(null) }
     var handledFocusSequence by remember { mutableStateOf<Long?>(null) }
     // 从通知点进来时，列表可能很长：滚到那一笔并短暂高亮，别让用户自己找。
-    LaunchedEffect(focusRequest, state.pending) {
+    LaunchedEffect(focusRequest, displayRows) {
         val request = focusRequest ?: return@LaunchedEffect
-        if (handledFocusSequence == request.sequence) return@LaunchedEffect
-        val index = state.pending.indexOfFirst { it.candidateId == request.candidateId }
+        if (handledFocusSequence == request.sequence || request.candidateId !in activeIds) return@LaunchedEffect
+        val index = displayRows.indexOfFirst { it.candidateId == request.candidateId }
         // 已经记入/忽略的候选不在列表里：照常打开弹窗，只是没有可聚焦的卡。
         if (index < 0) return@LaunchedEffect
-        pendingListState.animateScrollToItem(index)
-        highlightedCandidateId = request.candidateId
         handledFocusSequence = request.sequence
+        if (reduceMotion) pendingListState.scrollToItem(index) else pendingListState.animateScrollToItem(index)
+        highlightedCandidateId = request.candidateId
     }
     LaunchedEffect(highlightedCandidateId) {
         val id = highlightedCandidateId ?: return@LaunchedEffect
@@ -163,6 +174,7 @@ fun CaptureReviewDialog(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.background,
         ) {
+            Box {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -336,7 +348,7 @@ fun CaptureReviewDialog(
                             }
                         }
                     }
-                } else if (state.pending.isEmpty()) {
+                } else if (displayRows.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -354,15 +366,23 @@ fun CaptureReviewDialog(
                         modifier = Modifier.weight(1f),
                         state = pendingListState,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 62.dp),
                     ) {
-                        items(state.pending, key = { it.candidateId }) { candidate ->
+                        items(displayRows, key = { it.candidateId }) { candidate ->
+                            val isActive = candidate.candidateId in activeIds
+                            AnimatedVisibility(
+                                visible = isActive,
+                                exit = fadeOut(tween(CAPTURE_EXIT_MILLIS)) +
+                                    shrinkVertically(tween(CAPTURE_EXIT_MILLIS)),
+                            ) {
                             CaptureCandidateCard(
                                 candidate = candidate,
-                                busy = state.busy || candidate.candidateId in state.busyIds,
+                                busy = !isActive || state.busy || candidate.candidateId in state.busyIds,
+                                approving = isActive && candidate.candidateId in state.approvingIds,
                                 highlighted = candidate.candidateId == highlightedCandidateId,
                                 onOpenPreview = {
                                     // 只记路径；位图由预览自己按这个路径读原图。
-                                    previewState = previewState.onThumbnailTapped(
+                                    if (isActive) previewState = previewState.onThumbnailTapped(
                                         screenshotPath = candidate.screenshotPath,
                                         hasThumbnail = true,
                                     )
@@ -372,9 +392,39 @@ fun CaptureReviewDialog(
                                 },
                                 onIgnore = { viewModel.ignore(candidate) },
                             )
+                            }
                         }
                     }
                 }
+            }
+            if (!state.showingIgnored && !confirmIgnoreAll && state.message == null) {
+                state.ledgerFeedback?.let { feedback ->
+                    Surface(
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = QingPrimaryContainer,
+                        shadowElevation = 2.dp,
+                    ) {
+                        Row(
+                            Modifier.padding(start = 12.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                captureBookingText(feedback.booking.kind),
+                                modifier = Modifier.weight(1f).padding(vertical = 10.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = QingPrimaryDeep,
+                            )
+                            if (feedback.booking.transactionId != null && onViewBooking != null) {
+                                TextButton(onClick = { onViewBooking(feedback) }) { Text(tr("查看这笔")) }
+                            }
+                            IconButton(onClick = { viewModel.acknowledgeLedgerFeedback(feedback.sequence) }) {
+                                Icon(Icons.Filled.Close, contentDescription = tr("关闭"))
+                            }
+                        }
+                    }
+                }
+            }
             }
         }
     }
@@ -394,6 +444,7 @@ private fun CaptureCandidateCard(
     candidate: CaptureCandidate,
     busy: Boolean,
     highlighted: Boolean = false,
+    approving: Boolean = false,
     onOpenPreview: () -> Unit,
     onApprove: (String, TransactionCategory, String?, Boolean, String) -> Unit,
     onIgnore: () -> Unit,
@@ -789,11 +840,18 @@ private fun CaptureCandidateCard(
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = QingPrimary),
                 ) {
-                    Text(tr("记入账本"))
+                    Text(if (approving) tr("正在保存…") else tr("记入账本"))
                 }
             }
         }
     }
+}
+
+@Composable
+internal fun captureBookingText(kind: CaptureBookingKind): String = when (kind) {
+    CaptureBookingKind.INSERTED -> tr("已记入账本")
+    CaptureBookingKind.MERGED -> tr("已并入原账单，未增加新账单")
+    CaptureBookingKind.EXISTING -> tr("这笔记录已存在，已从待确认中移除")
 }
 
 @Composable

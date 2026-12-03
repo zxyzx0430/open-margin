@@ -7,6 +7,19 @@ import org.junit.Test
 
 class EnglishUiTextTest {
     @Test
+    fun motionPreviewFeedbackLabelsTranslate() {
+        val expected = mapOf(
+            "正在加载预算…" to "Loading budget…",
+            "仅在清衡标记，未替你取消服务" to "Marked in Open Margin only. The service has not been canceled.",
+            "标记后在日历和到期提醒中突出显示" to "Highlights this subscription in the calendar and renewal reminders.",
+            "请输入金额" to "Enter an amount",
+            "已记入账本，不在当前筛选中" to "Saved to the ledger, outside the current filter.",
+            "查看这笔" to "View transaction",
+        )
+        expected.forEach { (key, value) -> assertEquals(value, EnglishUiText.translate(key)) }
+    }
+
+    @Test
     fun webDavAndCategoryLabelsTranslate() {
         val expected = mapOf(
             "WebDAV 备份目录地址" to "WebDAV backup folder URL",
