@@ -386,6 +386,14 @@ object ScreenshotPageInterpreter {
             return it
         }
 
+        // A transfer opened from the chat bubble becomes a full detail page with a
+        // close button and back arrow, which is not a page shape the chat-bubble
+        // consolidator can read: it needs two opposite-side bubbles that a detail
+        // page does not have. The page itself prints the settled facts (amount,
+        // 转账时间 / 收款时间, 转账单号), so it is parsed on its own terms instead of
+        // being dropped as "no transaction fields".
+        parseWechatTransferDetail(content, platform, capturedAtMs, timeZone)?.let { return it }
+
         val segments = if (serviceStream) splitServiceStream(content) else splitSegments(content)
         if (segments.isEmpty()) {
             return ScreenshotPageEvidence(
@@ -2064,6 +2072,130 @@ object ScreenshotPageInterpreter {
     }
 
     /** Parse WeChat `零钱明细` wallet ledger list rows (signed amounts without `¥`, `零钱余额...` ignored). */
+    /**
+     * A WeChat transfer detail page: the page you land on after tapping a transfer
+     * in the chat. It is an app screen, not a chat, so it has no bubbles and no
+     * left/right side to decide the direction from.
+     *
+     * Everything needed is printed on the page:
+     *   `转账-来自<name>` / `转账-转给<name>`  → direction and counterparty
+     *   `+90.00` / `-90.00`                    → amount (the + / - is explicit)
+     *   `转账时间 2026年12月1日 11:55:20`       → the real event time
+     *   `转账单号 <digits>`                     → a stable identity for dedup
+     *
+     * The event time must come from the page. Falling back to the capture time
+     * would stamp a three-day-old transfer as today, which is exactly the bug this
+     * parser exists to prevent; when the page carries no readable time the draft is
+     * still produced but downgraded to review instead of being booked blind.
+     *
+     * Returns null when the page is not a transfer detail page, so the caller can
+     * keep trying its other shapes.
+     */
+    private fun parseWechatTransferDetail(
+        content: List<TextBlock>,
+        platform: String,
+        capturedAtMs: Long,
+        timeZone: TimeZone,
+    ): ScreenshotPageEvidence? {
+        if (platform != CaptureCandidate.PLATFORM_WECHAT) return null
+        val texts = content.map { it.text.trim() }
+        // The detail page is identified by its own field labels, not by the word
+        // 转账 alone: chat bubbles and wallet rows also say 转账.
+        val hasTransferTime = texts.any { it.startsWith("转账时间") }
+        val hasReceivedTime = texts.any { it.startsWith("收款时间") }
+        val hasOrderNo = texts.any { it.startsWith("转账单号") }
+        if (!hasOrderNo || !(hasTransferTime || hasReceivedTime)) return null
+        // A list page also mentions 转账 rows; its shape is a stack of +/- amounts
+        // with no field labels, so it never reaches here. Guard the reverse anyway.
+        if (texts.any { it == "筛选交易" || it == "查找交易" }) return null
+
+        val header = texts.firstOrNull { it.startsWith("转账-来自") || it.startsWith("转账-转给") }
+        val headerDirection = when {
+            header == null -> null
+            header.startsWith("转账-来自") -> CaptureCandidate.DIRECTION_INCOME
+            else -> CaptureCandidate.DIRECTION_EXPENSE
+        }
+        val counterparty = header
+            ?.removePrefix("转账-来自")
+            ?.removePrefix("转账-转给")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+        // The amount on this page is a bare signed number (`+90.00` / `-90.00`).
+        // A leading sign is authoritative; an unsigned amount keeps the header's
+        // direction when there is one.
+        val amountBlock = content.firstOrNull { block ->
+            val t = block.text.trim()
+            Regex("""^[+-]\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?$""").matches(t) ||
+                Regex("""^[¥￥]\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?$""").matches(t)
+        }
+        val amountText = amountBlock?.text?.trim() ?: return null
+        val cents = centsOf(amountText.removePrefix("+").removePrefix("-").trim().removePrefix("¥").removePrefix("￥").trim())
+            ?: return null
+        if (cents <= 0L) return null
+        val direction = when {
+            amountText.startsWith("+") -> CaptureCandidate.DIRECTION_INCOME
+            amountText.startsWith("-") -> CaptureCandidate.DIRECTION_EXPENSE
+            headerDirection != null -> headerDirection
+            else -> return null
+        }
+
+        // The page prints the settlement time; read it, never substitute the capture
+        // moment. 收款时间 is preferred for an incoming transfer because that is when
+        // the money actually landed.
+        val timeLine = texts.firstOrNull { it.startsWith(if (direction == CaptureCandidate.DIRECTION_INCOME) "收款时间" else "转账时间") }
+            ?: texts.firstOrNull { it.startsWith("转账时间") || it.startsWith("收款时间") }
+        val eventTimeMs = timeLine?.let { line ->
+            val raw = line.substringAfter("时间").trim()
+            eventTimeOf(raw, capturedAtMs, timeZone)
+        }
+
+        val orderNo = texts.firstOrNull { it.startsWith("转账单号") }
+            ?.substringAfter("转账单号")
+            ?.trim()
+            ?.takeIf { it.length >= 8 }
+
+        val draft = TransactionDraft(
+            index = 0,
+            amountCents = cents,
+            amountUnambiguous = true,
+            direction = direction,
+            // The sign (or the 来自/转给 header) states it; it is never inferred.
+            directionExplicit = true,
+            kind = CaptureCandidate.KIND_TRANSFER,
+            completionStatus = CaptureCandidate.COMPLETION_COMPLETED,
+            // 已转入零钱通 / 已收款 / 已存入 is the settlement proof this page shape
+            // prints; a page with only the field labels does not prove completion.
+            completionExplicit = texts.any {
+                it.contains("已转入") || it.contains("已收款") || it.contains("已存入")
+            },
+            merchantCandidates = listOfNotNull(counterparty),
+            orderId = orderNo,
+            eventTimeMs = eventTimeMs,
+            pageIdentity = "wechat:$PAGE_DETAIL:transfer:$cents:${noiseKey(counterparty)}${
+                if (orderNo != null) ":$orderNo" else ""
+            }",
+            supportedPaymentPage = true,
+            reason = if (eventTimeMs == null) {
+                "transfer detail page; time not printed, needs confirmation"
+            } else {
+                "settled wechat transfer detail page"
+            },
+            reviewRequirement = if (eventTimeMs == null) {
+                ReviewRequirement.TRANSFER_TIME_UNCONFIRMED
+            } else {
+                ReviewRequirement.NONE
+            },
+        )
+        return ScreenshotPageEvidence(
+            platform = CaptureCandidate.PLATFORM_WECHAT,
+            pageType = PAGE_DETAIL,
+            transactionLike = true,
+            drafts = listOf(draft),
+            reason = "parsed",
+        )
+    }
+
     private fun parseWechatWalletLedger(
         content: List<TextBlock>,
         capturedAtMs: Long,
