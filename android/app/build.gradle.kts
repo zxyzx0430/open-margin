@@ -7,18 +7,18 @@ plugins {
 }
 
 android {
-    namespace = "com.bookkeeping.app"
+    namespace = "com.qingheng.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.bookkeeping.app"
+        applicationId = "com.qingheng.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 67
+        versionCode = 69
         // 注意：不要往 versionName 里塞 sha。ReleaseVersion 会用版本号解析
         // 「v1.48.4」这类 tag，带后缀会直接让版本比较全部失效（已踩过）。
         // 构建标识走独立的 BUILD_STAMP，只用于验收时人眼对号。
-        versionName = "1.48.6"
+        versionName = "1.48.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["openMarginProfileable"] = "false"
@@ -180,9 +180,9 @@ val blindEvalManifest = providers.gradleProperty("blindEvalManifest")
 val blindEvalOut = providers.gradleProperty("blindEvalOut")
 val stressEvalOut = providers.gradleProperty("stressEvalOut")
 tasks.withType<Test>().configureEach {
-    val evaluator = "com.bookkeeping.app.eval.OpenMarginEvalRunnerTest"
-    val blindEvaluator = "com.bookkeeping.app.eval.OpenMarginBlindEvalTest"
-    val stressEvaluator = "com.bookkeeping.app.eval.OpenMarginStressEvalTest"
+    val evaluator = "com.qingheng.app.eval.OpenMarginEvalRunnerTest"
+    val blindEvaluator = "com.qingheng.app.eval.OpenMarginBlindEvalTest"
+    val stressEvaluator = "com.qingheng.app.eval.OpenMarginStressEvalTest"
     require(listOf(evalReportOut.isPresent, blindEvalManifest.isPresent, stressEvalOut.isPresent).count { it } <= 1) { "Evaluation modes must be separate" }
     if (!stressEvalOut.isPresent || name != "testDebugUnitTest") filter.excludeTestsMatching(stressEvaluator)
     if (name == "testDebugUnitTest" && evalReportOut.isPresent) {

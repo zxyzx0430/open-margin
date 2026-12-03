@@ -1,0 +1,307 @@
+[
+ {
+  "file": "ui/components/MonthPickerDialog.kt",
+  "line": 165,
+  "text": "${month}月"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportMapping.kt",
+  "line": 257,
+  "text": "单号 $it"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportMapping.kt",
+  "line": 261,
+  "text": "分类 $it"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportMapping.kt",
+  "line": 296,
+  "text": "$duplicateMessage，可补齐"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 735,
+  "text": "账单：新增 ${result.insertedTransactions} 笔，跳过 ${result.skippedDuplicateTransactions} 笔重复"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 743,
+  "text": "订阅：新增 ${result.insertedSubscriptions} 项，更新 ${result.updatedSubscriptions} 项"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 751,
+  "text": "预算：补齐 ${result.restoredBudgetMonths} 个月"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 759,
+  "text": "分类规则：补齐 ${result.restoredMerchantRules} 条"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 767,
+  "text": "偏好设置：应用 ${result.restoredSettingsCount} 项"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 775,
+  "text": "票据原图：恢复 ${result.restoredEvidenceCount} 张"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 859,
+  "text": "备份时间：$dateText · 应用版本 v${preview.manifest.appVersion}"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 872,
+  "text": "预计新增 ${preview.newTransactionCount} 笔 · 跳过 ${preview.duplicateTransactionCount} 笔重复"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 886,
+  "text": "预计新增 ${preview.newTransactionCount} 笔 · 重复 ${preview.duplicateTransactionCount} 笔"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 899,
+  "text": "新增 ${preview.newSubscriptionCount} · 更新 ${preview.updatedSubscriptionCount} · 已有 ${preview.duplicateSubscriptionCount}"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 912,
+  "text": "${preview.budgetMonthCount} 个月配置"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 925,
+  "text": "${preview.merchantRuleCount} 条规则"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 938,
+  "text": "${preview.settingsCount} 项配置"
+ },
+ {
+  "file": "ui/screen/billimport/BillImportScreen.kt",
+  "line": 954,
+  "text": "新增 ${preview.newEvidenceFileCount} / 共 ${preview.evidenceFileCount} 张"
+ },
+ {
+  "file": "ui/screen/billimport/FullBackupViewModel.kt",
+  "line": 96,
+  "text": "完整备份已导出（${manifest.transactionCount} 笔账单 · ${manifest.subscriptionCount} 项订阅"
+ },
+ {
+  "file": "ui/screen/billimport/FullBackupViewModel.kt",
+  "line": 98,
+  "text": " · ${manifest.evidenceCount} 张原图"
+ },
+ {
+  "file": "ui/screen/billimport/WebDavBackupViewModel.kt",
+  "line": 157,
+  "text": "连接成功，网盘里已有 $count 份清衡备份"
+ },
+ {
+  "file": "ui/screen/billimport/WebDavBackupViewModel.kt",
+  "line": 189,
+  "text": "备份成功（${manifest.transactionCount} 笔账单 · 自动保留最近 10 份）"
+ },
+ {
+  "file": "ui/screen/billimport/WebDavBackupViewModel.kt",
+  "line": 296,
+  "text": "恢复完成：新增 ${result.insertedTransactions} 笔账单 · 跳过 ${result.skippedDuplicateTransactions} 笔重复"
+ },
+ {
+  "file": "ui/screen/capture/CaptureReviewDialog.kt",
+  "line": 145,
+  "text": "确认将当前 ${state.pending.size} 条待确认记录全部移入「已忽略」吗？之后仍可在「已忽略」列表中找回。"
+ },
+ {
+  "file": "ui/screen/capture/CaptureReviewMapping.kt",
+  "line": 166,
+  "text": "${sourceLabel}退款"
+ },
+ {
+  "file": "ui/screen/capture/CaptureReviewMapping.kt",
+  "line": 167,
+  "text": "${sourceLabel}转账"
+ },
+ {
+  "file": "ui/screen/capture/CaptureReviewMapping.kt",
+  "line": 168,
+  "text": "${sourceLabel}红包"
+ },
+ {
+  "file": "ui/screen/capture/CaptureReviewMapping.kt",
+  "line": 169,
+  "text": "${sourceLabel}提现"
+ },
+ {
+  "file": "ui/screen/capture/CaptureReviewViewModel.kt",
+  "line": 316,
+  "text": "已忽略 $ignoredCount 条待确认记录，可在已忽略中找回"
+ },
+ {
+  "file": "ui/screen/diagnostics/TransactionDiagnosticsScreen.kt",
+  "line": 1266,
+  "text": "收起原始内容（${rawText.length} 字）"
+ },
+ {
+  "file": "ui/screen/diagnostics/TransactionDiagnosticsScreen.kt",
+  "line": 1268,
+  "text": "原始内容（${rawText.length} 字）"
+ },
+ {
+  "file": "ui/screen/diagnostics/TransactionDiagnosticsScreen.kt",
+  "line": 1338,
+  "text": "本次导出将包含: 文本 ${tick(includeRawText)}  坐标 ✓  截图 ${tick(includeScreenshot)}"
+ },
+ {
+  "file": "ui/screen/stats/DailyBarChart.kt",
+  "line": 112,
+  "text": "，最高 ${dayText(it.day)} ${formatCny(it.totalCents)}"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 813,
+  "text": "展开其余 $remainingCount 个账户"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 876,
+  "text": "已从历史账单探测到 $recurringCandidateCount 项疑似周期扣费，管理后即可折算月均固定成本并预测 12 个月续费峰值。"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 922,
+  "text": "从历史账单自动发现（$recurringCandidateCount）"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 1007,
+  "text": "${state.activeCount} 项"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 1212,
+  "text": "已标记 $pendingCancelCount 项准备取消，退订后每月可省 ${formatCny(monthlySavingsCents)}"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 1348,
+  "text": "${item.label}（${item.count} 项）"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 1355,
+  "text": "${formatCny(item.monthlyCnyCents)}/月 · "
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 1440,
+  "text": "峰值 ${peakMonth.year}年${peakMonth.month}月"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 1483,
+  "text": "${selectedPoint.year}年${selectedPoint.month}月 · ${selectedPoint.occurrenceCount} 笔续费"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 2186,
+  "text": "$month 月"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 2812,
+  "text": "${year}年${month}月"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 2830,
+  "text": "${date.month}月${date.day}日"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 2840,
+  "text": "${year}年"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 2843,
+  "text": "${month}月"
+ },
+ {
+  "file": "ui/screen/stats/StatsScreen.kt",
+  "line": 2872,
+  "text": "${parts.month}月${day}日"
+ },
+ {
+  "file": "ui/screen/subscriptions/EditSubscriptionSheet.kt",
+  "line": 372,
+  "text": "约折合人民币 ${formatCny(previewCnyCents)}"
+ },
+ {
+  "file": "ui/screen/subscriptions/EditSubscriptionSheet.kt",
+  "line": 556,
+  "text": "提前 $notifyDaysBefore 天发送本地通知"
+ },
+ {
+  "file": "ui/screen/subscriptions/SubscriptionDetailSheet.kt",
+  "line": 212,
+  "text": "原价 ${formatSubscriptionOriginalCurrency(subscription.amountCents, subscription.currency)}"
+ },
+ {
+  "file": "ui/screen/subscriptions/SubscriptionDetailSheet.kt",
+  "line": 243,
+  "text": "下次扣款 $dueDateLabel"
+ },
+ {
+  "file": "ui/screen/subscriptions/SubscriptionDetailSheet.kt",
+  "line": 254,
+  "text": "近一年已匹配 ${historyStats.matchCount} 笔 · 累计 ${formatSmartCny(historyStats.totalCnyCents)}"
+ },
+ {
+  "file": "ui/screen/subscriptions/SubscriptionDetailSheet.kt",
+  "line": 299,
+  "text": "扣款前 ${subscription.notifyDaysBefore} 天发送本地通知"
+ },
+ {
+  "file": "ui/screen/subscriptions/SubscriptionDetailSheet.kt",
+  "line": 346,
+  "text": "备注：${subscription.note}"
+ },
+ {
+  "file": "ui/screen/subscriptions/SubscriptionDetailSheet.kt",
+  "line": 547,
+  "text": "${days} 天"
+ },
+ {
+  "file": "ui/screen/subscriptions/SubscriptionsManageScreen.kt",
+  "line": 529,
+  "text": "发现 $count 项疑似自动续费"
+ },
+ {
+  "file": "ui/screen/subscriptions/SubscriptionsManageScreen.kt",
+  "line": 658,
+  "text": "最近扣款：${dateFmt.format(Date(candidate.lastSeenMs))}"
+ },
+ {
+  "file": "ui/screen/subscriptions/SubscriptionsManageScreen.kt",
+  "line": 666,
+  "text": "共命中 ${candidate.occurrences} 笔 · $datesText"
+ },
+ {
+  "file": "ui/screen/subscriptions/SubscriptionsManageScreen.kt",
+  "line": 894,
+  "text": "原价 ${formatSubscriptionOriginalCurrency(subscription.amountCents, subscription.currency)}"
+ },
+ {
+  "file": "ui/screen/transactions/TransactionListScreen.kt",
+  "line": 1498,
+  "text": "${request.year}年"
+ }
+]

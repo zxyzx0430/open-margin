@@ -1,6 +1,6 @@
 package com.google.android.accessibility.selecttospeak
 
-import com.bookkeeping.app.notification.accessibility.PageRecognitionService
+import com.qingheng.app.notification.accessibility.PageRecognitionService
 
 /**
  * WeChat success-page compatibility entry, opt-in only.
