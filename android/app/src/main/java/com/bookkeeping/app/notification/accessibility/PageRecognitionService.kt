@@ -72,6 +72,62 @@ open class PageRecognitionService : AccessibilityService() {
     private var lastVisitKey: String? = null
     private var visitId: String? = null
     private var lastVisitAtMs = 0L
+    /**
+     * Set while a screenshot request is in flight. `takeScreenshot*` can deliver
+     * neither callback on some OEM ROMs, which used to leave `capturing` true
+     * forever and swallow every later page event.
+     */
+    private var screenshotStartedAtMs = 0L
+    private var screenshotFinished = true
+    private var screenshotAttemptId: String? = null
+
+    /**
+     * Give the capture gate back if a screenshot callback never arrives.
+     *
+     * `AccessibilityService.takeScreenshot*` documents no timeout; on some OEM
+     * ROMs neither `onSuccess` nor `onFailure` is delivered. Without this the
+     * gate stays closed, every later page event is deferred, and the user sees
+     * "自动记账什么都记不到" until the process dies.
+     */
+    private fun armScreenshotWatchdog(attemptId: String, startedAtMs: Long) {
+        screenshotStartedAtMs = startedAtMs
+        screenshotFinished = false
+        screenshotAttemptId = attemptId
+        mainHandler.postDelayed(
+            {
+                if (ScreenshotTimeoutPolicy.shouldAbandon(
+                        nowMs = SystemClock.elapsedRealtime(),
+                        startedAtMs = screenshotStartedAtMs,
+                        timeoutMs = ScreenshotTimeoutPolicy.DEFAULT_TIMEOUT_MS,
+                        finished = screenshotFinished,
+                    )
+                ) {
+                    screenshotFinished = true
+                    ServiceHealthLog.record(
+                        applicationContext,
+                        ServiceHealthLog.CHANNEL_ACCESSIBILITY,
+                        "screenshot_timeout",
+                        "screenshot callback never arrived",
+                        "attempt=${screenshotAttemptId.orEmpty()}",
+                    )
+                    scope.launch {
+                        repository.recordDiagnostic(
+                            attemptId = attemptId,
+                            stage = TransactionDiagnostics.STAGE_CAPTURE,
+                            result = TransactionDiagnostics.RESULT_FAILURE,
+                            details = "Screenshot callback timed out",
+                        )
+                    }
+                    finishCapture()
+                }
+            },
+            ScreenshotTimeoutPolicy.DEFAULT_TIMEOUT_MS,
+        )
+    }
+
+    private fun markScreenshotFinished() {
+        screenshotFinished = true
+    }
 
     private fun resetPageVisit() {
         lastVisitKey = null
@@ -584,10 +640,12 @@ open class PageRecognitionService : AccessibilityService() {
                     finishCapture()
                     return@launch
                 }
+                armScreenshotWatchdog(attemptId, requestedAt)
                 takeScreenshotCompat(
                     windowId,
                     object : AccessibilityService.TakeScreenshotCallback {
                         override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                            markScreenshotFinished()
                             val receivedAt = SystemClock.elapsedRealtime()
                             val bitmap = runCatching { screenshotToBitmap(screenshot) }.getOrNull()
                             val convertedAt = SystemClock.elapsedRealtime()
@@ -868,6 +926,7 @@ open class PageRecognitionService : AccessibilityService() {
                         }
 
                         override fun onFailure(errorCode: Int) {
+                            markScreenshotFinished()
                             ServiceHealthLog.record(
                                 applicationContext, ServiceHealthLog.CHANNEL_ACCESSIBILITY, "ocr_timing",
                                 "OCR screenshot capture failed",
@@ -1002,10 +1061,12 @@ open class PageRecognitionService : AccessibilityService() {
                         null, allowAuto, contextText, diagnosticAttemptId = attemptId)
                     return@launch
                 }
+                armScreenshotWatchdog(attemptId, SystemClock.elapsedRealtime())
                 takeScreenshotCompat(
                     windowId,
                     object : AccessibilityService.TakeScreenshotCallback {
                         override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                            markScreenshotFinished()
                             val bitmap = runCatching { screenshotToBitmap(screenshot) }.getOrNull()
                             val bytes = bitmap?.let(::compressScreenshot)
                             if (bitmap == null || bytes == null) {
@@ -1036,6 +1097,7 @@ open class PageRecognitionService : AccessibilityService() {
                         }
 
                         override fun onFailure(errorCode: Int) {
+                            markScreenshotFinished()
                             recordScreenshotFallback(errorCode)
                             scope.launch {
                                 repository.recordDiagnostic(
