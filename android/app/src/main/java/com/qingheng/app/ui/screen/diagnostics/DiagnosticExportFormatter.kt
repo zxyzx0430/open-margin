@@ -382,7 +382,7 @@ internal object DiagnosticExportFormatter {
                             "stage=${event.stage}/${event.result}",
                     )
                     val dump = event.geometryDump.orEmpty()
-                    val rendered = if (includeRawText) dump else redactGeometryDump(dump)
+                    val rendered = if (includeRawText) dump else stripGeometryDump(dump)
                     rendered.lineSequence().forEach { line ->
                         appendLine(if (line.isBlank()) "" else "  $line")
                     }
@@ -465,7 +465,7 @@ internal object DiagnosticExportFormatter {
     )
 
     /**
-     * Remove OCR row text while keeping rectangles, groups and verdicts.
+     * Strip OCR row text while keeping rectangles, groups and verdicts.
      *
      * The dump's row shape is `#0 "text" (l,t)-(r,b)`, and PaymentCardTrace
      * replaces a quote inside the text with `'`, so each quoted span is exactly
@@ -475,7 +475,7 @@ internal object DiagnosticExportFormatter {
      * The placeholder says 已移除, not 已脱敏: the characters never reach the
      * file, so a reader must not expect a masked copy to exist somewhere.
      */
-    internal fun redactGeometryDump(dump: String): String =
+    internal fun stripGeometryDump(dump: String): String =
         Regex("\"([^\"]*)\"").replace(dump) { match ->
             "\"[已移除 ${match.groupValues[1].length} 字]\""
         }

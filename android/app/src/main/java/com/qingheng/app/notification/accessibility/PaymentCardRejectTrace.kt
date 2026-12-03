@@ -211,8 +211,8 @@ data class PaymentCardTrace(
 
     /**
      * One OCR row, flattened to a single line and clipped. Quotes become `'`
-     * because the export redaction walks the `"..."` markers; a quote inside the
-     * text would otherwise break that boundary.
+     * because the exporter walks these `"..."` markers when it strips row
+     * text; a quote inside the text would otherwise break that boundary.
      */
     private fun dumpText(text: String): String {
         val flat = text.replace('\n', ' ').replace('\r', ' ').replace('"', '\'').trim()
