@@ -230,6 +230,11 @@ fun SettingsScreen(
         mutableStateOf(endpointHost(syncPrefs.getString("url", "")))
     }
     var detailDialog by rememberSaveable { mutableStateOf<String?>(null) }
+    // 所有权限引导统一走 permission:<枚举>，弹窗内容按枚举分发，
+    // 这样列表行只需要知道「哪一项」，不必各自记一个字符串 key。
+    val openGuide: (PermissionGuide) -> Unit = { guide ->
+        detailDialog = "permission:" + guide.name
+    }
     var showExportGuide by remember { mutableStateOf(false) }
     var showImportExportSheet by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
@@ -357,12 +362,22 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item(key = "status_overview") {
-                val needsAttention = !notificationEnabled || pendingConflicts > 0
+                // 必选四项全绿才报「已就绪」。可选项（无障碍兜底、短信）不算，
+                // 否则装完就是红的，红字就不值钱了。
+                val requiredReady = requiredPermissionsReady(
+                    notificationEnabled = notificationEnabled,
+                    pageRecognitionEnabled = pageRecognitionEnabled,
+                    postNotificationsGranted = postNotificationsGranted,
+                    batteryOptimizationMissing = batteryOptimizationMissing,
+                )
+                val needsAttention = !requiredReady || pendingConflicts > 0
                 val overviewSubtitle = when {
                     pendingConflicts > 0 -> tr("%d 笔同步冲突待处理").format(pendingConflicts)
                     !notificationEnabled -> tr("通知使用权未开启，自动采集不可用")
                     !postNotificationsGranted -> tr("通知采集已授权，系统提醒未开启")
-                    else -> tr("通知采集权限已就绪")
+                    !pageRecognitionEnabled -> tr("页面识别未开启，账单细节读不到")
+                    batteryOptimizationMissing -> tr("后台运行未配置，息屏后可能漏记")
+                    else -> tr("自动采集已就绪")
                 }
                 SettingsGroupCard {
                     SettingsStatusRow(
@@ -393,29 +408,8 @@ fun SettingsScreen(
                                 pageRecognitionEnabled = pageRecognitionEnabled,
                                 smsGranted = smsGranted,
                                 accessibilityHealth = accessibilityHealth,
-                                onOpenSystemNotifications = { openAppNotificationSettings(context) },
-                                onOpenNotificationSettings = {
-                                    NotificationListenerHelper.openSettings(context)
-                                },
-                                onOpenPageRecognitionSettings = {
-                                    runCatching {
-                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                    }
-                                },
-                                onOpenAccessibilityDetails = { detailDialog = "accessibility" },
-                                onOpenSmsSettings = { openAppDetailsSettings(context) },
-                            )
-                            // 后台持续运行与白名单也是「采集能不能一直跑」的条件，
-                            // 摆在权限组内、折叠区里，和通知使用权、页面识别并列。
-                            // 原先它们挂在折叠区外面，视觉上是独立两项，读起来像另一类设置。
-                            SettingsRowDivider()
-                            BackgroundConfigurationRows(
                                 batteryOptimizationMissing = batteryOptimizationMissing,
-                                onOpenBackgroundSettings = { detailDialog = "rom" },
-                                onRequestBatteryAllowlist = {
-                                    requestBatteryOptimizationAllowlist(context)
-                                    permissionRefreshKey++
-                                },
+                                onOpenPermissionGuide = { guide -> openGuide(guide) },
                             )
                         }
                     }
@@ -655,12 +649,10 @@ fun SettingsScreen(
                         onFinish = { detailDialog = null },
                     )
                 }
-                "rom", "romFromAutomation" -> SettingsDetailDialog(
+                "romFromAutomation" -> SettingsDetailDialog(
                     tr("后台运行设置"),
-                    { detailDialog = if (key == "romFromAutomation") "automation" else null },
-                ) {
-                    RomGuideCard()
-                }
+                    { detailDialog = "automation" },
+                ) { RomGuideCard() }
                 "accessibility" -> SettingsDetailDialog(tr("无障碍诊断"), { detailDialog = null }) {
                     AccessibilityCard(
                         health = accessibilityHealth,
@@ -683,6 +675,35 @@ fun SettingsScreen(
                 }
                 "feedback" -> FeedbackDialog(onDismiss = { detailDialog = null })
                 "about" -> AboutDialog(onDismiss = { detailDialog = null })
+                else -> if (key.startsWith("permission:")) {
+                    val guide = runCatching {
+                        PermissionGuide.valueOf(key.removePrefix("permission:"))
+                    }.getOrNull()
+                    if (guide == null) {
+                        detailDialog = null
+                    } else {
+                        PermissionGuideSheet(
+                            guide = guide,
+                            context = context,
+                            notificationEnabled = notificationEnabled,
+                            pageRecognitionEnabled = pageRecognitionEnabled,
+                            postNotificationsGranted = postNotificationsGranted,
+                            smsGranted = smsGranted,
+                            accessibilityConnected =
+                                accessibilityHealth.state == AccessibilityConnectionState.CONNECTED,
+                            accessibilityAuthorized = accessibilityHealth.authorized,
+                            batteryOptimizationMissing = batteryOptimizationMissing,
+                            onDismiss = { detailDialog = null },
+                            onRequestRuntimePermissions = {
+                                runtimePermissionLauncher.launch(runtimePermissionsToRequest())
+                            },
+                            onRequestBatteryAllowlist = {
+                                requestBatteryOptimizationAllowlist(context)
+                                permissionRefreshKey++
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -883,11 +904,8 @@ private fun PermissionStatusGroup(
     pageRecognitionEnabled: Boolean,
     smsGranted: Boolean,
     accessibilityHealth: AccessibilityCaptureHealth.Snapshot,
-    onOpenSystemNotifications: () -> Unit,
-    onOpenNotificationSettings: () -> Unit,
-    onOpenPageRecognitionSettings: () -> Unit,
-    onOpenAccessibilityDetails: () -> Unit,
-    onOpenSmsSettings: () -> Unit,
+    batteryOptimizationMissing: Boolean,
+    onOpenPermissionGuide: (PermissionGuide) -> Unit,
 ) {
     val accessibilityStatus = when (accessibilityHealth.state) {
         AccessibilityConnectionState.CONNECTED -> tr("已连接")
@@ -903,16 +921,16 @@ private fun PermissionStatusGroup(
     // 副标题只写功能，不再追加「上次断开（原因）」：那是诊断信息，详情在无障碍诊断页。
     val accessibilitySubtitle = tr("转账与红包入账")
     Column {
+        // 每一行都进自己的弹窗，不再直接甩去系统设置。
+        // 直接在行下面挂小字的问题不是字不够清楚，而是它和「点这一行会发生什么」
+        // 混在一起：用户点下去期望看到解释，结果直接被踢出应用。
         SettingsStatusRow(
             icon = Icons.Filled.Notifications,
             title = tr("系统通知"),
             subtitle = tr("常驻状态与提醒"),
             statusText = if (postNotificationsGranted) tr("已允许") else tr("未允许"),
             tone = if (postNotificationsGranted) StatusTone.POSITIVE else StatusTone.ERROR,
-            onClick = onOpenSystemNotifications,
-        )
-        if (!postNotificationsGranted) PermissionSetupNote(
-            tr("进入本应用的通知设置，打开「允许通知」。不开也可以手动记账。"),
+            onClick = { onOpenPermissionGuide(PermissionGuide.SYSTEM_NOTIFICATIONS) },
         )
         SettingsRowDivider()
         SettingsStatusRow(
@@ -921,9 +939,8 @@ private fun PermissionStatusGroup(
             subtitle = tr("抓取支付通知"),
             statusText = if (notificationEnabled) tr("已授权") else tr("未授权"),
             tone = if (notificationEnabled) StatusTone.POSITIVE else StatusTone.ERROR,
-            onClick = onOpenNotificationSettings,
+            onClick = { onOpenPermissionGuide(PermissionGuide.NOTIFICATION_ACCESS) },
         )
-        if (!notificationEnabled) PermissionSetupNote(numberedPermissionSteps(notificationAccessSteps()))
         SettingsRowDivider()
         SettingsStatusRow(
             icon = Icons.Filled.Visibility,
@@ -931,16 +948,8 @@ private fun PermissionStatusGroup(
             subtitle = tr("识别付款、转账、红包、账单"),
             statusText = if (pageRecognitionEnabled) tr("已开启") else tr("未开启"),
             tone = if (pageRecognitionEnabled) StatusTone.POSITIVE else StatusTone.ERROR,
-            onClick = onOpenPageRecognitionSettings,
+            onClick = { onOpenPermissionGuide(PermissionGuide.PAGE_RECOGNITION) },
         )
-        if (!pageRecognitionEnabled) PermissionSetupNote(numberedPermissionSteps(pageRecognitionSteps()))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            (!notificationEnabled || !pageRecognitionEnabled)
-        ) {
-            PermissionSetupNote(
-                tr("如果官网安装后开关是灰的：在确认安装包可信后，到「应用信息 → 右上角菜单 → 允许受限制的设置」，再回去开启。"),
-            )
-        }
         if (accessibilityHealth.state != AccessibilityConnectionState.PERMISSION_OFF) {
             SettingsRowDivider()
             SettingsStatusRow(
@@ -949,7 +958,7 @@ private fun PermissionStatusGroup(
                 subtitle = accessibilitySubtitle,
                 statusText = accessibilityStatus,
                 tone = accessibilityTone,
-                onClick = onOpenAccessibilityDetails,
+                onClick = { onOpenPermissionGuide(PermissionGuide.ACCESSIBILITY_FALLBACK) },
             )
         }
         SettingsRowDivider()
@@ -959,50 +968,21 @@ private fun PermissionStatusGroup(
             subtitle = tr("可选，银行短信"),
             statusText = if (smsGranted) tr("已授权") else tr("未开启"),
             tone = if (smsGranted) StatusTone.POSITIVE else StatusTone.NEUTRAL,
-            onClick = onOpenSmsSettings,
+            onClick = { onOpenPermissionGuide(PermissionGuide.SMS) },
         )
-        if (!smsGranted) PermissionSetupNote(
-            tr("进入「应用信息 → 权限 → 短信」，选择「允许」。不用银行短信记账可以不开。"),
+        SettingsRowDivider()
+        // 后台运行与电池白名单原先挂在折叠区外面，现在一并归进权限组：
+        // 它们和上面几项一样，都是「采集能不能跑起来」的前置条件。
+        BackgroundConfigurationRows(
+            batteryOptimizationMissing = batteryOptimizationMissing,
+            onOpenBackgroundGuide = { onOpenPermissionGuide(PermissionGuide.BACKGROUND_RUNNING) },
+            onOpenBatteryGuide = { onOpenPermissionGuide(PermissionGuide.BATTERY_ALLOWLIST) },
         )
     }
 }
 
-@Composable
-private fun PermissionSetupNote(text: String) {
-    Text(
-        text = text,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 46.dp, bottom = 10.dp),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-private fun numberedPermissionSteps(steps: List<String>): String =
-    steps.mapIndexed { index, line -> "${index + 1}. $line" }.joinToString("\n")
 
 @Composable
-private fun pageRecognitionSteps(): List<String> = listOf(
-    tr("路径：设置 → 无障碍 → 已下载的应用（部分品牌叫「已安装的服务」）。"),
-    tr("找到「%s」，打开「使用服务」，在系统弹窗中确认。").format(
-        stringResource(R.string.page_recognition_service_label),
-    ),
-    tr("不用开启「%s」。开启后返回清衡，确认显示「已开启」。").format(
-        stringResource(R.string.accessibility_fallback_service_label),
-    ),
-)
-
-@Composable
-private fun notificationAccessSteps(): List<String> {
-    val context = LocalContext.current
-    val appLabel = remember(context) { context.applicationInfo.loadLabel(context.packageManager).toString() }
-    return listOf(
-        tr("在「通知使用权」或「设备和应用通知」里找到「%s」。").format(appLabel),
-        tr("打开「允许通知使用权」，在系统弹窗中确认，然后返回清衡。"),
-        tr("设置好后返回清衡，看状态是否更新。"),
-    )
-}
 
 private fun areNotificationsGranted(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -1630,20 +1610,21 @@ private fun formatHealthTime(timestampMs: Long): String =
 @Composable
 private fun BackgroundConfigurationRows(
     batteryOptimizationMissing: Boolean,
-    onOpenBackgroundSettings: () -> Unit,
-    onRequestBatteryAllowlist: () -> Unit,
+    onOpenBackgroundGuide: () -> Unit,
+    onOpenBatteryGuide: () -> Unit,
 ) {
-    SettingsActionRow(
+    // 后台运行是必选：没开就标红，副标题也不写「可选」。
+    // 小字说明全部搬进各自的弹窗——列表里留一段解释，用户仍然不知道点进去会看到什么，
+    // 而且它把行高撑起来，一屏看不到几项。
+    SettingsStatusRow(
         icon = Icons.Filled.Notifications,
         title = tr("后台运行设置"),
-        subtitle = tr("自启动与省电策略") + " · " + tr("可选"),
-        onClick = onOpenBackgroundSettings,
-    )
-    // 写清路径而不是「按品牌设置」：用户要的是一步一步去哪儿点，
-    // 只说「按手机品牌设置」等于把找路的成本又推回去。
-    PermissionSetupNote(
-        tr("路径：设置 → 应用管理 → 找到本应用 → 权限或应用信息 → 允许「自启动」「后台运行」「关联启动」。") +
-            tr("不同品牌菜单名称略有差别，找不到就看「电池」「省电」相关项。"),
+        subtitle = tr("自启动与省电策略"),
+        statusText = if (batteryOptimizationMissing) tr("未开启") else tr("已开启"),
+        // 自启动无法可靠探测，所以这里只在白名单缺失时标红：
+        // 用一个读不到的值去报警，用户会陷入「我明明开了还是红的」。
+        tone = if (batteryOptimizationMissing) StatusTone.WARNING else StatusTone.POSITIVE,
+        onClick = onOpenBackgroundGuide,
     )
     SettingsRowDivider()
     SettingsStatusRow(
@@ -1651,13 +1632,8 @@ private fun BackgroundConfigurationRows(
         title = tr("电池优化白名单"),
         subtitle = if (batteryOptimizationMissing) tr("申请忽略电池优化") else tr("已加入白名单"),
         statusText = if (batteryOptimizationMissing) tr("未允许") else tr("已允许"),
-        tone = if (batteryOptimizationMissing) StatusTone.NEUTRAL else StatusTone.POSITIVE,
-        // Opening settings never grants access; the system confirms the user's tap.
-        onClick = onRequestBatteryAllowlist.takeIf { batteryOptimizationMissing },
-    )
-    if (batteryOptimizationMissing) PermissionSetupNote(
-        tr("路径：设置 → 电池 → 电池优化 → 找到本应用 → 选「不优化」。") +
-            tr("有些系统会直接弹「是否允许忽略电池优化」，选「允许」即可。"),
+        tone = if (batteryOptimizationMissing) StatusTone.ERROR else StatusTone.POSITIVE,
+        onClick = onOpenBatteryGuide,
     )
 }
 
@@ -1743,6 +1719,33 @@ private fun RomGuideCard() {
         )
     }
 }
+
+@Composable
+private fun pageRecognitionSteps(): List<String> = listOf(
+    tr("路径：设置 → 无障碍 → 已下载的应用（部分品牌叫「已安装的服务」）。"),
+    tr("找到「%s」，打开「使用服务」，在系统弹窗中确认。").format(
+        stringResource(R.string.page_recognition_service_label),
+    ),
+    tr("不用开启「%s」。开启后返回清衡，确认显示「已开启」。").format(
+        stringResource(R.string.accessibility_fallback_service_label),
+    ),
+)
+
+
+@Composable
+private fun notificationAccessSteps(): List<String> {
+    val context = LocalContext.current
+    val appLabel = remember(context) { context.applicationInfo.loadLabel(context.packageManager).toString() }
+    return listOf(
+        tr("在「通知使用权」或「设备和应用通知」里找到「%s」。").format(appLabel),
+        tr("打开「允许通知使用权」，在系统弹窗中确认，然后返回清衡。"),
+        tr("设置好后返回清衡，看状态是否更新。"),
+    )
+}
+
+private fun numberedPermissionSteps(steps: List<String>): String =
+    steps.mapIndexed { index, line -> "${index + 1}. $line" }.joinToString("\n")
+
 
 @Composable
 private fun RomEntry(brand: String, path: String) {
