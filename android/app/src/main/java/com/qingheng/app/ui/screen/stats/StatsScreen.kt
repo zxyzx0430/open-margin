@@ -758,15 +758,21 @@ private fun AccountDistributionCard(
                             )
                             // 列表里的金额也滚动：这一列与上方 KPI、环心是同一屏的读数，
                             // 若只有它们是死的，滚动时会明显看出「一半在动一半不动」。
-                            AnimatedAmountText(
-                                targetCents = stat.totalCents,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (stat.isUncategorized) QingTextSecondary else QingText,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.End,
-                                modifier = Modifier.widthIn(min = 72.dp, max = 96.dp),
-                                startDelayMillis = StatsAmountStartDelayMs,
-                            )
+                            // 金额列用定宽 Box 收口，右边缘才和上面的图例列在同一条线上。
+                            // 这里不能用 widthIn 区间：框宽随内容浮动，行与行之间就会差几个 dp。
+                            // 右侧的箭头图标宽度固定，所以金额框本身钉死宽度即可。
+                            Box(
+                                modifier = Modifier.width(AccountAmountColumnWidth),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                AnimatedAmountText(
+                                    targetCents = stat.totalCents,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (stat.isUncategorized) QingTextSecondary else QingText,
+                                    fontWeight = FontWeight.SemiBold,
+                                    startDelayMillis = StatsAmountStartDelayMs,
+                                )
+                            }
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowRight,
                                 contentDescription = null,
@@ -1941,6 +1947,15 @@ private fun CategoryDonutCard(
     }
 }
 
+/** 账户分布列表的金额列定宽（右侧还有 16dp 箭头，故比图例列窄）。 */
+private val AccountAmountColumnWidth = 88.dp
+
+/** 百分比列定宽。必须是定值：区间宽会让每行框宽随内容浮动，右边缘就齐不了。 */
+private val PercentColumnWidth = 52.dp
+
+/** 金额列定宽。按最长可能值（¥88888.88）留够，宁可有富余也不能随内容浮动。 */
+private val AmountColumnWidth = 96.dp
+
 /**
  * 图例行：色块 + 分类名 + 百分比 + 金额。
  *
@@ -1980,13 +1995,15 @@ private fun CategoryLegendRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        // 百分比和金额都用「定宽 Box + 内容右对齐」来定位右边缘，不再靠文字自身的
-        // textAlign。原因：这两列宽度不是写死的（48~52dp、84~96dp），行与行之间
-        // 会因文字宽度不同而差几个 dp；一旦再叠上自定义 Layout 的绘制偏移，
-        // 短金额（¥2.00）就会比同一列的长金额（¥4.00）右缩一截，看着像没对齐。
-        // 定宽 Box 把「右边缘」变成布局属性，跟文字怎么画无关。
+        // 两列宽度必须是**定值**，不能是 widthIn 区间。
+        //
+        // widthIn(min = 48.dp, max = 52.dp) 看着像"够宽就行"，实际每行的框宽
+        // 仍会随内容在 48~52 之间浮动：contentAlignment = CenterEnd 只保证内容
+        // 贴住「自己这个框」的右边，框与框的右边缘并不齐。
+        // 截图实测：¥2.00 比 ¥4.00 左移 27px，两者字形宽度一模一样；
+        // 百分比列的 4.3% 同样比 48.4% 左偏。宽度钉死后右边缘才是常量。
         Box(
-            modifier = Modifier.widthIn(min = 48.dp, max = 52.dp),
+            modifier = Modifier.width(PercentColumnWidth),
             contentAlignment = Alignment.CenterEnd,
         ) {
             Text(
@@ -1997,7 +2014,7 @@ private fun CategoryLegendRow(
             )
         }
         Box(
-            modifier = Modifier.widthIn(min = 84.dp, max = 96.dp),
+            modifier = Modifier.width(AmountColumnWidth),
             contentAlignment = Alignment.CenterEnd,
         ) {
             AnimatedAmountText(
