@@ -1627,8 +1627,8 @@ internal object EnglishUiText {
         "上传内容、用途与保存期限" to "Upload scope, purpose and retention",
         "清衡诊断日志上传说明" to "Open Margin diagnostic log upload policy",
         "你发送的是什么" to "What you send",
-        "只有你主动点「直接发送给开发者」时，才会把最近 7 天的诊断日志传到清衡的自托管服务器。内容包括：每笔账的处理步骤和失败原因；待确认账单的金额、商户名和疑似重复标记；设备型号、Android 版本、App 版本；你填写的问题描述和可选联系方式；可选的通知原文（默认关闭）。不会包含你的完整账本、截图原图、账户密码或通讯录。" to
-            "Diagnostic logs from the last 7 days are uploaded to Open Margin's self-hosted server only when you tap “Send directly to developer”. They contain: the processing steps and failure reasons for each transaction; the amount, merchant name and suspected-duplicate flag of transactions awaiting confirmation; your device model, Android version and app version; the problem description and optional contact details you enter; and optional original notification text (off by default). They never contain your full ledger, original screenshots, account passwords or contacts.",
+        "只有你主动点「直接发送给开发者」时，才会把最近 7 天的诊断日志传到清衡的自托管服务器。内容包括：每笔账的处理步骤和失败原因；待确认账单的金额、商户名和疑似重复标记；设备型号、Android 版本、App 版本；你填写的问题描述和可选联系方式；原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。不会包含你的完整账本、截图原图、账户密码或通讯录。" to
+            "Diagnostic logs from the last 7 days are uploaded to Open Margin's self-hosted server only when you tap “Send directly to developer”. They contain: the processing steps and failure reasons for each transaction; the amount, merchant name and suspected-duplicate flag of transactions awaiting confirmation; your device model, Android version and app version; the problem description and optional contact details you enter; original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted), included by default and can be turned off before sending. They never contain your full ledger, original screenshots, account passwords or contacts.",
         "用来做什么" to "What it is used for",
         "仅用于定位和修复你报告的问题。不用于广告、不用于训练模型，不卖给或共享给任何第三方。" to
             "Used only to diagnose and fix the problem you reported. It is not used for advertising or model training, and is not sold or shared with any third party.",
