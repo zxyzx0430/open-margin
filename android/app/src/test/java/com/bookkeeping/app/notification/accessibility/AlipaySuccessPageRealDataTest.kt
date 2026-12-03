@@ -38,7 +38,7 @@ class AlipaySuccessPageRealDataTest {
         assertEquals("支付宝支付成功页应解析为一张卡", 1, cards.size)
         val card = cards.single()
         assertEquals(200L, card.amountCents)
-        assertEquals("印象小店", card.merchant)
+        assertEquals(listOf("印象小店"), card.merchantCandidates)
     }
 
     /** 2026-12-02 16:21:42 蜜雪冰城940988店 / ¥4.00 / 花呗 / 付款成功 */
@@ -53,7 +53,7 @@ class AlipaySuccessPageRealDataTest {
         assertEquals("支付宝付款成功页应解析为一张卡", 1, cards.size)
         val card = cards.single()
         assertEquals(400L, card.amountCents)
-        assertEquals("蜜雪冰城940988店", card.merchant)
+        assertEquals(listOf("蜜雪冰城940988店"), card.merchantCandidates)
     }
 
     /** 带「支付有礼」营销区块的真实页面：商户不能被营销文案顶掉。 */
@@ -67,10 +67,10 @@ class AlipaySuccessPageRealDataTest {
             "已开启极速模式" to 400,
         )
         if (cards.isNotEmpty()) {
-            val merchant = cards.first().merchant
+            val first = cards.first().merchantCandidates.firstOrNull().orEmpty()
             assertTrue(
-                "商户名不能是营销/UI 文案，实际=$merchant",
-                merchant != "支付有礼" && merchant != "已开启极速模式",
+                "商户名不能是营销/UI 文案，实际=$first",
+                first != "支付有礼" && first != "已开启极速模式",
             )
         }
     }
