@@ -11,7 +11,9 @@ import com.bookkeeping.app.capture.screenshot.ScreenshotIntakeFailureNoticeQueue
 import com.bookkeeping.app.data.local.entity.TransactionCategory
 import com.bookkeeping.app.data.diagnostics.TransactionDiagnosticInput
 import com.bookkeeping.app.data.diagnostics.TransactionDiagnostics
+import com.bookkeeping.app.data.repository.ApprovedCandidateResult
 import com.bookkeeping.app.data.repository.CrossSourceDuplicatePolicy
+import com.bookkeeping.app.data.repository.LedgerInsertResult
 import com.bookkeeping.app.data.repository.TransactionRepository
 import com.bookkeeping.app.data.settings.SettingsPreferences
 import com.bookkeeping.app.i18n.AppLanguage
@@ -21,7 +23,9 @@ import com.bookkeeping.app.notification.capture.CaptureCandidateStore
 import com.bookkeeping.app.notification.capture.RestoreOutcome
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,6 +54,9 @@ class CaptureReviewViewModel @Inject constructor(
         val busy: Boolean = false,
         /** Cards with a write in flight. One card never blocks another. */
         val busyIds: Set<String> = emptySet(),
+        val approvingIds: Set<String> = emptySet(),
+        val departures: List<CaptureDeparture> = emptyList(),
+        val ledgerFeedback: CaptureLedgerFeedback? = null,
         /** An undo/restore write is in flight; both lists are stale until it lands. */
         val restoring: Boolean = false,
         /** The card just ignored, while its undo window is still open. */
@@ -69,6 +76,7 @@ class CaptureReviewViewModel @Inject constructor(
     private val store = CaptureCandidateStore(context)
     private val bannerPrefs = context.getSharedPreferences("capture_review_banner", Context.MODE_PRIVATE)
     private val queue = CaptureReviewQueue()
+    private var approvalSequence = 0L
     private val _state = MutableStateFlow(
         UiState(ignoredBannerDismissed = bannerPrefs.getBoolean("ignored_banner_dismissed", false)),
     )
@@ -130,6 +138,10 @@ class CaptureReviewViewModel @Inject constructor(
         }
     }
 
+    fun acknowledgeLedgerFeedback(sequence: Long) {
+        _state.update { if (it.ledgerFeedback?.sequence == sequence) it.copy(ledgerFeedback = null) else it }
+    }
+
     private fun publish(message: String? = _state.value.message) {
         // copy() instead of a fresh UiState: the undo offer and the ignored list
         // must survive a list reload, or a passing refresh would eat the undo.
@@ -138,6 +150,7 @@ class CaptureReviewViewModel @Inject constructor(
                 pending = queue.pending(),
                 busy = false,
                 busyIds = queue.busyIds(),
+                approvingIds = queue.approvingIds(),
                 message = message,
             )
         }
@@ -163,7 +176,7 @@ class CaptureReviewViewModel @Inject constructor(
             return
         }
         // Only this card is blocked while it writes; other cards stay actionable.
-        if (!queue.begin(resolved)) return
+        if (!queue.beginApproval(candidate)) return
         publish(message = null)
         viewModelScope.launch {
             val result = runCatching {
@@ -176,7 +189,7 @@ class CaptureReviewViewModel @Inject constructor(
                         category = category,
                         evidenceImageName = evidenceImageName,
                     )
-                    repository.insertApprovedCandidateIdempotently(
+                    repository.insertApprovedCandidateResult(
                         candidateId = resolved.candidateId,
                         transaction = entity,
                         notifySuccess = false,
@@ -188,54 +201,61 @@ class CaptureReviewViewModel @Inject constructor(
                     )
                 }
             }
-            val insertedId = result.getOrNull()
-            val inserted = result.isSuccess && insertedId != null && insertedId > 0L
-            if (result.isSuccess && merchant.isNotBlank()) {
-                settings.recordCategoryLearning(merchant, category)
-            }
-            if (result.isFailure) {
-                queue.rollback(resolved)
+            val write = result.getOrNull()
+            val ledgerResult = (write as? ApprovedCandidateResult.Processed)?.ledgerResult
+            val error = result.exceptionOrNull() ?: (ledgerResult as? LedgerInsertResult.Failed)?.cause
+            if (error != null) {
+                if (error is CancellationException) throw error
+                queue.rollback(candidate)
                 publish(message = AppLanguage.tr(context, "记入失败，请稍后重试"))
-                recordFailure(
-                    resolved,
-                    "approve: ledger write failed (${result.exceptionOrNull()?.javaClass?.simpleName})",
-                )
+                recordFailure(resolved, "approve: ledger write failed (${error.javaClass.simpleName})")
                 return@launch
             }
-            val status = if (inserted) {
-                CaptureCandidate.STATUS_APPROVED
-            } else {
-                CaptureCandidate.STATUS_IGNORED
+            val booking = captureBooking(write) ?: run {
+                queue.rollback(candidate)
+                publish(message = AppLanguage.tr(context, "记入失败，请稍后重试"))
+                return@launch
             }
-            val marked = withContext(Dispatchers.IO) { store.mark(resolved, status) }
+            if (merchant.isNotBlank()) settings.recordCategoryLearning(merchant, category)
+            val markResult = runCatching {
+                withContext(Dispatchers.IO) { store.mark(resolved, booking.candidateStatus) }
+            }
+            (markResult.exceptionOrNull() as? CancellationException)?.let { throw it }
+            val marked = markResult.getOrDefault(false)
             if (!marked) {
-                // The ledger part succeeded, only the candidate status did not:
-                // keep the card and say so instead of pretending it is done.
-                queue.rollback(resolved)
+                // The persisted ledger result is real, but the review didn't close:
+                // no exit and no handoff until the candidate status also commits.
+                queue.rollback(candidate)
                 val statusText = AppLanguage.tr(context, CaptureReviewText.IGNORE_FAILED)
                 publish(
-                    message = if (inserted) {
+                    message = if (booking.kind == CaptureBookingKind.INSERTED) {
                         AppLanguage.tr(context, "已记入账本") + " · " + statusText
                     } else {
                         statusText
                     },
                 )
-                recordFailure(
-                    resolved,
-                    "approve: ledger inserted=$inserted but store.mark returned false",
-                )
+                recordFailure(resolved, "approve: ledger result ${booking.kind} but store.mark returned false")
                 return@launch
             }
-            queue.finish(resolved.candidateId)
             val snapshot = withContext(Dispatchers.IO) { store.pending() to store.ignored() }
+            val orderBefore = captureReviewRows(queue.pending(), _state.value.departures).map { it.candidateId }
+            queue.finishApproval(candidate.candidateId)
             queue.replacePending(snapshot.first)
-            _state.update { it.copy(ignored = snapshot.second) }
-            publish(
-                message = when {
-                    inserted -> AppLanguage.tr(context, "已记入账本")
-                    else -> AppLanguage.tr(context, "这笔记录已存在，已从待确认中移除")
-                },
-            )
+            approvalSequence += 1
+            _state.update {
+                it.copy(
+                    pending = queue.pending(),
+                    busyIds = queue.busyIds(),
+                    approvingIds = queue.approvingIds(),
+                    ignored = snapshot.second,
+                    departures = it.departures + CaptureDeparture(candidate, orderBefore),
+                    ledgerFeedback = CaptureLedgerFeedback(approvalSequence, booking),
+                )
+            }
+            delay(CAPTURE_EXIT_MILLIS + 50L)
+            _state.update { state ->
+                state.copy(departures = state.departures.filterNot { it.candidate.candidateId == candidate.candidateId })
+            }
         }
     }
 
@@ -277,16 +297,16 @@ class CaptureReviewViewModel @Inject constructor(
      * all remain recoverable from the ignored list.
      */
     fun ignoreAllPending() {
+        // Claim only cards present when the user confirms the batch, and
+        // keep any simultaneous per-card approval out of this write.
+        val candidates = queue.pending().filter(queue::begin)
         publish(message = null)
         viewModelScope.launch {
-            val ignoredCount = withContext(Dispatchers.IO) {
-                var count = 0
-                for (candidate in store.pending()) {
-                    if (store.mark(candidate, CaptureCandidate.STATUS_IGNORED)) {
-                        count++
-                    }
-                }
-                count
+            val outcomes = withContext(Dispatchers.IO) {
+                candidates.map { candidate -> candidate to store.mark(candidate, CaptureCandidate.STATUS_IGNORED) }
+            }
+            val ignoredCount = outcomes.count { (candidate, marked) ->
+                queue.settleIgnore(candidate, marked) == IgnoreOutcome.IGNORED
             }
             val snapshot = withContext(Dispatchers.IO) { store.pending() to store.ignored() }
             queue.replacePending(snapshot.first)
@@ -386,6 +406,7 @@ class CaptureReviewViewModel @Inject constructor(
             val outcome = withContext(Dispatchers.IO) { store.restore(candidateId) }
             val snapshot = withContext(Dispatchers.IO) { store.pending() to store.ignored() }
             if (outcome == RestoreOutcome.RESTORED) {
+                queue.allowRestored(candidateId)
                 queue.replacePending(snapshot.first)
             }
             _state.update {
@@ -485,6 +506,8 @@ class CaptureReviewQueue(initial: List<CaptureCandidate> = emptyList()) {
 
     private val items = mutableListOf<CaptureCandidate>()
     private val inFlight = linkedSetOf<String>()
+    private val approvals = linkedMapOf<String, CaptureCandidate>()
+    private val finishedApprovals = linkedSetOf<String>()
 
     init {
         replacePending(initial)
@@ -493,12 +516,22 @@ class CaptureReviewQueue(initial: List<CaptureCandidate> = emptyList()) {
     fun pending(): List<CaptureCandidate> = items.toList()
 
     fun busyIds(): Set<String> = inFlight.toSet()
+    fun approvingIds(): Set<String> = approvals.keys.toSet()
 
-    /** Store truth wins, but a card with a write in flight stays hidden until it settles. */
+    /** Preserve a pending approval until its ledger and candidate writes settle. */
     fun replacePending(list: List<CaptureCandidate>) {
         items.clear()
-        items.addAll(list.filterNot { it.candidateId in inFlight })
-        inFlight.retainAll(list.mapTo(mutableSetOf()) { it.candidateId })
+        val persistedIds = list.mapTo(mutableSetOf()) { it.candidateId }
+        items.addAll(list.filter {
+            it.candidateId !in finishedApprovals &&
+                (it.candidateId !in inFlight || it.candidateId in approvals)
+        })
+        // An approval stays in its original slot even if a reload observes its
+        // persisted status between the disk write and the UI result.
+        approvals.values.filterNot { it.candidateId in persistedIds }.forEach { candidate ->
+            val index = items.indexOfFirst { it.capturedAtMs > candidate.capturedAtMs }
+            if (index < 0) items.add(candidate) else items.add(index, candidate)
+        }
     }
 
     /**
@@ -512,6 +545,24 @@ class CaptureReviewQueue(initial: List<CaptureCandidate> = emptyList()) {
         if (!inFlight.add(candidate.candidateId)) return false
         items.removeAll { it.candidateId == candidate.candidateId }
         return true
+    }
+
+    fun beginApproval(candidate: CaptureCandidate): Boolean {
+        val original = items.firstOrNull { it.candidateId == candidate.candidateId } ?: return false
+        if (!inFlight.add(original.candidateId)) return false
+        approvals[original.candidateId] = original
+        return true
+    }
+
+    fun finishApproval(candidateId: String) {
+        finish(candidateId)
+        finishedApprovals.add(candidateId)
+        if (finishedApprovals.size > 256) finishedApprovals.remove(finishedApprovals.first())
+        items.removeAll { it.candidateId == candidateId }
+    }
+
+    fun allowRestored(candidateId: String) {
+        finishedApprovals.remove(candidateId)
     }
 
     /** Settle an ignore write. A failed mark must put the card back. */
@@ -528,13 +579,14 @@ class CaptureReviewQueue(initial: List<CaptureCandidate> = emptyList()) {
     fun rollback(candidate: CaptureCandidate) {
         // Clear the in-flight mark even if a concurrent store refresh already
         // dropped this id from bookkeeping; a failed write must stay visible.
-        inFlight.remove(candidate.candidateId)
+        finish(candidate.candidateId)
         if (items.any { it.candidateId == candidate.candidateId }) return
         val index = items.indexOfFirst { it.capturedAtMs > candidate.capturedAtMs }
         if (index < 0) items.add(candidate) else items.add(index, candidate)
     }
 
     fun finish(candidateId: String) {
+        approvals.remove(candidateId)
         inFlight.remove(candidateId)
     }
 }

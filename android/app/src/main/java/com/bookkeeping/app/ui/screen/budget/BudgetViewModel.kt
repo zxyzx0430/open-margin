@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.math.round
@@ -41,37 +40,31 @@ class BudgetViewModel @Inject constructor(
     private val _selectedMonth = MutableStateFlow(BudgetMonth.currentKey())
     val selectedMonth: StateFlow<String> = _selectedMonth
 
-    private val _budgetMonthLoaded = MutableStateFlow<String?>(null)
-    private val _expenseMonthLoaded = MutableStateFlow<String?>(null)
+    data class MonthSnapshot(
+        val month: String,
+        val settings: BudgetSettings,
+        val expenseByCategory: Map<TransactionCategory, Long>,
+        val summary: BudgetSummary,
+    )
 
-    val budgetLoaded: StateFlow<Boolean> = combine(
-        _selectedMonth,
-        _budgetMonthLoaded,
-        _expenseMonthLoaded,
-    ) { month, budgetMonth, expenseMonth ->
-        budgetMonth == month && expenseMonth == month
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
-
-    val budget: StateFlow<BudgetSettings> = _selectedMonth
-        .flatMapLatest { month ->
-            budgetPrefs.observe(month).onEach { _budgetMonthLoaded.value = month }
+    // Both inputs are scoped by the same flatMapLatest before combining. This
+    // prevents rendering an old month's amounts under a new month title.
+    val monthSnapshot: StateFlow<MonthSnapshot?> = _selectedMonth.flatMapLatest { month ->
+        val (start, end) = BudgetMonth.range(month)
+        combine(budgetPrefs.observe(month), transactionRepository.observeBetween(start, end)) { settings, txs ->
+            val categories = txs.filter { it.countsAsBudgetExpense() }
+                .groupBy {
+                    runCatching { TransactionCategory.valueOf(it.category) }
+                        .getOrDefault(TransactionCategory.OTHER)
+                }.mapValues { (_, rows) -> rows.sumOf { it.amountCents } }
+            MonthSnapshot(
+                month = month,
+                settings = settings,
+                expenseByCategory = categories,
+                summary = BudgetCalculations.summary(month, settings.monthlyTotalCents, categories.values.sum()),
+            )
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BudgetSettings())
-
-    // 选中月份各分类的支出（cents）。只统计 EXPENSE。
-    val expenseByCategory: StateFlow<Map<TransactionCategory, Long>> = _selectedMonth
-        .flatMapLatest { month ->
-            val (start, end) = BudgetMonth.range(month)
-            transactionRepository.observeBetween(start, end).map { txs ->
-                txs.filter { it.countsAsBudgetExpense() }
-                    .groupBy {
-                        runCatching { TransactionCategory.valueOf(it.category) }
-                            .getOrDefault(TransactionCategory.OTHER)
-                    }
-                    .mapValues { (_, list) -> list.sumOf { it.amountCents } }
-            }.onEach { _expenseMonthLoaded.value = month }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** 上一月有效的 CNY 支出，只作为建议值；月份切换时不展示旧月缓存。 */
     val previousMonthExpenseReference: StateFlow<PreviousMonthExpenseReference> = _selectedMonth
@@ -89,22 +82,6 @@ class BudgetViewModel @Inject constructor(
             SharingStarted.WhileSubscribed(5_000),
             PreviousMonthExpenseReference("", 0L),
         )
-
-    val totalExpenseCents: StateFlow<Long> = expenseByCategory
-        .map { it.values.sum() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
-
-    val summary: StateFlow<BudgetSummary> = combine(
-        _selectedMonth,
-        budget,
-        totalExpenseCents,
-    ) { month, settings, spent ->
-        BudgetCalculations.summary(month, settings.monthlyTotalCents, spent)
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5_000),
-        BudgetCalculations.summary(BudgetMonth.currentKey(), 0L, 0L),
-    )
 
     fun setMonth(month: String) {
         if (BudgetMonth.isValid(month)) _selectedMonth.value = month

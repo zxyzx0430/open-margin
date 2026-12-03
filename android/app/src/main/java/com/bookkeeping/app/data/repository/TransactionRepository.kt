@@ -78,6 +78,12 @@ sealed interface LedgerInsertResult {
     data class Failed(val cause: Throwable) : LedgerInsertResult
 }
 
+/** Candidate retry is distinct from a merge and must never advertise a new movement. */
+sealed interface ApprovedCandidateResult {
+    data class Replayed(val transactionId: Long, val canLocate: Boolean = true) : ApprovedCandidateResult
+    data class Processed(val ledgerResult: LedgerInsertResult) : ApprovedCandidateResult
+}
+
 /** Result of an atomic notification event claim plus ledger write. */
 sealed interface NotificationInsertResult {
     /** This exact platform-scoped transaction ID is already linked; no ledger write was attempted. */
@@ -447,21 +453,37 @@ class TransactionRepository @Inject constructor(
         notifySuccess: Boolean = false,
         diagnosticInput: TransactionDiagnosticInput = TransactionDiagnosticInput(),
         crossSourceWindowMs: Long = CrossSourceDuplicatePolicy.SCREENSHOT_WINDOW_MS,
-    ): Long? = duplicateMutex.withLock {
+    ): Long? = when (val result = insertApprovedCandidateResult(
+        candidateId, transaction, notifySuccess, diagnosticInput, crossSourceWindowMs,
+    )) {
+        is ApprovedCandidateResult.Replayed -> result.transactionId
+        is ApprovedCandidateResult.Processed -> result.ledgerResult.toLegacyTransactionId()
+    }
+
+    suspend fun insertApprovedCandidateResult(
+        candidateId: String,
+        transaction: TransactionEntity,
+        notifySuccess: Boolean = false,
+        diagnosticInput: TransactionDiagnosticInput = TransactionDiagnosticInput(),
+        crossSourceWindowMs: Long = CrossSourceDuplicatePolicy.SCREENSHOT_WINDOW_MS,
+    ): ApprovedCandidateResult = duplicateMutex.withLock {
         val trimmedId = candidateId.trim()
         if (trimmedId.isEmpty()) {
-            return@withLock insertIfNotDuplicateLocked(
+            return@withLock ApprovedCandidateResult.Processed(insertIfNotDuplicateLocked(
                 transaction = transaction,
                 notifySuccess = notifySuccess,
                 diagnosticInput = diagnosticInput,
                 crossSourceWindowMs = crossSourceWindowMs,
                 holdWeakCrossSourceMatch = false,
-            ).toLegacyTransactionId()
+            ))
         }
         val key = "candidate:$trimmedId"
         val existing = processedNoticeDao.find(key)
         if (existing?.transactionId != null) {
-            return@withLock existing.transactionId
+            return@withLock ApprovedCandidateResult.Replayed(
+                existing.transactionId,
+                canLocate = dao.getById(existing.transactionId)?.syncDeleted == false,
+            )
         }
         val result = insertIfNotDuplicateLocked(
             transaction = transaction,
@@ -484,7 +506,6 @@ class TransactionRepository @Inject constructor(
                     ),
                 )
                 processedNoticeDao.linkTransactionIfUnlinked(key, result.transactionId)
-                result.transactionId
             }
             is LedgerInsertResult.Merged -> {
                 val now = System.currentTimeMillis()
@@ -499,7 +520,6 @@ class TransactionRepository @Inject constructor(
                     ),
                 )
                 processedNoticeDao.linkTransactionIfUnlinked(key, result.transactionId)
-                result.transactionId
             }
             is LedgerInsertResult.Duplicate -> {
                 if (result.existingTransactionId > 0L) {
@@ -516,10 +536,10 @@ class TransactionRepository @Inject constructor(
                     )
                     processedNoticeDao.linkTransactionIfUnlinked(key, result.existingTransactionId)
                 }
-                null
             }
-            is LedgerInsertResult.Failed -> throw result.cause
+            is LedgerInsertResult.Failed -> Unit
         }
+        ApprovedCandidateResult.Processed(result)
     }
 
     suspend fun insertIfNotDuplicateResult(

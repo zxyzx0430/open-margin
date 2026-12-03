@@ -1,5 +1,13 @@
 package com.bookkeeping.app.ui.screen.subscriptions
 
+import com.bookkeeping.app.ui.motion.journeyAvatarEntry
+
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.rememberUpdatedState
+import com.bookkeeping.app.ui.motion.journeyScreenBounds
+
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.AnimatedVisibility
@@ -115,7 +123,10 @@ internal fun walletDeckReplace(ids: List<Long>, oldId: Long, newId: Long): List<
 internal fun WalletCardDeck(
     subscriptions: List<SubscriptionEntity>,
     onReorder: (List<Long>) -> Unit = {},
-    onOpenDetail: (Long) -> Unit,
+    onActiveCard: (Long) -> Unit = {},
+    onAvatarLayout: (Long, LayoutCoordinates) -> Unit = { _, _ -> },
+    switchAnchor: Pair<Long, Rect>? = null,
+    onOpenDetail: (Long, Rect?) -> Unit,
 ) {
     val cards = subscriptions.take(WALLET_DECK_MAX)
     if (cards.isEmpty()) return
@@ -128,6 +139,8 @@ internal fun WalletCardDeck(
     }
     val activeExpandedId = expandedId?.takeIf { it in localOrder } ?: localOrder.lastOrNull()
     val expandedIndex = localOrder.indexOf(activeExpandedId).coerceAtLeast(0)
+    val currentActiveCard = rememberUpdatedState(onActiveCard)
+    LaunchedEffect(activeExpandedId) { activeExpandedId?.let(currentActiveCard.value) }
 
     val reduced = rememberReduceMotion()
     val density = LocalDensity.current
@@ -250,9 +263,11 @@ internal fun WalletCardDeck(
                         expanded = showDetails,
                         elevated = isDragging,
                         overlappedBelow = isExpanded && !isFrontmost,
-                    ) {
+                        switchOrigin = switchAnchor?.takeIf { it.first == subscription.id }?.second,
+                        onAvatarLayout = { onAvatarLayout(subscription.id, it) },
+                    ) { bounds ->
                         if (isExpanded) {
-                            onOpenDetail(subscription.id)
+                            onOpenDetail(subscription.id, bounds)
                         } else {
                             expandedId = subscription.id
                         }
@@ -270,8 +285,11 @@ private fun WalletSubscriptionCard(
     expanded: Boolean,
     elevated: Boolean,
     overlappedBelow: Boolean,
-    onClick: () -> Unit,
+    switchOrigin: Rect?,
+    onAvatarLayout: (LayoutCoordinates) -> Unit,
+    onClick: (Rect?) -> Unit,
 ) {
+    val avatarCoordinates = remember(subscription.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val radius = QingRadiusTokens.radiusHero
     val shape = RoundedCornerShape(radius)
     val white = Color.White
@@ -338,7 +356,7 @@ private fun WalletSubscriptionCard(
                     )
                 }
             }
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button, onClick = { onClick(avatarCoordinates[0]?.journeyScreenBounds()) })
             .padding(horizontal = 20.dp),
     ) {
         // Exposed top strip (Subfolio 风格: 完整露出图标 + 名称 + 周期，绝不裁切)
@@ -350,7 +368,13 @@ private fun WalletSubscriptionCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SubscriptionBadgeAvatar(subscription.name, subscription.active, 32.dp, wallet = true)
+            SubscriptionBadgeAvatar(
+                subscription.name, subscription.active, 32.dp, wallet = true,
+                modifier = Modifier.onGloballyPositioned {
+                    avatarCoordinates[0] = it
+                    onAvatarLayout(it)
+                }.journeyAvatarEntry(switchOrigin),
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(1.dp),

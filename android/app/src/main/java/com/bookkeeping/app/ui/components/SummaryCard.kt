@@ -1,5 +1,7 @@
 package com.bookkeeping.app.ui.components
 
+import com.bookkeeping.app.ui.motion.rememberJourneyAmount
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +36,8 @@ fun MonthlySummaryCard(
     modifier: Modifier = Modifier,
     monthly: Boolean = true,
     budgetCents: Long = 0L,
+    animateExpense: Boolean = false,
+    expenseContext: Any? = null,
 ) {
     val colors = qingColors
     val diff = incomeCents - expenseCents
@@ -41,7 +45,8 @@ fun MonthlySummaryCard(
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column {
                 Text(if (monthly) tr("本月支出") else tr("支出"), style = QingTypeTokens.supporting.copy(fontSize = 13.sp), color = colors.textSecondary)
-                AutoSizeAmountText(formatCny(expenseCents), QingTypeTokens.heroAmount,
+                val displayed = rememberJourneyAmount(expenseCents, expenseContext, animateExpense)
+                AutoSizeAmountText(formatCny(displayed), QingTypeTokens.heroAmount,
                     modifier = Modifier.fillMaxWidth(), color = colors.textPrimary, minimumSizeSp = 14f)
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.strokeHairline)

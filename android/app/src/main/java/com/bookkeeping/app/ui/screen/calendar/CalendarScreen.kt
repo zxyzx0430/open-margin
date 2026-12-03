@@ -1,5 +1,9 @@
 package com.bookkeeping.app.ui.screen.calendar
 
+import com.bookkeeping.app.ui.motion.JourneyEase
+import com.bookkeeping.app.ui.motion.JourneyResponse
+import com.bookkeeping.app.ui.motion.journeyDrawerEntry
+
 import com.bookkeeping.app.ui.components.QingSwitch
 import android.util.LruCache
 import androidx.compose.ui.layout.layout
@@ -406,8 +410,7 @@ fun CalendarScreen(
     val transactions = calendarSnapshot.rows
     val allSubscriptions by viewModel.allSubscriptions.collectAsState()
     val fxRates by viewModel.fxRates.collectAsState()
-    val monthlyOccurrencesByDay by viewModel.monthlyOccurrencesByDay.collectAsState()
-    val monthlyRenewalSummary by viewModel.monthlyRenewalSummary.collectAsState()
+    val rawMonthlyOccurrences by viewModel.monthlyOccurrencesByDay.collectAsState()
     val activeSubscriptionCount by viewModel.activeSubscriptionCount.collectAsState()
     val recurringCandidateCount by viewModel.recurringCandidateCount.collectAsState()
     val historyStatsById by viewModel.historyStatsBySubscriptionId.collectAsState()
@@ -453,6 +456,23 @@ fun CalendarScreen(
     var showMonthPicker by remember { mutableStateOf(false) }
     val pageScrollState = rememberScrollState()
     var rangeDragActive by remember { mutableStateOf(false) }
+    val reducedJourney = rememberReduceMotion()
+    val monthDrag = remember { mutableFloatStateOf(0f) }
+    var monthDirection by remember { mutableStateOf(0) }
+    val monthEntrance = remember(monthKey) {
+        Animatable(if (monthDirection == 0 || reducedJourney) 1f else 0f)
+    }
+    LaunchedEffect(monthKey, reducedJourney) {
+        if (reducedJourney) monthEntrance.snapTo(1f)
+        else monthEntrance.animateTo(1f, tween(JourneyResponse, easing = JourneyEase))
+    }
+    val monthTravel = with(LocalDensity.current) { 44.dp.toPx() }
+    val monthMotion = if (reducedJourney || rangeDragActive) Modifier else Modifier.graphicsLayer {
+        val drag = monthDrag.floatValue
+        translationX = (drag * 0.44f).coerceIn(-monthTravel, monthTravel) +
+            (1f - monthEntrance.value) * monthDirection * monthTravel
+        alpha = 0.80f + monthEntrance.value * 0.20f
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestToday = rememberUpdatedState(today)
@@ -469,6 +489,7 @@ fun CalendarScreen(
                 if (!latestManualNavigation.value && latestMonthKey.value == previousTodayMonth &&
                     previousTodayMonth != refreshedTodayMonth
                 ) {
+                    monthDirection = 0
                     monthKey = refreshedTodayMonth
                     rangeStart = null
                     rangeEnd = null
@@ -489,6 +510,7 @@ fun CalendarScreen(
 
     fun navigateMonth(nextKey: String, manual: Boolean = true) {
         if (nextKey != monthKey) {
+            monthDirection = if (nextKey > monthKey) 1 else -1
             monthKey = nextKey
             rangeStart = null
             rangeEnd = null
@@ -501,6 +523,20 @@ fun CalendarScreen(
     val monthTransactions = remember(transactions, monthKey) {
         transactions.filter { it.timestamp in monthStart until monthEnd && !it.syncDeleted }
     }
+    // Subscription projection runs asynchronously; never paint dots from the previous month.
+    val monthlyOccurrencesByDay = remember(rawMonthlyOccurrences, monthStart, monthEnd) {
+        rawMonthlyOccurrences.mapValues { (_, occurrences) ->
+            occurrences.filter { it.dueMs in monthStart until monthEnd }
+        }.filterValues { it.isNotEmpty() }
+    }
+    val monthlyRenewalSummary = remember(monthlyOccurrencesByDay) {
+        val occurrences = monthlyOccurrencesByDay.values.flatten()
+        MonthlyRenewalSummary(
+            totalCount = occurrences.size,
+            totalCnyCents = occurrences.sumOf { it.cnyAmountCents },
+            remainingUnpaidCnyCents = occurrences.filterNot { it.isPaidInCycle }.sumOf { it.cnyAmountCents },
+        )
+    }
     val calendarDateIndex = calendarSnapshot.byDate
     val selectedTransactions = remember(calendarDateIndex, rangeStart, rangeEnd) {
         val start = rangeStart
@@ -509,8 +545,13 @@ fun CalendarScreen(
         else calendarDateIndex.entries.asSequence().filter { it.key in start..end }
             .flatMap { it.value.asSequence() }.sortedByDescending { it.timestamp }.toList()
     }
-    val selectionStart = rangeStart
-    val selectionEnd = rangeEnd
+    // Keep the drawer stable during selection; the grid itself stays directly under the finger.
+    var lastSettledRange by remember { mutableStateOf<Pair<CalendarDate, CalendarDate>?>(null) }
+    val currentRange = rangeStart?.let { start -> rangeEnd?.let { end -> start to end } }
+    androidx.compose.runtime.SideEffect { if (!rangeDragActive) lastSettledRange = currentRange }
+    val drawerRange = if (rangeDragActive) lastSettledRange else currentRange
+    val selectionStart = drawerRange?.first
+    val selectionEnd = drawerRange?.second
 
     fun save() {
         prefs.edit()
@@ -548,6 +589,8 @@ fun CalendarScreen(
         }
         MonthHeader(
             monthKey = monthKey,
+            monthMotion = monthMotion,
+            onDragOffset = { monthDrag.floatValue = it },
             onPrevious = { navigateMonth(shiftMonth(monthKey, -1)) },
             onNext = { navigateMonth(shiftMonth(monthKey, 1)) },
             onPickMonth = { showMonthPicker = true },
@@ -769,6 +812,12 @@ fun CalendarScreen(
             showLunar = showLunar,
             calendarNumberMode = calendarNumberMode,
             heatmap = heatmap,
+            monthMotion = monthMotion,
+            monthSwipe = Modifier.calendarMonthSwipe(
+                onDragOffset = { monthDrag.floatValue = it },
+                onPrevious = { navigateMonth(shiftMonth(monthKey, -1)) },
+                onNext = { navigateMonth(shiftMonth(monthKey, 1)) },
+            ),
             rangeStart = rangeStart,
             rangeEnd = rangeEnd,
             onSelect = { start, end ->
@@ -781,6 +830,7 @@ fun CalendarScreen(
                 // 长按的那个起点，只把终点落到目标月最靠近起点的一天。
                 val target = BudgetMonth.parse(targetKey)
                 if (target != null) {
+                    monthDirection = 0 // The range gesture already supplies spatial continuity.
                     monthKey = targetKey
                     hasManuallyNavigatedMonth = true
                     val boundary = CalendarDate(
@@ -816,7 +866,7 @@ fun CalendarScreen(
                 emptyList()
             }
             CalendarListDrawer(
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().journeyDrawerEntry(),
                 availableHeight = availableHeight,
                 start = selectionStart,
                 end = selectionEnd,
@@ -876,37 +926,14 @@ private fun MonthHeader(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onPickMonth: () -> Unit,
+    monthMotion: Modifier = Modifier,
+    onDragOffset: (Float) -> Unit = {},
     menu: @Composable () -> Unit,
 ) {
-    // 翻月反馈：月份标题 150ms 淡入 + 轻微放大，让用户看出「刚翻了一页」。
-    // 第一次组合不播（否则每次进页面都闪一下），之后每次换月才从 0 起跳。
-    val reduced = rememberReduceMotion()
-    var hasShownMonth by remember { mutableStateOf(false) }
-    val flipProgress = remember(monthKey) {
-        Animatable(if (hasShownMonth && !reduced) 0f else 1f)
-    }
-    LaunchedEffect(monthKey, reduced) {
-        if (reduced) { flipProgress.snapTo(1f); hasShownMonth = true }
-        else if (hasShownMonth) {
-            flipProgress.animateTo(1f, tween(durationMillis = 150))
-        } else {
-            hasShownMonth = true
-        }
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .pointerInput(Unit) {
-                var total = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { total = 0f },
-                    onDragEnd = {
-                        if (total > 80f) onPrevious()
-                        else if (total < -80f) onNext()
-                    },
-                    onHorizontalDrag = { _, dragAmount -> total += dragAmount },
-                )
-            },
+            .calendarMonthSwipe(onDragOffset, onPrevious, onNext),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onPrevious) {
@@ -917,13 +944,7 @@ private fun MonthHeader(
             modifier = Modifier
                 .weight(1f)
                 .clickable(onClick = onPickMonth)
-                .graphicsLayer {
-                    val progress = flipProgress.value
-                    alpha = 0.25f + 0.75f * progress
-                    val scale = 0.92f + 0.08f * progress
-                    scaleX = scale
-                    scaleY = scale
-                },
+                .then(monthMotion),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
@@ -934,6 +955,35 @@ private fun MonthHeader(
             Icon(Icons.Filled.KeyboardArrowRight, contentDescription = tr("下个月"))
         }
         menu()
+    }
+}
+
+@Composable
+private fun Modifier.calendarMonthSwipe(
+    onDragOffset: (Float) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+): Modifier {
+    val previous = rememberUpdatedState(onPrevious)
+    val next = rememberUpdatedState(onNext)
+    val dragOffset = rememberUpdatedState(onDragOffset)
+    val threshold = with(LocalDensity.current) { 36.dp.toPx() }
+    return pointerInput(threshold) {
+        var travel = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { travel = 0f },
+            onDragEnd = {
+                dragOffset.value(0f)
+                if (travel > threshold) previous.value()
+                else if (travel < -threshold) next.value()
+            },
+            onDragCancel = { dragOffset.value(0f) },
+            onHorizontalDrag = { change, delta ->
+                change.consume()
+                travel += delta
+                dragOffset.value(travel)
+            },
+        )
     }
 }
 
@@ -1095,6 +1145,8 @@ private fun CalendarMonthGrid(
     showLunar: Boolean,
     calendarNumberMode: CalendarNumberMode,
     heatmap: HeatmapMode,
+    monthMotion: Modifier,
+    monthSwipe: Modifier,
     rangeStart: CalendarDate?,
     rangeEnd: CalendarDate?,
     onSelect: (CalendarDate, CalendarDate) -> Unit,
@@ -1170,6 +1222,7 @@ private fun CalendarMonthGrid(
                 .fillMaxWidth()
                 .height(gridRowHeight * 6)
                 .onSizeChanged { gridWidthPx = it.width.toFloat() }
+                .then(monthSwipe)
                 .pointerInput(gridWidthPx, rowHeightPx, reverseCrossDragPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -1184,10 +1237,10 @@ private fun CalendarMonthGrid(
                         ) ?: return@awaitEachGesture
                         val anchor = CalendarDate(anchorYear, anchorMonth, anchorDay)
                         // 跨月只属于「长按进入区间选择后拖到空白处」：
-                        // 普通点按选单日，普通横滑不切月也不改选中。
+                        // 普通点按选单日；横滑翻月由外层手势负责，不改选中。
                         val longPress = awaitLongPressOrCancellation(down.id)
                         if (longPress == null) {
-                            if (currentEvent.changes.all { !it.pressed }) {
+                            if (currentEvent.changes.all { !it.pressed && !it.isConsumed }) {
                                 latestOnSelect.value(anchor, anchor)
                             }
                             return@awaitEachGesture
@@ -1362,7 +1415,7 @@ private fun CalendarMonthGrid(
                     }
                 },
         ) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().then(monthMotion)) {
                 for (row in 0 until 6) {
                     Row(
                         modifier = Modifier

@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Mic
@@ -71,10 +70,8 @@ import kotlinx.coroutines.launch
 internal fun OnboardingWelcome(
     onStart: () -> Unit,
     onSkip: () -> Unit,
-    onEnableAutomaticEntry: () -> Unit,
-    onOpenAutomationGuide: () -> Unit = {},
+    onOpenAutomationGuide: () -> Unit,
     onImportBills: () -> Unit = {},
-    notificationAccessEnabled: Boolean,
 ) {
     val colors = qingColors
     val pagerState = rememberPagerState(pageCount = { 5 })
@@ -141,8 +138,6 @@ internal fun OnboardingWelcome(
                 2 -> InsightsAndWalletPage()
                 3 -> ScenariosBoundaryPage()
                 else -> ReadyChecklistPage(
-                    notificationAccessEnabled = notificationAccessEnabled,
-                    onEnableAutomaticEntry = onEnableAutomaticEntry,
                     onOpenAutomationGuide = onOpenAutomationGuide,
                     onImportBills = onImportBills,
                 )
@@ -621,8 +616,6 @@ private fun ScenariosBoundaryPage() {
 
 @Composable
 private fun ReadyChecklistPage(
-    notificationAccessEnabled: Boolean,
-    onEnableAutomaticEntry: () -> Unit,
     onOpenAutomationGuide: () -> Unit,
     onImportBills: () -> Unit,
 ) {
@@ -672,10 +665,7 @@ private fun ReadyChecklistPage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(role = Role.Button) {
-                        if (notificationAccessEnabled) onOpenAutomationGuide()
-                        else onEnableAutomaticEntry()
-                    }
+                    .clickable(role = Role.Button, onClick = onOpenAutomationGuide)
                     .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -688,11 +678,7 @@ private fun ReadyChecklistPage(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = if (notificationAccessEnabled) {
-                            Icons.Filled.CheckCircle
-                        } else {
-                            Icons.Filled.NotificationsActive
-                        },
+                        imageVector = Icons.Filled.NotificationsActive,
                         contentDescription = null,
                         tint = QingPrimaryDeep,
                         modifier = Modifier.size(20.dp),
@@ -709,11 +695,7 @@ private fun ReadyChecklistPage(
                         color = colors.textPrimary,
                     )
                     Text(
-                        text = if (notificationAccessEnabled) {
-                            tr("通知使用权已就绪 · 点击可配置页面识别等更多权限")
-                        } else {
-                            tr("授权通知使用权，自动识别微信与支付宝付款通知")
-                        },
+                        text = tr("去设置，按提示授权通知使用权和页面识别"),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                     )
@@ -725,7 +707,7 @@ private fun ReadyChecklistPage(
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = if (notificationAccessEnabled) tr("已开启") else tr("去开启"),
+                        text = tr("去配置"),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = QingPrimaryDeep,

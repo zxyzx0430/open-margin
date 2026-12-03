@@ -1,5 +1,8 @@
 package com.bookkeeping.app.ui.screen.subscriptions
 
+import com.bookkeeping.app.ui.motion.journeyAvatarEntry
+import com.bookkeeping.app.ui.motion.LocalJourneyAvatarOrigin
+
 import com.bookkeeping.app.ui.components.QingConfirmationSheet
 import com.bookkeeping.app.ui.components.QingGestureSheet
 import androidx.compose.runtime.collectAsState
@@ -128,6 +131,7 @@ fun SubscriptionDetailSheet(
                     name = subscription.name,
                     active = subscription.active,
                     size = 48.dp,
+                    modifier = Modifier.journeyAvatarEntry(LocalJourneyAvatarOrigin.current),
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -280,7 +284,8 @@ fun SubscriptionDetailSheet(
                     )
                     DetailSwitchRow(
                         title = "准备取消",
-                        subtitle = "标记为待退订，日历标橙并在通知中着重提醒",
+                        subtitle = if (subscription.pendingCancel) tr("仅在清衡标记，未替你取消服务")
+                            else tr("标记后在日历和到期提醒中突出显示"),
                         checked = subscription.pendingCancel,
                         onCheckedChange = { onTogglePendingCancel() },
                     )
@@ -569,6 +574,7 @@ internal fun SubscriptionBadgeAvatar(
     active: Boolean,
     size: androidx.compose.ui.unit.Dp = 42.dp,
     wallet: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val customOverrides by remember(context) {
@@ -601,7 +607,7 @@ internal fun SubscriptionBadgeAvatar(
         else -> QingTextSecondary
     }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(if (customBitmap != null || brandDrawable != null) size * 0.24f else size * 0.30f))
             .background(bgColor),

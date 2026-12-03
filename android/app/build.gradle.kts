@@ -52,7 +52,11 @@ android {
         debug {
             // Different Actions runners produce different debug signing keys.
             // Keep the original installed app/data untouched during migration.
-            applicationIdSuffix = ".sync3"
+            val motionPreview = providers.gradleProperty("openMarginMotionPreview").orNull == "true"
+            // Keep the new preview isolated from the previous, differently signed preview.
+            applicationIdSuffix = if (motionPreview) ".motionpreview2" else ".sync3"
+            manifestPlaceholders["openMarginDebugAppLabel"] =
+                if (motionPreview) "清衡动效测试 2" else "无感记账·同步测试版"
             // Opt-in performance preview retains the test package/signing key.
             // Do not change the default debug/CI instrumentation variant.
             if (providers.gradleProperty("openMarginPerformancePreview").orNull == "true") {
@@ -62,7 +66,7 @@ android {
                 isMinifyEnabled = true
                 proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             }
-            resValue("string", "app_name", "清衡测试")
+            resValue("string", "app_name", if (motionPreview) "清衡动效测试 2" else "清衡测试")
             resValue("string", "page_recognition_service_label", "清衡测试 · 页面识别")
             resValue("string", "accessibility_fallback_service_label", "清衡测试 · 转账红包兜底")
         }
@@ -71,6 +75,10 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // ABI 已在 defaultConfig 里收敛到 arm64-v8a（release 与 debug 一致）。
         }
+    }
+    if (providers.gradleProperty("openMarginMotionPreview").orNull == "true") {
+        // Use only the ABI supported by the OCR runtime included in this APK.
+        packaging.jniLibs.excludes.addAll(setOf("lib/x86/**", "lib/x86_64/**", "lib/armeabi-v7a/**"))
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
