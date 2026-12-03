@@ -900,7 +900,6 @@ private fun SyncOverviewGroup(
     }
 }
 
-@Composable
 /**
  * 「必选」和「可选」之间的分界线。
  *
@@ -920,6 +919,7 @@ private fun OptionalPermissionsDivider() {
     )
 }
 
+@Composable
 private fun PermissionStatusGroup(
     postNotificationsGranted: Boolean,
     notificationEnabled: Boolean,
