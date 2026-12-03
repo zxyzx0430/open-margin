@@ -104,17 +104,17 @@ fun AutoSizeAmountText(
         content = {},
         modifier = modifier.semantics { this.text = annotated }.drawWithContent {
             val drawn = cache.result ?: return@drawWithContent
-            val shift = when (alignment) {
+            val shift: Float = when (alignment) {
                 TextAlign.End, TextAlign.Right ->
                     size.width - drawn.size.width
                 TextAlign.Center ->
-                    (size.width - drawn.size.width) / 2
-                else -> 0
+                    (size.width - drawn.size.width) / 2f
+                else -> 0f
             }
-            if (shift <= 0) {
+            if (shift <= 0f) {
                 drawText(drawn, color = resolvedColor)
             } else {
-                translate(left = shift.toFloat()) {
+                translate(left = shift) {
                     drawText(drawn, color = resolvedColor)
                 }
             }

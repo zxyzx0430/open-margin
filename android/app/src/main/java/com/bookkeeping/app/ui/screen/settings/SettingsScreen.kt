@@ -791,7 +791,7 @@ private fun isAccessibilityServiceEnabled(context: Context, className: String): 
     return list.split(':').any { it.equals(expected, ignoreCase = true) }
 }
 
-private fun openAppDetailsSettings(context: Context) {
+internal fun openAppDetailsSettings(context: Context) {
     runCatching {
         context.startActivity(
             Intent(
@@ -981,8 +981,6 @@ private fun PermissionStatusGroup(
     }
 }
 
-
-@Composable
 
 private fun areNotificationsGranted(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -1199,8 +1197,8 @@ private fun AutomationSetupPanel(
             SettingsGroupCard {
                 BackgroundConfigurationRows(
                     batteryOptimizationMissing = batteryOptimizationMissing,
-                    onOpenBackgroundSettings = onOpenRomGuide,
-                    onRequestBatteryAllowlist = onRequestBatteryAllowlist,
+                    onOpenBackgroundGuide = onOpenRomGuide,
+                    onOpenBatteryGuide = onRequestBatteryAllowlist,
                 )
             }
         }
@@ -1382,7 +1380,7 @@ private fun SectionTitle(text: String) {
     )
 }
 
-private fun openAppNotificationSettings(context: Context) {
+internal fun openAppNotificationSettings(context: Context) {
     val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
