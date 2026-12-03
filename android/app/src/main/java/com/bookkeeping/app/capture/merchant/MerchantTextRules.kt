@@ -45,6 +45,14 @@ object MerchantTextRules {
         "搜索", "设置", "通讯录", "发现", "我", "微信", "登录",
         "记账日报", "Transactions", "Payment Services", "Coupon",
         "切换到发消息", "留言复购", "咨询",
+        // Alipay/WeChat payment-success pages carry marketing blocks above and
+        // below the real merchant row. Without these the first block that passes
+        // the other rules becomes the merchant name: a real 1.48.6 capture filed
+        // a ¥14 payment as "支付有礼" and the follow-up bursts as "已开启极速模式".
+        "支付有礼", "本店优惠", "已开启极速模式", "极速模式", "优惠推荐", "为你推荐",
+        "相关推荐", "领取优惠", "立即领取", "点击领取", "点击查看", "查看更多优惠",
+        "支付宝会员", "支付宝神券", "支付宝卡包", "积分待领取", "奖励金",
+        "本店已拼", "店铺保障", "商家赠送", "订单优惠", "食神卡", "神券",
     )
 
     private val UI_ACTIONS = setOf(
