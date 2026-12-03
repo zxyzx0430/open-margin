@@ -1,4 +1,4 @@
-package com.bookkeeping.app.notification.accessibility
+package com.qingheng.app.notification.accessibility
 
 /**
  * Decide whether a screenshot attempt has waited too long.
