@@ -85,12 +85,13 @@ class DiagnosticGeometryExportTest {
         )
 
         assertTrue(report.contains("失败几何证据链"))
-        assertTrue(report.contains("原始文本已脱敏"))
+        assertTrue(report.contains("原始文本已移除：行文本不进文件"))
         // Coordinates, grouping and verdicts survive; the OCR words do not.
         assertTrue(report.contains("(100,760)-(900,860)"))
         assertTrue(report.contains("G0 = [#0 #1 #2]"))
         assertFalse(report.contains("蜜雪冰城940988店"))
-        assertTrue(report.contains("[已脱敏"))
+        assertTrue(report.contains("[已移除 "))
+        assertFalse(report.contains("[已脱敏"))
     }
 
     @Test

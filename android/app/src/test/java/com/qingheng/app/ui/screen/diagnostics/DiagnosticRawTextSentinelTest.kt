@@ -51,9 +51,12 @@ class DiagnosticRawTextSentinelTest {
         )
 
         assertFalse("raw text leaked with the switch off", text.contains(sentinel))
-        // The redaction still leaves the non-textual evidence a diagnosis needs.
-        assertTrue(text.contains("原始文本（已脱敏）"))
-        assertTrue(text.contains("原始文本已脱敏"))
+        // The removal markers prove the rows exist and were dropped, and the
+        // non-textual evidence a diagnosis needs survives.
+        assertTrue(text.contains("原始文本: 未包含（不写入文件）"))
+        assertTrue(text.contains("原始文本: 已移除（原文共 "))
+        assertTrue(text.contains("原始文本已移除：行文本不进文件"))
+        assertFalse("off state must never claim redaction", text.contains("脱敏"))
         assertTrue(text.contains("(100,700)-(900,740)"))
         assertTrue(text.contains("G0") || text.contains("groups=1"))
     }
@@ -68,8 +71,11 @@ class DiagnosticRawTextSentinelTest {
         )
 
         assertTrue(text.contains("原始文本（未脱敏）: 通知标题 $sentinel"))
+        assertTrue(text.contains("包含内容: 含通知内容、短信、页面识别文字、语音转写"))
         assertTrue(text.contains("#0 \"$sentinel\""))
-        // Never the self-contradictory pair the copy review flagged.
-        assertFalse(text.contains("原始文本（未脱敏）: [已脱敏"))
+        // Never the self-contradictory pair the copy review flagged: the on
+        // state prints text, so no removal marker may appear.
+        assertFalse(text.contains("[已移除"))
+        assertFalse(text.contains("原始文本（未脱敏）: [已"))
     }
 }

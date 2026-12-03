@@ -19,6 +19,7 @@ import com.qingheng.app.notification.capture.CaptureCandidate
 import com.qingheng.app.notification.capture.CaptureCandidateStore
 import com.qingheng.app.sync.TransactionSyncWorker
 import com.qingheng.app.ui.components.AutomationStatus
+import com.qingheng.app.ui.screen.settings.RawTextPolicy
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -104,11 +105,21 @@ internal object DiagnosticExportFormatter {
         val text = buildString {
             appendLine("========== 清衡诊断排障包 ==========")
             appendLine("导出时间: ${timeFmt.format(Date(exportedAtMs))}")
+            // Head block: readers decide from these lines whether the file
+            // holds page text at all. The off state must say "not written",
+            // never "redacted" — redaction implies the text is still there.
             appendLine(
                 if (includeRawText) {
                     "原始文本（未脱敏）: 包含（单条上限 $RAW_TEXT_EXPORT_LIMIT 字）"
                 } else {
-                    "原始文本（已脱敏）: 仅脱敏摘要"
+                    "原始文本: 未包含（不写入文件）"
+                },
+            )
+            appendLine(
+                if (includeRawText) {
+                    "包含内容: ${RawTextPolicy.SWITCH_SUBTITLE}"
+                } else {
+                    "包含内容: 处理步骤与结论摘要（不含原始文本）"
                 },
             )
             appendLine(formatFilterLine(meta))
@@ -345,7 +356,9 @@ internal object DiagnosticExportFormatter {
                             if (includeRawText) {
                                 appendLine("    原始文本（未脱敏）: ${truncateRawTextForExport(raw)}")
                             } else {
-                                appendLine("    原始文本（已脱敏）: 共 ${raw.length} 字")
+                                // Keep the length: it proves the row exists
+                                // and was dropped, rather than never recorded.
+                                appendLine("    原始文本: 已移除（原文共 ${raw.length} 字）")
                             }
                         }
                     }
@@ -361,7 +374,7 @@ internal object DiagnosticExportFormatter {
                 appendLine()
                 appendLine("---------- [5] 失败几何证据链 (${geometryEvents.size} 条) ----------")
                 if (!includeRawText) {
-                    appendLine("(原始文本已脱敏：行文本隐藏，坐标/分组/判定保留)")
+                    appendLine("(原始文本已移除：行文本不进文件，坐标/分组/判定保留)")
                 }
                 geometryEvents.take(MAX_GEOMETRY_EVENTS).forEach { event ->
                     appendLine(
@@ -452,16 +465,19 @@ internal object DiagnosticExportFormatter {
     )
 
     /**
-     * Hide OCR row text while keeping rectangles, groups and verdicts.
+     * Remove OCR row text while keeping rectangles, groups and verdicts.
      *
      * The dump's row shape is `#0 "text" (l,t)-(r,b)`, and PaymentCardTrace
      * replaces a quote inside the text with `'`, so each quoted span is exactly
      * one OCR row. The structure is what a geometry diagnosis needs; the text
      * obeys the same raw-text switch as rawText.
+     *
+     * The placeholder says 已移除, not 已脱敏: the characters never reach the
+     * file, so a reader must not expect a masked copy to exist somewhere.
      */
     internal fun redactGeometryDump(dump: String): String =
         Regex("\"([^\"]*)\"").replace(dump) { match ->
-            "\"[已脱敏 ${match.groupValues[1].length} 字]\""
+            "\"[已移除 ${match.groupValues[1].length} 字]\""
         }
 
     private fun formatFilterLine(meta: DiagnosticExportContext): String {

@@ -1,6 +1,9 @@
 package com.qingheng.app.ui.screen.settings
 
+import com.qingheng.app.ui.screen.diagnostics.DiagnosticExportContext
+import com.qingheng.app.ui.screen.diagnostics.DiagnosticExportFormatter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -50,6 +53,37 @@ class HelpDraftSummaryTest {
             "原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。",
             line,
         )
+    }
+
+    @Test
+    fun `the export head reuses the same content constant as the drawer`() {
+        val meta = DiagnosticExportContext(
+            appVersion = "1.48.9 (70)",
+            packageName = "com.qingheng.app",
+            deviceInfo = "Test / Android 15",
+            healthItems = emptyList(),
+        )
+        val onText = DiagnosticExportFormatter.format(
+            meta = meta,
+            eventsNewestFirst = emptyList(),
+            includeRawText = true,
+            exportedAtMs = 1_800_000_000_000L,
+        )
+        // One source: a hardcoded copy in the formatter goes red here.
+        assertTrue(
+            "export must carry RawTextPolicy.SWITCH_SUBTITLE verbatim",
+            onText.contains("包含内容: ${RawTextPolicy.SWITCH_SUBTITLE}"),
+        )
+
+        val offText = DiagnosticExportFormatter.format(
+            meta = meta,
+            eventsNewestFirst = emptyList(),
+            includeRawText = false,
+            exportedAtMs = 1_800_000_000_000L,
+        )
+        assertTrue(offText.contains("包含内容: 处理步骤与结论摘要（不含原始文本）"))
+        // Off state describes removal, never redaction.
+        assertFalse(offText.contains("脱敏"))
     }
 
     @Test
