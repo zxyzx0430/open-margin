@@ -340,6 +340,15 @@ object ScreenshotPageInterpreter {
         val alipayHistory = labels.any { it.contains("搜索交易记录") } &&
             listOf("全部", "支出", "转账", "退款", "订单", "筛选").count { it in labels } >= 4 &&
             labels.any { it.contains("收支分析") || it == "列表" || it == "分析" }
+        // A transfer detail page must be recognised BEFORE the list-page gate. Its
+        // top-right chrome reads 全部账单, which is also a LIST_MARKER, so the old
+        // order threw away a settled transfer that printed its own 转账单号 and
+        // 转账时间 (feedback FB-1203-8336: five identical captures, every one
+        // rejected as "bill list pages belong to the import flow"). A real bill list
+        // stacks several signed amounts and carries no 转账单号 field block, so the
+        // parser's one-amount + order-number requirement keeps them apart.
+        parseWechatTransferDetail(content, platform, capturedAtMs, timeZone)?.let { return it }
+
         val pageType = if (wechatHome || alipayHistory) PAGE_LIST else
             detectPageType(classificationText, content.any { amountOf(it.text) != null })
         if (pageType == PAGE_LIST) {
@@ -2105,6 +2114,22 @@ object ScreenshotPageInterpreter {
         // always prints 转账单号 and at least one time label; a page whose time line
         // could not be OCR'd still has the order number and the amount, and must be
         // recognised so it can be held for review instead of being dropped.
+        // PaddleOCR returns every text box separately, so a field label and its
+        // value usually arrive as two blocks: `转账时间` on one line and
+        // `2026年11月25日23:24:22` on the next. Accept both shapes — label and value
+        // in one block, or label followed by a value block.
+        fun fieldValue(label: String): String? {
+            texts.forEachIndexed { index, text ->
+                if (text.startsWith(label)) {
+                    val inline = text.removePrefix(label).trim()
+                    if (inline.isNotEmpty() && inline.any { it.isDigit() }) return inline
+                    val next = texts.getOrNull(index + 1)?.trim()
+                    if (next != null && next.isNotEmpty() && next.any { it.isDigit() }) return next
+                }
+            }
+            return null
+        }
+
         val hasTimeLabel = texts.any { it.startsWith("转账时间") || it.startsWith("收款时间") }
         val hasOrderNo = texts.any { it.startsWith("转账单号") }
         if (!hasOrderNo && !hasTimeLabel) return null
@@ -2151,17 +2176,12 @@ object ScreenshotPageInterpreter {
         // The page prints the settlement time; read it, never substitute the capture
         // moment. 收款时间 is preferred for an incoming transfer because that is when
         // the money actually landed.
-        val timeLine = texts.firstOrNull { it.startsWith(if (direction == CaptureCandidate.DIRECTION_INCOME) "收款时间" else "转账时间") }
-            ?: texts.firstOrNull { it.startsWith("转账时间") || it.startsWith("收款时间") }
-        val eventTimeMs = timeLine?.let { line ->
-            val raw = line.substringAfter("时间").trim()
-            eventTimeOf(raw, capturedAtMs, timeZone)
-        }
+        val timeLine = fieldValue(if (direction == CaptureCandidate.DIRECTION_INCOME) "收款时间" else "转账时间")
+            ?: fieldValue("转账时间")
+            ?: fieldValue("收款时间")
+        val eventTimeMs = timeLine?.let { raw -> eventTimeOf(raw, capturedAtMs, timeZone) }
 
-        val orderNo = texts.firstOrNull { it.startsWith("转账单号") }
-            ?.substringAfter("转账单号")
-            ?.trim()
-            ?.takeIf { it.length >= 8 }
+        val orderNo = fieldValue("转账单号")?.takeIf { it.length >= 8 }
 
         val draft = TransactionDraft(
             index = 0,
