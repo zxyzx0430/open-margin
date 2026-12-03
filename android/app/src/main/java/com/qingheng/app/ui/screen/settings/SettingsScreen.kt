@@ -647,6 +647,9 @@ fun SettingsScreen(
                             permissionRefreshKey++
                         },
                         onFinish = { detailDialog = null },
+                        // 跳过不等于放弃：关掉弹窗即可，进度由向导自己按真实权限状态重算，
+                        // 下次进来自动落到第一个没做完的必选项上。
+                        onSkipWizard = { detailDialog = null },
                     )
                 }
                 "romFromAutomation" -> SettingsDetailDialog(
@@ -898,6 +901,25 @@ private fun SyncOverviewGroup(
 }
 
 @Composable
+/**
+ * 「必选」和「可选」之间的分界线。
+ *
+ * 一行小字加一条细线，比在每行副标题里写「可选」更省——副标题里写，
+ * 用户得逐行读才拼得出整张图的规则；这里一句话就把下半区定性了。
+ */
+@Composable
+private fun OptionalPermissionsDivider() {
+    SettingsRowDivider()
+    Text(
+        text = tr("以下为可选，不开也能记账"),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 46.dp, top = 10.dp, bottom = 8.dp),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
 private fun PermissionStatusGroup(
     postNotificationsGranted: Boolean,
     notificationEnabled: Boolean,
@@ -921,9 +943,9 @@ private fun PermissionStatusGroup(
     // 副标题只写功能，不再追加「上次断开（原因）」：那是诊断信息，详情在无障碍诊断页。
     val accessibilitySubtitle = tr("转账与红包入账")
     Column {
-        // 每一行都进自己的弹窗，不再直接甩去系统设置。
-        // 直接在行下面挂小字的问题不是字不够清楚，而是它和「点这一行会发生什么」
-        // 混在一起：用户点下去期望看到解释，结果直接被踢出应用。
+        // 顺序按「必须 / 可选」分组，必选的在前。
+        // 以前可选项（无障碍兜底、短信）夹在必选项中间，读下来分不清哪个不开就抓不到账，
+        // 用户会以为「都差不多能不开」，结果漏记了才发现。现在中间有一条明确的界。
         SettingsStatusRow(
             icon = Icons.Filled.Notifications,
             title = tr("系统通知"),
@@ -936,7 +958,7 @@ private fun PermissionStatusGroup(
         SettingsStatusRow(
             icon = Icons.Filled.Notifications,
             title = tr("通知使用权"),
-            subtitle = tr("抓取支付通知"),
+            subtitle = tr("抓取支付通知") + " · " + tr("必选"),
             statusText = if (notificationEnabled) tr("已授权") else tr("未授权"),
             tone = if (notificationEnabled) StatusTone.POSITIVE else StatusTone.ERROR,
             onClick = { onOpenPermissionGuide(PermissionGuide.NOTIFICATION_ACCESS) },
@@ -945,40 +967,42 @@ private fun PermissionStatusGroup(
         SettingsStatusRow(
             icon = Icons.Filled.Visibility,
             title = tr("页面识别"),
-            subtitle = tr("识别付款、转账、红包、账单"),
+            subtitle = tr("识别付款、转账、红包、账单") + " · " + tr("必选"),
             statusText = if (pageRecognitionEnabled) tr("已开启") else tr("未开启"),
             tone = if (pageRecognitionEnabled) StatusTone.POSITIVE else StatusTone.ERROR,
             onClick = { onOpenPermissionGuide(PermissionGuide.PAGE_RECOGNITION) },
         )
-        if (accessibilityHealth.state != AccessibilityConnectionState.PERMISSION_OFF) {
-            SettingsRowDivider()
-            SettingsStatusRow(
-                icon = Icons.Filled.AccessibilityNew,
-                title = tr("无障碍兜底"),
-                subtitle = accessibilitySubtitle,
-                statusText = accessibilityStatus,
-                tone = accessibilityTone,
-                onClick = { onOpenPermissionGuide(PermissionGuide.ACCESSIBILITY_FALLBACK) },
-            )
-        }
         SettingsRowDivider()
-        SettingsStatusRow(
-            icon = Icons.Filled.Sms,
-            title = tr("短信权限"),
-            subtitle = tr("可选，银行短信"),
-            statusText = if (smsGranted) tr("已授权") else tr("未开启"),
-            tone = if (smsGranted) StatusTone.POSITIVE else StatusTone.NEUTRAL,
-            onClick = { onOpenPermissionGuide(PermissionGuide.SMS) },
-        )
-        SettingsRowDivider()
-        // 后台运行与电池白名单原先挂在折叠区外面，现在一并归进权限组：
-        // 它们和上面几项一样，都是「采集能不能跑起来」的前置条件。
+        // 后台运行与电池白名单同样必选：它们决定采集能不能一直跑。
         BackgroundConfigurationRows(
             batteryOptimizationMissing = batteryOptimizationMissing,
             onOpenBackgroundGuide = { onOpenPermissionGuide(PermissionGuide.BACKGROUND_RUNNING) },
             onOpenBatteryGuide = { onOpenPermissionGuide(PermissionGuide.BATTERY_ALLOWLIST) },
         )
+
+        OptionalPermissionsDivider()
+
+        if (accessibilityHealth.state != AccessibilityConnectionState.PERMISSION_OFF) {
+            SettingsStatusRow(
+                icon = Icons.Filled.AccessibilityNew,
+                title = tr("无障碍兜底"),
+                subtitle = accessibilitySubtitle + " · " + tr("可选"),
+                statusText = accessibilityStatus,
+                tone = accessibilityTone,
+                onClick = { onOpenPermissionGuide(PermissionGuide.ACCESSIBILITY_FALLBACK) },
+            )
+            SettingsRowDivider()
+        }
+        SettingsStatusRow(
+            icon = Icons.Filled.Sms,
+            title = tr("短信权限"),
+            subtitle = tr("银行短信") + " · " + tr("可选"),
+            statusText = if (smsGranted) tr("已授权") else tr("未开启"),
+            tone = if (smsGranted) StatusTone.POSITIVE else StatusTone.NEUTRAL,
+            onClick = { onOpenPermissionGuide(PermissionGuide.SMS) },
+        )
     }
+
 }
 
 
@@ -992,7 +1016,9 @@ private fun areNotificationsGranted(context: Context): Boolean {
     return NotificationManagerCompat.from(context).areNotificationsEnabled()
 }
 
-private const val AUTOMATION_WIZARD_STEPS = 4
+// 跟着 AutomationWizardStep 的项数走：加了一步却忘了改这个数，
+// 进度会显示成「4/4」而实际还有下一屏，用户以为完了。
+private val AUTOMATION_WIZARD_STEPS = AutomationWizardStep.entries.size
 
 private fun runtimePermissionsToRequest(): Array<String> = buildList {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1005,18 +1031,29 @@ private enum class AutomationWizardStep {
     RUNTIME_PERMISSIONS,
     NOTIFICATION_ACCESS,
     PAGE_RECOGNITION,
+    // 后台运行与白名单也是必选：前面三项都开了，系统省电照样能把进程收走，
+    // 用户会以为「向导走完了怎么还漏记」。所以必须在向导里走一遭。
+    BACKGROUND_CONFIG,
     ROM_GUIDANCE,
 }
 
+/**
+ * 从第一个没完成的必选项开始，而不是永远从第一步重来。
+ *
+ * 用户跳过向导后下次再进来，如果又要从「允许通知」看一遍，他会直接关掉——
+ * 已经做过的事不该再问一次。所以按当前真实状态算出该从哪一步接上。
+ */
 private fun initialWizardStep(
     notificationListenerEnabled: Boolean,
     pageRecognitionEnabled: Boolean,
     fallbackAccessibilityEnabled: Boolean,
     postNotificationsGranted: Boolean,
+    batteryOptimizationMissing: Boolean = false,
 ): AutomationWizardStep = when {
     !postNotificationsGranted -> AutomationWizardStep.RUNTIME_PERMISSIONS
     !notificationListenerEnabled -> AutomationWizardStep.NOTIFICATION_ACCESS
     !pageRecognitionEnabled -> AutomationWizardStep.PAGE_RECOGNITION
+    batteryOptimizationMissing -> AutomationWizardStep.BACKGROUND_CONFIG
     else -> AutomationWizardStep.ROM_GUIDANCE
 }
 
@@ -1050,7 +1087,11 @@ private fun AutomationSetupPanel(
     onOpenRomGuide: () -> Unit,
     onRequestBatteryAllowlist: () -> Unit,
     onFinish: () -> Unit,
+    onSkipWizard: () -> Unit,
 ) {
+    // 进度不存盘也算「保留状态」：每次进来按真实权限重新算起点，
+    // 已经开过的项本来就不会再问。存一份写死的 step 反而会跟权限状态打架
+    // ——用户在外面手动开好了，回来还停在那一步，比不存更让人困惑。
     var step by rememberSaveable {
         mutableStateOf(
             initialWizardStep(
@@ -1058,6 +1099,7 @@ private fun AutomationSetupPanel(
                 pageRecognitionEnabled = pageRecognitionEnabled,
                 fallbackAccessibilityEnabled = fallbackAccessibilityEnabled,
                 postNotificationsGranted = postNotificationsGranted,
+                batteryOptimizationMissing = batteryOptimizationMissing,
             ),
         )
     }
@@ -1102,6 +1144,8 @@ private fun AutomationSetupPanel(
                 !smsGranted -> onRequestRuntimePermissions
                 else -> null
             },
+            skipLabel = tr("跳过，稍后再说"),
+            onSkip = onSkipWizard,
         )
         AutomationWizardStep.NOTIFICATION_ACCESS -> {
             AutomationStepCard(
@@ -1125,6 +1169,8 @@ private fun AutomationSetupPanel(
             },
             secondaryLabel = if (attempted && !notificationEnabled) tr("重新检查") else null,
             onSecondary = onRefresh,
+            skipLabel = tr("跳过，稍后再说"),
+            onSkip = onSkipWizard,
         )
             RestrictedSettingsHint()
         }
@@ -1150,9 +1196,36 @@ private fun AutomationSetupPanel(
             },
             secondaryLabel = if (attempted && !pageRecognitionEnabled) tr("重新检查") else null,
             onSecondary = onRefresh,
+            skipLabel = tr("跳过，稍后再说"),
+            onSkip = onSkipWizard,
         )
             RestrictedSettingsHint()
         }
+        AutomationWizardStep.BACKGROUND_CONFIG -> AutomationStepCard(
+            stepLabel = wizardProgress(step),
+            stepIndex = step.ordinal + 1,
+            title = tr("让它在后台活下来"),
+            body = tr("前面几项都开了，系统省电仍可能在息屏后回收进程，导致漏记。") +
+                tr("这一步有两件事：把清衡加进电池优化白名单，再到机型设置里允许自启动和后台运行。"),
+            status = if (batteryOptimizationMissing) {
+                tr("电池优化白名单还没加，点下面第一项。")
+            } else {
+                tr("白名单已加。自启动无法自动检测，确认开过就继续。")
+            },
+            statusIsError = batteryOptimizationMissing,
+            primaryLabel = if (batteryOptimizationMissing) tr("加入电池白名单") else tr("下一步"),
+            onPrimary = {
+                if (batteryOptimizationMissing) {
+                    onRequestBatteryAllowlist()
+                } else {
+                    step = AutomationWizardStep.ROM_GUIDANCE
+                }
+            },
+            secondaryLabel = tr("看机型设置路径"),
+            onSecondary = onOpenRomGuide,
+            skipLabel = tr("跳过，稍后再说"),
+            onSkip = onSkipWizard,
+        )
         AutomationWizardStep.ROM_GUIDANCE -> {
             if (requiredReady) {
                 AutomationStepCard(
@@ -1246,6 +1319,10 @@ private fun AutomationStepCard(
     onPrimary: () -> Unit,
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null,
+    // 「跳过」不占主按钮位：跳过是个允许但不想鼓励的动作，
+    // 跟主按钮并列会让人以为两条路一样好。放成一行弱化文字，需要的人找得到。
+    skipLabel: String? = null,
+    onSkip: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1327,6 +1404,19 @@ private fun AutomationStepCard(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(secondaryLabel)
+            }
+        }
+        val skipAction = onSkip
+        if (skipLabel != null && skipAction != null) {
+            TextButton(
+                onClick = skipAction,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = skipLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

@@ -220,14 +220,18 @@ class SiteUpdatePolicyTest {
     @Test
     fun packageGateSeparatesProductionAndTestBuilds() {
         assertTrue(SiteUpdatePolicy.isOfficialPackage("com.qingheng.app"))
-        assertFalse(SiteUpdatePolicy.isOfficialPackage("com.qingheng.app.sync2"))
         assertFalse(SiteUpdatePolicy.isOfficialPackage("com.qingheng.app.sync3"))
-        assertTrue(SiteUpdatePolicy.isTestPackage("com.qingheng.app.sync2"))
+        assertFalse(SiteUpdatePolicy.isOfficialPackage("com.qingheng.app.sync2"))
         assertTrue(SiteUpdatePolicy.isTestPackage("com.qingheng.app.sync3"))
+        // 换包名之前的那套包装的是另一个 App，只能装旧 APK，
+        // 但更新横幅仍要能显示——否则旧包用户永远看不到「请换新包」的提示。
+        assertTrue(SiteUpdatePolicy.isTestPackage("com.bookkeeping.app.sync3"))
         assertFalse(SiteUpdatePolicy.isTestPackage("com.qingheng.app"))
+        // 旧项目包名不是我们发的，不能给官方通道。
+        assertFalse(SiteUpdatePolicy.isOfficialPackage("com.bookkeeping.app"))
+        assertFalse(SiteUpdatePolicy.isTestPackage("com.bookkeeping.app.sync2"))
 
         assertTrue(SiteUpdatePolicy.canShowBanner("com.qingheng.app"))
-        assertTrue(SiteUpdatePolicy.canShowBanner("com.qingheng.app.sync2"))
         assertTrue(SiteUpdatePolicy.canShowBanner("com.qingheng.app.sync3"))
         assertFalse(SiteUpdatePolicy.canShowBanner("com.example.other"))
 

@@ -35,7 +35,10 @@ class FullBackupViewModel @Inject constructor(
     )
 
     data class UiState(
-        val includeEvidence: Boolean = false,
+        // 默认带上原图。截图入账的凭证就是那张图，备份不带它，
+        // 换机后只剩一条金额记录，出问题没法回头核对——而这正是备份的意义。
+        // 代价是包大一些，所以设置项仍然允许用户关掉。
+        val includeEvidence: Boolean = true,
         val exportingZip: Boolean = false,
         val exportFeedback: String? = null,
         val exportError: String? = null,

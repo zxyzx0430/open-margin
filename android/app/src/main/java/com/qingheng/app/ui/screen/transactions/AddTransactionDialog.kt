@@ -5,7 +5,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import com.qingheng.app.ui.theme.rememberReduceMotion
 
-import androidx.compose.runtime.withFrameNanos
 import com.qingheng.app.ui.motion.journeyDrawerEntry
 
 import androidx.compose.foundation.BorderStroke
@@ -531,12 +530,10 @@ fun AddTransactionDialog(
             )
         },
     ) {
-        LaunchedEffect(initial?.id, initialQuickEntry) {
-            if (initial == null && initialQuickEntry.isBlank()) {
-                withFrameNanos { }
-                amountFocusRequester.requestFocus()
-            }
-        }
+        // 不自动聚焦金额框。
+        // 以前新建账单打开就抢焦点、弹键盘，用户还没想好记什么，屏幕先被键盘占掉一半，
+        // 分类、时间、备注全被盖住，只能先关键盘再操作——顺序是反的。
+        // 现在打开先看到完整表单，点金额框才开始输入。
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(14.dp),

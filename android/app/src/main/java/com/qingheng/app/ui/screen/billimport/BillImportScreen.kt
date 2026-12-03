@@ -612,8 +612,10 @@ private fun BackupSectionCard(
                     )
                     Text(
                         text = bilingual(
-                            "默认关闭（几百 KB 秒传），不含同步密钥等敏感凭证",
-                            "Off by default for compact backups; sync tokens & secrets are never exported",
+                            // 原来这句写「默认关闭」，跟改后的默认值不符；
+                            // 而且只说体积，没说关掉会丢什么——用户凭这句话做的取舍是错的。
+                            "默认开启；关掉后截图入账的凭证图不会进备份，换机就找不回。同步密钥始终不导出。",
+                            "On by default; turning it off leaves screenshot receipts out of the backup and they cannot be recovered. Sync tokens are never exported.",
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = QingTextSecondary,
