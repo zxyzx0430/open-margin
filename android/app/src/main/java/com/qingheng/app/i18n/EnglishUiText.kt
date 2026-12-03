@@ -1623,6 +1623,28 @@ internal object EnglishUiText {
         "诊断日志" to "Diagnostic logs",
         "账单诊断日志" to "Bill diagnostics",
         "本机保存 7 天" to "Stored locally for 7 days",
+        "诊断日志上传说明" to "Diagnostic log upload policy",
+        "上传内容、用途与保存期限" to "Upload scope, purpose and retention",
+        "清衡诊断日志上传说明" to "Open Margin diagnostic log upload policy",
+        "你发送的是什么" to "What you send",
+        "只有你主动点「直接发送给开发者」时，才会把最近 7 天的诊断日志传到清衡的自托管服务器。内容包括：每笔账的处理步骤和失败原因；待确认账单的金额、商户名和疑似重复标记；设备型号、Android 版本、App 版本；你填写的问题描述和可选联系方式；可选的通知原文（默认关闭）。不会包含你的完整账本、截图原图、账户密码或通讯录。" to
+            "Diagnostic logs from the last 7 days are uploaded to Open Margin's self-hosted server only when you tap “Send directly to developer”. They contain: the processing steps and failure reasons for each transaction; the amount, merchant name and suspected-duplicate flag of transactions awaiting confirmation; your device model, Android version and app version; the problem description and optional contact details you enter; and optional original notification text (off by default). They never contain your full ledger, original screenshots, account passwords or contacts.",
+        "用来做什么" to "What it is used for",
+        "仅用于定位和修复你报告的问题。不用于广告、不用于训练模型，不卖给或共享给任何第三方。" to
+            "Used only to diagnose and fix the problem you reported. It is not used for advertising or model training, and is not sold or shared with any third party.",
+        "存在哪里、谁能看" to "Where it is stored and who can see it",
+        "存在清衡项目维护者自己的服务器上，只有维护者本人查看，不上传到任何第三方分析平台。" to
+            "Stored on the server run by the Open Margin project maintainer. Only the maintainer can view it, and it is never uploaded to any third-party analytics platform.",
+        "保存多久" to "How long it is kept",
+        "最长保留 7 天，到期自动删除。" to "Kept for at most 7 days, then deleted automatically.",
+        "怎么删除" to "How to delete it",
+        "带上反馈编号，在 GitHub 仓库（github.com/zxyzx0430/open-margin）提 Issue 说明要删除，确认后删除对应记录。" to
+            "Open an Issue in the GitHub repository (github.com/zxyzx0430/open-margin) with your feedback ID and ask for deletion. The matching record is removed after confirmation.",
+        "不想上传也可以" to "You can choose not to upload",
+        "诊断页提供「本地分享」，由你自己把日志文件发到邮件或提 GitHub Issue，全程不经过我们的服务器。" to
+            "The diagnostics page offers “Local share”, so you can send the log file by email or attach it to a GitHub Issue yourself. It never passes through our server.",
+        "注：设置里的「反馈问题」走邮件 / GitHub，只带版本与机型，不含账本内容。" to
+            "Note: “Send feedback” in Settings goes through email / GitHub and includes only the version and device model, never ledger content.",
         "仅保存在本机，7 天后自动清理" to "Stored only on this device; deleted after 7 days",
         "搜索账单 ID 或日志" to "Search bill ID or logs",
         "暂无诊断日志" to "No diagnostic logs yet",

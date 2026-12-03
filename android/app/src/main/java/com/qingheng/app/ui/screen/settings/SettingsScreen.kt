@@ -142,6 +142,7 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Store
 import com.qingheng.app.data.category.CategoryCatalog
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Sms
@@ -544,6 +545,13 @@ fun SettingsScreen(
                     )
                     SettingsRowDivider()
                     SettingsActionRow(
+                        icon = Icons.Filled.Security,
+                        title = tr("诊断日志上传说明"),
+                        subtitle = tr("上传内容、用途与保存期限"),
+                        onClick = { detailDialog = "diagnosticsUploadPolicy" },
+                    )
+                    SettingsRowDivider()
+                    SettingsActionRow(
                         icon = Icons.Filled.Info,
                         title = tr("支持场景与能力说明"),
                         subtitle = tr("查看支持的记账方式、能力边界与隐私承诺"),
@@ -678,6 +686,8 @@ fun SettingsScreen(
                 }
                 "feedback" -> FeedbackDialog(onDismiss = { detailDialog = null })
                 "about" -> AboutDialog(onDismiss = { detailDialog = null })
+                "diagnosticsUploadPolicy" ->
+                    DiagnosticsUploadPolicyDialog(onDismiss = { detailDialog = null })
                 else -> if (key.startsWith("permission:")) {
                     val guide = runCatching {
                         PermissionGuide.valueOf(key.removePrefix("permission:"))
