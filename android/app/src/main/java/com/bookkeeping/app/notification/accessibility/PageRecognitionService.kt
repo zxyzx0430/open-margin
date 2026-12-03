@@ -80,6 +80,12 @@ open class PageRecognitionService : AccessibilityService() {
     private var screenshotStartedAtMs = 0L
     private var screenshotFinished = true
     private var screenshotAttemptId: String? = null
+    /**
+     * Bumped on every screenshot request. A stray callback from an abandoned
+     * attempt must not clear the gate for the attempt that replaced it, so the
+     * watchdog only reacts when the token it captured is still current.
+     */
+    private var screenshotGeneration = 0L
 
     /**
      * Give the capture gate back if a screenshot callback never arrives.
@@ -89,12 +95,16 @@ open class PageRecognitionService : AccessibilityService() {
      * gate stays closed, every later page event is deferred, and the user sees
      * "自动记账什么都记不到" until the process dies.
      */
-    private fun armScreenshotWatchdog(attemptId: String, startedAtMs: Long) {
+    private fun armScreenshotWatchdog(attemptId: String, startedAtMs: Long): Long {
+        val generation = ++screenshotGeneration
         screenshotStartedAtMs = startedAtMs
         screenshotFinished = false
         screenshotAttemptId = attemptId
         mainHandler.postDelayed(
             {
+                // A newer request took over: this tick belongs to an abandoned
+                // attempt and must not release the gate for its successor.
+                if (generation != screenshotGeneration) return@postDelayed
                 if (ScreenshotTimeoutPolicy.shouldAbandon(
                         nowMs = SystemClock.elapsedRealtime(),
                         startedAtMs = screenshotStartedAtMs,
@@ -123,9 +133,16 @@ open class PageRecognitionService : AccessibilityService() {
             },
             ScreenshotTimeoutPolicy.DEFAULT_TIMEOUT_MS,
         )
+        return generation
     }
 
-    private fun markScreenshotFinished() {
+    /**
+     * @param generation the token handed out by [armScreenshotWatchdog]; a
+     *        callback carrying an older token belongs to an abandoned attempt
+     *        and must not clear the state of the one that replaced it.
+     */
+    private fun markScreenshotFinished(generation: Long) {
+        if (generation != screenshotGeneration) return
         screenshotFinished = true
     }
 
@@ -640,12 +657,12 @@ open class PageRecognitionService : AccessibilityService() {
                     finishCapture()
                     return@launch
                 }
-                armScreenshotWatchdog(attemptId, requestedAt)
+                val shotGeneration = armScreenshotWatchdog(attemptId, requestedAt)
                 takeScreenshotCompat(
                     windowId,
                     object : AccessibilityService.TakeScreenshotCallback {
                         override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
-                            markScreenshotFinished()
+                            markScreenshotFinished(shotGeneration)
                             val receivedAt = SystemClock.elapsedRealtime()
                             val bitmap = runCatching { screenshotToBitmap(screenshot) }.getOrNull()
                             val convertedAt = SystemClock.elapsedRealtime()
@@ -926,7 +943,7 @@ open class PageRecognitionService : AccessibilityService() {
                         }
 
                         override fun onFailure(errorCode: Int) {
-                            markScreenshotFinished()
+                            markScreenshotFinished(shotGeneration)
                             ServiceHealthLog.record(
                                 applicationContext, ServiceHealthLog.CHANNEL_ACCESSIBILITY, "ocr_timing",
                                 "OCR screenshot capture failed",
@@ -1061,12 +1078,12 @@ open class PageRecognitionService : AccessibilityService() {
                         null, allowAuto, contextText, diagnosticAttemptId = attemptId)
                     return@launch
                 }
-                armScreenshotWatchdog(attemptId, SystemClock.elapsedRealtime())
+                val shotGeneration = armScreenshotWatchdog(attemptId, SystemClock.elapsedRealtime())
                 takeScreenshotCompat(
                     windowId,
                     object : AccessibilityService.TakeScreenshotCallback {
                         override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
-                            markScreenshotFinished()
+                            markScreenshotFinished(shotGeneration)
                             val bitmap = runCatching { screenshotToBitmap(screenshot) }.getOrNull()
                             val bytes = bitmap?.let(::compressScreenshot)
                             if (bitmap == null || bytes == null) {
@@ -1097,7 +1114,7 @@ open class PageRecognitionService : AccessibilityService() {
                         }
 
                         override fun onFailure(errorCode: Int) {
-                            markScreenshotFinished()
+                            markScreenshotFinished(shotGeneration)
                             recordScreenshotFallback(errorCode)
                             scope.launch {
                                 repository.recordDiagnostic(
