@@ -405,6 +405,18 @@ fun SettingsScreen(
                                 onOpenAccessibilityDetails = { detailDialog = "accessibility" },
                                 onOpenSmsSettings = { openAppDetailsSettings(context) },
                             )
+                            // 后台持续运行与白名单也是「采集能不能一直跑」的条件，
+                            // 摆在权限组内、折叠区里，和通知使用权、页面识别并列。
+                            // 原先它们挂在折叠区外面，视觉上是独立两项，读起来像另一类设置。
+                            SettingsRowDivider()
+                            BackgroundConfigurationRows(
+                                batteryOptimizationMissing = batteryOptimizationMissing,
+                                onOpenBackgroundSettings = { detailDialog = "rom" },
+                                onRequestBatteryAllowlist = {
+                                    requestBatteryOptimizationAllowlist(context)
+                                    permissionRefreshKey++
+                                },
+                            )
                         }
                     }
                     SettingsRowDivider()
@@ -413,15 +425,6 @@ fun SettingsScreen(
                         title = tr("自动记账向导"),
                         subtitle = tr("通知权限与页面识别的 4 步开启向导"),
                         onClick = { detailDialog = "automation" },
-                    )
-                    SettingsRowDivider()
-                    BackgroundConfigurationRows(
-                        batteryOptimizationMissing = batteryOptimizationMissing,
-                        onOpenBackgroundSettings = { detailDialog = "rom" },
-                        onRequestBatteryAllowlist = {
-                            requestBatteryOptimizationAllowlist(context)
-                            permissionRefreshKey++
-                        },
                     )
                 }
             }
@@ -981,7 +984,7 @@ private fun numberedPermissionSteps(steps: List<String>): String =
 
 @Composable
 private fun pageRecognitionSteps(): List<String> = listOf(
-    tr("进入「已下载的应用」或「已安装的服务」。"),
+    tr("路径：设置 → 无障碍 → 已下载的应用（部分品牌叫「已安装的服务」）。"),
     tr("找到「%s」，打开「使用服务」，在系统弹窗中确认。").format(
         stringResource(R.string.page_recognition_service_label),
     ),
@@ -1631,15 +1634,20 @@ private fun BackgroundConfigurationRows(
     onRequestBatteryAllowlist: () -> Unit,
 ) {
     SettingsActionRow(
-        icon = Icons.Filled.Warning,
+        icon = Icons.Filled.Notifications,
         title = tr("后台运行设置"),
         subtitle = tr("自启动与省电策略") + " · " + tr("可选"),
         onClick = onOpenBackgroundSettings,
     )
-    PermissionSetupNote(tr("打开后按手机品牌设置自启动和省电策略。遇到后台漏记再检查即可。"))
+    // 写清路径而不是「按品牌设置」：用户要的是一步一步去哪儿点，
+    // 只说「按手机品牌设置」等于把找路的成本又推回去。
+    PermissionSetupNote(
+        tr("路径：设置 → 应用管理 → 找到本应用 → 权限或应用信息 → 允许「自启动」「后台运行」「关联启动」。") +
+            tr("不同品牌菜单名称略有差别，找不到就看「电池」「省电」相关项。"),
+    )
     SettingsRowDivider()
     SettingsStatusRow(
-        icon = Icons.Filled.Warning,
+        icon = Icons.Filled.Notifications,
         title = tr("电池优化白名单"),
         subtitle = if (batteryOptimizationMissing) tr("申请忽略电池优化") else tr("已加入白名单"),
         statusText = if (batteryOptimizationMissing) tr("未允许") else tr("已允许"),
@@ -1648,7 +1656,8 @@ private fun BackgroundConfigurationRows(
         onClick = onRequestBatteryAllowlist.takeIf { batteryOptimizationMissing },
     )
     if (batteryOptimizationMissing) PermissionSetupNote(
-        tr("系统弹窗选「允许」。如果打开的是电池优化列表，找到本应用，选「不优化」后返回。"),
+        tr("路径：设置 → 电池 → 电池优化 → 找到本应用 → 选「不优化」。") +
+            tr("有些系统会直接弹「是否允许忽略电池优化」，选「允许」即可。"),
     )
 }
 

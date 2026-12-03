@@ -4,6 +4,7 @@ import kotlin.math.roundToInt
 import kotlin.math.ceil
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.AnnotatedString
@@ -93,10 +94,30 @@ fun AutoSizeAmountText(
     }
     val annotated = remember(text) { AnnotatedString(text) }
     val cache = remember(annotated, textStyle, floor, measurer) { AmountLayoutResult() }
+    // 节点宽度由外部约束决定（例如 widthIn(min = 84.dp) 会把它撑到 84dp），
+    // 而 drawWithContent 从左上角开始画，所以文字永远贴左。
+    // 把节点宽度记下来，绘制时按 textAlign 平移：右对齐就补上右侧空白。
+    // 不这么做，短金额（¥2.00）会比长金额（¥14.00）右边缩进一段，
+    // 一列数字看起来是歪的，而列宽本身并没有问题。
+    val alignment = textAlign ?: style.textAlign
     Layout(
         content = {},
         modifier = modifier.semantics { this.text = annotated }.drawWithContent {
-            cache.result?.let { drawText(it, color = resolvedColor) }
+            val drawn = cache.result ?: return@drawWithContent
+            val shift = when (alignment) {
+                TextAlign.End, TextAlign.Right ->
+                    size.width - drawn.size.width
+                TextAlign.Center ->
+                    (size.width - drawn.size.width) / 2
+                else -> 0
+            }
+            if (shift <= 0) {
+                drawText(drawn, color = resolvedColor)
+            } else {
+                translate(left = shift.toFloat()) {
+                    drawText(drawn, color = resolvedColor)
+                }
+            }
         },
     ) { _, constraints ->
         val width = constraints.maxWidth
