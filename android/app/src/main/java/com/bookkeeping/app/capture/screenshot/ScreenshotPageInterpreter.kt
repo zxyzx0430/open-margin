@@ -2101,10 +2101,13 @@ object ScreenshotPageInterpreter {
         val texts = content.map { it.text.trim() }
         // The detail page is identified by its own field labels, not by the word
         // 转账 alone: chat bubbles and wallet rows also say 转账.
-        val hasTransferTime = texts.any { it.startsWith("转账时间") }
-        val hasReceivedTime = texts.any { it.startsWith("收款时间") }
+        // The page is identified by its own field labels. A transfer detail page
+        // always prints 转账单号 and at least one time label; a page whose time line
+        // could not be OCR'd still has the order number and the amount, and must be
+        // recognised so it can be held for review instead of being dropped.
+        val hasTimeLabel = texts.any { it.startsWith("转账时间") || it.startsWith("收款时间") }
         val hasOrderNo = texts.any { it.startsWith("转账单号") }
-        if (!hasOrderNo || !(hasTransferTime || hasReceivedTime)) return null
+        if (!hasOrderNo && !hasTimeLabel) return null
         // A list page also mentions 转账 rows; its shape is a stack of +/- amounts
         // with no field labels, so it never reaches here. Guard the reverse anyway.
         if (texts.any { it == "筛选交易" || it == "查找交易" }) return null
@@ -2121,15 +2124,20 @@ object ScreenshotPageInterpreter {
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
 
-        // The amount on this page is a bare signed number (`+90.00` / `-90.00`).
-        // A leading sign is authoritative; an unsigned amount keeps the header's
-        // direction when there is one.
-        val amountBlock = content.firstOrNull { block ->
+        // A detail page shows exactly one amount for this transfer. A list page
+        // stacks many signed amounts; requiring a single candidate keeps the two
+        // shapes apart even if the page-chrome guard above ever misses.
+        val signedAmounts = content.filter { block ->
             val t = block.text.trim()
-            Regex("""^[+-]\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?$""").matches(t) ||
-                Regex("""^[¥￥]\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?$""").matches(t)
+            Regex("""^[+-]\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?$""").matches(t)
         }
-        val amountText = amountBlock?.text?.trim() ?: return null
+        val yenAmounts = content.filter { block ->
+            val t = block.text.trim()
+            Regex("""^[¥￥]\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?$""").matches(t)
+        }
+        if (signedAmounts.size + yenAmounts.size != 1) return null
+        val amountBlock = (signedAmounts + yenAmounts).single()
+        val amountText = amountBlock.text.trim()
         val cents = centsOf(amountText.removePrefix("+").removePrefix("-").trim().removePrefix("¥").removePrefix("￥").trim())
             ?: return null
         if (cents <= 0L) return null
