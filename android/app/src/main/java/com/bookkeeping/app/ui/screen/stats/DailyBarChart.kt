@@ -108,7 +108,7 @@ fun DailyBarChart(
     val selectedItem = dailyTotals.firstOrNull { it.day == selectedDay && it.totalCents > 0L }
     val selectedIndex = if (selectedItem == null) -1 else dailyTotals.indexOf(selectedItem)
     val tooltipText = selectedItem?.let { "${dayText(it.day)} ${formatCny(it.totalCents)}" }
-    val chartDescription = "每日趋势：$nonZeroDays 天有支出" +
+    val chartDescription = tr("每日趋势：%d 天有支出").format(nonZeroDays) +
         (maxDay?.let { "，最高 ${dayText(it.day)} ${formatCny(it.totalCents)}" } ?: "") +
         "，$averageText"
 

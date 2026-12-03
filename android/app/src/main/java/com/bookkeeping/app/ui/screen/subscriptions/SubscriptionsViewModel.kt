@@ -1,5 +1,6 @@
 package com.bookkeeping.app.ui.screen.subscriptions
 
+import com.bookkeeping.app.i18n.tr
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bookkeeping.app.data.local.entity.SubscriptionCadence
@@ -283,10 +284,10 @@ internal fun subscriptionDueCountdownLabel(
     if (!subscription.active) return "已停用"
     val days = SubscriptionProjection.daysUntilDue(subscription.nextDueMs, nowMs, timeZone)
     return when {
-        days < 0 -> "已逾期 ${-days} 天"
+        days < 0 -> tr("已逾期 %d 天").format(-days)
         days == 0 -> "今天扣款"
         days == 1 -> "明天扣款"
-        else -> "${days}天后扣款"
+        else -> tr("%d 天后扣款").format(days)
     }
 }
 

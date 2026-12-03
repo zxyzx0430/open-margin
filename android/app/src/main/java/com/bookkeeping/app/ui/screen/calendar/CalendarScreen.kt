@@ -320,7 +320,7 @@ internal fun calendarDrawerTitle(
     val countLabel = if (english) {
         "$itemCount ${if (itemCount == 1) "item" else "items"}"
     } else {
-        "$itemCount 笔"
+        tr("%d 笔").format(itemCount)
     }
     val title = "$dateLabel · $countLabel"
     return if (singleDaySummary.isNullOrBlank()) title else "$title · $singleDaySummary"
@@ -1082,10 +1082,16 @@ private fun MonthlySubscriptionCapsuleBar(
         ) {
             when {
                 activeSubscriptionCount > 0 -> {
+                    // 原先是字符串插值，tr() 按整串查表所以永远翻不掉——英文界面下这块一直是中文。
+                    // 改成占位符模板再 format，翻译表里就能放对应条目。
                     val leftText = if (summary.totalCount > 0) {
-                        "↻ 本月续费 ${summary.totalCount} 笔 · ${formatSmartCny(summary.totalCnyCents)}（待扣 ${formatSmartCny(summary.remainingUnpaidCnyCents)}）"
+                        tr("↻ 本月续费 %d 笔 · %s（待扣 %s）").format(
+                            summary.totalCount,
+                            formatSmartCny(summary.totalCnyCents),
+                            formatSmartCny(summary.remainingUnpaidCnyCents),
+                        )
                     } else {
-                        "↻ 本月暂无续费 · 共 $activeSubscriptionCount 项订阅"
+                        tr("↻ 本月暂无续费 · 共 %d 项订阅").format(activeSubscriptionCount)
                     }
                     Text(
                         text = leftText,
@@ -1110,7 +1116,7 @@ private fun MonthlySubscriptionCapsuleBar(
                 }
                 recurringCandidateCount > 0 -> {
                     Text(
-                        text = "✨ 发现 $recurringCandidateCount 项疑似自动续费，一键管理 ›",
+                        text = tr("✨ 发现 %d 项疑似自动续费，一键管理 ›").format(recurringCandidateCount),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
                         color = textColor,
@@ -1773,7 +1779,7 @@ private fun CalendarListDrawer(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
                                 )
                                 Text(
-                                    text = "当日流水 · ${transactions.size} 笔",
+                                    text = tr("当日流水 · %d 笔").format(transactions.size),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = QingTextSecondary,
                                     fontWeight = FontWeight.Medium,
