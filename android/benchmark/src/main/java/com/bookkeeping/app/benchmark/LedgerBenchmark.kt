@@ -1,4 +1,4 @@
-package com.bookkeeping.app.benchmark
+package com.qingheng.app.benchmark
 
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
@@ -15,7 +15,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-private const val TARGET = "com.bookkeeping.app.sync3"
+private const val TARGET = "com.qingheng.app.sync3"
 
 private fun UiDevice.requireLedger() {
     assertTrue("Complete onboarding and open the ledger in the dedicated test package before measuring.",

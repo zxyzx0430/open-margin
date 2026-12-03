@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.bookkeeping.app.benchmark"
+    namespace = "com.qingheng.app.benchmark"
     compileSdk = 35
     defaultConfig {
         minSdk = 28

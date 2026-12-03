@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "com.bookkeeping.app"
+    namespace = "com.qingheng.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.bookkeeping.app"
+        applicationId = "com.qingheng.app"
         minSdk = 24
         targetSdk = 35
         versionCode = 67
@@ -180,9 +180,9 @@ val blindEvalManifest = providers.gradleProperty("blindEvalManifest")
 val blindEvalOut = providers.gradleProperty("blindEvalOut")
 val stressEvalOut = providers.gradleProperty("stressEvalOut")
 tasks.withType<Test>().configureEach {
-    val evaluator = "com.bookkeeping.app.eval.OpenMarginEvalRunnerTest"
-    val blindEvaluator = "com.bookkeeping.app.eval.OpenMarginBlindEvalTest"
-    val stressEvaluator = "com.bookkeeping.app.eval.OpenMarginStressEvalTest"
+    val evaluator = "com.qingheng.app.eval.OpenMarginEvalRunnerTest"
+    val blindEvaluator = "com.qingheng.app.eval.OpenMarginBlindEvalTest"
+    val stressEvaluator = "com.qingheng.app.eval.OpenMarginStressEvalTest"
     require(listOf(evalReportOut.isPresent, blindEvalManifest.isPresent, stressEvalOut.isPresent).count { it } <= 1) { "Evaluation modes must be separate" }
     if (!stressEvalOut.isPresent || name != "testDebugUnitTest") filter.excludeTestsMatching(stressEvaluator)
     if (name == "testDebugUnitTest" && evalReportOut.isPresent) {
