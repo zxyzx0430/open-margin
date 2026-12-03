@@ -18,8 +18,6 @@ import com.bookkeeping.app.rom.DeviceRomProfile
 import com.bookkeeping.app.rom.RomSettingsKind
 import com.bookkeeping.app.rom.RomSettingsLauncher
 import com.bookkeeping.app.rom.RomFamily
-import com.bookkeeping.app.ui.components.openAppDetailsSettings
-import com.bookkeeping.app.ui.components.openAppNotificationSettings
 
 /**
  * 设置页里每个权限对应的弹窗。
