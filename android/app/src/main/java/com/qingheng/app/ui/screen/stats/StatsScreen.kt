@@ -1980,24 +1980,35 @@ private fun CategoryLegendRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            text = categoryPercentText(stat.percentage),
-            style = MaterialTheme.typography.labelMedium,
-            color = QingTextSecondary,
+        // 百分比和金额都用「定宽 Box + 内容右对齐」来定位右边缘，不再靠文字自身的
+        // textAlign。原因：这两列宽度不是写死的（48~52dp、84~96dp），行与行之间
+        // 会因文字宽度不同而差几个 dp；一旦再叠上自定义 Layout 的绘制偏移，
+        // 短金额（¥2.00）就会比同一列的长金额（¥4.00）右缩一截，看着像没对齐。
+        // 定宽 Box 把「右边缘」变成布局属性，跟文字怎么画无关。
+        Box(
             modifier = Modifier.widthIn(min = 48.dp, max = 52.dp),
-            textAlign = TextAlign.End,
-            maxLines = 1,
-        )
-        AnimatedAmountText(
-            targetCents = if (revealed) stat.totalCents else 0L,
-            style = MaterialTheme.typography.bodyMedium,
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Text(
+                text = categoryPercentText(stat.percentage),
+                style = MaterialTheme.typography.labelMedium,
+                color = QingTextSecondary,
+                maxLines = 1,
+            )
+        }
+        Box(
             modifier = Modifier.widthIn(min = 84.dp, max = 96.dp),
-            color = QingText,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.End,
-            startDelayMillis = StatsAmountStartDelayMs +
-                QingMotion.staggerDelayMillis(index).toLong(),
-        )
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            AnimatedAmountText(
+                targetCents = if (revealed) stat.totalCents else 0L,
+                style = MaterialTheme.typography.bodyMedium,
+                color = QingText,
+                fontWeight = FontWeight.SemiBold,
+                startDelayMillis = StatsAmountStartDelayMs +
+                    QingMotion.staggerDelayMillis(index).toLong(),
+            )
+        }
     }
 }
 
