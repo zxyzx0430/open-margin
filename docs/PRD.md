@@ -2,13 +2,14 @@
 
 > **本文件是唯一活文档**（owner 2026-12-04 指定）。`docs/ROADMAP.md` 与 `docs/PRODUCT_ITERATION_ROADMAP.md` 降级为背景资料，不再作为开发依据。
 > **PM review 段落优先**：当本文件其他部分与 `## PM review` 冲突时，以 PM review 为准。
-> 状态：DRAFT（v9，2026-12-04 修订），等待 owner 批准 ship。
+> 状态：DRAFT（v10，2026-12-04 修订），等待 owner 批准 ship。
 > v4 相比 v3：**产品边界按 owner 2026-12-04 决定改写——不再限制内置 AI**；新增「构想池」并纳入本地 VLM OCR，构想合并进本文件，不再单独建文档。
 > v5 相比 v4：OCR 构想记录 owner「坐标走重写」的决定（量级升级为换核心架构）；**新增 §3.2 内置 AI 管账构想**，核实出后端已有 18 个 MCP 工具可直接复用。
 > v6 相比 v5：owner 拍定内置 AI 两条岔路——**手机本地 AI** + **软删除撤销**；据此改写 §3.2.3/§3.2.5/§3.2.6，并给出「先做只读第一档」的切法建议。
 > v7 相比 v6：模型来源定为**用户自备 API Key**；新增 §3.2.8，列出内置免费额度的四项代价（尤其会推翻 README:78 的数据承诺），建议先不做。
 > v8 相比 v7：owner 拍定**不做内置免费额度**，以后有赞助商再走赞助商路线；§3.2.8 据此改写，四项代价保留作为将来谈赞助商时的检查清单。
 > v9 相比 v8：新增 **§4b Cut 20261204b 动效统一与铺满**（owner 2026-12-04 定「先收再铺」，真机验收由 owner 本人执行）。status 仍为 DRAFT，等 owner 批准 ship。
+> v10 相比 v9：按 QA 提出的职责分离，**重划 §4b 的 AC 判定人**——AC-1/2/3/6 归 Start QA（实现方不得自验），AC-4/5 拆为「结构性存在性（QA）」+「手感（owner）」。同时加严 AC-2（须判基线差异逐条处理，不只判最后一致）与 AC-6（两个 run 链接缺一不可）。
 
 ---
 
@@ -399,15 +400,17 @@ Decision needed: 过冲（`springBouncy`，阻尼 0.55，约 10% 过冲）只保
 
 | id | criterion | proof type | 取证环境 | 判定人 | proof |
 |----|-----------|------------|----------|--------|-------|
-| AC-MOTION-1 | 全仓动画参数只剩一处定义来源。`ui/theme/QingMotionTokens.kt` 与 `ui/motion/QingMotion.kt` 合并为一，或明确分层且互不重复；`grep -rn "tween(\|spring(" ui/` 除该定义文件外为 0 处裸值 | 命令 + 输出原文 | CI（云端） | Engineering Lead | `grep` 完整输出；合并后 token 文件的完整内容与 SHA |
-| AC-MOTION-2 | `DESIGN_SYSTEM.md` 的 Motion 表与代码 token 逐项一致（dampingRatio / stiffness 数值相等），且表中不再有文档独有或代码独有的条目 | SHA + 逐项对照表 | CI（云端） | Engineering Lead | 文档 SHA；文档行号与代码行号的逐项对照表 |
-| AC-MOTION-3 | 系统动画缩放设为 0 时，全应用无任何过渡帧。逐项证明：所有动画调用点都经 `spec(reduceMotion)` 或 `if (reduceMotion)` 分支 | 命令 + 输出原文 + 截图 | `[sim:api33]` + CI | Engineering Lead | 开启「移除动画」后每个改动页面的截图；`grep` 证明无绕过 reduceMotion 的调用点 |
-| AC-MOTION-4 | 九个页面区各有指定动效，且**过冲只出现在 KPI 数字与趋势徽章**。列表行、表单控件、分组卡等高频元素不得过冲 | 截图 + 代码行号 | `[sim:api33]` | Engineering Lead | 每区一张开启动效的截图；`grep springBouncy` 输出只应命中数字/徽章类组件 |
-| AC-MOTION-5 | 导航转场走 token；切 tab、进出详情、返回三种路径的手感一致；切换 tab 时无闪白、无抖动 | 截图 + 代码行号 | `[sim:api33]` | Engineering Lead | 三条路径各一组截图；`RootNavigation.kt` 中转场参数的 token 引用行号 |
-| AC-MOTION-6 | CI 中存在测试/检查，会在新增裸 `tween()`/`spring()` 时失败；该检查在改动前跑红、改动后跑绿 | 命令 + 输出原文 | CI（云端） | Engineering Lead | 先跑红后跑绿的两次 run 链接与失败/通过原文 |
+| AC-MOTION-1 | 全仓动画参数只剩一处定义来源。`ui/theme/QingMotionTokens.kt` 与 `ui/motion/QingMotion.kt` 合并为一，或明确分层且互不重复；`grep -rn "tween(\|spring(" ui/` 除该定义文件外为 0 处裸值 | 命令 + 输出原文 | CI（云端） | **Start QA**（自己扫，不读实现方结论） | `grep` 完整输出；合并后 token 文件的完整内容与 SHA |
+| AC-MOTION-2 | `DESIGN_SYSTEM.md` 的 Motion 表与代码 token 逐项一致；**且基线差异被逐条处理**——每处不一致必须记录「以谁为准、为什么」 | SHA + 逐项对照表（含处理决定） | CI（云端） | **Start QA** | 文档 SHA；逐项对照表须含三列：基线值 / 最终值 / 处理理由。**只判「最后一致」不算通过——改文档去凑代码也能凑出一致。** |
+| AC-MOTION-3 | 系统动画缩放设为 0 时，全应用无任何过渡帧。逐项证明：所有动画调用点都经 `spec(reduceMotion)` 或 `if (reduceMotion)` 分支 | 命令 + 输出原文 | CI（云端） | **Start QA**（仅代码层） | `grep` 证明无绕过 reduceMotion 的调用点。**截图那半本次无判定人，cut 明写「仅代码层判定，无真机证据」，不得写成已验证。** |
+| AC-MOTION-4 | 九个页面区各有指定动效，且**过冲只出现在 KPI 数字与趋势徽章**。列表行、表单控件、分组卡等高频元素不得过冲 | 截图 + 代码行号 | `[sim:api33]`（云端 x86 包） | **Start QA**（结构性存在性）｜**owner**（手感） | 每区一张开启动效的截图；`grep springBouncy` 输出只应命中数字/徽章类组件。两类证据分开记录 |
+| AC-MOTION-5 | 导航转场走 token；切 tab、进出详情、返回三种路径的手感一致；切换 tab 时无闪白、无抖动 | 截图 + 代码行号 | `[sim:api33]`（云端 x86 包） | **Start QA**（转场已接上 token）｜**owner**（手感） | 三条路径各一组截图；`RootNavigation.kt` 中转场参数的 token 引用行号。两类证据分开记录 |
+| AC-MOTION-6 | CI 中存在测试/检查，会在新增裸 `tween()`/`spring()` 时失败；该检查在改动前跑红、改动后跑绿 | 命令 + 输出原文 | CI（云端） | **Start QA** | **两个 run 链接缺一不可。** 只有绿的那次，判定为「没证据证明它挡得住」，不判过 |
 | AC-MOTION-7 | **真机验收（owner 执行）**：在真机上逐区看动效，确认不晕、不卡、手感一致；重点看列表滚动与高频操作 | 截图 + owner 判定 | **`[device]`，owner 的设备** | **owner** | owner 实际使用截图；owner 明确说「手感可以」。**缺此条不得判通过** |
 
 > `[sim:api33]` 明确不能替代 `[device]` 判触控手感与掉帧（工作流纪律 §4）。AC-MOTION-7 是唯一能判「手感」的一条，由 owner 执行。
+>
+> **判定人按职责分离重划（2026-12-04，QA 建议，owner 未反对）**：实现方（Engineering Lead 派出的 worker）不得同时是唯一验收方。AC-1/2/3/6 的代码层判定归 Start QA；AC-4/5 拆成「结构性存在性（QA，`[sim:api33]`）」与「手感（owner，`[device]`）」两半，证据分开记。这样「实现 + 唯一验收 + 合并」不再由同一方承担。
 
 ### Unlock order
 
