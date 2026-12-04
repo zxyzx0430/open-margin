@@ -69,14 +69,6 @@ object ServiceHealthLog {
     const val EVENT_COLD_START = "cold_start"
     const val EVENT_FOREGROUND = "foreground"
     const val EVENT_ERROR = "error"
-    const val EVENT_PAGE_RECOGNITION_OFF = "page_recognition_off"
-
-    /**
-     * Detail flag on a close the app attributes to the user (it followed an
-     * app-initiated settings visit). It qualifies the read label; it is not a
-     * fourth label and never replaces one.
-     */
-    const val DETAIL_USER_INITIATED_SUSPECTED = "user_initiated_suspected"
 
     private val lock = Any()
     private val recentRateLimitedKeys = object : LinkedHashMap<String, Long>(64, 0.75f, true) {

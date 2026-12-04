@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.notification.NotificationListenerHelper
-import com.qingheng.app.notification.accessibility.PageRecognitionStatusMonitor
+import com.qingheng.app.notification.accessibility.PageRecognitionState
 import com.qingheng.app.rom.DeviceRomDetector
 import com.qingheng.app.rom.DeviceRomProfile
 import com.qingheng.app.rom.RomSettingsKind
@@ -58,7 +58,7 @@ internal fun PermissionGuideSheet(
     guide: PermissionGuide,
     context: Context,
     notificationEnabled: Boolean,
-    pageRecognitionEnabled: Boolean,
+    pageRecognitionState: PageRecognitionState,
     postNotificationsGranted: Boolean,
     smsGranted: Boolean,
     accessibilityConnected: Boolean,
@@ -135,14 +135,21 @@ internal fun PermissionGuideSheet(
 
         PermissionGuide.PAGE_RECOGNITION -> PermissionGuideDialog(
             title = tr("页面识别"),
-            statusText = if (pageRecognitionEnabled) tr("当前状态：已开启") else tr("当前状态：未开启"),
-            statusOk = pageRecognitionEnabled,
+            statusText = when (pageRecognitionState) {
+                PageRecognitionState.ENABLED -> tr("当前状态：已开启")
+                PageRecognitionState.DISABLED -> tr("当前状态：未开启")
+                PageRecognitionState.UNKNOWN -> tr("正在确认")
+            },
+            statusOk = pageRecognitionState == PageRecognitionState.ENABLED,
             onDismiss = onDismiss,
         ) {
             PermissionGuideAction(
-                text = if (pageRecognitionEnabled) tr("打开无障碍设置") else tr("去开启"),
+                text = if (pageRecognitionState == PageRecognitionState.DISABLED) {
+                    tr("去开启")
+                } else {
+                    tr("打开无障碍设置")
+                },
                 onClick = {
-                    PageRecognitionStatusMonitor.markSettingsOpened(context)
                     runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 },
             )

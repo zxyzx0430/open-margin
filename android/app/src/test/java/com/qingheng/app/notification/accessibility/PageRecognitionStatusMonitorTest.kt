@@ -1,7 +1,7 @@
 package com.qingheng.app.notification.accessibility
 
-import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.data.diagnostics.ServiceSettingLabel
+import com.qingheng.app.ui.components.AutomationStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,18 +12,19 @@ class PageRecognitionStatusMonitorTest {
 
     private val now = 1_800_100_000_000L
 
+    private val component =
+        "com.qingheng.app/com.google.android.accessibility.selecttospeak.SelectToSpeakService"
+
     private fun persisted(
         state: AccessibilityConnectionState? = AccessibilityConnectionState.CONNECTED,
         lastOffAtMs: Long = 0L,
         lastOffLabel: String = "",
-        settingsOpenedAtMs: Long = 0L,
         offNotified: Boolean = false,
         lastUpdateTime: Long = 100L,
     ) = PageRecognitionStatusPolicy.Persisted(
         lastState = state,
         lastOffAtMs = lastOffAtMs,
         lastOffLabel = lastOffLabel,
-        settingsOpenedAtMs = settingsOpenedAtMs,
         offNotified = offNotified,
         lastUpdateTime = lastUpdateTime,
     )
@@ -200,127 +201,143 @@ class PageRecognitionStatusMonitorTest {
     }
 
     @Test
-    fun `a failed read resolves to the last known state`() {
-        assertTrue(
-            PageRecognitionStatusPolicy.resolvedEnabled(
-                ServiceSettingLabel.UNREADABLE,
-                AccessibilityConnectionState.CONNECTED,
-            )
-        )
-        assertFalse(
-            PageRecognitionStatusPolicy.resolvedEnabled(
-                ServiceSettingLabel.UNREADABLE,
-                AccessibilityConnectionState.PERMISSION_OFF,
-            )
-        )
-        // No observation has ever succeeded: do not raise a warning that the
-        // user could never clear.
-        assertTrue(PageRecognitionStatusPolicy.resolvedEnabled(ServiceSettingLabel.UNREADABLE, null))
-        assertTrue(
-            PageRecognitionStatusPolicy.resolvedEnabled(
+    fun `a readable read wins over the last known state`() {
+        assertEquals(
+            PageRecognitionState.ENABLED,
+            PageRecognitionStatusPolicy.resolveState(
                 ServiceSettingLabel.STILL_ENABLED,
                 AccessibilityConnectionState.PERMISSION_OFF,
-            )
+            ),
         )
-        assertFalse(
-            PageRecognitionStatusPolicy.resolvedEnabled(
+        assertEquals(
+            PageRecognitionState.DISABLED,
+            PageRecognitionStatusPolicy.resolveState(
                 ServiceSettingLabel.NO_LONGER_ENABLED,
                 AccessibilityConnectionState.CONNECTED,
-            )
+            ),
         )
     }
 
     @Test
-    fun `a close inside the settings-opened window only suppresses the notification`() {
-        val openedAt = now - 5 * 60_000L
+    fun `a failed read resolves to the last known state and otherwise to unknown`() {
+        assertEquals(
+            PageRecognitionState.ENABLED,
+            PageRecognitionStatusPolicy.resolveState(
+                ServiceSettingLabel.UNREADABLE,
+                AccessibilityConnectionState.CONNECTED,
+            ),
+        )
+        assertEquals(
+            PageRecognitionState.DISABLED,
+            PageRecognitionStatusPolicy.resolveState(
+                ServiceSettingLabel.UNREADABLE,
+                AccessibilityConnectionState.PERMISSION_OFF,
+            ),
+        )
+        // No observation has ever succeeded: do not claim enabled and do not
+        // raise a warning the user could never clear.
+        assertEquals(
+            PageRecognitionState.UNKNOWN,
+            PageRecognitionStatusPolicy.resolveState(ServiceSettingLabel.UNREADABLE, null),
+        )
+    }
+
+    @Test
+    fun `a null settings value is an off reading and still prompts`() {
+        val label = PageRecognitionStatusMonitor.readStateFrom({ null }, component)
+
+        assertEquals(ServiceSettingLabel.NO_LONGER_ENABLED, label)
+        val state = PageRecognitionStatusPolicy.resolveState(label, null)
+        assertEquals(PageRecognitionState.DISABLED, state)
+        assertTrue(AutomationStatus.pageRecognitionMissing(state))
+        assertEquals("未开启", AutomationStatus.pageRecognitionStatusText(state) { it })
+
+        // A fresh install with no accessibility row still gets the startup
+        // prompt: the setting is readable, it says "off".
         val outcome = PageRecognitionStatusPolicy.decide(
-            persisted = persisted(settingsOpenedAtMs = openedAt),
-            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
+            persisted = persisted(state = null, lastUpdateTime = 0L),
+            reading = reading(label = label, lastUpdateTime = 0L),
             nowMs = now,
         )
+        assertTrue(outcome.shouldPrompt)
+    }
 
-        assertEquals(PageRecognitionStatusEvent.TURNED_OFF, outcome.event)
-        assertTrue(outcome.userInitiatedSuspected)
+    @Test
+    fun `an empty settings value is an off reading and still prompts`() {
+        val label = PageRecognitionStatusMonitor.readStateFrom({ "" }, component)
+
+        assertEquals(ServiceSettingLabel.NO_LONGER_ENABLED, label)
+        val state = PageRecognitionStatusPolicy.resolveState(label, null)
+        assertEquals(PageRecognitionState.DISABLED, state)
+        assertTrue(AutomationStatus.pageRecognitionMissing(state))
+        assertEquals("未开启", AutomationStatus.pageRecognitionStatusText(state) { it })
+
+        val outcome = PageRecognitionStatusPolicy.decide(
+            persisted = persisted(state = null, lastUpdateTime = 0L),
+            reading = reading(label = label, lastUpdateTime = 0L),
+            nowMs = now,
+        )
+        assertTrue(outcome.shouldPrompt)
+    }
+
+    @Test
+    fun `a throwing settings read is unreadable and resolves to checking`() {
+        val label = PageRecognitionStatusMonitor.readStateFrom(
+            read = { throw SecurityException("settings provider unavailable") },
+            expectedComponent = component,
+        )
+
+        assertEquals(ServiceSettingLabel.UNREADABLE, label)
+        val state = PageRecognitionStatusPolicy.resolveState(label, null)
+        assertEquals(PageRecognitionState.UNKNOWN, state)
+        assertFalse(AutomationStatus.pageRecognitionMissing(state))
+        assertEquals("正在确认", AutomationStatus.pageRecognitionStatusText(state) { it })
+
+        val outcome = PageRecognitionStatusPolicy.decide(
+            persisted = persisted(state = null, lastUpdateTime = 0L),
+            reading = reading(label = label, lastUpdateTime = 0L),
+            nowMs = now,
+        )
         assertFalse(outcome.shouldNotify)
         assertFalse(outcome.shouldPrompt)
-        // The close itself is still recorded for the settings card and the log.
-        assertEquals(now, outcome.persisted.lastOffAtMs)
-        assertEquals(ServiceSettingLabel.NO_LONGER_ENABLED, outcome.persisted.lastOffLabel)
-        assertTrue(outcome.persisted.offNotified)
-        // The mark is consumed so it cannot mute a later real removal.
-        assertEquals(0L, outcome.persisted.settingsOpenedAtMs)
     }
 
     @Test
-    fun `a settings visit alone does not swallow a removal 31 minutes later`() {
-        val openedAt = now - 31 * 60_000L
-        // The user opened the accessibility settings and left without touching
-        // the switch; a worker check during the visit saw it still enabled.
-        val duringVisit = PageRecognitionStatusPolicy.decide(
-            persisted = persisted(settingsOpenedAtMs = openedAt),
-            reading = reading(label = ServiceSettingLabel.STILL_ENABLED),
-            nowMs = openedAt + 5 * 60_000L,
-        )
-        assertEquals(AccessibilityConnectionState.CONNECTED, duringVisit.persisted.lastState)
-        assertEquals(openedAt, duringVisit.persisted.settingsOpenedAtMs)
-
-        val outcome = PageRecognitionStatusPolicy.decide(
-            persisted = duringVisit.persisted,
-            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
-            nowMs = now,
-        )
-
-        assertEquals(PageRecognitionStatusEvent.TURNED_OFF, outcome.event)
-        assertFalse(outcome.userInitiatedSuspected)
-        assertTrue(outcome.shouldNotify)
-        assertTrue(outcome.shouldPrompt)
-        assertFalse(outcome.persisted.offNotified)
-        assertEquals(0L, outcome.persisted.settingsOpenedAtMs)
-    }
-
-    @Test
-    fun `a close with no settings-opened mark alerts normally`() {
-        val outcome = PageRecognitionStatusPolicy.decide(
-            persisted = persisted(settingsOpenedAtMs = 0L),
-            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
-            nowMs = now,
-        )
-
-        assertEquals(PageRecognitionStatusEvent.TURNED_OFF, outcome.event)
-        assertFalse(outcome.userInitiatedSuspected)
-        assertTrue(outcome.shouldNotify)
-        assertTrue(outcome.shouldPrompt)
-    }
-
-    @Test
-    fun `a suppressed close is still logged with the label and the user initiated flag`() {
-        val entry = PageRecognitionStatusPolicy.closeLogEntry(
-            label = ServiceSettingLabel.NO_LONGER_ENABLED,
-            userInitiatedSuspected = true,
-            nowMs = now,
-        )
-
-        assertEquals(now, entry.occurredAtMs)
-        assertEquals(ServiceHealthLog.CHANNEL_ACCESSIBILITY, entry.channel)
-        assertEquals(ServiceHealthLog.EVENT_PAGE_RECOGNITION_OFF, entry.event)
-        assertEquals(PageRecognitionStatusPolicy.CLOSE_LOG_SUMMARY, entry.summary)
+    fun `an unparsable expected component is unreadable`() {
         assertEquals(
-            "${ServiceSettingLabel.NO_LONGER_ENABLED} · " +
-                ServiceHealthLog.DETAIL_USER_INITIATED_SUSPECTED,
-            entry.detail,
+            ServiceSettingLabel.UNREADABLE,
+            ServiceSettingLabel.fromEnabledList(component, "not-a-component"),
+        )
+        assertEquals(
+            ServiceSettingLabel.UNREADABLE,
+            PageRecognitionStatusMonitor.readStateFrom({ component }, "not-a-component"),
         )
     }
 
     @Test
-    fun `an unattributed close carries the label without the user initiated flag`() {
-        val entry = PageRecognitionStatusPolicy.closeLogEntry(
-            label = ServiceSettingLabel.NO_LONGER_ENABLED,
-            userInitiatedSuspected = false,
+    fun `turned off with no prior alert notifies`() {
+        val outcome = PageRecognitionStatusPolicy.decide(
+            persisted = persisted(offNotified = false),
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
             nowMs = now,
         )
 
-        assertEquals(ServiceSettingLabel.NO_LONGER_ENABLED, entry.detail)
-        assertFalse(entry.detail!!.contains(ServiceHealthLog.DETAIL_USER_INITIATED_SUSPECTED))
+        assertEquals(PageRecognitionStatusEvent.TURNED_OFF, outcome.event)
+        assertTrue(outcome.shouldNotify)
+        assertTrue(outcome.shouldPrompt)
+    }
+
+    @Test
+    fun `turned off after an alert does not notify again`() {
+        val outcome = PageRecognitionStatusPolicy.decide(
+            persisted = persisted(offNotified = true),
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
+            nowMs = now,
+        )
+
+        assertEquals(PageRecognitionStatusEvent.TURNED_OFF, outcome.event)
+        assertFalse(outcome.shouldNotify)
+        assertFalse(outcome.shouldPrompt)
     }
 
     @Test
@@ -345,7 +362,6 @@ class PageRecognitionStatusMonitorTest {
             nowMs = now,
         )
         assertFalse(backOn.persisted.offNotified)
-        assertEquals(0L, backOn.persisted.settingsOpenedAtMs)
         // The historical close stays visible on the settings card.
         assertEquals(now - 60_000L, backOn.persisted.lastOffAtMs)
 

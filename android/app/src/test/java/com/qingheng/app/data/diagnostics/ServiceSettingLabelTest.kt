@@ -31,12 +31,26 @@ class ServiceSettingLabelTest {
     }
 
     @Test
-    fun `null blank and unparsable values read as unreadable`() {
+    fun `null blank and unparsable values read as no longer enabled`() {
+        // The platform leaves the row absent before any service was ever
+        // enabled and writes "" when the last one is turned off. Both are
+        // readings that our component is not listed, not read failures.
         listOf(null, "", "   ", "not-a-component", ":", ":::").forEach { raw ->
             assertEquals(
                 "raw=$raw",
-                ServiceSettingLabel.UNREADABLE,
+                ServiceSettingLabel.NO_LONGER_ENABLED,
                 ServiceSettingLabel.fromEnabledList(raw, accessibilityComponent),
+            )
+        }
+    }
+
+    @Test
+    fun `an unparsable expected component is unreadable`() {
+        listOf("not-a-component", "", "/", "com.qingheng.app/").forEach { expected ->
+            assertEquals(
+                "expected=$expected",
+                ServiceSettingLabel.UNREADABLE,
+                ServiceSettingLabel.fromEnabledList(accessibilityComponent, expected),
             )
         }
     }

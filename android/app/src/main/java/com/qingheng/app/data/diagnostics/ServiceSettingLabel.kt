@@ -15,14 +15,19 @@ internal object ServiceSettingLabel {
 
     /**
      * [raw] is the secure setting value (colon-separated components), [expectedComponent]
-     * is the component to look for in `package/class` form. Null, blank, or a value
-     * with no parsable component reads as [UNREADABLE].
+     * is the component to look for in `package/class` form.
+     *
+     * A null or blank setting is a readable "no": the platform leaves the row
+     * absent when no accessibility service has ever been enabled, so our
+     * component is genuinely not in the list. A value with no usable
+     * components is also a "no" for the same reason. Only a read that cannot
+     * name the expected component is [UNREADABLE]; a throwing settings read is
+     * mapped to it by the caller.
      */
     fun fromEnabledList(raw: String?, expectedComponent: String): String {
-        if (raw.isNullOrBlank()) return UNREADABLE
         val expected = normalizeComponent(expectedComponent) ?: return UNREADABLE
+        if (raw.isNullOrBlank()) return NO_LONGER_ENABLED
         val listed = raw.split(':').mapNotNull(::normalizeComponent)
-        if (listed.isEmpty()) return UNREADABLE
         return if (listed.any { it.equals(expected, ignoreCase = true) }) {
             STILL_ENABLED
         } else {

@@ -12,6 +12,7 @@ import com.qingheng.app.notification.BatteryOptimizationPolicy
 import com.qingheng.app.notification.NotificationListenerHelper
 import com.qingheng.app.notification.accessibility.AccessibilityCaptureHealth
 import com.qingheng.app.notification.accessibility.AccessibilityConnectionState
+import com.qingheng.app.notification.accessibility.PageRecognitionState
 import com.qingheng.app.notification.accessibility.PageRecognitionStatusMonitor
 import com.qingheng.app.notification.accessibility.PageRecognitionStatusPolicy
 
@@ -29,20 +30,44 @@ object AutomationStatus {
 
     /**
      * Same read-and-parse as the page-recognition monitor, never a second
-     * parser. An unreadable setting falls back to the last state actually
-     * observed; with no observation at all it answers "enabled", so an
-     * unreadable setting cannot raise a warning the user can never clear.
+     * parser. A read failure falls back to the last state actually observed;
+     * with no observation at all the answer is UNKNOWN, which displays as
+     * "checking" and never as enabled.
      */
-    fun isPageRecognitionEnabled(context: Context): Boolean =
-        PageRecognitionStatusPolicy.resolvedEnabled(
+    fun pageRecognitionState(context: Context): PageRecognitionState =
+        PageRecognitionStatusPolicy.resolveState(
             label = PageRecognitionStatusMonitor.readState(context),
             lastKnownState = PageRecognitionStatusMonitor.snapshot(context).state,
         )
 
+    /**
+     * Required-capability checks treat UNKNOWN as not missing — an unreadable
+     * setting is no reason to send the user to fix something that may be fine.
+     */
+    fun pageRecognitionMissing(state: PageRecognitionState): Boolean =
+        state == PageRecognitionState.DISABLED
+
+    /** The required-capability list entry, or null when the state is not missing. */
+    fun pageRecognitionMissingName(state: PageRecognitionState): String? =
+        if (pageRecognitionMissing(state)) tr("页面识别服务") else null
+
+    /**
+     * The one mapping every surface uses to render the state. UNKNOWN renders
+     * as "checking" on all of them; none may show "enabled".
+     */
+    fun pageRecognitionStatusText(
+        state: PageRecognitionState,
+        translate: (String) -> String,
+    ): String = when (state) {
+        PageRecognitionState.ENABLED -> translate("已开启")
+        PageRecognitionState.DISABLED -> translate("未开启")
+        PageRecognitionState.UNKNOWN -> translate("正在确认")
+    }
+
     fun missingNames(context: Context): List<String> = buildList {
         if (!areNotificationsGranted(context)) add(tr("通知权限"))
         if (!NotificationListenerHelper.isEnabled(context)) add(tr("通知使用权"))
-        if (!isPageRecognitionEnabled(context)) add(tr("页面识别服务"))
+        pageRecognitionMissingName(pageRecognitionState(context))?.let(::add)
     }
 
     /**

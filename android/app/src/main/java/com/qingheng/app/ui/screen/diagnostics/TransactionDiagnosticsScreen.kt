@@ -74,8 +74,8 @@ import com.qingheng.app.capture.screenshot.ScreenshotWatchController
 import com.qingheng.app.data.diagnostics.DisconnectSummary
 import com.qingheng.app.data.diagnostics.ServiceHealthEntry
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
-import com.qingheng.app.data.diagnostics.ServiceSettingLabel
-import com.qingheng.app.notification.accessibility.PageRecognitionStatusMonitor
+import com.qingheng.app.notification.accessibility.PageRecognitionState
+import com.qingheng.app.ui.components.AutomationStatus
 import com.qingheng.app.data.local.entity.TransactionDiagnosticEventEntity
 import com.qingheng.app.i18n.EnglishUiText
 import com.qingheng.app.i18n.tr
@@ -95,8 +95,8 @@ import kotlinx.coroutines.withContext
 private data class CaptureOverviewSnapshot(
     val notificationState: CaptureConnectionState = CaptureConnectionState.UNKNOWN,
     val disconnectSummary: DisconnectSummary = DisconnectSummary(),
-    /** One read of the setting; UNREADABLE until a read actually succeeds. */
-    val pageRecognitionState: String = ServiceSettingLabel.UNREADABLE,
+    /** One resolved read; UNKNOWN until a read or an observation can answer. */
+    val pageRecognitionState: PageRecognitionState = PageRecognitionState.UNKNOWN,
     val pendingCount: Int = 0,
     val albumWatchActive: Boolean = false,
     val recentEntries: List<ServiceHealthEntry> = emptyList(),
@@ -116,7 +116,7 @@ private suspend fun loadCaptureOverview(context: Context): CaptureOverviewSnapsh
         CaptureOverviewSnapshot(
             notificationState = captureSnapshot.state,
             disconnectSummary = disconnects,
-            pageRecognitionState = PageRecognitionStatusMonitor.readState(appContext),
+            pageRecognitionState = AutomationStatus.pageRecognitionState(appContext),
             pendingCount = pendingCount,
             albumWatchActive = albumActive,
             recentEntries = entries,
@@ -800,14 +800,10 @@ private fun CaptureOverviewCard(
                 )
                 OverviewMetric(
                     label = tr("页面识别"),
-                    value = when (overview.pageRecognitionState) {
-                        ServiceSettingLabel.STILL_ENABLED -> tr("已开启")
-                        ServiceSettingLabel.NO_LONGER_ENABLED -> tr("未开启")
-                        // A failed read is not a confirmed close; do not show
-                        // "未开启" for a setting we could not read.
-                        else -> tr("正在确认")
+                    value = AutomationStatus.pageRecognitionStatusText(overview.pageRecognitionState) {
+                        tr(it)
                     },
-                    valueColor = if (overview.pageRecognitionState == ServiceSettingLabel.STILL_ENABLED) {
+                    valueColor = if (overview.pageRecognitionState == PageRecognitionState.ENABLED) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant

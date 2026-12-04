@@ -114,6 +114,7 @@ import com.qingheng.app.ui.screen.billimport.BillImportViewModel
 import com.qingheng.app.notification.accessibility.AccessibilityCaptureService
 import com.qingheng.app.notification.accessibility.AccessibilityCaptureHealth
 import com.qingheng.app.notification.accessibility.AccessibilityConnectionState
+import com.qingheng.app.notification.accessibility.PageRecognitionState
 import com.qingheng.app.notification.accessibility.PageRecognitionStatusMonitor
 import com.qingheng.app.data.diagnostics.ServiceSettingLabel
 import java.text.DateFormat
@@ -212,8 +213,8 @@ fun SettingsScreen(
     var postNotificationsGranted by remember {
         mutableStateOf(areNotificationsGranted(context))
     }
-    var pageRecognitionEnabled by remember {
-        mutableStateOf(AutomationStatus.isPageRecognitionEnabled(context))
+    var pageRecognitionState by remember {
+        mutableStateOf(AutomationStatus.pageRecognitionState(context))
     }
     var lastSyncMs by remember { mutableStateOf(syncPrefs.getLong("last_success_ms", 0L)) }
     var lastSyncCode by remember {
@@ -330,8 +331,8 @@ fun SettingsScreen(
                     notificationEnabled = NotificationListenerHelper.isEnabled(context)
                     smsGranted = SmsPermissionHelper.isGranted(context)
                     postNotificationsGranted = areNotificationsGranted(context)
-                    pageRecognitionEnabled =
-                        AutomationStatus.isPageRecognitionEnabled(context)
+                    pageRecognitionState =
+                        AutomationStatus.pageRecognitionState(context)
                     lastSyncMs = syncPrefs.getLong("last_success_ms", 0L)
                     lastSyncCode = syncPrefs.getString(TransactionSyncWorker.LAST_RESULT_CODE, null)
                     pendingUploads = readPendingCounts(syncPrefs).uploads
@@ -361,6 +362,8 @@ fun SettingsScreen(
     }
 
     val missingCapabilityNames = AutomationStatus.missingNames(context)
+    // UNKNOWN is not a reason to nag: capability checks treat it as satisfied.
+    val pageRecognitionReady = pageRecognitionState != PageRecognitionState.DISABLED
 
     Scaffold(
         modifier = Modifier.nestedScroll(titleCollapse.connection),
@@ -381,7 +384,7 @@ fun SettingsScreen(
                 // 否则装完就是红的，红字就不值钱了。
                 val requiredReady = requiredPermissionsReady(
                     notificationEnabled = notificationEnabled,
-                    pageRecognitionEnabled = pageRecognitionEnabled,
+                    pageRecognitionEnabled = pageRecognitionReady,
                     postNotificationsGranted = postNotificationsGranted,
                     batteryOptimizationMissing = batteryOptimizationMissing,
                 )
@@ -390,7 +393,9 @@ fun SettingsScreen(
                     pendingConflicts > 0 -> tr("%d 笔同步冲突待处理").format(pendingConflicts)
                     !notificationEnabled -> tr("通知使用权未开启，自动采集不可用")
                     !postNotificationsGranted -> tr("通知采集已授权，系统提醒未开启")
-                    !pageRecognitionEnabled -> tr("页面识别未开启，账单细节读不到")
+                    pageRecognitionState == PageRecognitionState.DISABLED ->
+                        tr("页面识别未开启，账单细节读不到")
+                    pageRecognitionState == PageRecognitionState.UNKNOWN -> tr("正在确认")
                     batteryOptimizationMissing -> tr("后台运行未配置，息屏后可能漏记")
                     else -> tr("自动采集已就绪")
                 }
@@ -420,7 +425,7 @@ fun SettingsScreen(
                             PermissionStatusGroup(
                                 postNotificationsGranted = postNotificationsGranted,
                                 notificationEnabled = notificationEnabled,
-                                pageRecognitionEnabled = pageRecognitionEnabled,
+                                pageRecognitionState = pageRecognitionState,
                                 smsGranted = smsGranted,
                                 accessibilityHealth = accessibilityHealth,
                                 batteryOptimizationMissing = batteryOptimizationMissing,
@@ -686,7 +691,7 @@ fun SettingsScreen(
                 ) {
                     AutomationSetupPanel(
                         notificationEnabled = notificationEnabled,
-                        pageRecognitionEnabled = pageRecognitionEnabled,
+                        pageRecognitionReady = pageRecognitionReady,
                         fallbackAccessibilityEnabled =
                             accessibilityHealth.state == AccessibilityConnectionState.CONNECTED,
                         fallbackAccessibilityAuthorized = accessibilityHealth.authorized,
@@ -700,7 +705,6 @@ fun SettingsScreen(
                             NotificationListenerHelper.openSettings(context)
                         },
                         onOpenAccessibilitySettings = {
-                            PageRecognitionStatusMonitor.markSettingsOpened(context)
                             runCatching {
                                 context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                             }
@@ -760,7 +764,7 @@ fun SettingsScreen(
                             guide = guide,
                             context = context,
                             notificationEnabled = notificationEnabled,
-                            pageRecognitionEnabled = pageRecognitionEnabled,
+                            pageRecognitionState = pageRecognitionState,
                             postNotificationsGranted = postNotificationsGranted,
                             smsGranted = smsGranted,
                             accessibilityConnected =
@@ -982,7 +986,7 @@ private fun OptionalPermissionsDivider() {
 private fun PermissionStatusGroup(
     postNotificationsGranted: Boolean,
     notificationEnabled: Boolean,
-    pageRecognitionEnabled: Boolean,
+    pageRecognitionState: PageRecognitionState,
     smsGranted: Boolean,
     accessibilityHealth: AccessibilityCaptureHealth.Snapshot,
     batteryOptimizationMissing: Boolean,
@@ -992,7 +996,11 @@ private fun PermissionStatusGroup(
         AccessibilityConnectionState.CONNECTED -> tr("已连接")
         AccessibilityConnectionState.AUTHORIZED_NOT_CONNECTED -> tr("已授权 · 未连接")
         AccessibilityConnectionState.PERMISSION_OFF ->
-            if (pageRecognitionEnabled) tr("已被页面识别接管") else tr("可选（推荐开启页面识别）")
+            if (pageRecognitionState == PageRecognitionState.ENABLED) {
+                tr("已被页面识别接管")
+            } else {
+                tr("可选（推荐开启页面识别）")
+            }
     }
     val accessibilityTone = when (accessibilityHealth.state) {
         AccessibilityConnectionState.CONNECTED -> StatusTone.POSITIVE
@@ -1027,8 +1035,12 @@ private fun PermissionStatusGroup(
             icon = Icons.Filled.Visibility,
             title = tr("页面识别"),
             subtitle = tr("识别付款、转账、红包、账单") + " · " + tr("必选"),
-            statusText = if (pageRecognitionEnabled) tr("已开启") else tr("未开启"),
-            tone = if (pageRecognitionEnabled) StatusTone.POSITIVE else StatusTone.ERROR,
+            statusText = AutomationStatus.pageRecognitionStatusText(pageRecognitionState) { tr(it) },
+            tone = when (pageRecognitionState) {
+                PageRecognitionState.ENABLED -> StatusTone.POSITIVE
+                PageRecognitionState.DISABLED -> StatusTone.ERROR
+                PageRecognitionState.UNKNOWN -> StatusTone.NEUTRAL
+            },
             onClick = { onOpenPermissionGuide(PermissionGuide.PAGE_RECOGNITION) },
         )
         SettingsRowDivider()
@@ -1104,25 +1116,25 @@ private enum class AutomationWizardStep {
  */
 private fun initialWizardStep(
     notificationListenerEnabled: Boolean,
-    pageRecognitionEnabled: Boolean,
+    pageRecognitionReady: Boolean,
     fallbackAccessibilityEnabled: Boolean,
     postNotificationsGranted: Boolean,
     batteryOptimizationMissing: Boolean = false,
 ): AutomationWizardStep = when {
     !postNotificationsGranted -> AutomationWizardStep.RUNTIME_PERMISSIONS
     !notificationListenerEnabled -> AutomationWizardStep.NOTIFICATION_ACCESS
-    !pageRecognitionEnabled -> AutomationWizardStep.PAGE_RECOGNITION
+    !pageRecognitionReady -> AutomationWizardStep.PAGE_RECOGNITION
     batteryOptimizationMissing -> AutomationWizardStep.BACKGROUND_CONFIG
     else -> AutomationWizardStep.ROM_GUIDANCE
 }
 
 private fun requiredAutomationReady(
     notificationListenerEnabled: Boolean,
-    pageRecognitionEnabled: Boolean,
+    pageRecognitionReady: Boolean,
     fallbackAccessibilityEnabled: Boolean,
     postNotificationsGranted: Boolean,
 ): Boolean = notificationListenerEnabled &&
-    pageRecognitionEnabled &&
+    pageRecognitionReady &&
     postNotificationsGranted
 
 private fun wizardProgress(step: AutomationWizardStep): String =
@@ -1131,7 +1143,7 @@ private fun wizardProgress(step: AutomationWizardStep): String =
 @Composable
 private fun AutomationSetupPanel(
     notificationEnabled: Boolean,
-    pageRecognitionEnabled: Boolean,
+    pageRecognitionReady: Boolean,
     fallbackAccessibilityEnabled: Boolean,
     fallbackAccessibilityAuthorized: Boolean,
     postNotificationsGranted: Boolean,
@@ -1155,7 +1167,7 @@ private fun AutomationSetupPanel(
         mutableStateOf(
             initialWizardStep(
                 notificationListenerEnabled = notificationEnabled,
-                pageRecognitionEnabled = pageRecognitionEnabled,
+                pageRecognitionReady = pageRecognitionReady,
                 fallbackAccessibilityEnabled = fallbackAccessibilityEnabled,
                 postNotificationsGranted = postNotificationsGranted,
                 batteryOptimizationMissing = batteryOptimizationMissing,
@@ -1165,7 +1177,7 @@ private fun AutomationSetupPanel(
     var attempted by rememberSaveable { mutableStateOf(false) }
     val requiredReady = requiredAutomationReady(
         notificationListenerEnabled = notificationEnabled,
-        pageRecognitionEnabled = pageRecognitionEnabled,
+        pageRecognitionReady = pageRecognitionReady,
         fallbackAccessibilityEnabled = fallbackAccessibilityEnabled,
         postNotificationsGranted = postNotificationsGranted,
     )
@@ -1239,13 +1251,13 @@ private fun AutomationSetupPanel(
             stepIndex = step.ordinal + 1,
             title = tr("开启页面识别"),
             body = numberedPermissionSteps(pageRecognitionSteps()),
-            status = if (attempted && !pageRecognitionEnabled) {
+            status = if (attempted && !pageRecognitionReady) {
                 tr("尚未检测到，请确认已开启后重试。")
             } else null,
-            statusIsError = attempted && !pageRecognitionEnabled,
-            primaryLabel = if (pageRecognitionEnabled) tr("下一步") else tr("去无障碍设置"),
+            statusIsError = attempted && !pageRecognitionReady,
+            primaryLabel = if (pageRecognitionReady) tr("下一步") else tr("去无障碍设置"),
             onPrimary = {
-                if (pageRecognitionEnabled) {
+                if (pageRecognitionReady) {
                     step = AutomationWizardStep.ROM_GUIDANCE
                     attempted = false
                 } else {
@@ -1253,7 +1265,7 @@ private fun AutomationSetupPanel(
                     onOpenAccessibilitySettings()
                 }
             },
-            secondaryLabel = if (attempted && !pageRecognitionEnabled) tr("重新检查") else null,
+            secondaryLabel = if (attempted && !pageRecognitionReady) tr("重新检查") else null,
             onSecondary = onRefresh,
             skipLabel = tr("跳过，稍后再说"),
             onSkip = onSkipWizard,
@@ -1313,7 +1325,7 @@ private fun AutomationSetupPanel(
                     onPrimary = {
                         step = initialWizardStep(
                             notificationListenerEnabled = notificationEnabled,
-                            pageRecognitionEnabled = pageRecognitionEnabled,
+                            pageRecognitionReady = pageRecognitionReady,
                             fallbackAccessibilityEnabled = fallbackAccessibilityEnabled,
                             postNotificationsGranted = postNotificationsGranted,
                         )
