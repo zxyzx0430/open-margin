@@ -11,22 +11,14 @@ import com.qingheng.app.ui.components.QingLargeTitle
 import com.qingheng.app.ui.components.LocalQingChromeOverlap
 
 import com.qingheng.app.ui.components.WalletCardSurface
-import com.qingheng.app.ui.motion.QingMotion
+import com.qingheng.app.ui.theme.QingMotionTokens
 import com.qingheng.app.ui.theme.QingAmountIncome
 import com.qingheng.app.ui.theme.QingAmountExpense
 import com.qingheng.app.ui.theme.QingTypeTokens
 import com.qingheng.app.ui.theme.qingColors
 import android.graphics.Paint
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.animateFloatAsState
+import com.qingheng.app.ui.theme.QingAnimatedContent
+import com.qingheng.app.ui.theme.animateQingFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -162,6 +154,7 @@ fun StatsScreen(
     viewModel: StatsViewModel = hiltViewModel(),
 ) {
     val selectedTab by viewModel.selectedTab.collectAsState()
+    val reduceMotion = rememberReduceMotion()
     val period by viewModel.period.collectAsState()
     val isFinancial = selectedTab != StatsTab.SUBSCRIPTION
     val core = if (isFinancial) viewModel.coreUiState.collectAsState().value else viewModel.coreUiState.value
@@ -338,16 +331,13 @@ fun StatsScreen(
                 }
     
                 item(key = "stats_tab_body") {
-                    val decel = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
-                    AnimatedContent(
+                    QingAnimatedContent(
                         targetState = selectedTab,
+                        reduceMotion = reduceMotion,
                         label = "stats_tab_transition",
-                        transitionSpec = {
-                            val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                            (slideInHorizontally(tween(160, easing = decel)) { (it * 0.06f * dir).toInt() } +
-                                fadeIn(tween(160, easing = decel))) togetherWith
-                                (slideOutHorizontally(tween(130, easing = decel)) { -(it * 0.04f * dir).toInt() } +
-                                    fadeOut(tween(130, easing = decel)))
+                        transition = { initial, target ->
+                            val dir = if (target.ordinal >= initial.ordinal) 1 else -1
+                            QingMotionTokens.tabSwitchTransform(dir, reduceMotion = false)
                         },
                     ) { tab ->
                         Column(
@@ -1179,12 +1169,17 @@ private fun SubscriptionPendingCancelBanner(
     onClick: () -> Unit,
 ) {
     val (revealModifier, revealed) = rememberViewportReveal()
+    val reduceMotion = rememberReduceMotion()
     // 从左侧推入 24dp 并淡入，只播一次。
     // 刻意不做循环呼吸：这是「待取消」的提示，一直闪会制造焦虑，
     // 而且常驻动画在低端机上是实打实的耗电。
-    val appear by animateFloatAsState(
+    val appear by animateQingFloat(
         targetValue = if (revealed) 1f else 0f,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        animationSpec = QingMotionTokens.tweenSpec(
+            reduceMotion = reduceMotion,
+            durationMillis = QingMotionTokens.durationPush,
+            easing = QingMotionTokens.easeProgress,
+        ),
         label = "pending-banner",
     )
     Surface(
@@ -1308,14 +1303,14 @@ private fun SubscriptionRankingCard(
                                 color = QingTextSecondary,
                                 revealed = revealed,
                                 startDelayMillis = StatsAmountStartDelayMs +
-                                    QingMotion.staggerDelayMillis(index).toLong(),
+                                    QingMotionTokens.staggerDelayMillis(index).toLong(),
                             )
                         }
                     }
                     AnimatedRatioBar(
                         ratio = item.percentage,
                         revealed = revealed,
-                        delayMillis = QingMotion.staggerDelayMillis(index),
+                        delayMillis = QingMotionTokens.staggerDelayMillis(index),
                         color = if (item.pendingCancel) QingWarning else QingPrimary,
                     )
                 }
@@ -1372,14 +1367,14 @@ private fun SubscriptionBreakdownCard(
                                 color = QingPrimaryDeep,
                                 revealed = revealed,
                                 startDelayMillis = StatsAmountStartDelayMs +
-                                    QingMotion.staggerDelayMillis(index).toLong(),
+                                    QingMotionTokens.staggerDelayMillis(index).toLong(),
                             )
                         }
                     }
                     AnimatedRatioBar(
                         ratio = item.percentage,
                         revealed = revealed,
-                        delayMillis = QingMotion.staggerDelayMillis(index),
+                        delayMillis = QingMotionTokens.staggerDelayMillis(index),
                         color = QingPrimary.copy(alpha = 0.78f),
                     )
                 }
@@ -1405,6 +1400,7 @@ private fun SubscriptionForecastCard(
     var selectedIndex by remember(forecast) { mutableIntStateOf(defaultSelectedIndex) }
     val selectedPoint = forecast.getOrNull(selectedIndex)
     val (revealModifier, revealed) = rememberViewportReveal()
+    val reduceMotion = rememberReduceMotion()
 
     WalletCardSurface(
         modifier = Modifier.fillMaxWidth().then(revealModifier),
@@ -1432,12 +1428,13 @@ private fun SubscriptionForecastCard(
                     // 850ms ≈ 柱子生长结束；峰值结论比柱子晚一步出现，
                     // 先给证据再给判断，不然胶囊会像提前剧透。
                     // 同 AnimatedRatioBar：State 在绘制期读，避免每帧重组标题行
-                    val peakAppear = animateFloatAsState(
+                    val peakAppear = animateQingFloat(
                         targetValue = if (revealed) 1f else 0f,
-                        animationSpec = tween(
-                            durationMillis = 260,
-                            delayMillis = 850,
-                            easing = FastOutSlowInEasing,
+                        animationSpec = QingMotionTokens.tweenSpec(
+                            reduceMotion = reduceMotion,
+                            durationMillis = QingMotionTokens.durationBar,
+                            delayMillis = QingMotionTokens.delayPeakPill,
+                            easing = QingMotionTokens.easeProgress,
                         ),
                         label = "peak-pill",
                     )
@@ -1517,6 +1514,7 @@ private fun SubscriptionForecastBarChart(
     revealed: Boolean = false,
 ) {
     if (forecast.isEmpty()) return
+    val reduceMotion = rememberReduceMotion()
     val maxCents = forecast.maxOfOrNull { it.totalCentsOrZero() }?.coerceAtLeast(1L) ?: 1L
     val outlineColor = QingOutline
     val labelColor = QingTextSecondary
@@ -1525,9 +1523,13 @@ private fun SubscriptionForecastBarChart(
     val chartDesc = bilingual("未来 12 个月续费预测柱状图", "12-month subscription renewal forecast chart")
     // 整张图共用一个进度（900ms 内走完），每根柱子按 index × 55ms 错峰起步，
     // 和支出页日柱图同一套节奏；不做单柱独立弹簧，31 根柱会变成 31 个动画对象。
-    val grow = animateFloatAsState(
+    val grow = animateQingFloat(
         targetValue = if (revealed) 1f else 0f,
-        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        animationSpec = QingMotionTokens.tweenSpec(
+            reduceMotion = reduceMotion,
+            durationMillis = QingMotionTokens.durationChart,
+            easing = QingMotionTokens.easeProgress,
+        ),
         label = "forecast-grow",
     )
 
@@ -1896,7 +1898,7 @@ private fun ComparisonValue(comparison: MonthComparison, type: TransactionType) 
         label = "",
         // 数字本身要等 200ms 才开滚、滚 800ms，徽章再叠在它后面弹入；
         // 否则会出现「百分比已经出来了，金额还在数」的因果倒置。
-        startDelayMillis = (StatsAmountStartDelayMs + QingMotion.durationKpi).toInt(),
+        startDelayMillis = (StatsAmountStartDelayMs + QingMotionTokens.durationKpi).toInt(),
         animationKey = comparison,
     )
 }
@@ -2023,7 +2025,7 @@ private fun CategoryLegendRow(
                 color = QingText,
                 fontWeight = FontWeight.SemiBold,
                 startDelayMillis = StatsAmountStartDelayMs +
-                    QingMotion.staggerDelayMillis(index).toLong(),
+                    QingMotionTokens.staggerDelayMillis(index).toLong(),
             )
         }
     }
@@ -2957,9 +2959,9 @@ private fun AnimatedRatioBar(
     val target = if (revealed) ratio.coerceIn(0.03f, 1f) else 0f
     // 用 State 而不是 by 委托：在 graphicsLayer 里读 .value，
     // 动画走绘制阶段，不触发重组（by 会在组合期解包，每帧重组一次）。
-    val filled = animateFloatAsState(
+    val filled = animateQingFloat(
         targetValue = target,
-        animationSpec = QingMotion.barTween<Float>(reduceMotion, delayMillis),
+        animationSpec = QingMotionTokens.barTween<Float>(reduceMotion, delayMillis),
         label = "subscription-ratio-bar",
     )
     Box(

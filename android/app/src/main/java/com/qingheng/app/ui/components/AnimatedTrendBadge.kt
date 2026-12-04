@@ -1,6 +1,5 @@
 package com.qingheng.app.ui.components
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -22,11 +21,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.qingheng.app.i18n.tr
-import com.qingheng.app.ui.motion.QingMotion
+import com.qingheng.app.ui.theme.QingMotionTokens
 import com.qingheng.app.ui.theme.QingExpense
 import com.qingheng.app.ui.theme.QingIncome
 import com.qingheng.app.ui.theme.QingRadiusTokens
 import com.qingheng.app.ui.theme.QingTextSecondary
+import com.qingheng.app.ui.theme.animateQingFloat
 import com.qingheng.app.ui.theme.rememberReduceMotion
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -58,7 +58,7 @@ fun AnimatedTrendBadge(
     isExpense: Boolean,
     modifier: Modifier = Modifier,
     label: String = tr("较上月"),
-    startDelayMillis: Int = QingMotion.durationKpi,
+    startDelayMillis: Int = QingMotionTokens.durationKpi,
     animationKey: Any? = percentChange,
 ) {
     // 先落到局部 val：后面要在 Row 的 lambda 里用，局部 val 的智能转换不依赖参数提升。
@@ -87,17 +87,17 @@ fun AnimatedTrendBadge(
         visible = true
     }
 
-    val scale by animateFloatAsState(
+    val scale by animateQingFloat(
         targetValue = if (visible) 1f else BADGE_START_SCALE,
-        animationSpec = QingMotion.springBouncy.spec(reduceMotion),
+        animationSpec = QingMotionTokens.motionBouncy.spec(reduceMotion),
         label = "trendBadgeScale",
     )
     // 变量名不能叫 alpha：graphicsLayer 的接收者本身就有 alpha 属性，
     // 在 lambda 里写 `alpha = alpha` 会赋值给自己，动画永远不生效。
-    val fade by animateFloatAsState(
+    val fade by animateQingFloat(
         targetValue = if (visible) 1f else 0f,
         // 透明度用平稳弹簧：它会和缩放同时跑，两个都过冲会看着发抖。
-        animationSpec = QingMotion.springSoft.spec(reduceMotion),
+        animationSpec = QingMotionTokens.motionSoft.spec(reduceMotion),
         label = "trendBadgeAlpha",
     )
 

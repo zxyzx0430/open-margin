@@ -1,14 +1,14 @@
 package com.qingheng.app.ui.screen.calendar
 
-import com.qingheng.app.ui.motion.JourneyEase
 import com.qingheng.app.ui.motion.JourneyResponse
 import com.qingheng.app.ui.motion.journeyDrawerEntry
 
 import com.qingheng.app.ui.components.QingSwitch
 import android.util.LruCache
 import androidx.compose.ui.layout.layout
+import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.qingAnimateTo
 import com.qingheng.app.ui.theme.rememberReduceMotion
-import androidx.compose.animation.core.snap
 import com.qingheng.app.ui.theme.QingAmountIncome
 import com.qingheng.app.ui.theme.QingAmountExpense
 import com.qingheng.app.ui.components.MonthPickerDialog
@@ -17,7 +17,6 @@ import android.content.Context
 import android.icu.util.ChineseCalendar
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -463,8 +462,11 @@ fun CalendarScreen(
         Animatable(if (monthDirection == 0 || reducedJourney) 1f else 0f)
     }
     LaunchedEffect(monthKey, reducedJourney) {
-        if (reducedJourney) monthEntrance.snapTo(1f)
-        else monthEntrance.animateTo(1f, tween(JourneyResponse, easing = JourneyEase))
+        monthEntrance.qingAnimateTo(
+            1f,
+            QingMotionTokens.tweenSpec<Float>(false, JourneyResponse),
+            reducedJourney,
+        )
     }
     val monthTravel = with(LocalDensity.current) { 44.dp.toPx() }
     val monthMotion = if (reducedJourney || rangeDragActive) Modifier else Modifier.graphicsLayer {
@@ -1682,9 +1684,13 @@ private fun CalendarListDrawer(
                                     }
                                     heightAnimation.snapTo(dragFraction)
                                     dragging = false
-                                    heightAnimation.animateTo(
+                                    heightAnimation.qingAnimateTo(
                                         targetFraction,
-                                        if (reduceMotion) snap() else tween(durationMillis = 180),
+                                        QingMotionTokens.tweenSpec<Float>(
+                                            reduceMotion = false,
+                                            durationMillis = QingMotionTokens.durationQuick,
+                                        ),
+                                        reduceMotion,
                                     )
                                 }
                             }

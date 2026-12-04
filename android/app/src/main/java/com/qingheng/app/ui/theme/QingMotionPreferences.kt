@@ -1,6 +1,5 @@
 package com.qingheng.app.ui.theme
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Modifier
@@ -55,9 +54,9 @@ fun Modifier.qingPressFeedback(
     val reduced = rememberReduceMotion()
     val haptics = LocalHapticFeedback.current
     var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        if (pressed && !reduced) pressedScale else 1f,
-        QingMotionTokens.motionPress.spec(reduced),
+    val scale by animateQingFloat(
+        targetValue = if (pressed && !reduced) pressedScale else 1f,
+        animationSpec = QingMotionTokens.motionPress.spec(reduced),
         label = "qingPointerDownScale",
     )
     this.pointerInput(haptics, hapticOnRelease) {

@@ -2,11 +2,9 @@ package com.qingheng.app.ui.screen.budget
 
 import com.qingheng.app.data.budget.BudgetSettings
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import com.qingheng.app.ui.motion.JourneyResponse
-import com.qingheng.app.ui.motion.JourneyEase
+import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.animateQingFloat
 import com.qingheng.app.ui.motion.rememberJourneyAmount
 import com.qingheng.app.ui.theme.rememberReduceMotion
 
@@ -422,9 +420,9 @@ private fun BudgetSummaryCard(
     androidx.compose.runtime.SideEffect { if (monthReady) previousReadySummary = summary }
     val motionSummary = if (monthReady) summary else previousReadySummary
     val motionRatio = motionSummary?.usedRatio?.coerceIn(0f, 1f) ?: 0f
-    val progress by animateFloatAsState(
+    val progress by animateQingFloat(
         targetValue = motionRatio,
-        animationSpec = if (reduced) snap() else tween(JourneyResponse, easing = JourneyEase),
+        animationSpec = QingMotionTokens.tweenSpec(reduced, JourneyResponse),
         label = "budgetTotalProgress",
     )
     val exactAmount = motionSummary?.let { kotlin.math.abs(it.remainingCents) } ?: 0L
@@ -624,9 +622,9 @@ private fun CategoryBudgetRow(
             }
         }
         val reduced = rememberReduceMotion()
-        val displayedProgress by animateFloatAsState(
+        val displayedProgress by animateQingFloat(
             targetValue = ratio.coerceIn(0f, 1f),
-            animationSpec = if (reduced) snap() else tween(JourneyResponse, easing = JourneyEase),
+            animationSpec = QingMotionTokens.tweenSpec(reduced, JourneyResponse),
             label = "budgetCategoryProgress",
         )
         LinearProgressIndicator(

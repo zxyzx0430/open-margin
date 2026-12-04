@@ -2,8 +2,8 @@ package com.qingheng.app.ui.components
 
 import com.qingheng.app.ui.theme.rememberReduceMotion
 import android.os.SystemClock
-import androidx.compose.animation.core.animateFloatAsState
 import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.animateQingFloat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -103,7 +103,7 @@ fun VoiceFab(
     var armed by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     val reduceMotion = rememberReduceMotion()
-    val pressScale by animateFloatAsState(
+    val pressScale by animateQingFloat(
         targetValue = if (pressing) QingMotionTokens.cardPressedScale else 1f,
         animationSpec = QingMotionTokens.motionPress.spec(reduceMotion),
         label = "voiceFabPressScale",

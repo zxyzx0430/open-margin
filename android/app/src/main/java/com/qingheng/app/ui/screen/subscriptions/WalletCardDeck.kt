@@ -10,11 +10,9 @@ import com.qingheng.app.ui.motion.journeyScreenBounds
 
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import com.qingheng.app.ui.theme.QingFade
+import com.qingheng.app.ui.theme.animateQingDp
+import com.qingheng.app.ui.theme.animateQingFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -157,7 +155,7 @@ internal fun WalletCardDeck(
     var dragStartY by remember { mutableFloatStateOf(0f) }
     var dragDeltaY by remember { mutableFloatStateOf(0f) }
 
-    val deckHeight by animateDpAsState(
+    val deckHeight by animateQingDp(
         targetValue = if (expandedIndex < localOrder.lastIndex) {
             expandedHeight * 2 - overlap + reveal * (localOrder.size - 2).coerceAtLeast(0) + 12.dp
         } else {
@@ -181,7 +179,7 @@ internal fun WalletCardDeck(
                 val isDragging = draggingId == subId
                 val targetY = index * revealPx +
                     if (index > expandedIndex) (expandedPx - revealPx - overlapPx) else 0f
-                val animatedY by animateFloatAsState(
+                val animatedY by animateQingFloat(
                     targetValue = targetY,
                     animationSpec = QingMotionTokens.motionGesture.spec(reduced),
                     label = "walletAccordionY",
@@ -191,7 +189,7 @@ internal fun WalletCardDeck(
                 } else {
                     animatedY
                 }
-                val dragScale by animateFloatAsState(
+                val dragScale by animateQingFloat(
                     targetValue = if (isDragging) 1.03f else 1f,
                     animationSpec = QingMotionTokens.motionSnappy.spec(reduced),
                     label = "walletDragScale",
@@ -290,6 +288,7 @@ private fun WalletSubscriptionCard(
     onClick: (Rect?) -> Unit,
 ) {
     val avatarCoordinates = remember(subscription.id) { arrayOfNulls<LayoutCoordinates>(1) }
+    val reduced = rememberReduceMotion()
     val radius = QingRadiusTokens.radiusHero
     val shape = RoundedCornerShape(radius)
     val white = Color.White
@@ -400,10 +399,9 @@ private fun WalletSubscriptionCard(
 
         Spacer(Modifier.weight(1f))
 
-        AnimatedVisibility(
+        QingFade(
             visible = expanded,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            reduceMotion = reduced,
         ) {
             Row(
                 modifier = Modifier

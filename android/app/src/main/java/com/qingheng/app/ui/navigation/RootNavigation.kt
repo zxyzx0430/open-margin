@@ -8,18 +8,12 @@ import com.qingheng.app.ui.motion.ReceiptRowAnchors
 import androidx.compose.ui.geometry.Rect
 import com.qingheng.app.ui.motion.LocalJourneyAvatarOrigin
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.fadeIn
+import com.qingheng.app.ui.theme.QingFade
 import androidx.compose.foundation.layout.width
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.navigation.NavController
+import com.qingheng.app.ui.theme.QingMotionTokens
 import com.qingheng.app.ui.theme.rememberReduceMotion
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
@@ -296,13 +290,14 @@ fun RootNavigation(
             CompositionLocalProvider(LocalQingChromeOverlap provides chromeOverlap) {
             SharedTransitionLayout {
             val sharedScope = this
-            val iosDecel = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
             val tabOrder = remember(navItems) { navItems.mapIndexed { idx, item -> item.route to idx }.toMap() }
             NavHost(
                 navController = navController,
                 startDestination = BottomNavItem.Transactions.route,
                 modifier = Modifier.fillMaxSize().padding(bodyPadding).consumeWindowInsets(innerPadding)
                     .background(canvasColor),
+                // Every transition path (tab switch / push into detail / pop back) reads
+                // from QingMotionTokens; there is no inline duration, easing or offset here.
                 enterTransition = {
                     val fromRoute = initialState.destination.route
                     val toRoute = targetState.destination.route
@@ -310,11 +305,10 @@ fun RootNavigation(
                         reducedMotion -> EnterTransition.None
                         fromRoute in tabRoutes && toRoute in tabRoutes -> {
                             val dir = if ((tabOrder[toRoute] ?: 0) >= (tabOrder[fromRoute] ?: 0)) 1 else -1
-                            slideInHorizontally(tween(200, easing = iosDecel)) { (it * 0.08f * dir).toInt() } +
-                                fadeIn(tween(200, easing = iosDecel))
+                            QingMotionTokens.navTabEnter(dir, reduceMotion = false)
                         }
                         toRoute in tabRoutes -> EnterTransition.None
-                        else -> slideInHorizontally(tween(IOS_PUSH_TRANSITION_MS, easing = iosDecel)) { it }
+                        else -> QingMotionTokens.navPushEnter(reduceMotion = false)
                     }
                 },
                 exitTransition = {
@@ -324,12 +318,10 @@ fun RootNavigation(
                         reducedMotion -> ExitTransition.None
                         fromRoute in tabRoutes && toRoute in tabRoutes -> {
                             val dir = if ((tabOrder[toRoute] ?: 0) >= (tabOrder[fromRoute] ?: 0)) 1 else -1
-                            slideOutHorizontally(tween(180, easing = iosDecel)) { -(it * 0.06f * dir).toInt() } +
-                                fadeOut(tween(160, easing = iosDecel))
+                            QingMotionTokens.navTabExit(dir, reduceMotion = false)
                         }
                         toRoute in tabRoutes -> ExitTransition.None
-                        else -> slideOutHorizontally(tween(IOS_PUSH_TRANSITION_MS, easing = iosDecel)) { -(it * 0.28f).toInt() } +
-                            fadeOut(tween(IOS_PUSH_TRANSITION_MS, easing = iosDecel), targetAlpha = 0.88f)
+                        else -> QingMotionTokens.navPushExit(reduceMotion = false)
                     }
                 },
                 popEnterTransition = {
@@ -339,12 +331,10 @@ fun RootNavigation(
                         reducedMotion -> EnterTransition.None
                         fromRoute in tabRoutes && toRoute in tabRoutes -> {
                             val dir = if ((tabOrder[toRoute] ?: 0) >= (tabOrder[fromRoute] ?: 0)) 1 else -1
-                            slideInHorizontally(tween(200, easing = iosDecel)) { (it * 0.08f * dir).toInt() } +
-                                fadeIn(tween(200, easing = iosDecel))
+                            QingMotionTokens.navTabEnter(dir, reduceMotion = false)
                         }
                         fromRoute in tabRoutes -> EnterTransition.None
-                        else -> slideInHorizontally(tween(IOS_PUSH_TRANSITION_MS, easing = iosDecel)) { -(it * 0.28f).toInt() } +
-                            fadeIn(tween(IOS_PUSH_TRANSITION_MS, easing = iosDecel), initialAlpha = 0.88f)
+                        else -> QingMotionTokens.navPopEnter(reduceMotion = false)
                     }
                 },
                 popExitTransition = {
@@ -354,11 +344,10 @@ fun RootNavigation(
                         reducedMotion -> ExitTransition.None
                         fromRoute in tabRoutes && toRoute in tabRoutes -> {
                             val dir = if ((tabOrder[toRoute] ?: 0) >= (tabOrder[fromRoute] ?: 0)) 1 else -1
-                            slideOutHorizontally(tween(180, easing = iosDecel)) { -(it * 0.06f * dir).toInt() } +
-                                fadeOut(tween(160, easing = iosDecel))
+                            QingMotionTokens.navTabExit(dir, reduceMotion = false)
                         }
                         fromRoute in tabRoutes -> ExitTransition.None
-                        else -> slideOutHorizontally(tween(IOS_PUSH_TRANSITION_MS, easing = iosDecel)) { it }
+                        else -> QingMotionTokens.navPopExit(reduceMotion = false)
                     }
                 },
             ) {
@@ -740,10 +729,11 @@ fun RootNavigation(
                 },
             )
         }
-        AnimatedVisibility(
+        QingFade(
             visible = tour == TourState.Showing,
-            enter = fadeIn(tween(240)),
-            exit = fadeOut(tween(220)),
+            reduceMotion = reducedMotion,
+            enterDurationMillis = QingMotionTokens.durationOverlayIn,
+            exitDurationMillis = QingMotionTokens.durationOverlayOut,
         ) {
             BackHandler { finishOnboarding(skipped = true) }
             OnboardingWelcome(

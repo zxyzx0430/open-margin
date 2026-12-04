@@ -1,8 +1,7 @@
 package com.qingheng.app.ui.screen.transactions
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
+import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.animateQingColor
 import com.qingheng.app.ui.theme.rememberReduceMotion
 
 import com.qingheng.app.ui.motion.journeyDrawerEntry
@@ -951,9 +950,9 @@ private fun TransactionTypeSegmentedPill(
                 val selected = selectedType == type
                 val activeColor = if (type == TransactionType.EXPENSE) QingExpense else QingIncome
                 val reduced = rememberReduceMotion()
-                val background by animateColorAsState(
-                    if (selected) QingSurface else Color.Transparent,
-                    animationSpec = if (reduced) snap() else tween(160),
+                val background by animateQingColor(
+                    targetValue = if (selected) QingSurface else Color.Transparent,
+                    animationSpec = QingMotionTokens.tweenSpec(reduced, QingMotionTokens.durationFast),
                     label = "entryDirection",
                 )
                 Surface(

@@ -7,6 +7,8 @@ import com.qingheng.app.onboarding.SupportedScenariosSheet
 import com.qingheng.app.ui.components.rememberQingTitleCollapseState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.qingheng.app.ui.theme.QingRadiusTokens
+import com.qingheng.app.ui.theme.qingScrollToItem
+import com.qingheng.app.ui.theme.rememberReduceMotion
 import com.qingheng.app.ui.theme.qingColors
 import com.qingheng.app.ui.components.QingSheetGrabber
 import com.qingheng.app.ui.components.QingConfirmationSheet
@@ -258,6 +260,7 @@ fun SettingsScreen(
         mutableStateOf(AutomationStatus.batteryOptimizationMissing(context))
     }
     val settingsListState = rememberLazyListState()
+    val reduceMotion = rememberReduceMotion()
     val titleCollapse = rememberQingTitleCollapseState(settingsListState)
 
     LaunchedEffect(focusUpdateCard) {
@@ -272,7 +275,7 @@ fun SettingsScreen(
                 attempts++
             }
             val target = (total - 1).coerceAtLeast(0)
-            runCatching { settingsListState.animateScrollToItem(target) }
+            runCatching { settingsListState.qingScrollToItem(target, reduceMotion) }
             onUpdateCardFocused()
         }
     }

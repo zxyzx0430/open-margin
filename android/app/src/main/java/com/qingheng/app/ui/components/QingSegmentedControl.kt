@@ -1,7 +1,5 @@
 package com.qingheng.app.ui.components
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -29,6 +27,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.qingheng.app.ui.theme.LocalQingDark
 import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.animateQingColor
+import com.qingheng.app.ui.theme.animateQingFloat
 import com.qingheng.app.ui.theme.qingColors
 import com.qingheng.app.ui.theme.rememberReduceMotion
 
@@ -45,7 +45,11 @@ fun QingSegmentedControl(
     val reduced = rememberReduceMotion()
     val shape = RoundedCornerShape(7.dp)
     val selected = selectedIndex.coerceIn(labels.indices)
-    val position by animateFloatAsState(selected.toFloat(), QingMotionTokens.motionStandard.spec(reduced), label = "segmentPosition")
+    val position by animateQingFloat(
+        targetValue = selected.toFloat(),
+        animationSpec = QingMotionTokens.motionStandard.spec(reduced),
+        label = "segmentPosition",
+    )
     BoxWithConstraints(modifier.height(36.dp).clip(RoundedCornerShape(10.dp))
         .background(colors.surfaceElevated).padding(3.dp)) {
         val slot = maxWidth / labels.size
@@ -67,8 +71,11 @@ fun QingSegmentedControl(
             })
         Row(Modifier.fillMaxSize().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
             labels.forEachIndexed { index, label ->
-                val color by animateColorAsState(if (selected == index) colors.textPrimary else colors.textSecondary,
-                    QingMotionTokens.motionStandard.spec(reduced), label = "segmentText")
+                val color by animateQingColor(
+                    targetValue = if (selected == index) colors.textPrimary else colors.textSecondary,
+                    animationSpec = QingMotionTokens.motionStandard.spec(reduced),
+                    label = "segmentText",
+                )
                 Box(Modifier.weight(1f).fillMaxHeight().clip(shape)
                     .selectable(selected == index, role = Role.Tab, onClick = { onSelect(index) })
                     .padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {

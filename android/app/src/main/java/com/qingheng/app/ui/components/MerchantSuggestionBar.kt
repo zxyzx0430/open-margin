@@ -1,10 +1,5 @@
 package com.qingheng.app.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,7 +42,9 @@ import com.qingheng.app.data.merchant.MerchantIconSpec
 import com.qingheng.app.data.merchant.MerchantSuggestion
 import com.qingheng.app.data.merchant.MergedSuggestion
 import com.qingheng.app.data.repository.TransactionRepository
+import com.qingheng.app.ui.theme.QingReveal
 import com.qingheng.app.ui.theme.qingColors
+import com.qingheng.app.ui.theme.rememberReduceMotion
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -72,10 +69,9 @@ fun MerchantSuggestionBar(
     val suggestions = remember(query) {
         MerchantIconCatalog.suggestMerchants(query = query, limit = 5)
     }
-    AnimatedVisibility(
+    QingReveal(
         visible = suggestions.isNotEmpty(),
-        enter = fadeIn() + expandVertically(),
-        exit = fadeOut() + shrinkVertically(),
+        reduceMotion = rememberReduceMotion(),
         modifier = modifier,
     ) {
         LazyRow(
@@ -108,10 +104,9 @@ fun MerchantHistorySuggestionBar(
     onSelect: (MergedSuggestion) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    AnimatedVisibility(
+    QingReveal(
         visible = query.isNotBlank() && suggestions.isNotEmpty(),
-        enter = fadeIn() + expandVertically(),
-        exit = fadeOut() + shrinkVertically(),
+        reduceMotion = rememberReduceMotion(),
         modifier = modifier,
     ) {
         LazyRow(

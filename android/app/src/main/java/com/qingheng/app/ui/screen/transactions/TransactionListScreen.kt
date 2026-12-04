@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import com.qingheng.app.ui.theme.qingScrollToItem
 import com.qingheng.app.ui.theme.rememberReduceMotion
 
 import com.qingheng.app.ui.components.QingConfirmationSheet
@@ -521,9 +522,11 @@ fun TransactionListScreen(
         val targetIndex = ledgerLazyRowIndex(visibleDayGroups.map { it.value.map { row -> row.id } }, targetId, dayGroupsStartIndex)
         if (targetIndex != null) {
             // A far-away record should not animate through dozens of days.
-            if (reduceMotion || kotlin.math.abs(listState.firstVisibleItemIndex - targetIndex) > 20)
+            if (kotlin.math.abs(listState.firstVisibleItemIndex - targetIndex) > 20) {
                 listState.scrollToItem(targetIndex)
-            else listState.animateScrollToItem(targetIndex)
+            } else {
+                listState.qingScrollToItem(targetIndex, reduceMotion)
+            }
         }
     }
 
@@ -546,7 +549,7 @@ fun TransactionListScreen(
                     IconButton(onClick = {
                         when {
                             duplicateCandidates.isNotEmpty() -> {
-                                scope.launch { if (reduceMotion) listState.scrollToItem(duplicatesIndex) else listState.animateScrollToItem(duplicatesIndex) }
+                                scope.launch { listState.qingScrollToItem(duplicatesIndex, reduceMotion) }
                             }
                             captureReview.pending.isNotEmpty() -> {
                                 captureReviewViewModel.refresh()
@@ -722,7 +725,7 @@ fun TransactionListScreen(
                     if (duplicateCandidates.isNotEmpty()) {
                         Box(
                             modifier = Modifier.clickable {
-                                scope.launch { if (reduceMotion) listState.scrollToItem(duplicatesIndex) else listState.animateScrollToItem(duplicatesIndex) }
+                                scope.launch { listState.qingScrollToItem(duplicatesIndex, reduceMotion) }
                             },
                         ) {
                             StatusChip(

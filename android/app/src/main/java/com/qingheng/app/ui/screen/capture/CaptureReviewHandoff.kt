@@ -3,8 +3,9 @@ package com.qingheng.app.ui.screen.capture
 import com.qingheng.app.data.repository.ApprovedCandidateResult
 import com.qingheng.app.data.repository.LedgerInsertResult
 import com.qingheng.app.notification.capture.CaptureCandidate
+import com.qingheng.app.ui.theme.QingMotionTokens
 
-internal const val CAPTURE_EXIT_MILLIS = 200
+internal const val CAPTURE_EXIT_MILLIS = QingMotionTokens.durationStandard
 
 enum class CaptureBookingKind { INSERTED, MERGED, EXISTING }
 

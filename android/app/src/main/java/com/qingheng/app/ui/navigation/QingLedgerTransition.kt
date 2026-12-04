@@ -2,9 +2,6 @@ package com.qingheng.app.ui.navigation
 
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.fadeIn
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -36,8 +33,10 @@ internal fun Modifier.qingLedgerContainer(id: Long): Modifier {
             sharedContentState = rememberSharedContentState("ledger-container:$id"),
             animatedVisibilityScope = transition.visibility,
             boundsTransform = transform,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(120)),
+            // reduceMotion 在上面的 early return 里已经拦掉整条共享元素路径，
+            // 这里的 false 不会被任何动画分支看到。
+            enter = QingMotionTokens.fadeEnter(reduceMotion = false, QingMotionTokens.durationQuick),
+            exit = QingMotionTokens.fadeExit(reduceMotion = false, QingMotionTokens.durationHairline),
             clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(18.dp)),
         )
     }

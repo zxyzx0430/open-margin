@@ -1,7 +1,5 @@
 package com.qingheng.app.ui.screen.stats
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.Canvas
@@ -54,7 +52,9 @@ import com.qingheng.app.ui.components.SectionHeader
 import com.qingheng.app.ui.components.WalletCardSurface
 import com.qingheng.app.ui.components.categoryDisplayName
 import com.qingheng.app.ui.components.formatCny
-import com.qingheng.app.ui.motion.QingMotion
+import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.animateQingFloat
+import com.qingheng.app.ui.theme.animateQingInt
 import com.qingheng.app.ui.theme.QingMintSoft
 import com.qingheng.app.ui.theme.QingPrimaryDeep
 import com.qingheng.app.ui.theme.QingExpense
@@ -174,23 +174,23 @@ fun MonthPaceCard(
         }
         if (!revealed) return@LaunchedEffect
         timeStarted = true
-        delay(QingMotion.durationStagger.toLong())
+        delay(QingMotionTokens.durationStagger.toLong())
         spendStarted = true
     }
 
-    val timeProgress by animateFloatAsState(
+    val timeProgress by animateQingFloat(
         targetValue = if (timeStarted) pace.timeRatio.coerceIn(0f, 1f) else 0f,
-        animationSpec = QingMotion.barTween(reduceMotion),
+        animationSpec = QingMotionTokens.barTween(reduceMotion),
         label = "monthPaceTime",
     )
-    val spendProgress by animateFloatAsState(
+    val spendProgress by animateQingFloat(
         // hasBudget 为 false 时目标恒为 0：轨道连底色都不该出现，更不该有动画。
         targetValue = if (spendStarted && hasBudget && spendRatio != null) {
             spendRatio.coerceIn(0f, 1f)
         } else {
             0f
         },
-        animationSpec = QingMotion.barTween(reduceMotion),
+        animationSpec = QingMotionTokens.barTween(reduceMotion),
         label = "monthPaceSpend",
     )
 
@@ -427,7 +427,7 @@ fun WaterfallCard(
                 textAlign = TextAlign.End,
                 // 合计等所有行都长完再滚：它是对上面每一条的汇总，先于明细出现会抢结论。
                 startDelayMillis = StatsAmountStartDelayMs +
-                    QingMotion.staggerDelayMillis(breakdown.rows.size).toLong(),
+                    QingMotionTokens.staggerDelayMillis(breakdown.rows.size).toLong(),
                 formatter = { signedCny(it) },
                 // fill = false：金额短的时候不吃满剩余宽度，否则「 · ↑16.0%」会被推到最右，
                 // 和金额之间裂开一大段空白。
@@ -540,13 +540,13 @@ private fun WaterfallRowItem(
         if (!revealed) return@LaunchedEffect
         // 延迟里叠加 StatsAmountStartDelayMs：让这一行的条和卡片里其它金额
         // 同一个节拍起步，而不是卡片一露头就抢先长出来。
-        delay((StatsAmountStartDelayMs + QingMotion.staggerDelayMillis(index)).toLong())
+        delay((StatsAmountStartDelayMs + QingMotionTokens.staggerDelayMillis(index)).toLong())
         started = true
     }
 
-    val fraction by animateFloatAsState(
+    val fraction by animateQingFloat(
         targetValue = if (started) targetFraction else 0f,
-        animationSpec = QingMotion.barTween(reduceMotion),
+        animationSpec = QingMotionTokens.barTween(reduceMotion),
         label = "waterfallBar$index",
     )
 
@@ -675,7 +675,7 @@ private fun WaterfallDivergingBar(
  * 这张卡把笔数放在最显眼的位置，让用户先看到「频率」再去看金额。
  *
  * 大数字用 [animateIntAsState] 而不是 AnimatedAmountText：这里显示的是笔数，
- * 没有货币符号也不需要按位数缩字号；用 [QingMotion.kpiTween] 保证从 0 单调滚到终值，
+ * 没有货币符号也不需要按位数缩字号；用 [QingMotionTokens.kpiTween] 保证从 0 单调滚到终值，
  * 不会先冲过真实笔数再回落（记账 App 里读到「48 笔」结果实际 47 笔会被当成 bug）。
  */
 @Composable
@@ -692,9 +692,9 @@ fun SpendRhythmCard(
         // 若直接传 txCount 则首帧即终值，根本没有滚动过程。
         if (reduceMotion || revealed) started = true
     }
-    val count by animateIntAsState(
+    val count by animateQingInt(
         targetValue = if (started) rhythm.txCount else 0,
-        animationSpec = QingMotion.kpiTween(reduceMotion),
+        animationSpec = QingMotionTokens.kpiTween(reduceMotion),
         label = "spendRhythmCount",
     )
 
@@ -820,14 +820,14 @@ fun YoYCard(
     LaunchedEffect(yoy, reduceMotion, revealed) {
         if (reduceMotion || revealed) started = true
     }
-    val currentRise by animateFloatAsState(
+    val currentRise by animateQingFloat(
         targetValue = if (started) currentFraction else 0f,
-        animationSpec = QingMotion.barTween(reduceMotion),
+        animationSpec = QingMotionTokens.barTween(reduceMotion),
         label = "yoyCurrentBar",
     )
-    val lastYearRise by animateFloatAsState(
+    val lastYearRise by animateQingFloat(
         targetValue = if (started) lastYearFraction else 0f,
-        animationSpec = QingMotion.barTween(reduceMotion),
+        animationSpec = QingMotionTokens.barTween(reduceMotion),
         label = "yoyLastYearBar",
     )
 

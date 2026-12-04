@@ -13,7 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import com.qingheng.app.ui.motion.QingMotion
+import com.qingheng.app.ui.theme.QingMotionTokens
 import com.qingheng.app.ui.theme.rememberReduceMotion
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -93,7 +93,7 @@ fun AnimatedAmountText(
         animate(
             initialValue = from.toFloat(),
             targetValue = targetCents.toFloat(),
-            animationSpec = QingMotion.kpiTween(reduceMotion),
+            animationSpec = QingMotionTokens.kpiTween(reduceMotion),
         ) { value, _ ->
             val now = System.nanoTime()
             if (now - lastEmitNanos >= FrameIntervalNanos) {
