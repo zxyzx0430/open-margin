@@ -19,7 +19,7 @@ internal object RawTextPolicy {
 
     /** The settings entry explanation: what an active send really uploads. */
     const val UPLOAD_POLICY_PARAGRAPH =
-        "只有你主动点「直接发送给开发者」时，才会把最近 7 天的诊断日志传到清衡的自托管服务器。内容包括：每笔账的处理步骤和失败原因；待确认账单的金额、商户名和疑似重复标记；设备型号、Android 版本、App 版本；你填写的问题描述和可选联系方式；原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。不会包含你的完整账本、截图原图、账户密码或通讯录。"
+        "只有你主动点「直接发送给开发者」时，才会把最近 7 天的诊断日志传到清衡的自托管服务器。内容包括：每笔账的处理步骤和失败原因；待确认账单的金额、商户名和疑似重复标记；设备型号、Android 版本、App 版本；你填写的问题描述和可选联系方式；程序崩溃时的错误堆栈（只在你遇到过崩溃时才有）；以及原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。如果你是在诊断页按筛选范围发送的，还会带上当时的筛选条件和你输入的搜索词。不会包含你的完整账本、截图原图、账户密码或通讯录。"
 
     /** The privacy explanation paragraph shown in the about sheet. */
     const val ABOUT_PRIVACY_PARAGRAPH =
