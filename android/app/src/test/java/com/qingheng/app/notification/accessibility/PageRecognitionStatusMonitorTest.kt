@@ -253,10 +253,19 @@ class PageRecognitionStatusMonitorTest {
 
     @Test
     fun `a settings visit alone does not swallow a removal 31 minutes later`() {
+        val openedAt = now - 31 * 60_000L
         // The user opened the accessibility settings and left without touching
-        // the switch; the retained mark must expire well before this removal.
+        // the switch; a worker check during the visit saw it still enabled.
+        val duringVisit = PageRecognitionStatusPolicy.decide(
+            persisted = persisted(settingsOpenedAtMs = openedAt),
+            reading = reading(label = ServiceSettingLabel.STILL_ENABLED),
+            nowMs = openedAt + 5 * 60_000L,
+        )
+        assertEquals(AccessibilityConnectionState.CONNECTED, duringVisit.persisted.lastState)
+        assertEquals(openedAt, duringVisit.persisted.settingsOpenedAtMs)
+
         val outcome = PageRecognitionStatusPolicy.decide(
-            persisted = persisted(settingsOpenedAtMs = now - 31 * 60_000L),
+            persisted = duringVisit.persisted,
             reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
             nowMs = now,
         )
