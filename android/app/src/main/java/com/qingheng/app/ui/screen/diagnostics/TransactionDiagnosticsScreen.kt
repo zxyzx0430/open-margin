@@ -885,7 +885,7 @@ private fun disconnectText(count: Int?): String =
         tr("近24h断开 %d 次").format(count)
     } else {
         // The shared ring buffer may have evicted the window; never show that as 0.
-        tr("近24h断开 记录不完整")
+        tr("近24h断开 可能不完整")
     }
 
 @Composable

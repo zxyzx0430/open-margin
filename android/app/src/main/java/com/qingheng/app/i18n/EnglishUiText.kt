@@ -1965,7 +1965,7 @@ internal object EnglishUiText {
         "通知监听" to "Notification listener",
         "已断开" to "Disconnected",
         "近24h断开 %d 次" to "%d disconnect(s) in 24h",
-        "近24h断开 记录不完整" to "Disconnects in 24h: record incomplete",
+        "近24h断开 可能不完整" to "24h disconnect count may be incomplete",
         "近24h断开（两个通道）" to "Disconnects in 24h (both channels)",
         "仍在启用列表" to "still in the enabled list",
         "已不在启用列表" to "no longer in the enabled list",

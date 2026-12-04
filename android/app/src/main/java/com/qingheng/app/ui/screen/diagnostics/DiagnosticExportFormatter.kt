@@ -583,7 +583,9 @@ internal object DiagnosticExportFormatter {
             "${disconnectSummary.count}次（通知 ${disconnectSummary.notificationCount} · " +
                 "页面识别 ${disconnectSummary.accessibilityCount}；原因不明 $unexplainedDisconnects）"
         } else {
-            "记录不完整，无法判断"
+            // The retained log cannot prove the window is intact; say what is
+            // unknown instead of presenting the guess as a fact.
+            "24 小时窗口可能不完整（可能原因：缓冲区可能已淘汰过更早记录，或记录曾被清空）"
         }
         val healthItems = listOf(
             "系统通知权限" to if (AutomationStatus.areNotificationsGranted(appContext)) "已允许" else "未允许",

@@ -43,6 +43,7 @@ data class DisconnectSummary(
 object ServiceHealthLog {
     const val PREFS_NAME = "service_health_log"
     private const val KEY_ENTRIES = "entries"
+    private const val KEY_CLEARED_AT = "cleared_at"
     const val MAX_ENTRIES = 80
     const val SKIP_RATE_LIMIT_MS = 10_000L
     const val DAY_MS = 24L * 60L * 60L * 1_000L
@@ -148,12 +149,26 @@ object ServiceHealthLog {
     fun disconnectSummaryLast24h(
         context: Context,
         nowMs: Long = System.currentTimeMillis(),
-    ): DisconnectSummary = summarizeDisconnectsLast24h(entries(context), nowMs)
+    ): DisconnectSummary = runCatching {
+        val prefs = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        disconnectSummaryFromPrefs(prefs, nowMs)
+    }.getOrDefault(DisconnectSummary())
+
+    internal fun disconnectSummaryFromPrefs(
+        prefs: SharedPreferences,
+        nowMs: Long,
+    ): DisconnectSummary = summarizeDisconnectsLast24h(
+        entries = entriesFromPrefs(prefs),
+        nowMs = nowMs,
+        clearedAtMs = prefs.getLong(KEY_CLEARED_AT, 0L),
+    )
 
     internal fun countDisconnectsLast24h(
         entries: List<ServiceHealthEntry>,
         nowMs: Long = System.currentTimeMillis(),
-    ): Int = summarizeDisconnectsLast24h(entries, nowMs).count
+        clearedAtMs: Long = 0L,
+    ): Int = summarizeDisconnectsLast24h(entries, nowMs, clearedAtMs).count
 
     /**
      * Counts [EVENT_DISCONNECTED] on every channel. [EVENT_DESTROYED] is a
@@ -163,6 +178,7 @@ object ServiceHealthLog {
     internal fun summarizeDisconnectsLast24h(
         entries: List<ServiceHealthEntry>,
         nowMs: Long = System.currentTimeMillis(),
+        clearedAtMs: Long = 0L,
     ): DisconnectSummary {
         val cutoff = nowMs - DAY_MS
         var total = 0
@@ -182,31 +198,45 @@ object ServiceHealthLog {
                 EVENT_DESTROYED -> destroyed++
             }
         }
-        // The log is newest-first and evicts from the oldest end. An entry at or
-        // before the cutoff proves the retained buffer still reaches past the
-        // window start, so every in-window event survived.
-        val oldest = entries.minOfOrNull { it.occurredAtMs }
+        // The retained history is trustworthy from this instant onward. A buffer
+        // that never filled cannot have evicted anything; a full buffer may have,
+        // so its oldest entry is the floor; a clear removes history, so its time
+        // is the floor. One comparison keeps the rule from growing dead branches.
+        val oldest = entries.minOfOrNull { it.occurredAtMs } ?: 0L
+        val coveredFromMs = maxOf(
+            clearedAtMs,
+            if (entries.size >= MAX_ENTRIES) oldest else 0L,
+        )
         return DisconnectSummary(
             count = total,
             notificationCount = notification,
             accessibilityCount = accessibility,
             destroyedCount = destroyed,
-            windowComplete = oldest != null && oldest <= cutoff,
+            windowComplete = coveredFromMs <= cutoff,
         )
     }
 
-    fun clear(context: Context) {
+    fun clear(context: Context, nowMs: Long = System.currentTimeMillis()) {
         runCatching {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            clearPrefs(prefs)
+            clearPrefs(prefs, nowMs)
         }
     }
 
-    internal fun clearPrefs(prefs: SharedPreferences) {
+    internal fun clearPrefs(
+        prefs: SharedPreferences,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
         runCatching {
             synchronized(lock) {
                 recentRateLimitedKeys.clear()
-                prefs.edit().remove(KEY_ENTRIES).apply()
+                // One editor: a reader must never see the entries removed while
+                // the clear watermark is still missing, which would report a
+                // complete window over history that was thrown away.
+                prefs.edit()
+                    .remove(KEY_ENTRIES)
+                    .putLong(KEY_CLEARED_AT, nowMs)
+                    .apply()
             }
         }
     }
