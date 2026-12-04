@@ -127,7 +127,7 @@ internal fun helpSummaryLine(
 ): String = when {
     !attachLogs -> tr("只发送你写的文字和机型信息")
     includeRawText -> tr("发送：诊断日志 + 原始文本（未脱敏）")
-    else -> tr("发送：诊断日志（只含处理步骤与结论）")
+    else -> tr("发送：诊断日志（处理步骤与结论，含金额与店名）")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

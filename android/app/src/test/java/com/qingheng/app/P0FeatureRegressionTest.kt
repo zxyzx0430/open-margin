@@ -56,7 +56,7 @@ class P0FeatureRegressionTest {
         assertTrue(redacted.contains("attempt-1234"))
         assertFalse(redacted.contains("SECRET_RAW_NOTIFICATION_BODY"))
         assertTrue(redacted.contains("原始文本: 未包含（不写入文件）"))
-        assertTrue(redacted.contains("包含内容: 处理步骤与结论摘要（不含原始文本）"))
+        assertTrue(redacted.contains("包含内容: 处理步骤与结论摘要（不含原始文本；金额与商户仍保留）"))
 
         val withRaw = DiagnosticExportFormatter.format(meta, events, includeRawText = true, exportedAtMs = now)
         assertTrue(withRaw.contains("SECRET_RAW_NOTIFICATION_BODY"))

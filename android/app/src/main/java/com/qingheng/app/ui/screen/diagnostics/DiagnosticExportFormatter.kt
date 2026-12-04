@@ -119,7 +119,7 @@ internal object DiagnosticExportFormatter {
                 if (includeRawText) {
                     "包含内容: ${RawTextPolicy.SWITCH_SUBTITLE}"
                 } else {
-                    "包含内容: 处理步骤与结论摘要（不含原始文本）"
+                    "包含内容: 处理步骤与结论摘要（不含原始文本；金额与商户仍保留）"
                 },
             )
             appendLine(formatFilterLine(meta))
