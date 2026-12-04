@@ -14,6 +14,26 @@ data class ServiceHealthEntry(
 )
 
 /**
+ * Disconnects observed inside the 24h window, broken down by channel.
+ *
+ * [windowComplete] is false when the oldest retained entry is newer than the
+ * window start: the shared ring buffer may already have evicted entries from
+ * inside the window, so neither 0 nor any other count can be trusted. UI code
+ * must use the nullable display* properties instead of showing a bare 0.
+ */
+data class DisconnectSummary(
+    val count: Int = 0,
+    val notificationCount: Int = 0,
+    val accessibilityCount: Int = 0,
+    val destroyedCount: Int = 0,
+    val windowComplete: Boolean = false,
+) {
+    val displayCount: Int? get() = count.takeIf { windowComplete }
+    val displayNotificationCount: Int? get() = notificationCount.takeIf { windowComplete }
+    val displayAccessibilityCount: Int? get() = accessibilityCount.takeIf { windowComplete }
+}
+
+/**
  * Lightweight persistent ring-buffer (max 80 entries, newest first) for capture
  * service lifecycle and skip/throttle telemetry that never belongs in the
  * per-bill Room diagnostic table.
@@ -123,18 +143,56 @@ object ServiceHealthLog {
     fun disconnectCountLast24h(
         context: Context,
         nowMs: Long = System.currentTimeMillis(),
-    ): Int = countDisconnectsLast24h(entries(context), nowMs)
+    ): Int = disconnectSummaryLast24h(context, nowMs).count
+
+    fun disconnectSummaryLast24h(
+        context: Context,
+        nowMs: Long = System.currentTimeMillis(),
+    ): DisconnectSummary = summarizeDisconnectsLast24h(entries(context), nowMs)
 
     internal fun countDisconnectsLast24h(
         entries: List<ServiceHealthEntry>,
         nowMs: Long = System.currentTimeMillis(),
-    ): Int {
+    ): Int = summarizeDisconnectsLast24h(entries, nowMs).count
+
+    /**
+     * Counts [EVENT_DISCONNECTED] on every channel. [EVENT_DESTROYED] is a
+     * separate lifecycle event and never inflates the disconnect count; it is
+     * exposed only as [DisconnectSummary.destroyedCount] for diagnostics tests.
+     */
+    internal fun summarizeDisconnectsLast24h(
+        entries: List<ServiceHealthEntry>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): DisconnectSummary {
         val cutoff = nowMs - DAY_MS
-        return entries.count { entry ->
-            entry.occurredAtMs >= cutoff &&
-                entry.channel == CHANNEL_NOTIFICATION &&
-                entry.event == EVENT_DISCONNECTED
+        var total = 0
+        var notification = 0
+        var accessibility = 0
+        var destroyed = 0
+        for (entry in entries) {
+            if (entry.occurredAtMs < cutoff) continue
+            when (entry.event) {
+                EVENT_DISCONNECTED -> {
+                    total++
+                    when (entry.channel) {
+                        CHANNEL_NOTIFICATION -> notification++
+                        CHANNEL_ACCESSIBILITY -> accessibility++
+                    }
+                }
+                EVENT_DESTROYED -> destroyed++
+            }
         }
+        // The log is newest-first and evicts from the oldest end. An entry at or
+        // before the cutoff proves the retained buffer still reaches past the
+        // window start, so every in-window event survived.
+        val oldest = entries.minOfOrNull { it.occurredAtMs }
+        return DisconnectSummary(
+            count = total,
+            notificationCount = notification,
+            accessibilityCount = accessibility,
+            destroyedCount = destroyed,
+            windowComplete = oldest != null && oldest <= cutoff,
+        )
     }
 
     fun clear(context: Context) {

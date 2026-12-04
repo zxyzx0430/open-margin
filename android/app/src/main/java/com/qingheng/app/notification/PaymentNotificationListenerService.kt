@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -13,6 +14,7 @@ import com.qingheng.app.capture.screenshot.ScreenshotWatchController
 import com.qingheng.app.data.diagnostics.DiagnosticRawText
 import com.qingheng.app.data.diagnostics.DiagnosticSummary
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
+import com.qingheng.app.data.diagnostics.ServiceSettingLabel
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.repository.LedgerInsertResult
@@ -65,18 +67,25 @@ class PaymentNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        val reason = if (NotificationListenerHelper.isEnabled(this)) {
-            "listener_disconnected"
-        } else {
-            "permission_revoked"
-        }
-        CaptureHealth.onListenerDisconnected(applicationContext, reason)
+        // One read of the setting, recorded as observed data only. It is not a
+        // cause: on some ROMs the settings write is not ordered before this
+        // callback, so even "still listed" does not explain the unbind.
+        val settingLabel = runCatching {
+            ServiceSettingLabel.fromEnabledList(
+                Settings.Secure.getString(
+                    contentResolver,
+                    "enabled_notification_listeners",
+                ),
+                ComponentName(this, PaymentNotificationListenerService::class.java).flattenToString(),
+            )
+        }.getOrDefault(ServiceSettingLabel.UNREADABLE)
+        CaptureHealth.onListenerDisconnected(applicationContext, settingLabel)
         ServiceHealthLog.record(
             context = applicationContext,
             channel = ServiceHealthLog.CHANNEL_NOTIFICATION,
             event = ServiceHealthLog.EVENT_DISCONNECTED,
             summary = "通知监听服务已断开",
-            detail = reason,
+            detail = settingLabel,
         )
         KeepAliveService.refreshStatus(applicationContext)
         if (NotificationListenerHelper.isEnabled(this)) {

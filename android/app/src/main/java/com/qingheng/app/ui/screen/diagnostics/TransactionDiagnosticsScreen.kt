@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.qingheng.app.capture.screenshot.ScreenshotWatchController
+import com.qingheng.app.data.diagnostics.DisconnectSummary
 import com.qingheng.app.data.diagnostics.ServiceHealthEntry
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.data.local.entity.TransactionDiagnosticEventEntity
@@ -92,7 +93,7 @@ import kotlinx.coroutines.withContext
 
 private data class CaptureOverviewSnapshot(
     val notificationState: CaptureConnectionState = CaptureConnectionState.UNKNOWN,
-    val disconnectCount24h: Int = 0,
+    val disconnectSummary: DisconnectSummary = DisconnectSummary(),
     val pageRecognitionEnabled: Boolean = false,
     val pendingCount: Int = 0,
     val albumWatchActive: Boolean = false,
@@ -104,12 +105,12 @@ private suspend fun loadCaptureOverview(context: Context): CaptureOverviewSnapsh
         val appContext = context.applicationContext
         val captureSnapshot = CaptureHealth.snapshot(appContext, serviceStartedAtMs = 0L)
         val entries = ServiceHealthLog.entries(appContext)
-        val disconnects = ServiceHealthLog.countDisconnectsLast24h(entries)
+        val disconnects = ServiceHealthLog.summarizeDisconnectsLast24h(entries)
         val pendingCount = runCatching { CaptureCandidateStore(appContext).pending().size }.getOrDefault(0)
         val albumActive = ScreenshotWatchController.state(appContext) == ScreenshotWatchController.State.ACTIVE
         CaptureOverviewSnapshot(
             notificationState = captureSnapshot.state,
-            disconnectCount24h = disconnects,
+            disconnectSummary = disconnects,
             pageRecognitionEnabled = AutomationStatus.isPageRecognitionEnabled(appContext),
             pendingCount = pendingCount,
             albumWatchActive = albumActive,
@@ -783,7 +784,7 @@ private fun CaptureOverviewCard(
                         CaptureConnectionState.DISCONNECTED -> tr("已断开")
                         CaptureConnectionState.PERMISSION_OFF -> tr("未授权")
                         CaptureConnectionState.UNKNOWN -> tr("正在确认")
-                    } + " · " + tr("近24h断开 %d 次").format(overview.disconnectCount24h),
+                    },
                     valueColor = when (overview.notificationState) {
                         CaptureConnectionState.CONNECTED -> MaterialTheme.colorScheme.primary
                         CaptureConnectionState.DISCONNECTED,
@@ -799,6 +800,25 @@ private fun CaptureOverviewCard(
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // One unfiltered total: every label and both capture channels.
+                // The per-channel split and the unexplained split live in export.
+                OverviewMetric(
+                    label = tr("近24h断开（两个通道）"),
+                    value = disconnectText(overview.disconnectSummary.displayCount),
+                    valueColor = if (overview.disconnectSummary.displayCount == null) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else if (overview.disconnectSummary.count > 0) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
                     },
                     modifier = Modifier.weight(1f),
                 )
@@ -858,6 +878,15 @@ private fun CaptureOverviewCard(
         }
     }
 }
+
+@Composable
+private fun disconnectText(count: Int?): String =
+    if (count != null) {
+        tr("近24h断开 %d 次").format(count)
+    } else {
+        // The shared ring buffer may have evicted the window; never show that as 0.
+        tr("近24h断开 记录不完整")
+    }
 
 @Composable
 private fun OverviewMetric(

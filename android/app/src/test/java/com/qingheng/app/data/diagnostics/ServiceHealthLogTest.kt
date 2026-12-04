@@ -2,6 +2,8 @@ package com.qingheng.app.data.diagnostics
 
 import android.content.SharedPreferences
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -37,12 +39,13 @@ class ServiceHealthLogTest {
     }
 
     @Test
-    fun `disconnectCountLast24h counts only notification disconnects within 24 hours`() {
+    fun `disconnectSummaryLast24h counts disconnects from every channel within 24 hours`() {
         val prefs = InMemorySharedPreferences()
         val now = 1_800_100_000_000L
         val hour = 60L * 60L * 1_000L
 
-        // Older than 24h (excluded)
+        // Older than 24h: excluded from the count, but proves the retained buffer
+        // reaches past the window start.
         ServiceHealthLog.recordToPrefs(
             prefs = prefs,
             channel = ServiceHealthLog.CHANNEL_NOTIFICATION,
@@ -50,7 +53,7 @@ class ServiceHealthLogTest {
             summary = "old disconnect",
             nowMs = now - 25 * hour,
         )
-        // Accessibility disconnect (excluded)
+        // Accessibility disconnect within 24h (included).
         ServiceHealthLog.recordToPrefs(
             prefs = prefs,
             channel = ServiceHealthLog.CHANNEL_ACCESSIBILITY,
@@ -58,7 +61,7 @@ class ServiceHealthLogTest {
             summary = "acc disconnect",
             nowMs = now - 2 * hour,
         )
-        // Two notification disconnects within 24h (included)
+        // Two notification disconnects within 24h (included).
         ServiceHealthLog.recordToPrefs(
             prefs = prefs,
             channel = ServiceHealthLog.CHANNEL_NOTIFICATION,
@@ -74,11 +77,153 @@ class ServiceHealthLogTest {
             nowMs = now - 1 * hour,
         )
 
-        val count = ServiceHealthLog.countDisconnectsLast24h(
+        val entries = ServiceHealthLog.entriesFromPrefs(prefs)
+        val summary = ServiceHealthLog.summarizeDisconnectsLast24h(entries = entries, nowMs = now)
+        assertEquals(3, summary.count)
+        assertEquals(2, summary.notificationCount)
+        assertEquals(1, summary.accessibilityCount)
+        assertTrue(summary.windowComplete)
+        assertEquals(3, ServiceHealthLog.countDisconnectsLast24h(entries = entries, nowMs = now))
+    }
+
+    @Test
+    fun `destroyed events are counted separately and never as disconnects`() {
+        val prefs = InMemorySharedPreferences()
+        val now = 1_800_100_000_000L
+        val hour = 60L * 60L * 1_000L
+
+        ServiceHealthLog.recordToPrefs(
+            prefs = prefs,
+            channel = ServiceHealthLog.CHANNEL_ACCESSIBILITY,
+            event = ServiceHealthLog.EVENT_DISCONNECTED,
+            summary = "页面识别服务已解绑",
+            nowMs = now - 30 * hour,
+        )
+        ServiceHealthLog.recordToPrefs(
+            prefs = prefs,
+            channel = ServiceHealthLog.CHANNEL_ACCESSIBILITY,
+            event = ServiceHealthLog.EVENT_DESTROYED,
+            summary = "页面识别服务已停止",
+            nowMs = now - 2 * hour,
+        )
+        ServiceHealthLog.recordToPrefs(
+            prefs = prefs,
+            channel = ServiceHealthLog.CHANNEL_NOTIFICATION,
+            event = ServiceHealthLog.EVENT_DISCONNECTED,
+            summary = "通知监听服务已断开",
+            nowMs = now - 1 * hour,
+        )
+        ServiceHealthLog.recordToPrefs(
+            prefs = prefs,
+            channel = ServiceHealthLog.CHANNEL_NOTIFICATION,
+            event = ServiceHealthLog.EVENT_DESTROYED,
+            summary = "通知监听服务已停止",
+            nowMs = now - 3 * hour,
+        )
+
+        val summary = ServiceHealthLog.summarizeDisconnectsLast24h(
             entries = ServiceHealthLog.entriesFromPrefs(prefs),
             nowMs = now,
         )
-        assertEquals(2, count)
+        // The accessibility disconnect is outside the 24h window; destroyed
+        // events are never disconnects.
+        assertEquals(1, summary.count)
+        assertEquals(1, summary.notificationCount)
+        assertEquals(0, summary.accessibilityCount)
+        assertEquals(2, summary.destroyedCount)
+    }
+
+    @Test
+    fun `a normal stop records destroyed without producing a disconnect`() {
+        val prefs = InMemorySharedPreferences()
+        val now = 1_800_100_000_000L
+        val hour = 60L * 60L * 1_000L
+
+        // Mirrors PageRecognitionService.onDestroy: channel accessibility,
+        // event destroyed, no disconnected event.
+        ServiceHealthLog.recordToPrefs(
+            prefs = prefs,
+            channel = ServiceHealthLog.CHANNEL_APP,
+            event = ServiceHealthLog.EVENT_COLD_START,
+            summary = "应用进程冷启动",
+            nowMs = now - 30 * hour,
+        )
+        ServiceHealthLog.recordToPrefs(
+            prefs = prefs,
+            channel = ServiceHealthLog.CHANNEL_ACCESSIBILITY,
+            event = ServiceHealthLog.EVENT_DESTROYED,
+            summary = "页面识别服务已停止",
+            nowMs = now - 1 * hour,
+        )
+
+        val summary = ServiceHealthLog.summarizeDisconnectsLast24h(
+            entries = ServiceHealthLog.entriesFromPrefs(prefs),
+            nowMs = now,
+        )
+        assertEquals(0, summary.count)
+        assertEquals(0, summary.displayCount)
+        assertEquals(1, summary.destroyedCount)
+    }
+
+    @Test
+    fun `a complete window with no disconnects reports an explicit zero`() {
+        val prefs = InMemorySharedPreferences()
+        val now = 1_800_100_000_000L
+        val hour = 60L * 60L * 1_000L
+
+        // One entry older than the window start proves nothing in the window
+        // was evicted.
+        ServiceHealthLog.recordToPrefs(
+            prefs = prefs,
+            channel = ServiceHealthLog.CHANNEL_APP,
+            event = ServiceHealthLog.EVENT_COLD_START,
+            summary = "应用进程冷启动",
+            nowMs = now - 30 * hour,
+        )
+        ServiceHealthLog.recordToPrefs(
+            prefs = prefs,
+            channel = ServiceHealthLog.CHANNEL_APP,
+            event = ServiceHealthLog.EVENT_CONNECTED,
+            summary = "通知监听服务已连接",
+            nowMs = now - 1 * hour,
+        )
+
+        val summary = ServiceHealthLog.summarizeDisconnectsLast24h(
+            entries = ServiceHealthLog.entriesFromPrefs(prefs),
+            nowMs = now,
+        )
+        assertTrue(summary.windowComplete)
+        assertEquals(0, summary.count)
+        assertEquals(0, summary.displayCount)
+        assertEquals(0, summary.displayNotificationCount)
+        assertEquals(0, summary.displayAccessibilityCount)
+    }
+
+    @Test
+    fun `an incomplete window reports no value instead of zero`() {
+        val prefs = InMemorySharedPreferences()
+        val now = 1_800_100_000_000L
+        val hour = 60L * 60L * 1_000L
+
+        // Only recent entries survived; anything older may have been evicted
+        // from the shared ring buffer, so 0 disconnects cannot be asserted.
+        ServiceHealthLog.recordToPrefs(
+            prefs = prefs,
+            channel = ServiceHealthLog.CHANNEL_APP,
+            event = ServiceHealthLog.EVENT_CONNECTED,
+            summary = "通知监听服务已连接",
+            nowMs = now - 1 * hour,
+        )
+
+        val summary = ServiceHealthLog.summarizeDisconnectsLast24h(
+            entries = ServiceHealthLog.entriesFromPrefs(prefs),
+            nowMs = now,
+        )
+        assertFalse(summary.windowComplete)
+        assertEquals(0, summary.count)
+        assertNull(summary.displayCount)
+        assertNull(summary.displayNotificationCount)
+        assertNull(summary.displayAccessibilityCount)
     }
 
     @Test

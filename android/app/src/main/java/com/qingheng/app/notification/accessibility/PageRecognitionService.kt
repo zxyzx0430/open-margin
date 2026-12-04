@@ -1,6 +1,7 @@
 package com.qingheng.app.notification.accessibility
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -20,6 +21,7 @@ import com.qingheng.app.capture.screenshot.ScreenshotReviewNotifier
 import com.qingheng.app.capture.screenshot.CandidateStorageIntakeKind
 import com.qingheng.app.data.diagnostics.DiagnosticRawText
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
+import com.qingheng.app.data.diagnostics.ServiceSettingLabel
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.local.entity.TransactionEntity
@@ -1690,11 +1692,22 @@ open class PageRecognitionService : AccessibilityService() {
         lastInspectedPage = null
         resetPageVisit()
         // An in-flight task remains serialized until its actual completion.
+        // The detail is one read of the setting, not a cause: the system may
+        // deliver this callback before the settings write lands.
         ServiceHealthLog.record(
             context = applicationContext,
             channel = ServiceHealthLog.CHANNEL_ACCESSIBILITY,
             event = ServiceHealthLog.EVENT_DISCONNECTED,
             summary = "页面识别服务已解绑",
+            detail = runCatching {
+                ServiceSettingLabel.fromEnabledList(
+                    Settings.Secure.getString(
+                        contentResolver,
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    ),
+                    ComponentName(this, javaClass).flattenToString(),
+                )
+            }.getOrDefault(ServiceSettingLabel.UNREADABLE),
         )
         return super.onUnbind(intent)
     }
