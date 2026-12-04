@@ -1647,7 +1647,7 @@ internal object EnglishUiText {
         "只发送你写的文字和机型信息" to "Sending only your text and device model",
         "发送：诊断日志 + 原始文本（未脱敏）" to
             "Sending: diagnostic log with original text (unredacted)",
-        "发送：诊断日志（处理步骤与结论，含金额与店名）" to
+        "发送：诊断日志（处理步骤与结论，含金额与商户名）" to
             "Sending: diagnostic log with steps and conclusions, including amounts and merchant names",
         "发送给开发者" to "Send to developer",
         "发送失败，请检查网络；也可在「账单诊断日志」里导出后自行发送" to
@@ -1719,8 +1719,8 @@ internal object EnglishUiText {
         "包含原始文本（未脱敏）" to "Include original text (unredacted)",
         "含通知内容、短信、页面识别文字、语音转写" to
             "Notification content, SMS, on-screen recognized text and voice transcript",
-        "账本只存在本机，开启同步后保存在你自己的服务器；语音转写在手机本地完成。只有你主动发送诊断日志时才会上传，最长保留 7 天；原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。完整账本、截图原图、账户密码不上传。" to
-            "The ledger stays on this device and, with sync enabled, on your own server; voice transcription runs locally. Nothing is uploaded unless you actively send diagnostic logs, which are kept for at most 7 days. Original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted) is included by default and can be turned off before sending. Your full ledger, original screenshots and account passwords are never uploaded.",
+        "账本只存在本机，开启同步后保存在你自己的服务器；语音转写在手机本地完成。只有你主动发送诊断日志时才会上传，最长保留 7 天；原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。完整账本、截图原图、账户密码不上传。关掉原始文本开关后，金额与商户仍会保留。" to
+            "The ledger stays on this device and, with sync enabled, on your own server; voice transcription runs locally. Nothing is uploaded unless you actively send diagnostic logs, which are kept for at most 7 days. Original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted) is included by default and can be turned off before sending. Your full ledger, original screenshots and account passwords are never uploaded; amounts and merchant names are still kept after you turn off the original text switch.",
         "用来做什么" to "What it is used for",
         "仅用于定位和修复你报告的问题。不用于广告、不用于训练模型，不卖给或共享给任何第三方。" to
             "Used only to diagnose and fix the problem you reported. It is not used for advertising or model training, and is not sold or shared with any third party.",

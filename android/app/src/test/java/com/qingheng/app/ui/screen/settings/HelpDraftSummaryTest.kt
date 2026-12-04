@@ -19,7 +19,7 @@ class HelpDraftSummaryTest {
         assertEquals("只发送你写的文字和机型信息", helpSummaryLine(false, true))
         assertEquals("只发送你写的文字和机型信息", helpSummaryLine(false, false))
         assertEquals("发送：诊断日志 + 原始文本（未脱敏）", helpSummaryLine(true, true))
-        assertEquals("发送：诊断日志（处理步骤与结论，含金额与店名）", helpSummaryLine(true, false))
+        assertEquals("发送：诊断日志（处理步骤与结论，含金额与商户名）", helpSummaryLine(true, false))
     }
 
     @Test
