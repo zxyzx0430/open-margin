@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.provider.Settings
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
+import com.qingheng.app.data.diagnostics.ServiceHealthEntry
+import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.data.diagnostics.ServiceSettingLabel
 
 internal enum class PageRecognitionStatusEvent { NONE, TURNED_OFF, UPDATED_AND_OFF }
@@ -33,10 +35,14 @@ internal object PageRecognitionStatusMonitor {
     fun snapshot(context: Context): Snapshot =
         snapshotOf(PageRecognitionStatusPolicy.read(prefs(context)))
 
-    /** Records that the user is about to change the switch themselves. */
-    fun markUserInitiatedOff(context: Context) {
+    /**
+     * Records that the app is about to open the system accessibility settings.
+     * Only the time is stored: a settings visit does not mean the user flipped
+     * the switch, so it must not suppress anything on its own.
+     */
+    fun markSettingsOpened(context: Context, nowMs: Long = System.currentTimeMillis()) {
         prefs(context).edit()
-            .putBoolean(PageRecognitionStatusPolicy.KEY_USER_INITIATED, true)
+            .putLong(PageRecognitionStatusPolicy.KEY_SETTINGS_OPENED_AT, nowMs)
             .apply()
     }
 
@@ -55,12 +61,30 @@ internal object PageRecognitionStatusMonitor {
     fun observe(context: Context, nowMs: Long = System.currentTimeMillis()): Observation =
         synchronized(this) {
             val prefs = prefs(context)
+            val reading = read(context)
             val outcome = PageRecognitionStatusPolicy.decide(
                 persisted = PageRecognitionStatusPolicy.read(prefs),
-                reading = read(context),
+                reading = reading,
                 nowMs = nowMs,
             )
             PageRecognitionStatusPolicy.write(prefs, outcome.persisted)
+            // Every observed close is logged, including one attributed to the
+            // user; the flag keeps it distinguishable from a system removal.
+            if (outcome.event == PageRecognitionStatusEvent.TURNED_OFF) {
+                val entry = PageRecognitionStatusPolicy.closeLogEntry(
+                    label = reading.label,
+                    userInitiatedSuspected = outcome.userInitiatedSuspected,
+                    nowMs = nowMs,
+                )
+                ServiceHealthLog.record(
+                    context = context,
+                    channel = entry.channel,
+                    event = entry.event,
+                    summary = entry.summary,
+                    detail = entry.detail,
+                    nowMs = entry.occurredAtMs,
+                )
+            }
             Observation(
                 event = outcome.event,
                 shouldNotify = outcome.shouldNotify,
@@ -121,15 +145,31 @@ internal object PageRecognitionStatusPolicy {
     const val KEY_STATE = "state"
     const val KEY_LAST_OFF_AT = "last_off_at"
     const val KEY_LAST_OFF_LABEL = "last_off_label"
-    const val KEY_USER_INITIATED = "user_initiated_off"
+    const val KEY_SETTINGS_OPENED_AT = "settings_opened_at"
     const val KEY_OFF_NOTIFIED = "off_notified"
     const val KEY_LAST_UPDATE_TIME = "last_update_time"
+
+    /**
+     * How long after the app opens the system accessibility settings a close is
+     * still attributed to the user.
+     *
+     * The monitor only sees the resulting setting value, not the tap that
+     * caused it. A short window misreports the user's own immediate toggle as a
+     * system removal (a false alert); a long window silently swallows a genuine
+     * system removal that happens to follow a mere visit to the settings
+     * screen. 30 minutes covers the usual "open settings, find the service,
+     * switch it off" detour without muting the rest of the day.
+     */
+    const val USER_INITIATED_WINDOW_MS = 30L * 60L * 1_000L
+
+    /** Summary of the close event written to [ServiceHealthLog]. */
+    const val CLOSE_LOG_SUMMARY = "页面识别已关闭"
 
     data class Persisted(
         val lastState: AccessibilityConnectionState?,
         val lastOffAtMs: Long,
         val lastOffLabel: String,
-        val userInitiatedOff: Boolean,
+        val settingsOpenedAtMs: Long,
         val offNotified: Boolean,
         val lastUpdateTime: Long,
     )
@@ -146,6 +186,8 @@ internal object PageRecognitionStatusPolicy {
         val shouldNotify: Boolean,
         /** Startup path: any un-alerted off state, including a first observation. */
         val shouldPrompt: Boolean,
+        /** The close happened soon after the app opened the system settings. */
+        val userInitiatedSuspected: Boolean,
     )
 
     fun read(prefs: SharedPreferences): Persisted {
@@ -157,7 +199,7 @@ internal object PageRecognitionStatusPolicy {
             lastState = lastState,
             lastOffAtMs = prefs.getLong(KEY_LAST_OFF_AT, 0L),
             lastOffLabel = prefs.getString(KEY_LAST_OFF_LABEL, "").orEmpty(),
-            userInitiatedOff = prefs.getBoolean(KEY_USER_INITIATED, false),
+            settingsOpenedAtMs = prefs.getLong(KEY_SETTINGS_OPENED_AT, 0L),
             offNotified = prefs.getBoolean(KEY_OFF_NOTIFIED, false),
             lastUpdateTime = prefs.getLong(KEY_LAST_UPDATE_TIME, 0L),
         )
@@ -168,7 +210,7 @@ internal object PageRecognitionStatusPolicy {
             .putString(KEY_STATE, persisted.lastState?.name)
             .putLong(KEY_LAST_OFF_AT, persisted.lastOffAtMs)
             .putString(KEY_LAST_OFF_LABEL, persisted.lastOffLabel)
-            .putBoolean(KEY_USER_INITIATED, persisted.userInitiatedOff)
+            .putLong(KEY_SETTINGS_OPENED_AT, persisted.settingsOpenedAtMs)
             .putBoolean(KEY_OFF_NOTIFIED, persisted.offNotified)
             .putLong(KEY_LAST_UPDATE_TIME, persisted.lastUpdateTime)
             .apply()
@@ -200,6 +242,27 @@ internal object PageRecognitionStatusPolicy {
         else -> lastKnownState != AccessibilityConnectionState.PERMISSION_OFF
     }
 
+    /**
+     * The close record written to [ServiceHealthLog]: the label that read
+     * proved the component was gone, plus the user-initiated suspicion as a
+     * separate detail so it never masquerades as a fourth label.
+     */
+    fun closeLogEntry(
+        label: String,
+        userInitiatedSuspected: Boolean,
+        nowMs: Long,
+    ): ServiceHealthEntry = ServiceHealthEntry(
+        occurredAtMs = nowMs,
+        channel = ServiceHealthLog.CHANNEL_ACCESSIBILITY,
+        event = ServiceHealthLog.EVENT_PAGE_RECOGNITION_OFF,
+        summary = CLOSE_LOG_SUMMARY,
+        detail = if (userInitiatedSuspected) {
+            "$label · ${ServiceHealthLog.DETAIL_USER_INITIATED_SUSPECTED}"
+        } else {
+            label
+        },
+    )
+
     fun decide(
         persisted: Persisted,
         reading: Reading,
@@ -214,6 +277,7 @@ internal object PageRecognitionStatusPolicy {
                 event = PageRecognitionStatusEvent.NONE,
                 shouldNotify = false,
                 shouldPrompt = false,
+                userInitiatedSuspected = false,
             )
         val firstObservation = persisted.lastState == null
         val turnedOff = persisted.lastState == AccessibilityConnectionState.CONNECTED &&
@@ -223,18 +287,25 @@ internal object PageRecognitionStatusPolicy {
 
         var lastOffAtMs = persisted.lastOffAtMs
         var lastOffLabel = persisted.lastOffLabel
-        var userInitiatedOff = persisted.userInitiatedOff
+        var settingsOpenedAtMs = persisted.settingsOpenedAtMs
         var offNotified = persisted.offNotified
+        var userInitiatedSuspected = false
 
         if (turnedOff) {
             lastOffAtMs = nowMs
             lastOffLabel = reading.label
+            val sinceSettingsOpened = nowMs - persisted.settingsOpenedAtMs
+            userInitiatedSuspected = persisted.settingsOpenedAtMs > 0L &&
+                sinceSettingsOpened in 0L..USER_INITIATED_WINDOW_MS
             // A switch the user flipped in system settings must not alert, but
-            // it is still a close event the settings card shows.
-            offNotified = persisted.userInitiatedOff
+            // it is still a close event the settings card and the log record.
+            // Only the notification is suppressed; the close itself is written.
+            if (userInitiatedSuspected) offNotified = true
+            // Single use: the mark must not mute the rest of the day.
+            settingsOpenedAtMs = 0L
         }
         if (turnedOn) {
-            userInitiatedOff = false
+            settingsOpenedAtMs = 0L
             offNotified = false
         }
 
@@ -249,21 +320,21 @@ internal object PageRecognitionStatusPolicy {
             turnedOff -> PageRecognitionStatusEvent.TURNED_OFF
             else -> PageRecognitionStatusEvent.NONE
         }
-        val transitionAlert = turnedOff && !persisted.userInitiatedOff && !persisted.offNotified
+        val transitionAlert = turnedOff && !userInitiatedSuspected && !persisted.offNotified
         val shouldNotify = (updateChanged && off) || transitionAlert
         // The startup prompt is broader than the worker alert: a process that was
         // force-stopped never saw the transition, so any un-alerted off state
         // (including a first observation) is worth one prompt. An app update is
         // its own reason to prompt once, even if this off episode was already
         // alerted before the update.
-        val shouldPrompt = (updateChanged && off) || (off && !userInitiatedOff && !offNotified)
+        val shouldPrompt = (updateChanged && off) || (off && !userInitiatedSuspected && !offNotified)
 
         return Outcome(
             persisted = Persisted(
                 lastState = current,
                 lastOffAtMs = lastOffAtMs,
                 lastOffLabel = lastOffLabel,
-                userInitiatedOff = userInitiatedOff,
+                settingsOpenedAtMs = settingsOpenedAtMs,
                 offNotified = offNotified,
                 // The first observation only stores the watermark; without this,
                 // a fresh install would look like an update on the second check.
@@ -276,6 +347,7 @@ internal object PageRecognitionStatusPolicy {
             event = event,
             shouldNotify = shouldNotify,
             shouldPrompt = shouldPrompt,
+            userInitiatedSuspected = userInitiatedSuspected,
         )
     }
 }

@@ -142,7 +142,7 @@ internal fun PermissionGuideSheet(
             PermissionGuideAction(
                 text = if (pageRecognitionEnabled) tr("打开无障碍设置") else tr("去开启"),
                 onClick = {
-                    PageRecognitionStatusMonitor.markUserInitiatedOff(context)
+                    PageRecognitionStatusMonitor.markSettingsOpened(context)
                     runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 },
             )

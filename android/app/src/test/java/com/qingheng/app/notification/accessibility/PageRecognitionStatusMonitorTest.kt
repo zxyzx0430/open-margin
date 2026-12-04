@@ -1,5 +1,6 @@
 package com.qingheng.app.notification.accessibility
 
+import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.data.diagnostics.ServiceSettingLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,14 +16,14 @@ class PageRecognitionStatusMonitorTest {
         state: AccessibilityConnectionState? = AccessibilityConnectionState.CONNECTED,
         lastOffAtMs: Long = 0L,
         lastOffLabel: String = "",
-        userInitiatedOff: Boolean = false,
+        settingsOpenedAtMs: Long = 0L,
         offNotified: Boolean = false,
         lastUpdateTime: Long = 100L,
     ) = PageRecognitionStatusPolicy.Persisted(
         lastState = state,
         lastOffAtMs = lastOffAtMs,
         lastOffLabel = lastOffLabel,
-        userInitiatedOff = userInitiatedOff,
+        settingsOpenedAtMs = settingsOpenedAtMs,
         offNotified = offNotified,
         lastUpdateTime = lastUpdateTime,
     )
@@ -230,18 +231,87 @@ class PageRecognitionStatusMonitorTest {
     }
 
     @Test
-    fun `a user initiated close is recorded but does not alert`() {
+    fun `a close inside the settings-opened window only suppresses the notification`() {
+        val openedAt = now - 5 * 60_000L
         val outcome = PageRecognitionStatusPolicy.decide(
-            persisted = persisted(userInitiatedOff = true),
+            persisted = persisted(settingsOpenedAtMs = openedAt),
             reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
             nowMs = now,
         )
 
         assertEquals(PageRecognitionStatusEvent.TURNED_OFF, outcome.event)
+        assertTrue(outcome.userInitiatedSuspected)
         assertFalse(outcome.shouldNotify)
         assertFalse(outcome.shouldPrompt)
+        // The close itself is still recorded for the settings card and the log.
         assertEquals(now, outcome.persisted.lastOffAtMs)
+        assertEquals(ServiceSettingLabel.NO_LONGER_ENABLED, outcome.persisted.lastOffLabel)
         assertTrue(outcome.persisted.offNotified)
+        // The mark is consumed so it cannot mute a later real removal.
+        assertEquals(0L, outcome.persisted.settingsOpenedAtMs)
+    }
+
+    @Test
+    fun `a settings visit alone does not swallow a removal 31 minutes later`() {
+        // The user opened the accessibility settings and left without touching
+        // the switch; the retained mark must expire well before this removal.
+        val outcome = PageRecognitionStatusPolicy.decide(
+            persisted = persisted(settingsOpenedAtMs = now - 31 * 60_000L),
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
+            nowMs = now,
+        )
+
+        assertEquals(PageRecognitionStatusEvent.TURNED_OFF, outcome.event)
+        assertFalse(outcome.userInitiatedSuspected)
+        assertTrue(outcome.shouldNotify)
+        assertTrue(outcome.shouldPrompt)
+        assertFalse(outcome.persisted.offNotified)
+        assertEquals(0L, outcome.persisted.settingsOpenedAtMs)
+    }
+
+    @Test
+    fun `a close with no settings-opened mark alerts normally`() {
+        val outcome = PageRecognitionStatusPolicy.decide(
+            persisted = persisted(settingsOpenedAtMs = 0L),
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
+            nowMs = now,
+        )
+
+        assertEquals(PageRecognitionStatusEvent.TURNED_OFF, outcome.event)
+        assertFalse(outcome.userInitiatedSuspected)
+        assertTrue(outcome.shouldNotify)
+        assertTrue(outcome.shouldPrompt)
+    }
+
+    @Test
+    fun `a suppressed close is still logged with the label and the user initiated flag`() {
+        val entry = PageRecognitionStatusPolicy.closeLogEntry(
+            label = ServiceSettingLabel.NO_LONGER_ENABLED,
+            userInitiatedSuspected = true,
+            nowMs = now,
+        )
+
+        assertEquals(now, entry.occurredAtMs)
+        assertEquals(ServiceHealthLog.CHANNEL_ACCESSIBILITY, entry.channel)
+        assertEquals(ServiceHealthLog.EVENT_PAGE_RECOGNITION_OFF, entry.event)
+        assertEquals(PageRecognitionStatusPolicy.CLOSE_LOG_SUMMARY, entry.summary)
+        assertEquals(
+            "${ServiceSettingLabel.NO_LONGER_ENABLED} · " +
+                ServiceHealthLog.DETAIL_USER_INITIATED_SUSPECTED,
+            entry.detail,
+        )
+    }
+
+    @Test
+    fun `an unattributed close carries the label without the user initiated flag`() {
+        val entry = PageRecognitionStatusPolicy.closeLogEntry(
+            label = ServiceSettingLabel.NO_LONGER_ENABLED,
+            userInitiatedSuspected = false,
+            nowMs = now,
+        )
+
+        assertEquals(ServiceSettingLabel.NO_LONGER_ENABLED, entry.detail)
+        assertFalse(entry.detail!!.contains(ServiceHealthLog.DETAIL_USER_INITIATED_SUSPECTED))
     }
 
     @Test
@@ -266,7 +336,7 @@ class PageRecognitionStatusMonitorTest {
             nowMs = now,
         )
         assertFalse(backOn.persisted.offNotified)
-        assertFalse(backOn.persisted.userInitiatedOff)
+        assertEquals(0L, backOn.persisted.settingsOpenedAtMs)
         // The historical close stays visible on the settings card.
         assertEquals(now - 60_000L, backOn.persisted.lastOffAtMs)
 

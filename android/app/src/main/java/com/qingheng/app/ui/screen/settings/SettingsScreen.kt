@@ -700,7 +700,7 @@ fun SettingsScreen(
                             NotificationListenerHelper.openSettings(context)
                         },
                         onOpenAccessibilitySettings = {
-                            PageRecognitionStatusMonitor.markUserInitiatedOff(context)
+                            PageRecognitionStatusMonitor.markSettingsOpened(context)
                             runCatching {
                                 context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                             }
