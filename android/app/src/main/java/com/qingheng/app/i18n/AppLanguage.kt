@@ -7,6 +7,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import com.qingheng.app.notification.CaptureNotifier
 import com.qingheng.app.notification.KeepAliveService
+import com.qingheng.app.notification.accessibility.PageRecognitionAlertNotifier
 import com.qingheng.app.update.UpdateNotifier
 
 /**
@@ -51,6 +52,7 @@ object AppLanguage {
             // Channel names are user-visible; rebuild them in the new language.
             KeepAliveService.ensureChannel(context)
             CaptureNotifier.ensureChannel(context)
+            PageRecognitionAlertNotifier.ensureChannel(context)
             UpdateNotifier.ensureChannel(context)
         }
         return ok

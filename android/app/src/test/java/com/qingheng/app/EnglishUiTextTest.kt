@@ -797,4 +797,25 @@ class EnglishUiTextTest {
             assertEquals(translated, EnglishUiText.translate(source))
         }
     }
+
+    @Test
+    fun pageRecognitionAlertCopyTranslates() {
+        // PS v3 final copy; the settings card and the startup prompt share these keys.
+        val expected = mapOf(
+            "页面识别已关闭" to "Page recognition is off",
+            "可能会有支付记不上。" to "Some payments may be missed.",
+            "可能会有支付记不上。点这里重新打开。" to
+                "Some payments may be missed. Tap to turn it back on.",
+            "如果经常被关，检查「自启动」和「耗电管理」是否都仍然允许。" to
+                "If it keeps getting turned off, check that auto-start and battery management are still allowed.",
+            "以后再说" to "Not now",
+            "页面识别提醒" to "Page recognition alerts",
+            "页面识别被关闭时提醒你重新打开" to
+                "Reminds you when page recognition is turned off",
+        )
+        expected.forEach { (source, translated) ->
+            assertTrue("Missing English UI label: $source", EnglishUiText.hasTranslation(source))
+            assertEquals(translated, EnglishUiText.translate(source))
+        }
+    }
 }

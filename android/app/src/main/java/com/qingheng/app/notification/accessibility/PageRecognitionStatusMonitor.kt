@@ -25,7 +25,8 @@ internal object PageRecognitionStatusMonitor {
 
     data class Observation(
         val event: PageRecognitionStatusEvent,
-        val shouldAlert: Boolean,
+        val shouldNotify: Boolean,
+        val shouldPrompt: Boolean,
         val snapshot: Snapshot,
     )
 
@@ -62,7 +63,8 @@ internal object PageRecognitionStatusMonitor {
             PageRecognitionStatusPolicy.write(prefs, outcome.persisted)
             Observation(
                 event = outcome.event,
-                shouldAlert = outcome.shouldAlert,
+                shouldNotify = outcome.shouldNotify,
+                shouldPrompt = outcome.shouldPrompt,
                 snapshot = snapshotOf(outcome.persisted),
             )
         }
@@ -131,7 +133,10 @@ internal object PageRecognitionStatusPolicy {
     data class Outcome(
         val persisted: Persisted,
         val event: PageRecognitionStatusEvent,
-        val shouldAlert: Boolean,
+        /** Worker path: a true->false transition or an update, not yet alerted. */
+        val shouldNotify: Boolean,
+        /** Startup path: any un-alerted off state, including a first observation. */
+        val shouldPrompt: Boolean,
     )
 
     fun read(prefs: SharedPreferences): Persisted {
@@ -204,14 +209,14 @@ internal object PageRecognitionStatusPolicy {
             turnedOff -> PageRecognitionStatusEvent.TURNED_OFF
             else -> PageRecognitionStatusEvent.NONE
         }
-        val shouldAlert = when {
-            // An app update can disable accessibility; tell the user to re-enable
-            // it through the restricted-settings path. Checked before the normal
-            // transition so both never produce two alerts for one observation.
-            updateChanged && off -> true
-            off && lastOffAtMs > 0L && !userInitiatedOff && !offNotified -> true
-            else -> false
-        }
+        val transitionAlert = turnedOff && !persisted.userInitiatedOff && !persisted.offNotified
+        val shouldNotify = (updateChanged && off) || transitionAlert
+        // The startup prompt is broader than the worker alert: a process that was
+        // force-stopped never saw the transition, so any un-alerted off state
+        // (including a first observation) is worth one prompt. An app update is
+        // its own reason to prompt once, even if this off episode was already
+        // alerted before the update.
+        val shouldPrompt = (updateChanged && off) || (off && !userInitiatedOff && !offNotified)
 
         return Outcome(
             persisted = Persisted(
@@ -229,7 +234,8 @@ internal object PageRecognitionStatusPolicy {
                 },
             ),
             event = event,
-            shouldAlert = shouldAlert,
+            shouldNotify = shouldNotify,
+            shouldPrompt = shouldPrompt,
         )
     }
 }

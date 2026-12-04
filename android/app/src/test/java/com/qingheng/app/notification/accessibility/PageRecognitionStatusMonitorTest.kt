@@ -41,7 +41,7 @@ class PageRecognitionStatusMonitorTest {
     )
 
     @Test
-    fun `first observation while off records no close and never alerts`() {
+    fun `a first observation while off never notifies but prompts at startup`() {
         val outcome = PageRecognitionStatusPolicy.decide(
             persisted = persisted(state = null, lastUpdateTime = 0L),
             reading = reading(enabled = false, lastUpdateTime = 500L),
@@ -49,7 +49,8 @@ class PageRecognitionStatusMonitorTest {
         )
 
         assertEquals(PageRecognitionStatusEvent.NONE, outcome.event)
-        assertFalse(outcome.shouldAlert)
+        assertFalse(outcome.shouldNotify)
+        assertTrue(outcome.shouldPrompt)
         assertEquals(0L, outcome.persisted.lastOffAtMs)
         assertEquals(AccessibilityConnectionState.PERMISSION_OFF, outcome.persisted.lastState)
         // The first observation stores the watermark so the next check is not
@@ -62,7 +63,9 @@ class PageRecognitionStatusMonitorTest {
             nowMs = now + 1_000L,
         )
         assertEquals(PageRecognitionStatusEvent.NONE, next.event)
-        assertFalse(next.shouldAlert)
+        assertFalse(next.shouldNotify)
+        // Still un-alerted: the marker is set only when a surface actually shows it.
+        assertTrue(next.shouldPrompt)
     }
 
     @Test
@@ -74,10 +77,31 @@ class PageRecognitionStatusMonitorTest {
         )
 
         assertEquals(PageRecognitionStatusEvent.TURNED_OFF, outcome.event)
-        assertTrue(outcome.shouldAlert)
+        assertTrue(outcome.shouldNotify)
+        assertTrue(outcome.shouldPrompt)
         assertEquals(now, outcome.persisted.lastOffAtMs)
         assertEquals(ServiceSettingLabel.NO_LONGER_ENABLED, outcome.persisted.lastOffLabel)
         assertEquals(AccessibilityConnectionState.PERMISSION_OFF, outcome.persisted.lastState)
+    }
+
+    @Test
+    fun `the worker alert and the startup prompt share one alerted marker`() {
+        val transition = PageRecognitionStatusPolicy.decide(
+            persisted = persisted(),
+            reading = reading(enabled = false),
+            nowMs = now,
+        )
+        assertTrue(transition.shouldNotify)
+        assertTrue(transition.shouldPrompt)
+
+        val alerted = transition.persisted.copy(offNotified = true)
+        val afterAlert = PageRecognitionStatusPolicy.decide(
+            persisted = alerted,
+            reading = reading(enabled = false),
+            nowMs = now + 1_000L,
+        )
+        assertFalse(afterAlert.shouldNotify)
+        assertFalse(afterAlert.shouldPrompt)
     }
 
     @Test
@@ -101,7 +125,8 @@ class PageRecognitionStatusMonitorTest {
         )
 
         assertEquals(PageRecognitionStatusEvent.TURNED_OFF, outcome.event)
-        assertFalse(outcome.shouldAlert)
+        assertFalse(outcome.shouldNotify)
+        assertFalse(outcome.shouldPrompt)
         assertEquals(now, outcome.persisted.lastOffAtMs)
         assertTrue(outcome.persisted.offNotified)
     }
@@ -119,7 +144,8 @@ class PageRecognitionStatusMonitorTest {
             reading = reading(enabled = false),
             nowMs = now,
         )
-        assertFalse(repeat.shouldAlert)
+        assertFalse(repeat.shouldNotify)
+        assertFalse(repeat.shouldPrompt)
 
         val backOn = PageRecognitionStatusPolicy.decide(
             persisted = repeat.persisted,
@@ -137,7 +163,7 @@ class PageRecognitionStatusMonitorTest {
             nowMs = now + 1_000L,
         )
         assertEquals(PageRecognitionStatusEvent.TURNED_OFF, offAgain.event)
-        assertTrue(offAgain.shouldAlert)
+        assertTrue(offAgain.shouldNotify)
     }
 
     @Test
@@ -155,7 +181,10 @@ class PageRecognitionStatusMonitorTest {
             nowMs = now,
         )
         assertEquals(PageRecognitionStatusEvent.UPDATED_AND_OFF, update.event)
-        assertTrue(update.shouldAlert)
+        assertTrue(update.shouldNotify)
+        // An update is a new reason to tell the user once, even though this off
+        // episode was already alerted before the update.
+        assertTrue(update.shouldPrompt)
         assertEquals(200L, update.persisted.lastUpdateTime)
 
         val repeat = PageRecognitionStatusPolicy.decide(
@@ -164,7 +193,8 @@ class PageRecognitionStatusMonitorTest {
             nowMs = now + 1_000L,
         )
         assertEquals(PageRecognitionStatusEvent.NONE, repeat.event)
-        assertFalse(repeat.shouldAlert)
+        assertFalse(repeat.shouldNotify)
+        assertFalse(repeat.shouldPrompt)
     }
 
     @Test
@@ -176,7 +206,7 @@ class PageRecognitionStatusMonitorTest {
         )
 
         assertEquals(PageRecognitionStatusEvent.NONE, outcome.event)
-        assertFalse(outcome.shouldAlert)
+        assertFalse(outcome.shouldNotify)
         assertEquals(200L, outcome.persisted.lastUpdateTime)
     }
 }

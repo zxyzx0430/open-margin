@@ -5,8 +5,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -16,10 +18,12 @@ import androidx.core.content.ContextCompat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.qingheng.app.capture.screenshot.ScreenshotWatchController
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
@@ -30,11 +34,15 @@ import com.qingheng.app.notification.CaptureNotificationOpenRequest
 import com.qingheng.app.notification.CaptureReviewOpenContract
 import com.qingheng.app.notification.CaptureReviewOpenRequest
 import com.qingheng.app.notification.KeepAliveService
+import com.qingheng.app.notification.accessibility.PageRecognitionStatusEvent
+import com.qingheng.app.notification.accessibility.PageRecognitionStatusMonitor
 import com.qingheng.app.ui.navigation.RootNavigation
 import com.qingheng.app.ui.theme.BookkeepingAppTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 
 // @AndroidEntryPoint = 让 Hilt 能给这个 Activity 及其下属 Composable 注入依赖
 @AndroidEntryPoint
@@ -95,9 +103,13 @@ class MainActivity : AppCompatActivity() {
                     mutableStateOf(showNotificationPermissionIntro)
                 }
                 var onboardingResolved by remember { mutableStateOf(false) }
+                var onboardingVisible by remember { mutableStateOf(true) }
+                var showPageRecognitionPrompt by rememberSaveable { mutableStateOf(false) }
+                var pageRecognitionPromptIsUpdate by rememberSaveable { mutableStateOf(false) }
                 RootNavigation(
                     onOnboardingVisibilityChanged = { visible ->
                         onboardingResolved = true
+                        onboardingVisible = visible
                         if (visible) showPermissionIntro = false
                     },
                     notificationTransactionOpen = notificationTransactionOpen,
@@ -105,6 +117,78 @@ class MainActivity : AppCompatActivity() {
                     notificationReviewOpen = notificationReviewOpen,
                     onNotificationReviewOpenConsumed = ::consumeNotificationReviewOpen,
                 )
+                // The worker checks every 15 min, but a force-stopped process never
+                // runs it. One check per app start closes that gap; the marker is
+                // shared with the worker so only one surface alerts per episode.
+                LaunchedEffect(onboardingResolved, onboardingVisible, showPermissionIntro) {
+                    if (!onboardingResolved || onboardingVisible || showPermissionIntro) {
+                        return@LaunchedEffect
+                    }
+                    if (showPageRecognitionPrompt) return@LaunchedEffect
+                    val observation = withContext(Dispatchers.IO) {
+                        PageRecognitionStatusMonitor.observe(applicationContext)
+                    }
+                    if (observation.shouldPrompt) {
+                        PageRecognitionStatusMonitor.markAlerted(applicationContext)
+                        pageRecognitionPromptIsUpdate =
+                            observation.event == PageRecognitionStatusEvent.UPDATED_AND_OFF
+                        showPageRecognitionPrompt = true
+                    }
+                }
+                if (showPageRecognitionPrompt) {
+                    val isUpdate = pageRecognitionPromptIsUpdate
+                    AlertDialog(
+                        onDismissRequest = { showPageRecognitionPrompt = false },
+                        title = {
+                            Text(
+                                tr(
+                                    if (isUpdate) {
+                                        "页面识别需要重新开启"
+                                    } else {
+                                        "页面识别已关闭"
+                                    }
+                                )
+                            )
+                        },
+                        text = {
+                            Text(
+                                tr(
+                                    if (isUpdate) {
+                                        "应用已更新，页面识别当前是关闭的。请先在应用信息里允许「受限制的设置」，再重新打开页面识别。"
+                                    } else {
+                                        "可能会有支付记不上。"
+                                    }
+                                )
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showPageRecognitionPrompt = false
+                                runCatching {
+                                    if (isUpdate) {
+                                        startActivity(
+                                            Intent(
+                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.parse("package:$packageName"),
+                                            )
+                                        )
+                                    } else {
+                                        startActivity(
+                                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                        )
+                                    }
+                                }
+                            }) {
+                                Text(tr(if (isUpdate) "去应用信息" else "去无障碍设置（开启）"))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showPageRecognitionPrompt = false }) {
+                                Text(tr("以后再说"))
+                            }
+                        },
+                    )
+                }
                 if (onboardingResolved && showPermissionIntro) {
                     AlertDialog(
                         onDismissRequest = { showPermissionIntro = false },
