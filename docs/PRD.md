@@ -441,7 +441,7 @@ token 归类按 `DESIGN_SYSTEM.md` 的 Motion 表，代码合并后以合并结�
 
 | id | criterion | proof type | 取证环境 | 判定人 | proof |
 |----|-----------|------------|----------|--------|-------|
-| AC-MOTION-1 | 全仓动画参数只剩一处定义来源。`ui/theme/QingMotionTokens.kt` 与 `ui/motion/QingMotion.kt` 合并为一，或明确分层且互不重复；`grep -rn "tween(\|spring(" ui/` 除该定义文件外为 0 处裸值 | 命令 + 输出原文 | CI（云端） | **Start QA**（自己扫，不读实现方结论） | `grep` 完整输出；合并后 token 文件的完整内容与 SHA |
+| AC-MOTION-1 | 全仓动画参数只剩一处定义来源。`ui/theme/QingMotionTokens.kt` 与 `ui/motion/QingMotion.kt` 合并为一，或明确分层且互不重复；`grep -rnE '(^|[^A-Za-z_])tween\(|(^|[^A-Za-z_])spring\(' android/app/src/main/java/com/qingheng/app/ --include=*.kt` 除 token 定义文件外为 0 处裸值 | 命令 + 输出原文 | CI（云端） | **Start QA**（自己扫，不读实现方结论） | `grep` 完整输出；合并后 token 文件的完整内容与 SHA |
 | AC-MOTION-2 | `DESIGN_SYSTEM.md` 的 Motion 表与代码 token 逐项一致；**且基线差异被逐条处理**——每处不一致必须记录「以谁为准、为什么」 | SHA + 逐项对照表（含处理决定） | CI（云端） | **Start QA** | 文档 SHA；逐项对照表须含三列：基线值 / 最终值 / 处理理由。**只判「最后一致」不算通过——改文档去凑代码也能凑出一致。** |
 | AC-MOTION-3 | 系统动画缩放设为 0 时，全应用无任何过渡帧。**范围按四类形态分别成立，不得合成一个数字、也不得只做 A 类**。A 类：裸渐变值（`tween(`/`spring(` 直写字面量）。B 类：默认 spec 的 `AnimatedVisibility` / `animate*AsState` / `animateContentSize`（不写 spec 也照样动）。C 类：滚动动画（`animateScrollToItem` / `animateTo`）。D 类：按下反馈与手势跟随（`qingPressFeedback` 一类）。**每一类都必须给出「全仓已无未守卫调用点」的扫描证据；只做完 A 类判为未通过。**<br>**类别之间会重叠，这是正常的**：`animateFloatAsState(..., animationSpec = tween(...))` 同一处既算 A 又算 B。**计数按「每类各自扫」，不要求四类相加等于总数**；判定看的是每类各自是否已清零，不是总数对不对得上。<br>另分三档证据等级，不得合并：① **代码层（必判）**：所有动画调用点都经 `spec(reduceMotion)` 或 `if (reduceMotion)` 分支<br>② **模拟器补充证据（可选）**：x86 包，「移除动画」下截图，证明代码路径确实进了 `snap()`。**模拟器不掉帧，证明不了真机行为**<br>③ **真机行为（本 cut 无独立证据）**：真机上开移除动画是否真的立刻停、无残影——归入 AC-MOTION-7 由 owner 顺带确认 | ①四类各一份命令 + 输出原文<br>②截图（可选）<br>③无 | ①CI（云端）<br>②`[sim:api33]`<br>③`[device]` | **①Start QA（必判，四类逐类）**<br>**②Start QA（可选补充）**<br>**③owner（并入 AC-7）** | ①**四份独立扫描**：A 类扫直写字面量、B 类扫组件调用点、C 类扫滚动调用、D 类扫手势修饰符。每份须给出「扫描命令 + 命中清单 + 未守卫为 0」三样。<**只交 A 类不算通过**><br>②可选截图，标注「补充证据，非验收」<br>③**本 cut 不单独取证；不得因 ① 通过就写成「已验证运行时行为」** |
 | AC-MOTION-4 | 九个页面区**按下方「§4b.1 每区清单」逐行实现**，一行一条可核对的动效；且**过冲只出现在 KPI 数字与趋势徽章**，列表行、表单控件、分组卡等高频元素不得过冲。**清单外的装饰性动画不得新增** | 截图 + 代码行号，逐条对照 | `[sim:api33]`（云端 x86 包） | **Start QA**（结构性存在性，逐条）｜**owner**（手感） | 每区每个清单项一张截图 + 对应代码行号；`grep springBouncy` 输出只应命中数字/徽章类组件。**未列入清单的区不判、也不补**。两类证据分开记录 |
@@ -452,6 +452,24 @@ token 归类按 `DESIGN_SYSTEM.md` 的 Motion 表，代码合并后以合并结�
 > `[sim:api33]` 明确不能替代 `[device]` 判触控手感与掉帧（工作流纪律 §4）。AC-MOTION-7 是唯一能判「手感」的一条，由 owner 执行。
 >
 > **判定人按职责分离重划（2026-12-04，QA 建议，owner 未反对）**：实现方（Engineering Lead 派出的 worker）不得同时是唯一验收方。AC-1/2/3/6 的代码层判定归 Start QA；AC-4/5 拆成「结构性存在性（QA，`[sim:api33]`）」与「手感（owner，`[device]`）」两半，证据分开记。这样「实现 + 唯一验收 + 合并」不再由同一方承担。
+
+### 扫描命令的两个坑（2026-12-04，Start QA 实测，已改）
+
+1. `grep "tween("` 会命中 `observeBetween(` / `observeTotalExpenseBetween(`——子串里含 `tween(`。照旧命令跑，`data/dao` 必然假红；加排除规则又可能把真命中一起排掉。**判据一律写 `[^A-Za-z_]tween\(`**（已改进 AC-1）。
+2. 旧 AC-1 的命令写死 `ui/`，但 `onboarding/OnboardingWelcome.kt` 不在 `ui/` 下，按旧命令**永远扫不到**，而它现在是未守卫的。**扫描根目录一律写 `android/app/src/main/java/com/qingheng/app/`**（已改进 AC-1）。
+
+### 基线快照（不是判据）
+
+下面是 2026-12-04 @ `origin/main` 的实测基线，**只用来判断「有没有变多」，判据仍是各类各自清零**。三个 bot 扫出过 56 / 44 / 46 / 50 四个数，差异全部来自扫描范围与排除规则，不是有人读错代码——所以这里只登记一条可复现命令的结果。
+
+| 类 | 扫描命令 | 命中总数 | 已守卫 | **未守卫** |
+|---|---|---|---|---|
+| A 裸字面量 | `grep -rnE '(^|[^A-Za-z_])tween\(\|(^|[^A-Za-z_])spring\(' <root> --include=*.kt`，剔除 `QingMotion.kt` / `QingMotionTokens.kt` / `JourneyMotion.kt` 三个定义文件 | 38 点 / 12 文件 | 24 | **13 点 / 4 文件**：`OnboardingWelcome.kt:162/167`、`RootNavigation.kt:745/746`、`CaptureReviewDialog.kt:375/376`、`StatsScreen.kt:347/348/349/350/1187/1437/1530` |
+| B 默认 spec 组件 | 扫 `AnimatedVisibility` / `AnimatedContent` / `animate*AsState` / `animateContentSize` 中**未写 spec 或未接 reduceMotion** 的调用点 | 11 点 / 7 文件（4 纯 B + 7 与 A 重叠） | — | **11 点 / 7 文件** |
+| C 滚动 / animateTo | 扫 `animateScrollToItem` / `animateTo` | 4 点 | 2 | **2 点 / 2 文件**：`DailyBarChart.kt:156`、`SettingsScreen.kt:275` |
+| D 手势修饰符 | 扫 `qingPressFeedback` 及 `detect*Gesture` 动画 | 3 点 | 3 | **0**（靠 review 兜底） |
+
+**A/B 的归属边界定死**：`AnimatedContent(transitionSpec = { tween(...) })` 里写了显式 `tween` 字面量，**归 A 类**；B 类只收「不写 spec、吃默认值」的调用点。这样同一处不会被两边同时计入未守卫清单。
 
 ### Unlock order
 
@@ -471,7 +489,9 @@ token 归类按 `DESIGN_SYSTEM.md` 的 Motion 表，代码合并后以合并结�
 
 Owner 要能直接下载安装验手感。约束与做法：
 
+- **必须是 `release` 变体，不能用 `debug` 包。** `build.gradle.kts:57` 给 debug 变体加了 `applicationIdSuffix`（`.sync3` / `.motionpreview2`），debug 包是**另一个独立应用**：盖不了正式版，也读不到老用户账本。**动效测试包只能走 `assembleRelease` → VPS 用 p12 签 → 放到下载目录**；CI 的 `android-build.yml` 产出的是**未签名** release 包，签名历来在 VPS 上做，这条链路不要弄混。
 - **同包名 `com.qingheng.app`、同正式签名**，这样能覆盖装在现有正式版上，**老用户账本数据还在**，验动效才有真实内容可用。
+- **交付给 owner 时按包名区分，不要按 `versionCode` 区分**：前面提到的 `com.qingheng.app.sync3`（debug、抽屉验收用）和本条的 `com.qingheng.app`（release 签名、动效验收用）`versionCode` 都是 71，靠版本号分不出谁是谁。
 - **`versionCode` 保持 71（与线上 1.49.0 相同），不要往上加。** 这是为了留退路：Android 只拒「降级」（新 code < 旧 code），等于时允许重装。owner 验完不满意，直接把 1.49.0 再装回去即可，不需要卸载、不丢数据。**若把测试包 code 设成 72，装完就再也装不回 71，只能卸载重装，本地账本全丢。**
 - **`versionName` 必须是可解析的语义化版本**（本 cut 随 `1.49.1` 走），不能带 `-motion` 之类后缀——`ReleaseVersion.parse` 解析失败会让更新比较全部失效（`build.gradle.kts:19-21` 已记过这个坑）。
 - **正式发版时 `versionCode` 必须从 71 涨到 72。** 主更新通道（`zxyzx.me/installer/latest.json`）只判 `versionCode > 当前值`（`SiteUpdateChecker.kt:35`），`versionName` 不参与。只把 1.49.0 改成 1.49.1 而不涨 code，已装用户永远收不到更新。GitHub 回退通道另有一套：tag 必须精确等于 `v1.49.1`，且资产名以 `-signed.apk` 结尾（`ReleaseVersion.kt:113`）。**两条通道是独立条件，都得满足。**
