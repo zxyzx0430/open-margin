@@ -2,7 +2,7 @@
 
 > **本文件是唯一活文档**（owner 2026-12-04 指定）。`docs/ROADMAP.md` 与 `docs/PRODUCT_ITERATION_ROADMAP.md` 降级为背景资料，不再作为开发依据。
 > **PM review 段落优先**：当本文件其他部分与 `## PM review` 冲突时，以 PM review 为准。
-> 状态：DRAFT（v12，2026-12-04 修订），等待 owner 批准 ship。
+> 状态：DRAFT（v13，2026-12-04 修订），等待 owner 批准 ship。
 > v4 相比 v3：**产品边界按 owner 2026-12-04 决定改写——不再限制内置 AI**；新增「构想池」并纳入本地 VLM OCR，构想合并进本文件，不再单独建文档。
 > v5 相比 v4：OCR 构想记录 owner「坐标走重写」的决定（量级升级为换核心架构）；**新增 §3.2 内置 AI 管账构想**，核实出后端已有 18 个 MCP 工具可直接复用。
 > v6 相比 v5：owner 拍定内置 AI 两条岔路——**手机本地 AI** + **软删除撤销**；据此改写 §3.2.3/§3.2.5/§3.2.6，并给出「先做只读第一档」的切法建议。
@@ -12,6 +12,7 @@
 > v10 相比 v9：按 QA 提出的职责分离，**重划 §4b 的 AC 判定人**——AC-1/2/3/6 归 Start QA（实现方不得自验），AC-4/5 拆为「结构性存在性（QA）」+「手感（owner）」。同时加严 AC-2（须判基线差异逐条处理，不只判最后一致）与 AC-6（两个 run 链接缺一不可）。
 > v11 相比 v10：AC-MOTION-3 按 Start QA 的三档改法重写——代码层（必判）/ 模拟器截图（可选补充）/ 真机行为（并入 AC-7），明确三档不得合并成一个「已验收」。
 > v12 相比 v11：**新增 §4b.1 每区清单**（AC-4 原本只写「九个区各有指定动效」却没定义是哪些，EL 因此无法推进——这是 cut 的缺陷，已补 23 条可核对项）。**AC-3 范围按四类形态重写**：A 裸字面量 / B 默认 spec 组件 / C 滚动动画 / D 手势修饰符，四类各判各的，只做 A 类判未通过；原「17 个文件」口径作废。**AC-6 同步加严**：守门检查只挡 A 类判覆盖不足。**版本口径更正**：本 cut 随 `v1.49.1` 走，且正式发版 `versionCode` 必须 71→72（主通道只认 code）。
+> v13 相比 v12：**AC-3 加两条附注**。① reduceMotion 不得以删除信息为代价——`VoiceFab` 按压进度环在动画缩放为 0 时不能瞬间满格、也不能整块去掉，必须是离散步进或替代提示，并新增行为验收「长按不足 0.75 秒不触发、满 0.75 秒触发」。② **D 类口径从「按辅助函数名枚举」改为「按输出形态枚举」**（`withFrameNanos` / `Animatable.snapTo` / 顶层 `animate(` / `rememberInfiniteTransition`）——原口径只认 `qingPressFeedback(`，导致 `VoiceFab.kt:117-147` 从未进入扫描。同类漏记 2026-12-04 已出现两次（另一次是 `DailyBarChart.kt:156` 的 `animateTo` 参数里嵌 `tween`）。**基线随之更正为 D=1、并集 16 点 / 10 文件。**
 
 ---
 
@@ -484,13 +485,33 @@ AC-1 本身就要合并/分层 token 文件，文件名会变；硬编码四个�
 | A 裸字面量 | 按上条脚本（剥注释/字符串 + 按标记排除定义文件）；交叉校验用 `grep -rnE '(^|[^A-Za-z_])tween\(\|(^|[^A-Za-z_])spring\(' <root> --include=*.kt` | 38 个调用点 / 12 文件 | 29 | **9 个调用点 / 12 行 / 4 文件**：`OnboardingWelcome.kt:162/167`、`RootNavigation.kt:745/746`、`CaptureReviewDialog.kt:375/376`、`StatsScreen.kt:347-350` + `:1187/1437/1530` |
 | B 默认 spec 组件 | 扫 `AnimatedVisibility` / `AnimatedContent` / `animate*AsState` / `animateContentSize` 中**未写 spec 或未接 reduceMotion** 的调用点 | 12 点 / 7 文件（5 纯 B + 7 与 A 重叠） | — | **12 点 / 7 文件** |
 | C 滚动 / animateTo | 扫 `animateScrollToItem` / `animateTo` | 4 点 | 2 | **2 点 / 2 文件**：`DailyBarChart.kt:156`、`SettingsScreen.kt:275` |
-| D 手势修饰符 | 扫 `qingPressFeedback` 及 `detect*Gesture` 动画 | 3 点 | 3 | **0**（靠 review 兜底） |
+| D 手写时间循环 / 手势 | **按输出形态扫**：`withFrameNanos` / `Animatable.snapTo` / 顶层 `animate(` / `rememberInfiniteTransition` / `qingPressFeedback` 及 `detect*Gesture` 动画。**不按辅助函数名枚举** | 4 点 | 3 | **1 点**：`ui/components/VoiceFab.kt:117-147`（按压进度环，`withFrameNanos` 手写循环推 `sweepAngle`）。2026-12-04 更正：原口径只认 `qingPressFeedback(`，此点从未进入扫描，原记「0」有误 |
 
 **计数单位是「调用点」，不是「行」。** 一次调用表达式算一个点，哪怕它跨 4 行：`StatsScreen.kt:342` 的 `AnimatedContent(` 和它 `transitionSpec` 里的 `:347-350` 四条 `tween` 是**同一个调用点**，并集只算一次。行数与点数两个都记，因为行号便于定位、点数便于判定。
 
 **判据用并集，不用分类求和。** 一个调用点同时是「裸字面量」和「默认 spec 组件」时，两类各记一次，并集只记一次。**AC-3 的通过标准是「并集清单里未守卫为 0」**，不是任何一类的数字对得上。分类数字只服务于 AC-6——守门测试的覆盖面要能覆盖四类形态，所以需要按类各扫一次，看哪类漏了。
 
 这条口径是 2026-12-04 反复踩坑后定的：56 / 44 / 46 / 50 / 15 / 18 六个数字都出现过，每一次差异都来自「先按类去重再相加」还是「各类独立扫」。**只要判据是并集，这类争论就不会再发生。** 基线并集清单以 Start QA 的条目 45 为准。
+
+**基线更正（2026-12-04，QA 复判后）**：D 类原有 0 是**口径错**，不是数错——原口径按辅助函数名枚举（只认 `qingPressFeedback(`），`VoiceFab` 的手写帧循环不在任何规则里。更正后 **D=1、并集 16 点 / 10 文件**。同类漏记这是第二次：前一次是 `DailyBarChart.kt:156`，`tween` 藏在 `animateTo` 的参数里，形态不像组件参数，所以按「长什么样」扫比按「叫什么名字」扫更靠得住。
+
+### AC-3 附注：reduceMotion 不得以删除信息为代价（2026-12-04）
+
+AC-3 的原文只管「有没有过渡帧」，没管「删掉帧之后这个交互还成不成立」。补两条，**与 AC-3 同等有效**：
+
+**一、减弱运动 ≠ 删除信息。** 当一个动画同时承担「告诉用户现在处于什么状态」的作用时（按压进度、录制中、处理中），动画缩放为 0 时必须换成**不连续运动但仍可读**的形态，不得瞬间跳到终态、也不得整块去掉。`VoiceFab` 按压进度环是第一个适用对象：
+
+- 不得「按下直接满格、松手直接归零」——瞬间满格等于提示「可以松手了」，而实际要压满 0.75 秒才触发采集，用户提前松手会一个字都录不到。
+- 允许的做法：离散步进（0.75 秒切 4 档跳变，约 190ms 一跳），或退成静态文字提示（如「继续按住」）。**具体形态由 Critiquito 定，实现方不得自行拍定。**
+- **行为验收（与 AC-3 一并判）**：reduceMotion 开启时，长按不足 0.75 秒松手**不触发采集**，满 0.75 秒**照常触发**，行为与关闭 reduceMotion 时一致。没有这条，「环不转了」会被误判为达标。
+
+**二、D 类按输出形态枚举，不按辅助函数名枚举。** 见基线表。任何「只有 helper 名才是我要扫的东西」的写法都会漏——漏的形态已经出现两次。
+
+**三、跟手不算 D 类。** 手指位移直接驱动重绘（抽屉跟手、列表跟手）不产生过渡帧，不要求 reduceMotion 介入。但如果实现里另起了帧循环（`withFrameNanos` / `Choreographer` / `ValueAnimator`）去插值，那就回到 D 类，要判。`CalendarScreen.kt:1685` 的 `snapTo(dragFraction)` 是松手瞬间钉位、随后接 `qingAnimateTo`，不算。
+
+**四、守门测试要维护「原始动画 API 名单」本身。** 现在的守门只认 `tween/spring/Animated*/animate*AsState/animateScrollToItem/animateTo`，`withFrameNanos`、`Choreographer`、`ValueAnimator`、`ObjectAnimator`、顶层 `animate(` 都不在规则里——`VoiceFab` 就是这么漏过去的。**因此 AC-6 加一条：名单本身写在测试里，命中即红；确需豁免的逐条列在豁免清单并写明理由。** 名单挡不住「名字全新的写法」，这部分只能靠 review，必须在测试 KDoc 里写明，不得沉默略过。
+
+**五、证据分档不合并。** 上面第一条的行为验收，代码层（分支存在、时长常量不变）可由 Start QA 判；**真机行为（短按不触发、满 0.75 秒触发）不可判**——QA 无 ARM64 设备，APK 只有 arm64 包。这条并入 AC-7 由 owner 顺带确认，**不得因为代码层通过就写成「已验收」**。
 
 ### Unlock order
 
