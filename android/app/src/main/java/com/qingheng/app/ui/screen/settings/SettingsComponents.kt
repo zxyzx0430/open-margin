@@ -50,9 +50,10 @@ import com.qingheng.app.ui.theme.QingWarningContainer
 @Composable
 fun SettingsGroupCard(
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    WalletCardSurface(modifier = modifier.fillMaxWidth()) {
+    WalletCardSurface(modifier = modifier.fillMaxWidth(), onClick = onClick) {
         Column(modifier = Modifier.padding(horizontal = 18.dp), content = content)
     }
 }

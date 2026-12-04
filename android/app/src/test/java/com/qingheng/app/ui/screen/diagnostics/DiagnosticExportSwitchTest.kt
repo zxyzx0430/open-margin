@@ -163,7 +163,7 @@ class DiagnosticExportSwitchTest {
     }
 
     @Test
-    fun `raw text off also redacts the head block without touching the counts`() {
+    fun `raw text off removes page text from the head block without touching the counts`() {
         val events = failurePage("a")
         val text = DiagnosticExportFormatter.format(
             meta = meta(),
@@ -176,7 +176,10 @@ class DiagnosticExportSwitchTest {
         // summary fields, not raw page text.
         assertTrue(text.contains("捕获 1 次"))
         assertFalse(text.contains("蜜雪冰城940988店"))
-        assertFalse(text.contains("原始正文: 蜜雪冰城"))
-        assertTrue(text.contains("原始正文: [已脱敏"))
+        assertFalse(text.contains("原始文本（未脱敏）: 蜜雪冰城"))
+        assertTrue(text.contains("原始文本: 未包含（不写入文件）"))
+        assertTrue(text.contains("原始文本: 已移除（原文共 "))
+        // The off state must not claim redaction anywhere.
+        assertFalse(text.contains("脱敏"))
     }
 }

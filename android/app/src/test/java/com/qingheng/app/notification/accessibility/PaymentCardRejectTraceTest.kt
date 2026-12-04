@@ -177,15 +177,17 @@ class PaymentCardRejectTraceTest {
         assertEquals(listOf("印象小店"), card.merchantCandidates)
         assertTrue(card.reviewRequired)
 
+        // The group's page text is deliberately absent: `details` reaches the
+        // export regardless of the raw-text switch, so the summary carries the
+        // verdict and its count only.
         assertEquals(
             "reject=per_group lines=4 amountLines=1 usableGeom=0 geometriesUsable=false " +
-                "groups=1 cards=1 ok(1)「支付成功 印象小店 ¥2.00 完成」",
+                "groups=1 cards=1 ok(1)",
             trace.summarize(),
         )
         assertEquals(
             listOf(
                 PaymentCardTrace.GroupOutcome(
-                    text = "支付成功 印象小店 ¥2.00 完成",
                     amounts = 1,
                     outcome = PaymentCardReject.OK,
                 ),
@@ -219,7 +221,7 @@ class PaymentCardRejectTraceTest {
 
         assertTrue(cards.isEmpty())
         assertEquals(listOf(PaymentCardReject.SENSITIVE_MARKER), trace.outcomes())
-        assertEquals("支付成功 请输入支付密码 ¥8.00", trace.groupOutcomes.single().text)
+        assertEquals(1, trace.groupOutcomes.single().amounts)
     }
 
     @Test
@@ -350,10 +352,11 @@ class PaymentCardRejectTraceTest {
     fun summarizeStaysWithinTheLogBudget() {
         assertEquals(500, PaymentCardTrace.MAX_SUMMARY_LENGTH)
 
-        val longText = "支付成功 印象小店「招牌手打柠檬茶·大杯·少冰·加珍珠」¥2.00 完成".repeat(4)
-        val groups = (1..12).map { index ->
+        // Group text no longer reaches the summary, so the budget is spent on
+        // the verdicts alone. Twenty groups of a long verdict word are enough to
+        // cross 500 chars and force the "+N more" tail.
+        val groups = (1..20).map { index ->
             PaymentCardTrace.GroupOutcome(
-                text = "$index$longText".take(PaymentCardTrace.MAX_GROUP_TEXT_LENGTH),
                 amounts = index,
                 outcome = PaymentCardReject.CLASSIFY_NULL_BILL_PAGE_MARKER_MISSING,
             )
@@ -362,20 +365,21 @@ class PaymentCardRejectTraceTest {
             packageSupported = true,
             visibleLines = 40,
             billListPage = false,
-            amountLines = 12,
+            amountLines = 20,
             usableGeometryLines = 3,
             geometriesUsable = false,
-            groupCount = 12,
+            groupCount = 20,
             groupOutcomes = groups,
             cardsAfterConsolidation = 0,
         ).summarize()
 
         assertTrue(summary.length <= PaymentCardTrace.MAX_SUMMARY_LENGTH)
-        assertTrue(summary.startsWith("reject=per_group lines=40 amountLines=12 usableGeom=3"))
-        assertTrue(summary.contains("+7 more"))
-        assertTrue(summary.endsWith("more"))
+        assertTrue(summary.startsWith("reject=per_group lines=40 amountLines=20 usableGeom=3"))
         // At most six groups are listed regardless of how many were rejected.
         assertTrue(summary.split("classify_null").size - 1 <= PaymentCardTrace.MAX_LISTED_OUTCOMES)
+        assertTrue(summary.contains("+14 more"))
+        assertTrue(summary.endsWith("more"))
+        assertFalse("summary must never carry group page text", summary.contains("「"))
 
         val many = PaymentCardTrace(
             packageSupported = true,
@@ -386,7 +390,7 @@ class PaymentCardRejectTraceTest {
             geometriesUsable = false,
             groupCount = 200,
             groupOutcomes = (1..200).map {
-                PaymentCardTrace.GroupOutcome(text = longText.take(60), amounts = 1, outcome = PaymentCardReject.SUMMARY_GROUP)
+                PaymentCardTrace.GroupOutcome(amounts = 1, outcome = PaymentCardReject.SUMMARY_GROUP)
             },
             cardsAfterConsolidation = 0,
         ).summarize()
@@ -394,11 +398,27 @@ class PaymentCardRejectTraceTest {
         assertTrue(many.contains("+194 more"))
     }
 
+    /**
+     * `GroupOutcome` used to carry a 60-char clip of the group's page text. It
+     * has no reader, but a `data class` prints every field through `toString()`,
+     * so the first `Log.d(tag, "$trace")` would have put the screen into Logcat
+     * — which `TransactionDiagnosticEventEntity.rawText` promises never happens.
+     * `lineDumps` is different: it is the geometry source and the export gates
+     * it through the switch, so this test scopes to the outcome list.
+     */
     @Test
-    fun groupTextIsBoundedSoOneNoisyBlockCannotFloodTheLog() {
+    fun groupOutcomesCarryNoPageText() {
+        // A distinctive row no other assertion looks for, plus a noisy one so the
+        // old 60-char clip would have left a visible prefix behind.
+        val marker = "PAGE_TEXT_MARKER_4C1E"
         val noisy = "支".repeat(400)
-        val (_, trace) = traced(wechat, flat(noisy, "¥2.00"))
-        assertEquals(PaymentCardTrace.MAX_GROUP_TEXT_LENGTH, trace.groupOutcomes.first().text.length)
+        val (_, trace) = traced(wechat, flat(marker, noisy, "¥2.00"))
+
+        assertTrue(trace.groupOutcomes.isNotEmpty())
+        val rendered = trace.groupOutcomes.toString()
+        assertFalse("outcomes hold page text; logging them would leak into Logcat", rendered.contains(marker))
+        assertFalse("a noisy row left a clipped prefix in the outcomes", rendered.contains("支"))
+        assertFalse("summarize leaked page text", trace.summarize().contains(marker))
         assertTrue(trace.summarize().length <= PaymentCardTrace.MAX_SUMMARY_LENGTH)
     }
 }

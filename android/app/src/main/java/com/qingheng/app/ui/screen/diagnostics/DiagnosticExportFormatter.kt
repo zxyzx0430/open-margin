@@ -19,6 +19,7 @@ import com.qingheng.app.notification.capture.CaptureCandidate
 import com.qingheng.app.notification.capture.CaptureCandidateStore
 import com.qingheng.app.sync.TransactionSyncWorker
 import com.qingheng.app.ui.components.AutomationStatus
+import com.qingheng.app.ui.screen.settings.RawTextPolicy
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -104,7 +105,23 @@ internal object DiagnosticExportFormatter {
         val text = buildString {
             appendLine("========== 清衡诊断排障包 ==========")
             appendLine("导出时间: ${timeFmt.format(Date(exportedAtMs))}")
-            appendLine("包含原始正文: ${if (includeRawText) "是（单条上限 $RAW_TEXT_EXPORT_LIMIT 字）" else "否（已脱敏）"}")
+            // Head block: readers decide from these lines whether the file
+            // holds page text at all. The off state must say "not written",
+            // never "redacted" — redaction implies the text is still there.
+            appendLine(
+                if (includeRawText) {
+                    "原始文本（未脱敏）: 包含（单条上限 $RAW_TEXT_EXPORT_LIMIT 字）"
+                } else {
+                    "原始文本: 未包含（不写入文件）"
+                },
+            )
+            appendLine(
+                if (includeRawText) {
+                    "包含内容: ${RawTextPolicy.SWITCH_SUBTITLE}"
+                } else {
+                    "包含内容: 处理步骤与结论摘要（不含原始文本）"
+                },
+            )
             appendLine(formatFilterLine(meta))
             appendLine()
 
@@ -266,7 +283,8 @@ internal object DiagnosticExportFormatter {
                 highlights.forEach { a ->
                     val lastStep = a.steps.lastOrNull()
                     val detail = listOfNotNull(
-                        lastStep?.details?.takeIf { it.isNotBlank() },
+                        lastStep?.details?.takeIf { it.isNotBlank() }
+                            ?.let { renderDetailsForExport(it, includeRawText) },
                         lastStep?.outputSummary?.takeIf { it.isNotBlank() },
                     ).joinToString(" | ")
                     appendLine(
@@ -276,7 +294,7 @@ internal object DiagnosticExportFormatter {
                 appendLine()
             }
 
-            // Section 4: 完整诊断链路（折叠连续 Stale 同步并去重同 attempt 重复原始正文）
+            // Section 4: 完整诊断链路（折叠连续 Stale 同步并去重同 attempt 重复原始文本）
             appendLine("---------- [4/4] 完整诊断链路 (${attempts.size} 条 / ${eventsNewestFirst.size} 步) ----------")
             if (attempts.isEmpty()) {
                 appendLine("(当前筛选条件下暂无诊断事件)")
@@ -325,7 +343,9 @@ internal object DiagnosticExportFormatter {
                     attempt.steps.forEach { step ->
                         append("  - ${stepFmt.format(Date(step.occurredAtMs))} [${step.stage}/${step.result}]")
                         if (!step.callSite.isNullOrBlank()) append(" (${step.callSite})")
-                        if (step.details.isNotBlank()) append(" ${step.details}")
+                        if (step.details.isNotBlank()) {
+                            append(" " + renderDetailsForExport(step.details, includeRawText))
+                        }
                         appendLine()
                         if (!step.inputSummary.isNullOrBlank()) {
                             appendLine("    输入: ${step.inputSummary}")
@@ -337,9 +357,11 @@ internal object DiagnosticExportFormatter {
                         if (raw != null && raw != lastPrintedRaw) {
                             lastPrintedRaw = raw
                             if (includeRawText) {
-                                appendLine("    原始正文: ${truncateRawTextForExport(raw)}")
+                                appendLine("    原始文本（未脱敏）: ${truncateRawTextForExport(raw)}")
                             } else {
-                                appendLine("    原始正文: [已脱敏，共 ${raw.length} 字]")
+                                // Keep the length: it proves the row exists
+                                // and was dropped, rather than never recorded.
+                                appendLine("    原始文本: 已移除（原文共 ${raw.length} 字）")
                             }
                         }
                     }
@@ -355,7 +377,7 @@ internal object DiagnosticExportFormatter {
                 appendLine()
                 appendLine("---------- [5] 失败几何证据链 (${geometryEvents.size} 条) ----------")
                 if (!includeRawText) {
-                    appendLine("(原始正文已脱敏：行文本隐藏，坐标/分组/判定保留)")
+                    appendLine("(原始文本已移除：行文本不进文件，坐标/分组/判定保留)")
                 }
                 geometryEvents.take(MAX_GEOMETRY_EVENTS).forEach { event ->
                     appendLine(
@@ -363,7 +385,7 @@ internal object DiagnosticExportFormatter {
                             "stage=${event.stage}/${event.result}",
                     )
                     val dump = event.geometryDump.orEmpty()
-                    val rendered = if (includeRawText) dump else redactGeometryDump(dump)
+                    val rendered = if (includeRawText) dump else stripGeometryDump(dump)
                     rendered.lineSequence().forEach { line ->
                         appendLine(if (line.isBlank()) "" else "  $line")
                     }
@@ -446,17 +468,80 @@ internal object DiagnosticExportFormatter {
     )
 
     /**
-     * Hide OCR row text while keeping rectangles, groups and verdicts.
+     * Strip OCR row text while keeping rectangles, groups and verdicts.
      *
      * The dump's row shape is `#0 "text" (l,t)-(r,b)`, and PaymentCardTrace
      * replaces a quote inside the text with `'`, so each quoted span is exactly
      * one OCR row. The structure is what a geometry diagnosis needs; the text
-     * obeys the same "包含原始正文" switch as rawText.
+     * obeys the same raw-text switch as rawText.
+     *
+     * The placeholder says 已移除, not 已脱敏: the characters never reach the
+     * file, so a reader must not expect a masked copy to exist somewhere.
      */
-    internal fun redactGeometryDump(dump: String): String =
+    internal fun stripGeometryDump(dump: String): String =
         Regex("\"([^\"]*)\"").replace(dump) { match ->
-            "\"[已脱敏 ${match.groupValues[1].length} 字]\""
+            "\"[已移除 ${match.groupValues[1].length} 字]\""
         }
+
+    /**
+     * The single place a step's `details` becomes export text.
+     *
+     * `details` reaches the file with the switch either way, and there are two
+     * print points (the head 「异常与待排查速览」 and section [4]); routing both
+     * through here keeps a future edit from fixing one and missing the other.
+     */
+    internal fun renderDetailsForExport(details: String, includeRawText: Boolean): String =
+        if (includeRawText) details else stripDetailsText(details)
+
+    /**
+     * Strip OCR group text from a step's `details` while keeping the reject
+     * codes and counts a diagnosis reads.
+     *
+     * `PaymentCardTrace.summarize()` used to render each group as
+     * `bill_without_merchant(1)「页面文字」`, and that string was stored in
+     * `details`. Rows written before the writer stopped including it still hold
+     * the text, so the export must strip them too — fixing only the writer would
+     * leave the last seven days of stored events leaking.
+     *
+     * Brackets are matched by depth, not by a regex. A lazy `「[^」]*」` stops at
+     * the first inner `」`, so `「请「张三」转账」` would leave `转账」` in the
+     * file; a greedy `「.*」` would swallow every verdict between the first and
+     * last bracket. Neither failure shows up in the output.
+     *
+     * Text is what sits inside a bracket pair; verdicts and counters sit outside
+     * one and are kept.
+     */
+    internal fun stripDetailsText(details: String): String {
+        val out = StringBuilder(details.length)
+        var index = 0
+        while (index < details.length) {
+            if (details[index] != '「') {
+                out.append(details[index])
+                index++
+                continue
+            }
+            var depth = 0
+            var end = index
+            while (end < details.length) {
+                when (details[end]) {
+                    '「' -> depth++
+                    '」' -> {
+                        depth--
+                        if (depth == 0) break
+                    }
+                }
+                end++
+            }
+            if (end >= details.length) {
+                // Unbalanced: the rest of the line is text; drop all of it.
+                out.append("「[已移除 ").append(details.length - index - 1).append(" 字]」")
+                return out.toString()
+            }
+            out.append("「[已移除 ").append(end - index - 1).append(" 字]」")
+            index = end + 1
+        }
+        return out.toString()
+    }
 
     private fun formatFilterLine(meta: DiagnosticExportContext): String {
         if (meta.exportAll) {

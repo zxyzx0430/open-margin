@@ -1,7 +1,6 @@
 package com.qingheng.app.ui.screen.diagnostics
 
 import android.content.Context
-import android.content.Intent
 import android.os.Build
 import com.qingheng.app.BuildConfig
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,11 +69,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.qingheng.app.capture.screenshot.ScreenshotWatchController
-import com.qingheng.app.data.diagnostics.DiagnosticScreenshotPolicy
-import com.qingheng.app.data.diagnostics.DiagnosticScreenshotStore
 import com.qingheng.app.data.diagnostics.ServiceHealthEntry
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.data.local.entity.TransactionDiagnosticEventEntity
@@ -84,8 +80,8 @@ import com.qingheng.app.notification.CaptureConnectionState
 import com.qingheng.app.notification.CaptureHealth
 import com.qingheng.app.notification.capture.CaptureCandidateStore
 import com.qingheng.app.ui.components.AutomationStatus
+import com.qingheng.app.ui.screen.settings.RawTextPolicy
 import com.qingheng.app.ui.screen.settings.SettingsGroupCard
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -388,7 +384,7 @@ fun TransactionDiagnosticsScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             ) {
                 Text(
-                    if (state.clearingRawText) tr("正在清除…") else tr("清除所有原始正文"),
+                    if (state.clearingRawText) tr("正在清除…") else tr("清除所有原始文本"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -401,7 +397,7 @@ fun TransactionDiagnosticsScreen(
     if (confirmClearRawText) {
         com.qingheng.app.ui.components.QingConfirmationSheet(
             onDismissRequest = { confirmClearRawText = false },
-            title = { Text(tr("清除所有原始正文？")) },
+            title = { Text(tr("清除所有原始文本？")) },
             text = {
                 Text(tr("清除后只保留摘要，无法恢复。日志本身仍保留 7 天。"))
             },
@@ -481,12 +477,12 @@ fun TransactionDiagnosticsScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = tr("附带原始抓取文本"),
+                                text = tr(RawTextPolicy.SWITCH_LABEL),
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = tr("默认开启，以提高排障准确度；可关闭仅导出脱敏摘要"),
+                                text = tr(RawTextPolicy.SWITCH_SUBTITLE),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -705,36 +701,10 @@ fun TransactionDiagnosticsScreen(
                                         includeRawText = exportIncludeRawText,
                                         includeScreenshot = exportIncludeScreenshot,
                                     )
-                                    val shareFile = withContext(Dispatchers.IO) {
-                                        val dir = File(context.cacheDir, "diagnostics").apply { mkdirs() }
-                                        if (!prepared.withShots) {
-                                            File(dir, prepared.fileName)
-                                                .apply { writeText(prepared.text, Charsets.UTF_8) }
-                                        } else {
-                                            val zip = File(dir, DiagnosticArchive.archiveNameFor(prepared.fileName))
-                                            val result = DiagnosticArchive.build(
-                                                targetZip = zip,
-                                                textFileName = prepared.fileName,
-                                                text = prepared.text,
-                                                filesDir = context.applicationContext.filesDir,
-                                                shotAttemptIds = prepared.shotAttemptIds,
-                                            )
-                                            result.archive ?: error(result.error ?: "archive failed")
-                                        }
-                                    }
-                                    val uri = FileProvider.getUriForFile(
-                                        context,
-                                        "${context.packageName}.updates",
-                                        shareFile,
-                                    )
-                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = DiagnosticArchive.mimeTypeFor(shareFile.name)
-                                        putExtra(Intent.EXTRA_STREAM, uri)
-                                        putExtra(Intent.EXTRA_SUBJECT, shareFile.name)
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
                                     showExportDialog = false
-                                    context.startActivity(Intent.createChooser(sendIntent, tr("分享诊断日志")))
+                                    if (!sharePreparedExport(context, prepared, tr("分享诊断日志"))) {
+                                        viewModel.publishNotice("导出失败，请重试")
+                                    }
                                 } catch (_: Exception) {
                                     viewModel.publishNotice("导出失败，请重试")
                                 } finally {
@@ -1238,7 +1208,7 @@ private fun StepRow(
  * scanning the log needs the summary. The block therefore shows only its size
  * until expanded, caps at 240dp with its own scroll so one long OCR page cannot
  * stretch the card past the screen, and lets the user copy the text out.
- * Raw text is NULL for rows written before v12 and after "清除所有原始正文",
+ * Raw text is NULL for rows written before v12 and after "清除所有原始文本",
  * in which case [StepRow] never calls this at all.
  */
 @Composable
@@ -1327,83 +1297,15 @@ private fun resultColor(result: String) = when (result) {
 }
 
 /**
- * The one line a user reads before pressing export.
+ * The one line a user reads before pressing export on the diagnostics page.
  *
- * It must state exactly what will leave the phone: raw text, coordinates and
- * pictures each have their own switch, and the coordinate row is unconditional
- * because the geometry chain is always exported.
+ * The help drawer has its own state model and derives its own summary; this
+ * page keeps the checklist form because it also toggles screenshots.
  */
 internal fun exportSummaryLine(includeRawText: Boolean, includeScreenshot: Boolean): String {
     val tick: (Boolean) -> String = { if (it) "✓" else "✗" }
     return "本次导出将包含: 文本 ${tick(includeRawText)}  坐标 ✓  截图 ${tick(includeScreenshot)}" +
         if (includeScreenshot) "（保存/分享为 zip）" else "（纯 txt）"
-}
-
-/** One prepared export: the txt, the attempts it may carry pictures for, and the name. */
-private data class PreparedExport(
-    val text: String,
-    val fileName: String,
-    /** Empty when the screenshot switch is off — then the export stays a plain txt. */
-    val shotAttemptIds: Set<String>,
-    /**
-     * How many pictures exist for this export *regardless of the switch*.
-     *
-     * The upload button needs this: it must stay a plain txt, but the user still
-     * has to be told that pictures exist and where to send them.
-     */
-    val availableShotCount: Int,
-) {
-    val withShots: Boolean get() = shotAttemptIds.isNotEmpty()
-}
-
-/**
- * Build the export once, for all three buttons.
- *
- * Eligibility comes from the rows ([DiagnosticScreenshotPolicy]) *and* the
- * switch: with the switch off the set is empty, which is what keeps the txt a
- * plain txt and the archive a single file. The pictures are also pruned here so
- * an export never ships a picture that outlived its window.
- */
-private suspend fun prepareExport(
-    context: Context,
-    viewModel: TransactionDiagnosticsViewModel,
-    exportAll: Boolean,
-    channelFilter: DiagnosticChannelFilter,
-    outcomeFilter: DiagnosticOutcomeFilter,
-    query: String,
-    includeRawText: Boolean,
-    includeScreenshot: Boolean,
-): PreparedExport = withContext(Dispatchers.IO) {
-    val events = viewModel.loadEventsForExport(exportAll = exportAll)
-    val ledgerDupCount = viewModel.countLedgerPossibleDuplicates()
-    val meta = DiagnosticExportFormatter.collectMeta(
-        context = context,
-        selectedTransactionId = null,
-        query = query,
-        channelFilter = channelFilter,
-        outcomeFilter = outcomeFilter,
-        exportAll = exportAll,
-        ledgerPossibleDuplicateCount = ledgerDupCount,
-    )
-    val filesDir = context.applicationContext.filesDir
-    // Prune first: the manifest must list only what the archive can hold.
-    runCatching { DiagnosticScreenshotStore.prune(filesDir) }
-    val available = DiagnosticScreenshotPolicy.eligible(events)
-        .filterTo(LinkedHashSet()) { DiagnosticScreenshotStore.read(filesDir, it) != null }
-    // The switch decides what the txt promises; existence decides what exists.
-    val shots = if (includeScreenshot) available else emptySet()
-    val result = DiagnosticExportFormatter.formatWithReport(
-        meta = meta,
-        eventsNewestFirst = events,
-        includeRawText = includeRawText,
-        shotAttemptIds = shots,
-    )
-    PreparedExport(
-        text = result.text,
-        fileName = DiagnosticExportFormatter.defaultFileName(),
-        shotAttemptIds = shots,
-        availableShotCount = available.size,
-    )
 }
 
 /**
@@ -1426,8 +1328,8 @@ private fun writePreparedExport(
         if (!wrote) error("openOutputStream returned null")
         return true
     }
-    val dir = File(context.cacheDir, "diagnostics").apply { mkdirs() }
-    val zip = File(dir, DiagnosticArchive.archiveNameFor(prepared.fileName))
+    val dir = java.io.File(context.cacheDir, "diagnostics").apply { mkdirs() }
+    val zip = java.io.File(dir, DiagnosticArchive.archiveNameFor(prepared.fileName))
     val result = DiagnosticArchive.build(
         targetZip = zip,
         textFileName = prepared.fileName,

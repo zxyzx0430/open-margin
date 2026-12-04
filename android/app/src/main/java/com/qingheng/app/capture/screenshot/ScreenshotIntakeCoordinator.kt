@@ -1,6 +1,7 @@
 package com.qingheng.app.capture.screenshot
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -921,7 +922,7 @@ class ScreenshotIntakeCoordinator private constructor(
         val details = if (cause == null) {
             code
         } else {
-            "$code · ${cause.javaClass.simpleName}: ${cause.message.orEmpty()}"
+            "$code · ${causeSummary(cause)}"
         }
         recordStep(
             attemptId = attemptId,
@@ -934,6 +935,27 @@ class ScreenshotIntakeCoordinator private constructor(
             rawText = rawText,
         )
     }
+
+    /**
+     * The exception part of a save-failure `details` line.
+     *
+     * `details` is exported regardless of the raw-text switch, so a free-form
+     * message could carry page text into the file — no current throw site does
+     * that, but a future `IllegalStateException("parse failed: $pageText")`
+     * would. Only SQLite exceptions keep their message: those are driver text
+     * (`UNIQUE constraint failed: transactions.remoteEventId`) and the column
+     * name is the only way to tell which constraint tripped. Everything else
+     * contributes its class name alone.
+     *
+     * Known trade-off: a non-SQLite failure whose cause is only legible from its
+     * message will now show the class name only.
+     */
+    private fun causeSummary(cause: Throwable): String =
+        if (cause is SQLiteException) {
+            "${cause.javaClass.simpleName}: ${cause.message.orEmpty()}"
+        } else {
+            cause.javaClass.simpleName
+        }
 
     private suspend fun recordStep(
         attemptId: String,

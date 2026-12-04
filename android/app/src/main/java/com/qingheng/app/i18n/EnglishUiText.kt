@@ -984,8 +984,8 @@ internal object EnglishUiText {
             "Logs each step from capture to ledger (kept locally up to 7 days). Tap Export logs at the top right to send directly to the developer.",
         "导出排障日志" to "Export diagnostics",
         "包含应用版本、机型、权限健康快照、诊断链路及最近崩溃堆栈；仅在你确认保存或发送时本地生成，不会自动上传。" to "Includes app version, device info, permission health, diagnostic timeline and latest crash trace. Generated locally only when you save or share; never uploaded automatically.",
-        "附带原始抓取文本" to "Include raw captured text",
-        "默认开启，以提高排障准确度；可关闭仅导出脱敏摘要" to "On by default for accurate debugging; turn off to export redacted summaries only",
+        "原始文本（未脱敏）: 包含（单条上限 2000 字）" to
+            "Original text (unredacted): included (up to 2000 characters per entry)",
         "附带失败页面截图" to "Include failed-page screenshots",
         "默认开启；仅包含识别失败的页面，最长边压到 720px，本机最多 20 张、7 天" to
             "On by default. Only pages that failed recognition are included; longest edge 720px, at most 20 shots kept locally for 7 days",
@@ -1623,6 +1623,125 @@ internal object EnglishUiText {
         "诊断日志" to "Diagnostic logs",
         "账单诊断日志" to "Bill diagnostics",
         "本机保存 7 天" to "Stored locally for 7 days",
+        "诊断日志上传说明" to "Diagnostic log upload policy",
+        "上传内容、用途与保存期限" to "Upload scope, purpose and retention",
+        "清衡诊断日志上传说明" to "Open Margin diagnostic log upload policy",
+        "你发送的是什么" to "What you send",
+        "只有你主动点「直接发送给开发者」时，才会把最近 7 天的诊断日志传到清衡的自托管服务器。内容包括：每笔账的处理步骤和失败原因；待确认账单的金额、商户名和疑似重复标记；设备型号、Android 版本、App 版本；你填写的问题描述和可选联系方式；原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。不会包含你的完整账本、截图原图、账户密码或通讯录。" to
+            "Diagnostic logs from the last 7 days are uploaded to Open Margin's self-hosted server only when you tap “Send directly to developer”. They contain: the processing steps and failure reasons for each transaction; the amount, merchant name and suspected-duplicate flag of transactions awaiting confirmation; your device model, Android version and app version; the problem description and optional contact details you enter; original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted), included by default and can be turned off before sending. They never contain your full ledger, original screenshots, account passwords or contacts.",
+        "原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。" to
+            "Original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted): included by default; you can turn it off before sending.",
+        "帮助与反馈" to "Help & feedback",
+        "常见问题、发送反馈与导出诊断日志" to "FAQ, send feedback and export diagnostics",
+        "常见问题" to "FAQ",
+        "诊断" to "Diagnostics",
+        "搜索问题" to "Search questions",
+        "没有匹配的问题" to "No matching questions",
+        "没解决？写反馈" to "Not solved? Send feedback",
+        "发送反馈" to "Send feedback",
+        "附带诊断日志" to "Attach diagnostic logs",
+        "默认开启；诊断日志只在本机生成，发送时才上传" to
+            "On by default. Diagnostic logs are generated on this device and uploaded only when you send.",
+        "不附带诊断日志" to "No diagnostic logs attached",
+        "含原始文本（未脱敏）；不含截图" to "Includes original text (unredacted); no screenshots",
+        "不含原始文本（只发处理步骤与结论）；不含截图" to
+            "No original text (processing steps and conclusions only); no screenshots",
+        "含原始文本（未脱敏）；含截图（如有）" to
+            "Includes original text (unredacted); screenshots if any",
+        "不含原始文本（只发处理步骤与结论）；含截图（如有）" to
+            "No original text (processing steps and conclusions only); screenshots if any",
+        "导出范围：" to "Export range: ",
+        "全部 7 天" to "All 7 days",
+        "更改" to "Change",
+        "导出失败，请重试" to "Export failed; please retry",
+        "反馈只带版本与机型，不含账本内容。" to
+            "Feedback carries only the version and device model, never ledger content.",
+        "本地分享会把日志文件（含截图）交给你自己的邮件或 GitHub，不经过我们的服务器。" to
+            "Local share hands the log file (with screenshots) to your own email or GitHub; it never passes through our server.",
+        "自动记账突然不记了" to "Auto-booking suddenly stopped",
+        "更新到 1.48.9 或更高；这一版修了识别卡住一次就整体停摆的问题。还不行就看通知使用权是否被关。" to
+            "Update to 1.48.9 or later; that version fixed recognition getting stuck once and stalling everything after it. If it still happens, check whether notification access was turned off.",
+        "现象：某笔支付之后，后面的支付都不再入账，直到 App 被系统重启。先试：更新到 1.48.9 或更高版本，现在 5 秒无响应会自动跳过，继续处理下一笔。如果还不行：去 设置 → 诊断与关于 看通知使用权是否被系统关掉，再发一份诊断日志给我们。" to
+            "Symptom: after one payment, later payments stop being recorded until the app is restarted by the system. First try updating to 1.48.9 or later; a page that stops responding for 5 seconds is now skipped automatically and the next payment is processed. If that does not help, open Settings → Diagnostics & about and check whether notification access was turned off by the system, then send us a diagnostic log.",
+        "有些手机用一阵就不采集了" to "Some phones stop capturing after a while",
+        "把清衡加入系统自启动和后台运行白名单，并在多任务里锁定。" to
+            "Add Open Margin to the system autostart and background-run allowlists, and lock it in the recent-apps screen.",
+        "ColorOS、MIUI、OriginOS 等系统会杀后台进程，采集随之中断。把清衡加入系统的「自启动」和「后台运行」白名单，并在多任务里锁定清衡。这是系统省电策略，App 无法完全绕过；清衡不依赖 ROOT。" to
+            "ColorOS, MIUI, OriginOS and similar systems kill background processes, which stops capture. Add Open Margin to the system autostart and background-run allowlists and lock it in the recent-apps screen. This is a system power-saving policy that an app cannot fully bypass; Open Margin does not require ROOT.",
+        "商户名显示成「支付有礼」「已开启极速模式」" to
+            "Merchant shows a promo line such as “Pay & get rewards”",
+        "更新到 1.48.9 或更高；旧账单可在详情里手动改商户。" to
+            "Update to 1.48.9 or later; for older records, edit the merchant manually in the detail view.",
+        "先试：更新到 1.48.9 或更高，这一版改为识别真实商户，不再把支付成功页的推广文案当成店家。已经记错的旧账单：在账单详情里手动改商户，会记住这家店。" to
+            "First try updating to 1.48.9 or later; that version recognizes the real merchant instead of treating promo copy on the payment-success page as the store. For records already saved wrong, edit the merchant in the transaction detail and the app remembers that store.",
+        "点通知没反应" to "Tapping a notification does nothing",
+        "更新到 1.48.4 或更高，这一版修了三类通知点击无响应。" to
+            "Update to 1.48.4 or later; that version fixed unresponsive taps on three kinds of notifications.",
+        "先试：更新到 1.48.4 或更高。这一版修了「采集服务运行中」「订阅提醒」「待确认」三类通知点击无响应的问题。" to
+            "First try updating to 1.48.4 or later. That version fixed taps doing nothing on the “capture service running”, “subscription reminder” and “awaiting confirmation” notifications.",
+        "截图记账没识别出来" to "A screenshot was not recognized",
+        "只识别支付成功页或账单详情页；别的页面会被正确跳过。检查相册监听权限。" to
+            "Only payment-success and bill-detail pages are recognized; other pages are correctly skipped. Check the album-watch permission.",
+        "先确认：截图必须是支付成功页或账单详情页；聊天列表、商品页、二维码页这类不是交易页面，会被正确跳过。另外检查相册监听权限是否开启，一次最多 10 张。截图原图只存在手机本地，不上传、不同步，按周期自动清理，账单详情里可以点开核对。" to
+            "First confirm the screenshot is a payment-success or bill-detail page; chat lists, product pages and QR-code pages are not transaction pages and are correctly skipped. Also check that the album-watch permission is on; at most 10 screenshots are handled at a time. Original screenshots stay only on this phone, are never uploaded or synced, are cleaned up periodically, and can be opened from the transaction detail for checking.",
+        "为什么有的支付进了「待确认」而不是直接入账" to
+            "Why some payments go to “Needs review” instead of being booked",
+        "信息不全或疑似重复时会先问你，确认后才写入账本。" to
+            "When details are incomplete or a duplicate is suspected, the app asks you first and writes to the ledger only after you confirm.",
+        "这不是故障：信息不全、疑似重复、金额或方向不确定时，清衡宁可多问你一句，也不乱删乱并。确认后才会写入账本。" to
+            "This is not a fault: when details are incomplete, a duplicate is suspected, or the amount or direction is uncertain, Open Margin asks instead of deleting or merging on its own. Nothing is written to the ledger until you confirm.",
+        "发现漏记了一笔" to "A transaction is missing",
+        "先看待确认列表，再查三项权限，最后看系统是否杀了后台。" to
+            "Check the review list, then the three permissions, then whether the system killed the background process.",
+        "按顺序检查：待确认列表里有没有；通知使用权、无障碍、相册监听三项权限是否都开着；系统是否把清衡杀掉。仍然漏：在 诊断与关于 里导出诊断日志，直接发送给开发者，并写一句「哪笔、什么时候、哪个 App」。" to
+            "Check in order: whether it is in the review list; whether notification access, accessibility and album-watch are all on; whether the system killed Open Margin. If it is still missing, export a diagnostic log under Diagnostics & about, send it to the developer, and add one line saying which payment, when, and in which app.",
+        "同一笔记了两次" to "The same payment was recorded twice",
+        "在待确认里合并或忽略；已入账的去账单详情删掉多余那条。" to
+            "Merge or ignore it in the review list; if both are already booked, delete the extra entry in the transaction detail.",
+        "先看：待确认列表里是否两条都在，可以在那里合并或忽略。已经入账的：进账单详情删除多余那条。清衡的防重是按时间窗判断的，隔太久的两笔可能认不出来。" to
+            "First check whether both are in the review list; you can merge or ignore them there. If both are already booked, open the transaction detail and delete the extra entry. Open Margin deduplicates within a time window, so two payments far apart may not be recognized as duplicates.",
+        "导入微信/支付宝账单后重复" to "Duplicates after importing WeChat/Alipay bills",
+        "导入前先预览比对；和手记过的同一笔金额时间有差异时可能对不上。" to
+            "Preview and compare before importing; a manual entry of the same payment may not match if the amount or time differs.",
+        "原因：导入时会和现有记录比对防重，但如果你之前手记过同一笔、金额或时间有差异，可能对不上。做法：导入前先预览，确认后再写入；重复的可以导入后批量清理。" to
+            "Reason: imports are compared with existing records to prevent duplicates, but if you manually recorded the same payment earlier with a different amount or time, it may not match. Preview before importing and confirm before writing; duplicates can be cleaned up in bulk afterwards.",
+        "语音记账不识别" to "Voice entry is not recognized",
+        "检查麦克风权限；语音在本地离线识别，不需要联网。" to
+            "Check the microphone permission; speech is recognized offline on the device and needs no network.",
+        "先检查麦克风权限；语音识别在手机本地离线完成，音频不上传，所以不需要联网。识别不准：说完整一句，例如「午饭 25 微信」，金额和支付方式分开说更容易识别。" to
+            "First check the microphone permission; speech recognition runs offline on the phone, and audio is never uploaded, so no network is needed. If recognition is inaccurate, say a complete sentence such as “lunch 25 WeChat”, keeping the amount and payment method separate.",
+        "你们会看到我的账本吗" to "Can you see my ledger?",
+        "不会自动看。只有你主动发送诊断日志时才会上传，含原始文本，最长保留 7 天。" to
+            "Not automatically. Data is uploaded only when you actively send diagnostic logs, which may include original text and are kept for at most 7 days.",
+        "想备份 / 换手机 / 多端同步" to "Backups, a new phone, or multi-device sync",
+        "单机数据在本地，换机前导出；多端需要自建服务器或 WebDAV 备份。" to
+            "Standalone data stays on the device, so export it before switching phones; multi-device use needs a self-hosted server or WebDAV backups.",
+        "手机单机：数据在本地，换手机前用备份功能导出。多端同步：需要自建服务器（VPS 或 Windows 一键安装），手机端连上后与服务器双向同步；也可以用 WebDAV 自动备份到网盘。" to
+            "Standalone: data is local; export it with the backup feature before switching phones. Multi-device: you need a self-hosted server (VPS or one-click Windows install), and the phone syncs both ways with it after connecting; WebDAV can also back up automatically to cloud storage.",
+        "不会自动看。数据默认只在你手机本地；只有你主动发送诊断日志时，才会把诊断日志传到我们自己的服务器，内容含每笔的处理步骤、待确认账单的金额与商户，以及原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。最长保留 7 天自动删除。完整账本、截图原图、账户密码不会上传。不想上传：用本地分享自己把日志发邮件或提 GitHub Issue。" to
+            "Not automatically. Data stays on your phone by default; diagnostic logs go to our own server only when you actively send them. They contain each payment's processing steps, the amount and merchant of transactions awaiting confirmation, and original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted), included by default and switchable off before sending. They are kept for at most 7 days and then deleted automatically. Your full ledger, original screenshots and account passwords are never uploaded. To avoid uploading, use Local share to send the log by email or a GitHub Issue yourself.",
+        "入账" to "Booking",
+        "包含原始文本（未脱敏）" to "Include original text (unredacted)",
+        "含通知内容、短信、页面识别文字、语音转写" to
+            "Notification content, SMS, on-screen recognized text and voice transcript",
+        "账本只存在本机，开启同步后保存在你自己的服务器；语音转写在手机本地完成。只有你主动发送诊断日志时才会上传，最长保留 7 天；原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。完整账本、截图原图、账户密码不上传。" to
+            "The ledger stays on this device and, with sync enabled, on your own server; voice transcription runs locally. Nothing is uploaded unless you actively send diagnostic logs, which are kept for at most 7 days. Original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted) is included by default and can be turned off before sending. Your full ledger, original screenshots and account passwords are never uploaded.",
+        "用来做什么" to "What it is used for",
+        "仅用于定位和修复你报告的问题。不用于广告、不用于训练模型，不卖给或共享给任何第三方。" to
+            "Used only to diagnose and fix the problem you reported. It is not used for advertising or model training, and is not sold or shared with any third party.",
+        "存在哪里、谁能看" to "Where it is stored and who can see it",
+        "存在清衡项目维护者自己的服务器上，只有维护者本人查看，不上传到任何第三方分析平台。" to
+            "Stored on the server run by the Open Margin project maintainer. Only the maintainer can view it, and it is never uploaded to any third-party analytics platform.",
+        "保存多久" to "How long it is kept",
+        "最长保留 7 天，到期自动删除。" to "Kept for at most 7 days, then deleted automatically.",
+        "怎么删除" to "How to delete it",
+        "带上反馈编号，在 GitHub 仓库（github.com/zxyzx0430/open-margin）提 Issue 说明要删除，确认后删除对应记录。" to
+            "Open an Issue in the GitHub repository (github.com/zxyzx0430/open-margin) with your feedback ID and ask for deletion. The matching record is removed after confirmation.",
+        "不想上传也可以" to "You can choose not to upload",
+        "诊断页提供「本地分享」，由你自己把日志文件发到邮件或提 GitHub Issue，全程不经过我们的服务器。" to
+            "The diagnostics page offers “Local share”, so you can send the log file by email or attach it to a GitHub Issue yourself. It never passes through our server.",
+        "注：设置里的「反馈问题」走邮件 / GitHub，只带版本与机型，不含账本内容。" to
+            "Note: “Send feedback” in Settings goes through email / GitHub and includes only the version and device model, never ledger content.",
         "仅保存在本机，7 天后自动清理" to "Stored only on this device; deleted after 7 days",
         "搜索账单 ID 或日志" to "Search bill ID or logs",
         "暂无诊断日志" to "No diagnostic logs yet",
@@ -1631,8 +1750,8 @@ internal object EnglishUiText {
         "尝试 ID" to "Attempt ID",
         "记录每笔账从采集到入库经过的每一步。仅保存在本机，最长 7 天。" to
             "Every step from capture to ledger. Stored on this device for up to 7 days.",
-        "记录每笔账从采集到入库经过的每一步，含原始正文。仅保存在本机，最长 7 天。" to
-            "Every step from capture to ledger, including the raw input. Stored on this device for up to 7 days.",
+        "记录每笔账从采集到入库经过的每一步，含原始文本。仅保存在本机，最长 7 天。" to
+            "Every step from capture to ledger, including the original text. Stored on this device for up to 7 days.",
         "链路 ID" to "Chain ID",
         "同一次采集的每一步共用，便于把过程串起来" to
             "Shared by every step of one capture, so the run reads as a single chain",
@@ -1649,12 +1768,12 @@ internal object EnglishUiText {
         "结果未记录" to "No result recorded",
 
         "查看详情" to "View details",
-        "清除所有原始正文" to "Clear all raw text",
+        "清除所有原始文本" to "Clear all original text",
         "正在清除…" to "Clearing…",
-        "清除所有原始正文？" to "Clear all raw text?",
+        "清除所有原始文本？" to "Clear all original text?",
         "清除后只保留摘要，无法恢复。日志本身仍保留 7 天。" to
             "Only the summaries stay. This cannot be undone. The log itself is still kept for 7 days.",
-        "原始正文已清除" to "Raw text cleared",
+        "原始文本已清除" to "Original text cleared",
         "清除失败，请重试" to "Could not clear; please retry",
         "采集" to "Capture",
         "录入" to "Entry",
