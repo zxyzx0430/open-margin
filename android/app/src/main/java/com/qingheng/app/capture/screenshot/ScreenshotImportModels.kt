@@ -74,6 +74,13 @@ data class TransactionDraft(
     val eventTimeMs: Long? = null,
     /** Only currency-shaped amounts (¥ / 元) are parsed, so drafts are CNY. */
     val currency: String = "CNY",
+    /**
+     * Short fingerprint of the page a draft came from (platform, page type,
+     * amount, merchant noise key). The merchant part is an intentional part of
+     * the v1.4.1 「最近待确认明细」 wording and is deliberately kept whether or
+     * not the raw-text switch is on — it is not a raw-text payload and must not
+     * be stripped by the export's switch handling.
+     */
     val pageIdentity: String = "",
     val supportedPaymentPage: Boolean = false,
     /**

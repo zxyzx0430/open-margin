@@ -33,12 +33,15 @@ data class PaymentCardTrace(
     val groupLineIndexes: List<List<Int>> = emptyList(),
 ) {
     /**
-     * [text] is the group's visible text (kept to 60 chars so one noisy OCR
-     * block cannot dominate the log), [amounts] is the number of usable amounts
-     * the group offered, and [outcome] is one of the [PaymentCardReject] codes.
+     * [amounts] is the number of usable amounts the group offered and [outcome]
+     * is one of the [PaymentCardReject] codes.
+     *
+     * Deliberately carries no page text. `details` reaches the export whatever
+     * the raw-text switch says, so the verdict must be self-sufficient; and a
+     * `data class` `toString()` would otherwise print the screen into Logcat
+     * the first time someone logged the whole trace.
      */
     data class GroupOutcome(
-        val text: String,
         val amounts: Int,
         val outcome: String,
     )
@@ -82,8 +85,7 @@ data class PaymentCardTrace(
 
     private fun render(outcome: GroupOutcome): String {
         val amounts = if (outcome.amounts > 0) "(${outcome.amounts})" else ""
-        val text = outcome.text.take(MAX_OUTCOME_TEXT_LENGTH)
-        return "${outcome.outcome}$amounts「$text」"
+        return "${outcome.outcome}$amounts"
     }
 
     /**
@@ -227,9 +229,6 @@ data class PaymentCardTrace(
         /** Hard bound for [summarize]; the diagnostic raw text budget is 4000 chars. */
         const val MAX_SUMMARY_LENGTH = 500
         const val MAX_LISTED_OUTCOMES = 6
-        const val MAX_OUTCOME_TEXT_LENGTH = 24
-        /** [GroupOutcome.text] bound, kept wider than the summary rendering. */
-        const val MAX_GROUP_TEXT_LENGTH = 60
         /** Same budget as [com.qingheng.app.data.diagnostics.DiagnosticRawText]. */
         const val MAX_GEOMETRY_DUMP_LENGTH = 4_000
         const val MAX_DUMP_TEXT_LENGTH = 120

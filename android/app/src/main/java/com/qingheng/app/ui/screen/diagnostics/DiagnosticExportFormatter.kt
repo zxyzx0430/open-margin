@@ -283,7 +283,8 @@ internal object DiagnosticExportFormatter {
                 highlights.forEach { a ->
                     val lastStep = a.steps.lastOrNull()
                     val detail = listOfNotNull(
-                        lastStep?.details?.takeIf { it.isNotBlank() },
+                        lastStep?.details?.takeIf { it.isNotBlank() }
+                            ?.let { renderDetailsForExport(it, includeRawText) },
                         lastStep?.outputSummary?.takeIf { it.isNotBlank() },
                     ).joinToString(" | ")
                     appendLine(
@@ -342,7 +343,9 @@ internal object DiagnosticExportFormatter {
                     attempt.steps.forEach { step ->
                         append("  - ${stepFmt.format(Date(step.occurredAtMs))} [${step.stage}/${step.result}]")
                         if (!step.callSite.isNullOrBlank()) append(" (${step.callSite})")
-                        if (step.details.isNotBlank()) append(" ${step.details}")
+                        if (step.details.isNotBlank()) {
+                            append(" " + renderDetailsForExport(step.details, includeRawText))
+                        }
                         appendLine()
                         if (!step.inputSummary.isNullOrBlank()) {
                             appendLine("    输入: ${step.inputSummary}")
@@ -479,6 +482,66 @@ internal object DiagnosticExportFormatter {
         Regex("\"([^\"]*)\"").replace(dump) { match ->
             "\"[已移除 ${match.groupValues[1].length} 字]\""
         }
+
+    /**
+     * The single place a step's `details` becomes export text.
+     *
+     * `details` reaches the file with the switch either way, and there are two
+     * print points (the head 「异常与待排查速览」 and section [4]); routing both
+     * through here keeps a future edit from fixing one and missing the other.
+     */
+    internal fun renderDetailsForExport(details: String, includeRawText: Boolean): String =
+        if (includeRawText) details else stripDetailsText(details)
+
+    /**
+     * Strip OCR group text from a step's `details` while keeping the reject
+     * codes and counts a diagnosis reads.
+     *
+     * `PaymentCardTrace.summarize()` used to render each group as
+     * `bill_without_merchant(1)「页面文字」`, and that string was stored in
+     * `details`. Rows written before the writer stopped including it still hold
+     * the text, so the export must strip them too — fixing only the writer would
+     * leave the last seven days of stored events leaking.
+     *
+     * Brackets are matched by depth, not by a regex. A lazy `「[^」]*」` stops at
+     * the first inner `」`, so `「请「张三」转账」` would leave `转账」` in the
+     * file; a greedy `「.*」` would swallow every verdict between the first and
+     * last bracket. Neither failure shows up in the output.
+     *
+     * Text is what sits inside a bracket pair; verdicts and counters sit outside
+     * one and are kept.
+     */
+    internal fun stripDetailsText(details: String): String {
+        val out = StringBuilder(details.length)
+        var index = 0
+        while (index < details.length) {
+            if (details[index] != '「') {
+                out.append(details[index])
+                index++
+                continue
+            }
+            var depth = 0
+            var end = index
+            while (end < details.length) {
+                when (details[end]) {
+                    '「' -> depth++
+                    '」' -> {
+                        depth--
+                        if (depth == 0) break
+                    }
+                }
+                end++
+            }
+            if (end >= details.length) {
+                // Unbalanced: the rest of the line is text; drop all of it.
+                out.append("「[已移除 ").append(details.length - index - 1).append(" 字]」")
+                return out.toString()
+            }
+            out.append("「[已移除 ").append(end - index - 1).append(" 字]」")
+            index = end + 1
+        }
+        return out.toString()
+    }
 
     private fun formatFilterLine(meta: DiagnosticExportContext): String {
         if (meta.exportAll) {

@@ -444,7 +444,6 @@ object PaymentCardDetector {
             raw += groupCards
             cardsByGroup += groupCards
             groupOutcomes += PaymentCardTrace.GroupOutcome(
-                text = group.joinToString(" ") { it.text }.take(PaymentCardTrace.MAX_GROUP_TEXT_LENGTH),
                 amounts = plausibleAmounts.size,
                 outcome = outcome,
             )
