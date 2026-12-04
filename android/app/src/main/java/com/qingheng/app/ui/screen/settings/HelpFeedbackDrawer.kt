@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -62,7 +63,6 @@ import com.qingheng.app.i18n.tr
 import com.qingheng.app.ui.components.QingSegmentedControl
 import com.qingheng.app.ui.components.QingSheetGrabber
 import com.qingheng.app.ui.components.QingSwitch
-import com.qingheng.app.ui.components.WalletCardSurface
 import com.qingheng.app.ui.screen.diagnostics.DiagnosticChannelFilter
 import com.qingheng.app.ui.screen.diagnostics.DiagnosticFeedbackUploader
 import com.qingheng.app.ui.screen.diagnostics.DiagnosticOutcomeFilter
@@ -125,7 +125,7 @@ internal fun helpSummaryLine(
     attachLogs: Boolean,
     includeRawText: Boolean,
 ): String = when {
-    !attachLogs -> tr("只发送你写的这段文字")
+    !attachLogs -> tr("只发送你写的文字和机型信息")
     includeRawText -> tr("发送：诊断日志 + 原始文本（未脱敏）")
     else -> tr("发送：诊断日志（只含处理步骤与结论）")
 }
@@ -381,8 +381,13 @@ private fun FaqEntry(
     onToggle: () -> Unit,
     onWriteFeedback: () -> Unit,
 ) {
-    WalletCardSurface(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(QingRadiusTokens.radiusCard),
+        // The drawer sits on surfaceSheet, and surfaceCard matches it in light
+        // mode and reads recessed in dark mode; the elevated tone stays a step
+        // above the sheet in both.
+        color = qingColors.surfaceElevated,
         onClick = onToggle,
     ) {
         Column(
@@ -564,16 +569,18 @@ private fun HelpSwitchRow(
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    val onToggle: (() -> Unit)? = if (enabled) {
-        { onCheckedChange(!checked) }
-    } else {
-        // No press feedback while a send is in flight; the switch is then the
-        // only toggle target.
-        null
-    }
-    WalletCardSurface(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onToggle,
+    Surface(
+        // Same reason as FaqEntry: the sheet background and surfaceCard collapse
+        // into one flat block, so this row uses the elevated tone.
+        modifier = Modifier
+            .fillMaxWidth()
+            .sizeIn(minHeight = 48.dp),
+        shape = RoundedCornerShape(QingRadiusTokens.radiusCard),
+        color = qingColors.surfaceElevated,
+        // Disabled while a send is in flight: no click target then, and the
+        // switch itself is the only toggle.
+        enabled = enabled,
+        onClick = { onCheckedChange(!checked) },
     ) {
         Row(
             modifier = Modifier

@@ -16,8 +16,8 @@ class HelpDraftSummaryTest {
 
     @Test
     fun `summary states exactly what the send button carries`() {
-        assertEquals("只发送你写的这段文字", helpSummaryLine(false, true))
-        assertEquals("只发送你写的这段文字", helpSummaryLine(false, false))
+        assertEquals("只发送你写的文字和机型信息", helpSummaryLine(false, true))
+        assertEquals("只发送你写的文字和机型信息", helpSummaryLine(false, false))
         assertEquals("发送：诊断日志 + 原始文本（未脱敏）", helpSummaryLine(true, true))
         assertEquals("发送：诊断日志（只含处理步骤与结论）", helpSummaryLine(true, false))
     }

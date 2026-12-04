@@ -1644,14 +1644,14 @@ internal object EnglishUiText {
         "同时发送诊断日志" to "Also send diagnostic logs",
         "帮助定位问题；只在你点发送时才上传" to
             "Helps us find the cause; uploaded only when you send",
-        "只发送你写的这段文字" to "Sending only the text you wrote",
+        "只发送你写的文字和机型信息" to "Sending only your text and device model",
         "发送：诊断日志 + 原始文本（未脱敏）" to
             "Sending: diagnostic log with original text (unredacted)",
         "发送：诊断日志（只含处理步骤与结论）" to
             "Sending: diagnostic log, processing steps and conclusions only",
         "发送给开发者" to "Send to developer",
         "发送失败，请检查网络；也可在「账单诊断日志」里导出后自行发送" to
-            "Send failed; check your network, or export from \"Transaction diagnostic log\" and send it yourself",
+            "Send failed; check your network, or export from \"Bill diagnostics\" and send it yourself",
         "导出失败，请重试" to "Export failed; please retry",
         "自动记账突然不记了" to "Auto-booking suddenly stopped",
         "更新到 1.48.9 或更高；这一版修了识别卡住一次就整体停摆的问题。还不行就看通知使用权是否被关。" to
