@@ -1632,32 +1632,27 @@ internal object EnglishUiText {
         "原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。" to
             "Original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted): included by default; you can turn it off before sending.",
         "帮助与反馈" to "Help & feedback",
-        "常见问题、发送反馈与导出诊断日志" to "FAQ, send feedback and export diagnostics",
+        "查看常见问题、给我们反馈" to "Browse FAQs and send us feedback",
         "常见问题" to "FAQ",
-        "诊断" to "Diagnostics",
         "搜索问题" to "Search questions",
         "没有匹配的问题" to "No matching questions",
         "没解决？写反馈" to "Not solved? Send feedback",
-        "发送反馈" to "Send feedback",
-        "附带诊断日志" to "Attach diagnostic logs",
-        "默认开启；诊断日志只在本机生成，发送时才上传" to
-            "On by default. Diagnostic logs are generated on this device and uploaded only when you send.",
-        "不附带诊断日志" to "No diagnostic logs attached",
-        "含原始文本（未脱敏）；不含截图" to "Includes original text (unredacted); no screenshots",
-        "不含原始文本（只发处理步骤与结论）；不含截图" to
-            "No original text (processing steps and conclusions only); no screenshots",
-        "含原始文本（未脱敏）；含截图（如有）" to
-            "Includes original text (unredacted); screenshots if any",
-        "不含原始文本（只发处理步骤与结论）；含截图（如有）" to
-            "No original text (processing steps and conclusions only); screenshots if any",
-        "导出范围：" to "Export range: ",
-        "全部 7 天" to "All 7 days",
-        "更改" to "Change",
+        "说说遇到了什么" to "Tell us what happened",
+        "可以留空" to "You can leave this empty",
+        "怎么联系你" to "How can we reach you?",
+        "留邮箱或微信，方便我们回复" to "Email or WeChat, so we can reply",
+        "同时发送诊断日志" to "Also send diagnostic logs",
+        "帮助定位问题；只在你点发送时才上传" to
+            "Helps us find the cause; uploaded only when you send",
+        "只发送你写的文字和机型信息" to "Sending only your text and device model",
+        "发送：诊断日志 + 原始文本（未脱敏）" to
+            "Sending: diagnostic log with original text (unredacted)",
+        "发送：诊断日志（只含处理步骤与结论）" to
+            "Sending: diagnostic log, processing steps and conclusions only",
+        "发送给开发者" to "Send to developer",
+        "发送失败，请检查网络；也可在「账单诊断日志」里导出后自行发送" to
+            "Send failed; check your network, or export from \"Bill diagnostics\" and send it yourself",
         "导出失败，请重试" to "Export failed; please retry",
-        "反馈只带版本与机型，不含账本内容。" to
-            "Feedback carries only the version and device model, never ledger content.",
-        "本地分享会把日志文件（含截图）交给你自己的邮件或 GitHub，不经过我们的服务器。" to
-            "Local share hands the log file (with screenshots) to your own email or GitHub; it never passes through our server.",
         "自动记账突然不记了" to "Auto-booking suddenly stopped",
         "更新到 1.48.9 或更高；这一版修了识别卡住一次就整体停摆的问题。还不行就看通知使用权是否被关。" to
             "Update to 1.48.9 or later; that version fixed recognition getting stuck once and stalling everything after it. If it still happens, check whether notification access was turned off.",

@@ -445,7 +445,7 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             SettingsRowTitle(tr("帮助与反馈"))
-                            SettingsRowSubtitle(tr("常见问题、发送反馈与导出诊断日志"))
+                            SettingsRowSubtitle(tr("查看常见问题、给我们反馈"))
                         }
                         Icon(
                             Icons.Filled.KeyboardArrowRight,

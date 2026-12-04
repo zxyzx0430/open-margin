@@ -9,18 +9,17 @@ import org.junit.Test
 
 /**
  * The drawer's summary line is derived, never stored: one draft, one sentence,
- * and the payload the buttons build from the same draft. These assertions pin the
- * exact wording the copy review approved.
+ * and the payload the send button builds from the same draft. These assertions
+ * pin the exact wording the copy review approved.
  */
 class HelpDraftSummaryTest {
 
     @Test
-    fun `summary states raw text state and the screenshot difference per action`() {
-        assertEquals("含原始文本（未脱敏）；不含截图", helpSummaryLine(true, true))
-        assertEquals("不含原始文本（只发处理步骤与结论）；不含截图", helpSummaryLine(true, false))
-        assertEquals("不附带诊断日志", helpSummaryLine(false, true))
-        assertEquals("含原始文本（未脱敏）；含截图（如有）", helpSummaryLine(true, true, forShare = true))
-        assertEquals("不含原始文本（只发处理步骤与结论）；含截图（如有）", helpSummaryLine(true, false, forShare = true))
+    fun `summary states exactly what the send button carries`() {
+        assertEquals("只发送你写的文字和机型信息", helpSummaryLine(false, true))
+        assertEquals("只发送你写的文字和机型信息", helpSummaryLine(false, false))
+        assertEquals("发送：诊断日志 + 原始文本（未脱敏）", helpSummaryLine(true, true))
+        assertEquals("发送：诊断日志（只含处理步骤与结论）", helpSummaryLine(true, false))
     }
 
     @Test
@@ -47,8 +46,8 @@ class HelpDraftSummaryTest {
         val line = RawTextPolicy.LINE
         assertTrue(RawTextPolicy.UPLOAD_POLICY_PARAGRAPH.contains(line))
         assertTrue(RawTextPolicy.ABOUT_PRIVACY_PARAGRAPH.contains(line))
-        // The drawer renders the constant itself for both feedback and
-        // diagnostics, so a mismatch there would be a compile-time reference.
+        // The drawer renders the constant itself for feedback, so a mismatch
+        // there would be a compile-time reference.
         assertEquals(
             "原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。",
             line,
