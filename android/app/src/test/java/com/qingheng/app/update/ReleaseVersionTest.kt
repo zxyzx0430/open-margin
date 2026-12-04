@@ -69,38 +69,38 @@ class ReleaseVersionTest {
     }
 
     @Test fun serverOnlyReleaseWithoutApkMustStillAppear() {
-        val current = ReleaseVersion.parse(UpdateVersionPolicy.CURRENT_TAG)!!
+        val current = currentRelease()
         val releases = listOf(
-            release("v1.49-rc.1", true, false, UpdateComponentScope.SERVER_ONLY),
-            release("v1.49-rc.2", true, false, UpdateComponentScope.ANDROID_ONLY),
+            release(futureRc(1), true, false, UpdateComponentScope.SERVER_ONLY),
+            release(futureRc(2), true, false, UpdateComponentScope.ANDROID_ONLY),
         )
         val latest = UpdateVersionPolicy.latestNewer(releases, current, true)
-        assertEquals("v1.49-rc.1", latest?.tag)
+        assertEquals(futureRc(1), latest?.tag)
         assertEquals(UpdateComponentScope.SERVER_ONLY, latest?.componentScope)
         assertNull(UpdateVersionPolicy.latestNewer(releases, current, false))
     }
 
     @Test fun appOrBothReleaseRequiresSignedApkAndOldBuildCannotBeSuggested() {
-        val current = ReleaseVersion.parse(UpdateVersionPolicy.CURRENT_TAG)!!
+        val current = currentRelease()
         val releases = listOf(
             release("v1.1.3", false),
             release("v1.2.0-rc.5", true),
-            release("v1.49-rc.1", true, false, UpdateComponentScope.BOTH),
-            release("v1.49-rc.2", true, true, UpdateComponentScope.BOTH),
+            release(futureRc(1), true, false, UpdateComponentScope.BOTH),
+            release(futureRc(2), true, true, UpdateComponentScope.BOTH),
         )
-        assertEquals("v1.49-rc.2",
+        assertEquals(futureRc(2),
             UpdateVersionPolicy.latestNewer(releases, current, true)?.tag)
         assertNull(UpdateVersionPolicy.latestNewer(releases, current, false))
-        assertEquals("v1.49",
+        assertEquals(futureStable(),
             UpdateVersionPolicy.latestNewer(
-                releases + release("v1.49", false, true, UpdateComponentScope.ANDROID_ONLY),
+                releases + release(futureStable(), false, true, UpdateComponentScope.ANDROID_ONLY),
                 current, false
             )?.tag)
     }
 
     @Test fun legacyUnmarkedReleaseCanBeFoundButScopeMustStayUnknown() {
-        val current = ReleaseVersion.parse(UpdateVersionPolicy.CURRENT_TAG)!!
-        val candidate = release("v1.49-rc.1", true, true)
+        val current = currentRelease()
+        val candidate = release(futureRc(1), true, true)
         assertEquals(UpdateComponentScope.UNSPECIFIED,
             UpdateVersionPolicy.latestNewer(listOf(candidate), current, true)?.componentScope)
         assertNull(UpdateVersionPolicy.latestNewer(
@@ -108,21 +108,21 @@ class ReleaseVersionTest {
     }
 
     @Test fun androidAndServerReleasesCombineIntoBothAcrossMultipleTags() {
-        val current = ReleaseVersion.parse(UpdateVersionPolicy.CURRENT_TAG)!!
+        val current = currentRelease()
         val announcements = listOf(
-            release("v1.49-rc.1", true, true, UpdateComponentScope.ANDROID_ONLY),
-            release("v1.49-rc.2", true, false, UpdateComponentScope.SERVER_ONLY),
+            release(futureRc(1), true, true, UpdateComponentScope.ANDROID_ONLY),
+            release(futureRc(2), true, false, UpdateComponentScope.SERVER_ONLY),
         )
         val result = UpdateVersionPolicy.latestNewer(announcements, current, true)
-        assertEquals("v1.49-rc.2", result?.tag)
+        assertEquals(futureRc(2), result?.tag)
         assertEquals(UpdateComponentScope.BOTH, result?.componentScope)
     }
 
     @Test fun unknownLegacyScopePreventsOverconfidentComponentAdvice() {
-        val current = ReleaseVersion.parse(UpdateVersionPolicy.CURRENT_TAG)!!
+        val current = currentRelease()
         val announcements = listOf(
-            release("v1.49-rc.1", true, true, UpdateComponentScope.ANDROID_ONLY),
-            release("v1.49-rc.2", true, true, UpdateComponentScope.UNSPECIFIED),
+            release(futureRc(1), true, true, UpdateComponentScope.ANDROID_ONLY),
+            release(futureRc(2), true, true, UpdateComponentScope.UNSPECIFIED),
         )
         assertEquals(UpdateComponentScope.UNSPECIFIED,
             UpdateVersionPolicy.latestNewer(announcements, current, true)?.componentScope)
@@ -134,6 +134,20 @@ class ReleaseVersionTest {
         assertFalse(UpdateVersionPolicy.isSignedApkName("app-release-unsigned.apk"))
         assertFalse(UpdateVersionPolicy.isSignedApkName("finance-server.zip"))
     }
+
+    // 「比当前版本新」的样本必须随版本号走，不能写死。写死过一次（v1.49），
+    // 版本号一提到 1.49.0 这批用例就集体失效，而且失效原因看起来像功能坏了。
+    private fun currentRelease(): ReleaseVersion =
+        ReleaseVersion.parse(UpdateVersionPolicy.CURRENT_TAG)!!
+
+    private fun futureMinorTag(): String {
+        val current = currentRelease()
+        return "v${current.major}.${current.minor + 1}"
+    }
+
+    private fun futureRc(n: Int): String = "${futureMinorTag()}-rc.$n"
+
+    private fun futureStable(): String = futureMinorTag()
 
     private fun release(
         tag: String,
