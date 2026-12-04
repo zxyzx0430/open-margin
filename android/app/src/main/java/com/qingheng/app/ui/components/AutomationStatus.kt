@@ -30,15 +30,12 @@ object AutomationStatus {
 
     /**
      * Same read-and-parse as the page-recognition monitor, never a second
-     * parser. A read failure falls back to the last state actually observed;
-     * with no observation at all the answer is UNKNOWN, which displays as
-     * "checking" and never as enabled.
+     * parser. A read failure is UNKNOWN, which displays as "checking" and
+     * never as enabled: the last observed state is kept for the history card,
+     * but it is not evidence of what the setting says now.
      */
     fun pageRecognitionState(context: Context): PageRecognitionState =
-        PageRecognitionStatusPolicy.resolveState(
-            label = PageRecognitionStatusMonitor.readState(context),
-            lastKnownState = PageRecognitionStatusMonitor.snapshot(context).state,
-        )
+        PageRecognitionStatusPolicy.resolveState(PageRecognitionStatusMonitor.readState(context))
 
     /**
      * Required-capability checks treat UNKNOWN as not missing — an unreadable

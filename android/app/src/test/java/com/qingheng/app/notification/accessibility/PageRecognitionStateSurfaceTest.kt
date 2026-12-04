@@ -1,5 +1,6 @@
 package com.qingheng.app.notification.accessibility
 
+import com.qingheng.app.data.diagnostics.ServiceSettingLabel
 import com.qingheng.app.ui.components.AutomationStatus
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -57,6 +58,53 @@ class PageRecognitionStateSurfaceTest {
     }
 
     @Test
+    fun aThrowingReadStillRendersCheckingWithAConnectedHistory() {
+        // A prior successful observation is kept for the history card, but the
+        // display no longer falls back to it: CONNECTED in the past does not
+        // turn a failed read into "enabled".
+        val history = PageRecognitionStatusPolicy.decide(
+            persisted = PageRecognitionStatusPolicy.Persisted(
+                lastState = AccessibilityConnectionState.CONNECTED,
+                lastOffAtMs = 0L,
+                lastOffLabel = "",
+                offNotified = false,
+                lastUpdateTime = 100L,
+            ),
+            reading = PageRecognitionStatusPolicy.Reading(
+                label = ServiceSettingLabel.UNREADABLE,
+                lastUpdateTime = 100L,
+            ),
+            nowMs = 1_800_100_000_000L,
+        )
+        assertEquals(AccessibilityConnectionState.CONNECTED, history.persisted.lastState)
+
+        val state = resolve(
+            PageRecognitionStatusMonitor.readStateFrom(
+                read = { throw IllegalStateException("provider unavailable") },
+                expectedComponent = component,
+            ),
+        )
+        assertEquals(PageRecognitionState.UNKNOWN, state)
+        assertEquals("正在确认", AutomationStatus.pageRecognitionStatusText(state) { it })
+    }
+
+    @Test
+    fun theDisplayResolutionDoesNotConsultTheLastObservedState() {
+        val status = findSource("ui/components/AutomationStatus.kt").readText()
+        val resolver = status
+            .substringAfter("fun pageRecognitionState(")
+            .substringBefore("fun pageRecognitionMissing(")
+        assertFalse(
+            "pageRecognitionState must resolve from the current read only, not snapshot()",
+            resolver.contains("snapshot("),
+        )
+        assertTrue(
+            "pageRecognitionState must still resolve from readState()",
+            resolver.contains("PageRecognitionStatusMonitor.readState(context)"),
+        )
+    }
+
+    @Test
     fun everySurfaceUsesTheSameResolutionAndRenderer() {
         val settings = findSource("ui/screen/settings/SettingsScreen.kt").readText()
         assertTrue(
@@ -106,7 +154,7 @@ class PageRecognitionStateSurfaceTest {
     }
 
     private fun resolve(label: String): PageRecognitionState =
-        PageRecognitionStatusPolicy.resolveState(label, lastKnownState = null)
+        PageRecognitionStatusPolicy.resolveState(label)
 
     private fun findSource(relative: String): File =
         sourceRoot().resolve(relative).also {

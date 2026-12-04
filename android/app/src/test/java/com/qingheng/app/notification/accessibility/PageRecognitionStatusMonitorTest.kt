@@ -201,45 +201,58 @@ class PageRecognitionStatusMonitorTest {
     }
 
     @Test
-    fun `a readable read wins over the last known state`() {
+    fun `a readable read answers directly`() {
         assertEquals(
             PageRecognitionState.ENABLED,
-            PageRecognitionStatusPolicy.resolveState(
-                ServiceSettingLabel.STILL_ENABLED,
-                AccessibilityConnectionState.PERMISSION_OFF,
-            ),
+            PageRecognitionStatusPolicy.resolveState(ServiceSettingLabel.STILL_ENABLED),
         )
         assertEquals(
             PageRecognitionState.DISABLED,
-            PageRecognitionStatusPolicy.resolveState(
-                ServiceSettingLabel.NO_LONGER_ENABLED,
-                AccessibilityConnectionState.CONNECTED,
-            ),
+            PageRecognitionStatusPolicy.resolveState(ServiceSettingLabel.NO_LONGER_ENABLED),
         )
     }
 
     @Test
-    fun `a failed read resolves to the last known state and otherwise to unknown`() {
-        assertEquals(
-            PageRecognitionState.ENABLED,
-            PageRecognitionStatusPolicy.resolveState(
-                ServiceSettingLabel.UNREADABLE,
-                AccessibilityConnectionState.CONNECTED,
+    fun `a failed read neither overwrites the last state nor resolves to it`() {
+        val histories = listOf(
+            persisted(state = AccessibilityConnectionState.CONNECTED),
+            persisted(
+                state = AccessibilityConnectionState.PERMISSION_OFF,
+                lastOffAtMs = now - 60_000L,
+                lastOffLabel = ServiceSettingLabel.NO_LONGER_ENABLED,
+                offNotified = true,
             ),
+            persisted(state = null, lastUpdateTime = 0L),
         )
-        assertEquals(
-            PageRecognitionState.DISABLED,
-            PageRecognitionStatusPolicy.resolveState(
-                ServiceSettingLabel.UNREADABLE,
-                AccessibilityConnectionState.PERMISSION_OFF,
-            ),
-        )
-        // No observation has ever succeeded: do not claim enabled and do not
-        // raise a warning the user could never clear.
-        assertEquals(
-            PageRecognitionState.UNKNOWN,
-            PageRecognitionStatusPolicy.resolveState(ServiceSettingLabel.UNREADABLE, null),
-        )
+
+        histories.forEach { before ->
+            val outcome = PageRecognitionStatusPolicy.decide(
+                persisted = before,
+                reading = reading(label = ServiceSettingLabel.UNREADABLE),
+                nowMs = now,
+            )
+
+            // The observation survives a read that saw nothing: lastState,
+            // the close time and the alerted marker must not be overwritten.
+            assertEquals(
+                "lastState must survive a failed read: history=${before.lastState}",
+                before.lastState,
+                outcome.persisted.lastState,
+            )
+            assertEquals(before.lastOffAtMs, outcome.persisted.lastOffAtMs)
+            assertEquals(before.offNotified, outcome.persisted.offNotified)
+            assertFalse(outcome.shouldNotify)
+            assertFalse(outcome.shouldPrompt)
+
+            // The last observation is no longer used for display: an
+            // unreadable read is UNKNOWN whether history says connected, off,
+            // or nothing at all.
+            assertEquals(
+                "unreadable with history=${before.lastState}",
+                PageRecognitionState.UNKNOWN,
+                PageRecognitionStatusPolicy.resolveState(ServiceSettingLabel.UNREADABLE),
+            )
+        }
     }
 
     @Test
@@ -247,7 +260,7 @@ class PageRecognitionStatusMonitorTest {
         val label = PageRecognitionStatusMonitor.readStateFrom({ null }, component)
 
         assertEquals(ServiceSettingLabel.NO_LONGER_ENABLED, label)
-        val state = PageRecognitionStatusPolicy.resolveState(label, null)
+        val state = PageRecognitionStatusPolicy.resolveState(label)
         assertEquals(PageRecognitionState.DISABLED, state)
         assertTrue(AutomationStatus.pageRecognitionMissing(state))
         assertEquals("未开启", AutomationStatus.pageRecognitionStatusText(state) { it })
@@ -267,7 +280,7 @@ class PageRecognitionStatusMonitorTest {
         val label = PageRecognitionStatusMonitor.readStateFrom({ "" }, component)
 
         assertEquals(ServiceSettingLabel.NO_LONGER_ENABLED, label)
-        val state = PageRecognitionStatusPolicy.resolveState(label, null)
+        val state = PageRecognitionStatusPolicy.resolveState(label)
         assertEquals(PageRecognitionState.DISABLED, state)
         assertTrue(AutomationStatus.pageRecognitionMissing(state))
         assertEquals("未开启", AutomationStatus.pageRecognitionStatusText(state) { it })
@@ -288,7 +301,7 @@ class PageRecognitionStatusMonitorTest {
         )
 
         assertEquals(ServiceSettingLabel.UNREADABLE, label)
-        val state = PageRecognitionStatusPolicy.resolveState(label, null)
+        val state = PageRecognitionStatusPolicy.resolveState(label)
         assertEquals(PageRecognitionState.UNKNOWN, state)
         assertFalse(AutomationStatus.pageRecognitionMissing(state))
         assertEquals("正在确认", AutomationStatus.pageRecognitionStatusText(state) { it })

@@ -191,21 +191,14 @@ internal object PageRecognitionStatusPolicy {
 
     /**
      * What display surfaces may say. A readable read answers directly; an
-     * unreadable one falls back to the last state actually observed. With no
-     * observation at all the answer is [PageRecognitionState.UNKNOWN] — never
-     * a fabricated "enabled".
+     * unreadable one is [PageRecognitionState.UNKNOWN] — a failed read is no
+     * evidence of the last observed state, so it must never render as enabled
+     * (or disabled) on the strength of history alone.
      */
-    fun resolveState(
-        label: String,
-        lastKnownState: AccessibilityConnectionState?,
-    ): PageRecognitionState = when (observedState(label)) {
+    fun resolveState(label: String): PageRecognitionState = when (observedState(label)) {
         AccessibilityConnectionState.CONNECTED -> PageRecognitionState.ENABLED
         AccessibilityConnectionState.PERMISSION_OFF -> PageRecognitionState.DISABLED
-        else -> when (lastKnownState) {
-            AccessibilityConnectionState.CONNECTED -> PageRecognitionState.ENABLED
-            AccessibilityConnectionState.PERMISSION_OFF -> PageRecognitionState.DISABLED
-            else -> PageRecognitionState.UNKNOWN
-        }
+        else -> PageRecognitionState.UNKNOWN
     }
 
     fun decide(
