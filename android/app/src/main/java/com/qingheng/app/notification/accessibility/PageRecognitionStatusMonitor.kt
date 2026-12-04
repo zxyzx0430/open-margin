@@ -208,7 +208,7 @@ internal object PageRecognitionStatusPolicy {
     ): Outcome {
         // A read that could not tell us anything observed nothing. Do not write
         // lastState, the close time/label or any marker: a failure must leave
-        // the last real observation intact so the fallback keeps a baseline.
+        // the last real observation intact.
         val current = observedState(reading.label)
             ?: return Outcome(
                 persisted = persisted,
