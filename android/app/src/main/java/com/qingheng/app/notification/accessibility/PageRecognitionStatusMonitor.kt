@@ -70,25 +70,35 @@ internal object PageRecognitionStatusMonitor {
         }
 
     private fun read(context: Context): PageRecognitionStatusPolicy.Reading {
+        val label = readState(context)
+        val lastUpdateTime = runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        }.getOrDefault(0L)
+        return PageRecognitionStatusPolicy.Reading(
+            label = label,
+            lastUpdateTime = lastUpdateTime,
+        )
+    }
+
+    /**
+     * The only reader of the enabled-services setting. Both the monitor and the
+     * live status surfaces use it, so they can never disagree about the raw read
+     * or parse it with two different splitters.
+     */
+    fun readState(context: Context): String {
         val raw = runCatching {
             Settings.Secure.getString(
                 context.contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
             )
         }.getOrNull()
-        val label = ServiceSettingLabel.fromEnabledList(
-            raw,
-            ComponentName(context, SelectToSpeakService::class.java).flattenToString(),
-        )
-        val lastUpdateTime = runCatching {
-            @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
-        }.getOrDefault(0L)
-        return PageRecognitionStatusPolicy.Reading(
-            enabled = label == ServiceSettingLabel.STILL_ENABLED,
-            label = label,
-            lastUpdateTime = lastUpdateTime,
-        )
+        return runCatching {
+            ServiceSettingLabel.fromEnabledList(
+                raw,
+                ComponentName(context, SelectToSpeakService::class.java).flattenToString(),
+            )
+        }.getOrDefault(ServiceSettingLabel.UNREADABLE)
     }
 
     private fun snapshotOf(persisted: PageRecognitionStatusPolicy.Persisted): Snapshot =
@@ -125,7 +135,6 @@ internal object PageRecognitionStatusPolicy {
     )
 
     data class Reading(
-        val enabled: Boolean,
         val label: String,
         val lastUpdateTime: Long,
     )
@@ -165,16 +174,47 @@ internal object PageRecognitionStatusPolicy {
             .apply()
     }
 
+    /**
+     * What one successful read saw, or null when the read could not tell us.
+     * An unreadable list is not a state: it only means we did not observe.
+     */
+    fun observedState(label: String): AccessibilityConnectionState? = when (label) {
+        ServiceSettingLabel.STILL_ENABLED -> AccessibilityConnectionState.CONNECTED
+        ServiceSettingLabel.NO_LONGER_ENABLED -> AccessibilityConnectionState.PERMISSION_OFF
+        else -> null
+    }
+
+    /**
+     * Live enabled/disabled answer for display surfaces. A failed read falls
+     * back to the last state actually observed; with no observation at all it
+     * answers "enabled" so an unreadable setting cannot raise a warning the user
+     * can never clear (the same direction as isIgnoringBatteryOptimizations,
+     * but this is an unreadable read, not a confirmed off state).
+     */
+    fun resolvedEnabled(
+        label: String,
+        lastKnownState: AccessibilityConnectionState?,
+    ): Boolean = when (observedState(label)) {
+        AccessibilityConnectionState.CONNECTED -> true
+        AccessibilityConnectionState.PERMISSION_OFF -> false
+        else -> lastKnownState != AccessibilityConnectionState.PERMISSION_OFF
+    }
+
     fun decide(
         persisted: Persisted,
         reading: Reading,
         nowMs: Long,
     ): Outcome {
-        val current = if (reading.enabled) {
-            AccessibilityConnectionState.CONNECTED
-        } else {
-            AccessibilityConnectionState.PERMISSION_OFF
-        }
+        // A read that could not tell us anything observed nothing. Do not write
+        // lastState, the close time/label or any marker: a failure must leave
+        // the last real observation intact so the fallback keeps a baseline.
+        val current = observedState(reading.label)
+            ?: return Outcome(
+                persisted = persisted,
+                event = PageRecognitionStatusEvent.NONE,
+                shouldNotify = false,
+                shouldPrompt = false,
+            )
         val firstObservation = persisted.lastState == null
         val turnedOff = persisted.lastState == AccessibilityConnectionState.CONNECTED &&
             current == AccessibilityConnectionState.PERMISSION_OFF

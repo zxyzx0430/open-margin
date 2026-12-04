@@ -3,6 +3,7 @@ package com.qingheng.app.notification.accessibility
 import com.qingheng.app.data.diagnostics.ServiceSettingLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,15 +28,9 @@ class PageRecognitionStatusMonitorTest {
     )
 
     private fun reading(
-        enabled: Boolean,
-        label: String = if (enabled) {
-            ServiceSettingLabel.STILL_ENABLED
-        } else {
-            ServiceSettingLabel.NO_LONGER_ENABLED
-        },
+        label: String = ServiceSettingLabel.STILL_ENABLED,
         lastUpdateTime: Long = 100L,
     ) = PageRecognitionStatusPolicy.Reading(
-        enabled = enabled,
         label = label,
         lastUpdateTime = lastUpdateTime,
     )
@@ -44,7 +39,10 @@ class PageRecognitionStatusMonitorTest {
     fun `a first observation while off never notifies but prompts at startup`() {
         val outcome = PageRecognitionStatusPolicy.decide(
             persisted = persisted(state = null, lastUpdateTime = 0L),
-            reading = reading(enabled = false, lastUpdateTime = 500L),
+            reading = reading(
+                label = ServiceSettingLabel.NO_LONGER_ENABLED,
+                lastUpdateTime = 500L,
+            ),
             nowMs = now,
         )
 
@@ -59,7 +57,10 @@ class PageRecognitionStatusMonitorTest {
 
         val next = PageRecognitionStatusPolicy.decide(
             persisted = outcome.persisted,
-            reading = reading(enabled = false, lastUpdateTime = 500L),
+            reading = reading(
+                label = ServiceSettingLabel.NO_LONGER_ENABLED,
+                lastUpdateTime = 500L,
+            ),
             nowMs = now + 1_000L,
         )
         assertEquals(PageRecognitionStatusEvent.NONE, next.event)
@@ -72,7 +73,7 @@ class PageRecognitionStatusMonitorTest {
     fun `connected to off records the read label and alerts`() {
         val outcome = PageRecognitionStatusPolicy.decide(
             persisted = persisted(),
-            reading = reading(enabled = false),
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
             nowMs = now,
         )
 
@@ -88,7 +89,7 @@ class PageRecognitionStatusMonitorTest {
     fun `the worker alert and the startup prompt share one alerted marker`() {
         val transition = PageRecognitionStatusPolicy.decide(
             persisted = persisted(),
-            reading = reading(enabled = false),
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
             nowMs = now,
         )
         assertTrue(transition.shouldNotify)
@@ -97,7 +98,7 @@ class PageRecognitionStatusMonitorTest {
         val alerted = transition.persisted.copy(offNotified = true)
         val afterAlert = PageRecognitionStatusPolicy.decide(
             persisted = alerted,
-            reading = reading(enabled = false),
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
             nowMs = now + 1_000L,
         )
         assertFalse(afterAlert.shouldNotify)
@@ -105,22 +106,134 @@ class PageRecognitionStatusMonitorTest {
     }
 
     @Test
-    fun `an unreadable read is recorded as a close with the unreadable label`() {
+    fun `an unreadable first observation does not prompt and writes nothing`() {
         val outcome = PageRecognitionStatusPolicy.decide(
-            persisted = persisted(),
-            reading = reading(enabled = false, label = ServiceSettingLabel.UNREADABLE),
+            persisted = persisted(state = null, lastUpdateTime = 0L),
+            reading = reading(label = ServiceSettingLabel.UNREADABLE, lastUpdateTime = 500L),
             nowMs = now,
         )
 
-        assertEquals(PageRecognitionStatusEvent.TURNED_OFF, outcome.event)
-        assertEquals(ServiceSettingLabel.UNREADABLE, outcome.persisted.lastOffLabel)
+        assertEquals(PageRecognitionStatusEvent.NONE, outcome.event)
+        assertFalse(outcome.shouldNotify)
+        assertFalse(outcome.shouldPrompt)
+        assertNull(outcome.persisted.lastState)
+        assertEquals(0L, outcome.persisted.lastOffAtMs)
+        assertEquals("", outcome.persisted.lastOffLabel)
+        assertFalse(outcome.persisted.offNotified)
+        // The update watermark is not consumed by a read that saw nothing.
+        assertEquals(0L, outcome.persisted.lastUpdateTime)
+    }
+
+    @Test
+    fun `a read failure leaves lastState, lastOffAt and offNotified unchanged`() {
+        val before = persisted(
+            state = AccessibilityConnectionState.CONNECTED,
+            lastOffAtMs = now - 60_000L,
+            lastOffLabel = ServiceSettingLabel.NO_LONGER_ENABLED,
+            offNotified = true,
+            lastUpdateTime = 100L,
+        )
+        val outcome = PageRecognitionStatusPolicy.decide(
+            persisted = before,
+            reading = reading(label = ServiceSettingLabel.UNREADABLE, lastUpdateTime = 200L),
+            nowMs = now,
+        )
+
+        assertEquals(PageRecognitionStatusEvent.NONE, outcome.event)
+        assertFalse(outcome.shouldNotify)
+        assertFalse(outcome.shouldPrompt)
+        // These three are the fallback baseline; a failed read must not touch
+        // any of them, or the two display surfaces start disagreeing again.
+        assertEquals(before.lastState, outcome.persisted.lastState)
+        assertEquals(before.lastOffAtMs, outcome.persisted.lastOffAtMs)
+        assertEquals(before.offNotified, outcome.persisted.offNotified)
+        assertEquals(before.lastOffLabel, outcome.persisted.lastOffLabel)
+        assertEquals(before.lastUpdateTime, outcome.persisted.lastUpdateTime)
+    }
+
+    @Test
+    fun `a read failure between two good reads does not fake a transition`() {
+        val connected = persisted(
+            state = AccessibilityConnectionState.CONNECTED,
+            offNotified = false,
+        )
+        val failed = PageRecognitionStatusPolicy.decide(
+            persisted = connected,
+            reading = reading(label = ServiceSettingLabel.UNREADABLE),
+            nowMs = now,
+        )
+        val recovered = PageRecognitionStatusPolicy.decide(
+            persisted = failed.persisted,
+            reading = reading(label = ServiceSettingLabel.STILL_ENABLED),
+            nowMs = now + 1_000L,
+        )
+
+        assertEquals(PageRecognitionStatusEvent.NONE, recovered.event)
+        assertEquals(AccessibilityConnectionState.CONNECTED, recovered.persisted.lastState)
+        assertFalse(recovered.shouldNotify)
+        assertFalse(recovered.shouldPrompt)
+        // A fake turnedOn would have cleared the markers; nothing was observed
+        // in between, so they must survive.
+        assertFalse(recovered.persisted.offNotified)
+    }
+
+    @Test
+    fun `a good read after a first failure stores the state`() {
+        val first = PageRecognitionStatusPolicy.decide(
+            persisted = persisted(state = null, lastUpdateTime = 0L),
+            reading = reading(label = ServiceSettingLabel.UNREADABLE),
+            nowMs = now,
+        )
+        assertNull(first.persisted.lastState)
+
+        val second = PageRecognitionStatusPolicy.decide(
+            persisted = first.persisted,
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
+            nowMs = now + 1_000L,
+        )
+        // The failure must not leave a permanent gap: the next success writes
+        // the first real observation and gets the startup prompt.
+        assertEquals(AccessibilityConnectionState.PERMISSION_OFF, second.persisted.lastState)
+        assertFalse(second.shouldNotify)
+        assertTrue(second.shouldPrompt)
+    }
+
+    @Test
+    fun `a failed read resolves to the last known state`() {
+        assertTrue(
+            PageRecognitionStatusPolicy.resolvedEnabled(
+                ServiceSettingLabel.UNREADABLE,
+                AccessibilityConnectionState.CONNECTED,
+            )
+        )
+        assertFalse(
+            PageRecognitionStatusPolicy.resolvedEnabled(
+                ServiceSettingLabel.UNREADABLE,
+                AccessibilityConnectionState.PERMISSION_OFF,
+            )
+        )
+        // No observation has ever succeeded: do not raise a warning that the
+        // user could never clear.
+        assertTrue(PageRecognitionStatusPolicy.resolvedEnabled(ServiceSettingLabel.UNREADABLE, null))
+        assertTrue(
+            PageRecognitionStatusPolicy.resolvedEnabled(
+                ServiceSettingLabel.STILL_ENABLED,
+                AccessibilityConnectionState.PERMISSION_OFF,
+            )
+        )
+        assertFalse(
+            PageRecognitionStatusPolicy.resolvedEnabled(
+                ServiceSettingLabel.NO_LONGER_ENABLED,
+                AccessibilityConnectionState.CONNECTED,
+            )
+        )
     }
 
     @Test
     fun `a user initiated close is recorded but does not alert`() {
         val outcome = PageRecognitionStatusPolicy.decide(
             persisted = persisted(userInitiatedOff = true),
-            reading = reading(enabled = false),
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
             nowMs = now,
         )
 
@@ -141,7 +254,7 @@ class PageRecognitionStatusMonitorTest {
         )
         val repeat = PageRecognitionStatusPolicy.decide(
             persisted = off,
-            reading = reading(enabled = false),
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
             nowMs = now,
         )
         assertFalse(repeat.shouldNotify)
@@ -149,7 +262,7 @@ class PageRecognitionStatusMonitorTest {
 
         val backOn = PageRecognitionStatusPolicy.decide(
             persisted = repeat.persisted,
-            reading = reading(enabled = true),
+            reading = reading(),
             nowMs = now,
         )
         assertFalse(backOn.persisted.offNotified)
@@ -159,7 +272,7 @@ class PageRecognitionStatusMonitorTest {
 
         val offAgain = PageRecognitionStatusPolicy.decide(
             persisted = backOn.persisted,
-            reading = reading(enabled = false),
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED),
             nowMs = now + 1_000L,
         )
         assertEquals(PageRecognitionStatusEvent.TURNED_OFF, offAgain.event)
@@ -177,7 +290,7 @@ class PageRecognitionStatusMonitorTest {
         )
         val update = PageRecognitionStatusPolicy.decide(
             persisted = beforeUpdate,
-            reading = reading(enabled = false, lastUpdateTime = 200L),
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED, lastUpdateTime = 200L),
             nowMs = now,
         )
         assertEquals(PageRecognitionStatusEvent.UPDATED_AND_OFF, update.event)
@@ -189,7 +302,7 @@ class PageRecognitionStatusMonitorTest {
 
         val repeat = PageRecognitionStatusPolicy.decide(
             persisted = update.persisted,
-            reading = reading(enabled = false, lastUpdateTime = 200L),
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED, lastUpdateTime = 200L),
             nowMs = now + 1_000L,
         )
         assertEquals(PageRecognitionStatusEvent.NONE, repeat.event)
@@ -201,7 +314,7 @@ class PageRecognitionStatusMonitorTest {
     fun `an app update while on only moves the watermark`() {
         val outcome = PageRecognitionStatusPolicy.decide(
             persisted = persisted(lastUpdateTime = 100L),
-            reading = reading(enabled = true, lastUpdateTime = 200L),
+            reading = reading(lastUpdateTime = 200L),
             nowMs = now,
         )
 
