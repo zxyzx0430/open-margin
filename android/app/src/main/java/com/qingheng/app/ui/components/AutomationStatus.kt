@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
-import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.qingheng.app.i18n.tr
@@ -13,12 +12,12 @@ import com.qingheng.app.notification.BatteryOptimizationPolicy
 import com.qingheng.app.notification.NotificationListenerHelper
 import com.qingheng.app.notification.accessibility.AccessibilityCaptureHealth
 import com.qingheng.app.notification.accessibility.AccessibilityConnectionState
+import com.qingheng.app.notification.accessibility.PageRecognitionState
+import com.qingheng.app.notification.accessibility.PageRecognitionStatusMonitor
+import com.qingheng.app.notification.accessibility.PageRecognitionStatusPolicy
 
 /** Single source of truth for the four capabilities required by auto-tracking. */
 object AutomationStatus {
-    const val PAGE_RECOGNITION_COMPONENT =
-        "com.google.android.accessibility.selecttospeak.SelectToSpeakService"
-
     fun areNotificationsGranted(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -29,19 +28,43 @@ object AutomationStatus {
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    fun isPageRecognitionEnabled(context: Context): Boolean {
-        val expected = "${context.packageName}/$PAGE_RECOGNITION_COMPONENT"
-        val list = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-        ).orEmpty()
-        return list.split(':').any { it.equals(expected, ignoreCase = true) }
+    /**
+     * Same read-and-parse as the page-recognition monitor, never a second
+     * parser. A read failure is UNKNOWN, which displays as "checking" and
+     * never as enabled: the last observed state is kept for the history card,
+     * but it is not evidence of what the setting says now.
+     */
+    fun pageRecognitionState(context: Context): PageRecognitionState =
+        PageRecognitionStatusPolicy.resolveState(PageRecognitionStatusMonitor.readState(context))
+
+    /**
+     * Required-capability checks treat UNKNOWN as not missing — an unreadable
+     * setting is no reason to send the user to fix something that may be fine.
+     */
+    fun pageRecognitionMissing(state: PageRecognitionState): Boolean =
+        state == PageRecognitionState.DISABLED
+
+    /** The required-capability list entry, or null when the state is not missing. */
+    fun pageRecognitionMissingName(state: PageRecognitionState): String? =
+        if (pageRecognitionMissing(state)) tr("页面识别服务") else null
+
+    /**
+     * The one mapping every surface uses to render the state. UNKNOWN renders
+     * as "checking" on all of them; none may show "enabled".
+     */
+    fun pageRecognitionStatusText(
+        state: PageRecognitionState,
+        translate: (String) -> String,
+    ): String = when (state) {
+        PageRecognitionState.ENABLED -> translate("已开启")
+        PageRecognitionState.DISABLED -> translate("未开启")
+        PageRecognitionState.UNKNOWN -> translate("正在确认")
     }
 
     fun missingNames(context: Context): List<String> = buildList {
         if (!areNotificationsGranted(context)) add(tr("通知权限"))
         if (!NotificationListenerHelper.isEnabled(context)) add(tr("通知使用权"))
-        if (!isPageRecognitionEnabled(context)) add(tr("页面识别服务"))
+        pageRecognitionMissingName(pageRecognitionState(context))?.let(::add)
     }
 
     /**

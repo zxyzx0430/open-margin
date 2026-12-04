@@ -14,6 +14,26 @@ data class ServiceHealthEntry(
 )
 
 /**
+ * Disconnects observed inside the 24h window, broken down by channel.
+ *
+ * [windowComplete] is false when the oldest retained entry is newer than the
+ * window start: the shared ring buffer may already have evicted entries from
+ * inside the window, so neither 0 nor any other count can be trusted. UI code
+ * must use the nullable display* properties instead of showing a bare 0.
+ */
+data class DisconnectSummary(
+    val count: Int = 0,
+    val notificationCount: Int = 0,
+    val accessibilityCount: Int = 0,
+    val destroyedCount: Int = 0,
+    val windowComplete: Boolean = false,
+) {
+    val displayCount: Int? get() = count.takeIf { windowComplete }
+    val displayNotificationCount: Int? get() = notificationCount.takeIf { windowComplete }
+    val displayAccessibilityCount: Int? get() = accessibilityCount.takeIf { windowComplete }
+}
+
+/**
  * Lightweight persistent ring-buffer (max 80 entries, newest first) for capture
  * service lifecycle and skip/throttle telemetry that never belongs in the
  * per-bill Room diagnostic table.
@@ -23,6 +43,7 @@ data class ServiceHealthEntry(
 object ServiceHealthLog {
     const val PREFS_NAME = "service_health_log"
     private const val KEY_ENTRIES = "entries"
+    private const val KEY_CLEARED_AT = "cleared_at"
     const val MAX_ENTRIES = 80
     const val SKIP_RATE_LIMIT_MS = 10_000L
     const val DAY_MS = 24L * 60L * 60L * 1_000L
@@ -123,32 +144,99 @@ object ServiceHealthLog {
     fun disconnectCountLast24h(
         context: Context,
         nowMs: Long = System.currentTimeMillis(),
-    ): Int = countDisconnectsLast24h(entries(context), nowMs)
+    ): Int = disconnectSummaryLast24h(context, nowMs).count
 
-    internal fun countDisconnectsLast24h(
-        entries: List<ServiceHealthEntry>,
+    fun disconnectSummaryLast24h(
+        context: Context,
         nowMs: Long = System.currentTimeMillis(),
-    ): Int {
+    ): DisconnectSummary = runCatching {
+        val prefs = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        disconnectSummaryFromPrefs(prefs, nowMs)
+    }.getOrDefault(DisconnectSummary())
+
+    internal fun disconnectSummaryFromPrefs(
+        prefs: SharedPreferences,
+        nowMs: Long,
+    ): DisconnectSummary = summarizeDisconnectsLast24h(
+        entries = entriesFromPrefs(prefs),
+        clearedAtMs = prefs.getLong(KEY_CLEARED_AT, 0L),
+        nowMs = nowMs,
+    )
+
+    /**
+     * Counts [EVENT_DISCONNECTED] on every channel. [EVENT_DESTROYED] is a
+     * separate lifecycle event and never inflates the disconnect count; it is
+     * exposed only as [DisconnectSummary.destroyedCount] for diagnostics tests.
+     *
+     * [clearedAtMs] is required, never defaulted: a caller that does not pass
+     * the clear watermark produces a count that ignores the user's clear and
+     * disagrees with the export after a clear. Production code must reach this
+     * through [disconnectSummaryLast24h] / [disconnectSummaryFromPrefs]; the
+     * explicit parameter exists for tests.
+     */
+    internal fun summarizeDisconnectsLast24h(
+        entries: List<ServiceHealthEntry>,
+        clearedAtMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ): DisconnectSummary {
         val cutoff = nowMs - DAY_MS
-        return entries.count { entry ->
-            entry.occurredAtMs >= cutoff &&
-                entry.channel == CHANNEL_NOTIFICATION &&
-                entry.event == EVENT_DISCONNECTED
+        var total = 0
+        var notification = 0
+        var accessibility = 0
+        var destroyed = 0
+        for (entry in entries) {
+            if (entry.occurredAtMs < cutoff) continue
+            when (entry.event) {
+                EVENT_DISCONNECTED -> {
+                    total++
+                    when (entry.channel) {
+                        CHANNEL_NOTIFICATION -> notification++
+                        CHANNEL_ACCESSIBILITY -> accessibility++
+                    }
+                }
+                EVENT_DESTROYED -> destroyed++
+            }
         }
+        // The retained history is trustworthy from this instant onward. A buffer
+        // that never filled cannot have evicted anything; a full buffer may have,
+        // so its oldest entry is the floor; a clear removes history, so its time
+        // is the floor. One comparison keeps the rule from growing dead branches.
+        val oldest = entries.minOfOrNull { it.occurredAtMs } ?: 0L
+        val coveredFromMs = maxOf(
+            clearedAtMs,
+            if (entries.size >= MAX_ENTRIES) oldest else 0L,
+        )
+        return DisconnectSummary(
+            count = total,
+            notificationCount = notification,
+            accessibilityCount = accessibility,
+            destroyedCount = destroyed,
+            windowComplete = coveredFromMs <= cutoff,
+        )
     }
 
-    fun clear(context: Context) {
+    fun clear(context: Context, nowMs: Long = System.currentTimeMillis()) {
         runCatching {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            clearPrefs(prefs)
+            clearPrefs(prefs, nowMs)
         }
     }
 
-    internal fun clearPrefs(prefs: SharedPreferences) {
+    internal fun clearPrefs(
+        prefs: SharedPreferences,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
         runCatching {
             synchronized(lock) {
                 recentRateLimitedKeys.clear()
-                prefs.edit().remove(KEY_ENTRIES).apply()
+                // One editor: a reader must never see the entries removed while
+                // the clear watermark is still missing, which would report a
+                // complete window over history that was thrown away.
+                prefs.edit()
+                    .remove(KEY_ENTRIES)
+                    .putLong(KEY_CLEARED_AT, nowMs)
+                    .apply()
             }
         }
     }

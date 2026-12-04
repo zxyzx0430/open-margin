@@ -9,6 +9,7 @@ import com.qingheng.app.capture.screenshot.ScreenshotWatchSettings
 import com.qingheng.app.data.diagnostics.DiagnosticSummary
 import com.qingheng.app.data.diagnostics.ServiceHealthEntry
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
+import com.qingheng.app.data.diagnostics.ServiceSettingLabel
 import com.qingheng.app.data.local.entity.TransactionDiagnosticEventEntity
 import com.qingheng.app.notification.CaptureHealth
 import com.qingheng.app.notification.NotificationListenerHelper
@@ -565,14 +566,36 @@ internal object DiagnosticExportFormatter {
         val appContext = context.applicationContext
         val captureHealth = CaptureHealth.snapshot(appContext, serviceStartedAtMs = 0L)
         val accHealth = AccessibilityCaptureHealth.snapshot(appContext)
-        val disconnect24h = ServiceHealthLog.disconnectCountLast24h(appContext)
+        val serviceHealthEntries = ServiceHealthLog.entries(appContext)
+        val nowMs = System.currentTimeMillis()
+        val recent = serviceHealthEntries.filter {
+            it.occurredAtMs in (nowMs - ServiceHealthLog.DAY_MS)..nowMs
+        }
+        val disconnectSummary = ServiceHealthLog.disconnectSummaryLast24h(appContext, nowMs)
+        // Derived from the same records, never stored separately: only a read
+        // that proved the component was gone explains the disconnect. "still
+        // listed" and "could not be read" both leave the cause unexplained.
+        val unexplainedDisconnects = ServiceSettingLabel.unexplainedCount(
+            recent.filter { it.event == ServiceHealthLog.EVENT_DISCONNECTED }
+                .map { it.detail.orEmpty() },
+        )
+        val disconnectText = if (disconnectSummary.windowComplete) {
+            "${disconnectSummary.count}次（通知 ${disconnectSummary.notificationCount} · " +
+                "页面识别 ${disconnectSummary.accessibilityCount}；原因不明 $unexplainedDisconnects）"
+        } else {
+            // The retained log cannot prove the window is intact; say what is
+            // unknown instead of presenting the guess as a fact.
+            "24 小时窗口可能不完整（可能原因：缓冲区可能已淘汰过更早记录，或记录曾被清空）"
+        }
         val healthItems = listOf(
             "系统通知权限" to if (AutomationStatus.areNotificationsGranted(appContext)) "已允许" else "未允许",
             "通知使用权" to if (NotificationListenerHelper.isEnabled(appContext)) "已授权" else "未授权",
-            "页面识别服务" to if (AutomationStatus.isPageRecognitionEnabled(appContext)) "已开启" else "未开启",
+            "页面识别服务" to AutomationStatus.pageRecognitionStatusText(
+                AutomationStatus.pageRecognitionState(appContext),
+            ) { it },
             "无障碍兜底(可选)" to accHealth.state.name,
             "短信权限(可选)" to if (SmsPermissionHelper.isGranted(appContext)) "已授权" else "未开启",
-            "通知采集状态" to "${captureHealth.state.name} (reason=${captureHealth.disconnectedReason.ifBlank { "none" }}, 近24h断开=${disconnect24h}次)",
+            "通知采集状态" to "${captureHealth.state.name} (reason=${captureHealth.disconnectedReason.ifBlank { "none" }}, 近24h断开=$disconnectText)",
         )
         val batteryStatus = runCatching {
             val pm = appContext.getSystemService(PowerManager::class.java)
@@ -611,12 +634,7 @@ internal object DiagnosticExportFormatter {
                 "lastSuccess=$lastSuccessText, pendingUploads=$pendingUploads, pendingConflicts=$pendingConflicts, lastResult=$lastResult"
         }.getOrDefault("读取失败")
 
-        val serviceHealthEntries = ServiceHealthLog.entries(appContext)
         val romProfile = DeviceRomDetector.current()
-        val nowMs = System.currentTimeMillis()
-        val recent = serviceHealthEntries.filter {
-            it.occurredAtMs in (nowMs - ServiceHealthLog.DAY_MS)..nowMs
-        }
         val reconnect24h = recent.count {
             it.channel == ServiceHealthLog.CHANNEL_NOTIFICATION &&
                 it.event == ServiceHealthLog.EVENT_REBIND_REQUESTED

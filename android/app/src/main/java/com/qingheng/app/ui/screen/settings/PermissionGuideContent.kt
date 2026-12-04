@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.notification.NotificationListenerHelper
+import com.qingheng.app.notification.accessibility.PageRecognitionState
 import com.qingheng.app.rom.DeviceRomDetector
 import com.qingheng.app.rom.DeviceRomProfile
 import com.qingheng.app.rom.RomSettingsKind
@@ -57,7 +58,7 @@ internal fun PermissionGuideSheet(
     guide: PermissionGuide,
     context: Context,
     notificationEnabled: Boolean,
-    pageRecognitionEnabled: Boolean,
+    pageRecognitionState: PageRecognitionState,
     postNotificationsGranted: Boolean,
     smsGranted: Boolean,
     accessibilityConnected: Boolean,
@@ -134,12 +135,20 @@ internal fun PermissionGuideSheet(
 
         PermissionGuide.PAGE_RECOGNITION -> PermissionGuideDialog(
             title = tr("页面识别"),
-            statusText = if (pageRecognitionEnabled) tr("当前状态：已开启") else tr("当前状态：未开启"),
-            statusOk = pageRecognitionEnabled,
+            statusText = when (pageRecognitionState) {
+                PageRecognitionState.ENABLED -> tr("当前状态：已开启")
+                PageRecognitionState.DISABLED -> tr("当前状态：未开启")
+                PageRecognitionState.UNKNOWN -> tr("正在确认")
+            },
+            statusOk = pageRecognitionState == PageRecognitionState.ENABLED,
             onDismiss = onDismiss,
         ) {
             PermissionGuideAction(
-                text = if (pageRecognitionEnabled) tr("打开无障碍设置") else tr("去开启"),
+                text = if (pageRecognitionState == PageRecognitionState.DISABLED) {
+                    tr("去开启")
+                } else {
+                    tr("打开无障碍设置")
+                },
                 onClick = {
                     runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 },
@@ -244,7 +253,7 @@ internal fun PermissionGuideSheet(
                 }
                 PermissionGuideTrouble {
                     Text(
-                        text = tr("开关都开了还是漏记：部分机型会回收页面识别服务，日志里会出现「页面识别服务被系统中断」。这时回来看自启动和耗电管理是否都仍然允许。"),
+                        text = tr("开关都开了还是漏记：先确认页面识别现在是否仍然开启——部分机型上它开着也会过一段时间变成关闭。如果已经关了，重新打开；仍然开着却还漏记，再检查自启动和耗电管理是否都仍然允许。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
