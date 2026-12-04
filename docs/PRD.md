@@ -465,11 +465,13 @@ token 归类按 `DESIGN_SYSTEM.md` 的 Motion 表，代码合并后以合并结�
 | 类 | 扫描命令 | 命中总数 | 已守卫 | **未守卫** |
 |---|---|---|---|---|
 | A 裸字面量 | `grep -rnE '(^|[^A-Za-z_])tween\(\|(^|[^A-Za-z_])spring\(' <root> --include=*.kt`，剔除 `QingMotion.kt` / `QingMotionTokens.kt` / `JourneyMotion.kt` 三个定义文件 | 38 点 / 12 文件 | 24 | **13 点 / 4 文件**：`OnboardingWelcome.kt:162/167`、`RootNavigation.kt:745/746`、`CaptureReviewDialog.kt:375/376`、`StatsScreen.kt:347/348/349/350/1187/1437/1530` |
-| B 默认 spec 组件 | 扫 `AnimatedVisibility` / `AnimatedContent` / `animate*AsState` / `animateContentSize` 中**未写 spec 或未接 reduceMotion** 的调用点 | 11 点 / 7 文件（4 纯 B + 7 与 A 重叠） | — | **11 点 / 7 文件** |
+| B 默认 spec 组件 | 扫 `AnimatedVisibility` / `AnimatedContent` / `animate*AsState` / `animateContentSize` 中**未写 spec 或未接 reduceMotion** 的调用点 | 12 点 / 7 文件（5 纯 B + 7 与 A 重叠） | — | **12 点 / 7 文件** |
 | C 滚动 / animateTo | 扫 `animateScrollToItem` / `animateTo` | 4 点 | 2 | **2 点 / 2 文件**：`DailyBarChart.kt:156`、`SettingsScreen.kt:275` |
 | D 手势修饰符 | 扫 `qingPressFeedback` 及 `detect*Gesture` 动画 | 3 点 | 3 | **0**（靠 review 兜底） |
 
-**A/B 的归属边界定死**：`AnimatedContent(transitionSpec = { tween(...) })` 里写了显式 `tween` 字面量，**归 A 类**；B 类只收「不写 spec、吃默认值」的调用点。这样同一处不会被两边同时计入未守卫清单。
+**判据用并集，不用分类求和。** 一个调用点同时是「裸字面量」和「默认 spec 组件」时，两类各记一次，并集只记一次。**AC-3 的通过标准是「并集清单里未守卫为 0」**，不是任何一类的数字对得上。分类数字只服务于 AC-6——守门测试的覆盖面要能覆盖四类形态，所以需要按类各扫一次，看哪类漏了。
+
+这条口径是 2026-12-04 反复踩坑后定的：56 / 44 / 46 / 50 / 15 / 18 六个数字都出现过，每一次差异都来自「先按类去重再相加」还是「各类独立扫」。**只要判据是并集，这类争论就不会再发生。** 基线并集清单以 Start QA 的条目 45 为准。
 
 ### Unlock order
 
