@@ -1627,8 +1627,8 @@ internal object EnglishUiText {
         "上传内容、用途与保存期限" to "Upload scope, purpose and retention",
         "清衡诊断日志上传说明" to "Open Margin diagnostic log upload policy",
         "你发送的是什么" to "What you send",
-        "只有你主动点「直接发送给开发者」时，才会把最近 7 天的诊断日志传到清衡的自托管服务器。内容包括：每笔账的处理步骤和失败原因；待确认账单的金额、商户名和疑似重复标记；设备型号、Android 版本、App 版本；你填写的问题描述和可选联系方式；原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。不会包含你的完整账本、截图原图、账户密码或通讯录。" to
-            "Diagnostic logs from the last 7 days are uploaded to Open Margin's self-hosted server only when you tap “Send directly to developer”. They contain: the processing steps and failure reasons for each transaction; the amount, merchant name and suspected-duplicate flag of transactions awaiting confirmation; your device model, Android version and app version; the problem description and optional contact details you enter; original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted), included by default and can be turned off before sending. They never contain your full ledger, original screenshots, account passwords or contacts.",
+        "只有你主动点「直接发送给开发者」时，才会把最近 7 天的诊断日志传到清衡的自托管服务器。内容包括：每笔账的处理步骤和失败原因；待确认账单的金额、商户名和疑似重复标记；设备型号、Android 版本、App 版本；你填写的问题描述和可选联系方式；程序崩溃时的错误堆栈（只在你遇到过崩溃时才有）；以及原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。如果你是在诊断页按筛选范围发送的，还会带上当时的筛选条件和你输入的搜索词。不会包含你的完整账本、截图原图、账户密码或通讯录。" to
+            "Diagnostic logs from the last 7 days are uploaded to Open Margin's self-hosted server only when you tap “Send directly to developer”. They contain: the processing steps and failure reasons for each transaction; the amount, merchant name and suspected-duplicate flag of transactions awaiting confirmation; your device model, Android version and app version; the problem description and optional contact details you enter; the error stack trace if the app crashed (present only when a crash has occurred); and original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted), included by default and can be turned off before sending. If you send from the diagnostics page with a filter applied, it also carries the filters in effect, including any search terms you typed. They never contain your full ledger, original screenshots, account passwords or contacts.",
         "原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。" to
             "Original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted): included by default; you can turn it off before sending.",
         "帮助与反馈" to "Help & feedback",
@@ -1647,8 +1647,8 @@ internal object EnglishUiText {
         "只发送你写的文字和机型信息" to "Sending only your text and device model",
         "发送：诊断日志 + 原始文本（未脱敏）" to
             "Sending: diagnostic log with original text (unredacted)",
-        "发送：诊断日志（只含处理步骤与结论）" to
-            "Sending: diagnostic log, processing steps and conclusions only",
+        "发送：诊断日志（处理步骤与结论，含金额与商户名）" to
+            "Sending: diagnostic log with steps and conclusions, including amounts and merchant names",
         "发送给开发者" to "Send to developer",
         "发送失败，请检查网络；也可在「账单诊断日志」里导出后自行发送" to
             "Send failed; check your network, or export from \"Bill diagnostics\" and send it yourself",
@@ -1706,21 +1706,21 @@ internal object EnglishUiText {
         "先检查麦克风权限；语音识别在手机本地离线完成，音频不上传，所以不需要联网。识别不准：说完整一句，例如「午饭 25 微信」，金额和支付方式分开说更容易识别。" to
             "First check the microphone permission; speech recognition runs offline on the phone, and audio is never uploaded, so no network is needed. If recognition is inaccurate, say a complete sentence such as “lunch 25 WeChat”, keeping the amount and payment method separate.",
         "你们会看到我的账本吗" to "Can you see my ledger?",
-        "不会自动看。只有你主动发送诊断日志时才会上传，含原始文本，最长保留 7 天。" to
-            "Not automatically. Data is uploaded only when you actively send diagnostic logs, which may include original text and are kept for at most 7 days.",
+        "不会自动看。只有你主动发送诊断日志时才会上传；关掉原始文本开关后，金额与商户仍会保留。" to
+            "Not automatically. Data is uploaded only when you actively send diagnostic logs; amounts and merchant names are still kept after you turn off the original text switch.",
         "想备份 / 换手机 / 多端同步" to "Backups, a new phone, or multi-device sync",
         "单机数据在本地，换机前导出；多端需要自建服务器或 WebDAV 备份。" to
             "Standalone data stays on the device, so export it before switching phones; multi-device use needs a self-hosted server or WebDAV backups.",
         "手机单机：数据在本地，换手机前用备份功能导出。多端同步：需要自建服务器（VPS 或 Windows 一键安装），手机端连上后与服务器双向同步；也可以用 WebDAV 自动备份到网盘。" to
             "Standalone: data is local; export it with the backup feature before switching phones. Multi-device: you need a self-hosted server (VPS or one-click Windows install), and the phone syncs both ways with it after connecting; WebDAV can also back up automatically to cloud storage.",
-        "不会自动看。数据默认只在你手机本地；只有你主动发送诊断日志时，才会把诊断日志传到我们自己的服务器，内容含每笔的处理步骤、待确认账单的金额与商户，以及原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。最长保留 7 天自动删除。完整账本、截图原图、账户密码不会上传。不想上传：用本地分享自己把日志发邮件或提 GitHub Issue。" to
-            "Not automatically. Data stays on your phone by default; diagnostic logs go to our own server only when you actively send them. They contain each payment's processing steps, the amount and merchant of transactions awaiting confirmation, and original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted), included by default and switchable off before sending. They are kept for at most 7 days and then deleted automatically. Your full ledger, original screenshots and account passwords are never uploaded. To avoid uploading, use Local share to send the log by email or a GitHub Issue yourself.",
+        "不会自动看。数据默认只在你手机本地；只有你主动发送诊断日志时，才会把诊断日志传到我们自己的服务器，内容含每笔的处理步骤、待确认账单的金额与商户，以及原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。最长保留 7 天自动删除。完整账本、截图原图、账户密码不会上传。关掉「包含原始文本」之后：通知内容、短信原文、页面识别文字、语音转写就不写进日志文件了；但金额与商户仍会保留——那是定位问题必需的，没有它就没法排查你为什么漏记或记错。不想上传：用本地分享自己把日志发邮件或提 GitHub Issue。" to
+            "Not automatically. Data stays on your phone by default; diagnostic logs go to our own server only when you actively send them. They contain each payment's processing steps, the amount and merchant of transactions awaiting confirmation, and original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted), included by default and switchable off before sending. They are kept for at most 7 days and then deleted automatically. Your full ledger, original screenshots and account passwords are never uploaded. After you turn off \"Include original text\", notification content, SMS text, on-screen recognized text and voice transcripts are no longer written to the log file; amounts and merchant names are still kept — they are required to diagnose the problem, and without them we cannot work out why a payment was missed or recorded incorrectly. To avoid uploading, use Local share to send the log by email or a GitHub Issue yourself.",
         "入账" to "Booking",
         "包含原始文本（未脱敏）" to "Include original text (unredacted)",
         "含通知内容、短信、页面识别文字、语音转写" to
             "Notification content, SMS, on-screen recognized text and voice transcript",
-        "账本只存在本机，开启同步后保存在你自己的服务器；语音转写在手机本地完成。只有你主动发送诊断日志时才会上传，最长保留 7 天；原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。完整账本、截图原图、账户密码不上传。" to
-            "The ledger stays on this device and, with sync enabled, on your own server; voice transcription runs locally. Nothing is uploaded unless you actively send diagnostic logs, which are kept for at most 7 days. Original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted) is included by default and can be turned off before sending. Your full ledger, original screenshots and account passwords are never uploaded.",
+        "账本只存在本机，开启同步后保存在你自己的服务器；语音转写在手机本地完成。只有你主动发送诊断日志时才会上传，最长保留 7 天；原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。完整账本、截图原图、账户密码不上传。关掉原始文本开关后，金额与商户仍会保留。" to
+            "The ledger stays on this device and, with sync enabled, on your own server; voice transcription runs locally. Nothing is uploaded unless you actively send diagnostic logs, which are kept for at most 7 days. Original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted) is included by default and can be turned off before sending. Your full ledger, original screenshots and account passwords are never uploaded; amounts and merchant names are still kept after you turn off the original text switch.",
         "用来做什么" to "What it is used for",
         "仅用于定位和修复你报告的问题。不用于广告、不用于训练模型，不卖给或共享给任何第三方。" to
             "Used only to diagnose and fix the problem you reported. It is not used for advertising or model training, and is not sold or shared with any third party.",

@@ -19,7 +19,7 @@ class HelpDraftSummaryTest {
         assertEquals("只发送你写的文字和机型信息", helpSummaryLine(false, true))
         assertEquals("只发送你写的文字和机型信息", helpSummaryLine(false, false))
         assertEquals("发送：诊断日志 + 原始文本（未脱敏）", helpSummaryLine(true, true))
-        assertEquals("发送：诊断日志（只含处理步骤与结论）", helpSummaryLine(true, false))
+        assertEquals("发送：诊断日志（处理步骤与结论，含金额与商户名）", helpSummaryLine(true, false))
     }
 
     @Test
@@ -80,7 +80,7 @@ class HelpDraftSummaryTest {
             includeRawText = false,
             exportedAtMs = 1_800_000_000_000L,
         )
-        assertTrue(offText.contains("包含内容: 处理步骤与结论摘要（不含原始文本）"))
+        assertTrue(offText.contains("包含内容: 处理步骤与结论摘要（不含原始文本；金额与商户仍保留）"))
         // Off state describes removal, never redaction.
         assertFalse(offText.contains("脱敏"))
     }
