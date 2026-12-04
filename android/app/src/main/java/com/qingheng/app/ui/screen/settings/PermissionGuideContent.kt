@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.notification.NotificationListenerHelper
+import com.qingheng.app.notification.accessibility.PageRecognitionStatusMonitor
 import com.qingheng.app.rom.DeviceRomDetector
 import com.qingheng.app.rom.DeviceRomProfile
 import com.qingheng.app.rom.RomSettingsKind
@@ -141,6 +142,7 @@ internal fun PermissionGuideSheet(
             PermissionGuideAction(
                 text = if (pageRecognitionEnabled) tr("打开无障碍设置") else tr("去开启"),
                 onClick = {
+                    PageRecognitionStatusMonitor.markUserInitiatedOff(context)
                     runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 },
             )
@@ -244,7 +246,7 @@ internal fun PermissionGuideSheet(
                 }
                 PermissionGuideTrouble {
                     Text(
-                        text = tr("开关都开了还是漏记：部分机型会回收页面识别服务，日志里会出现「页面识别服务被系统中断」。这时回来看自启动和耗电管理是否都仍然允许。"),
+                        text = tr("开关都开了还是漏记：先确认页面识别现在是否仍然开启——部分机型上它开着也会过一段时间变成关闭。如果已经关了，重新打开；仍然开着却还漏记，再检查自启动和耗电管理是否都仍然允许。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

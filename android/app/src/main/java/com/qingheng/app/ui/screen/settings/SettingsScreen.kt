@@ -114,6 +114,8 @@ import com.qingheng.app.ui.screen.billimport.BillImportViewModel
 import com.qingheng.app.notification.accessibility.AccessibilityCaptureService
 import com.qingheng.app.notification.accessibility.AccessibilityCaptureHealth
 import com.qingheng.app.notification.accessibility.AccessibilityConnectionState
+import com.qingheng.app.notification.accessibility.PageRecognitionStatusMonitor
+import com.qingheng.app.data.diagnostics.ServiceSettingLabel
 import java.text.DateFormat
 import java.util.Date
 import com.qingheng.app.BuildConfig
@@ -199,6 +201,9 @@ fun SettingsScreen(
 
     var accessibilityHealth by remember {
         mutableStateOf(AccessibilityCaptureHealth.snapshot(context))
+    }
+    var pageRecognitionStatus by remember {
+        mutableStateOf(PageRecognitionStatusMonitor.snapshot(context))
     }
     var notificationEnabled by remember {
         mutableStateOf(NotificationListenerHelper.isEnabled(context))
@@ -321,6 +326,7 @@ fun SettingsScreen(
             while (true) {
                 withContext(Dispatchers.IO) {
                     accessibilityHealth = AccessibilityCaptureHealth.snapshot(context)
+                    pageRecognitionStatus = PageRecognitionStatusMonitor.snapshot(context)
                     notificationEnabled = NotificationListenerHelper.isEnabled(context)
                     smsGranted = SmsPermissionHelper.isGranted(context)
                     postNotificationsGranted = areNotificationsGranted(context)
@@ -694,6 +700,7 @@ fun SettingsScreen(
                             NotificationListenerHelper.openSettings(context)
                         },
                         onOpenAccessibilitySettings = {
+                            PageRecognitionStatusMonitor.markUserInitiatedOff(context)
                             runCatching {
                                 context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                             }
@@ -719,8 +726,10 @@ fun SettingsScreen(
                 "accessibility" -> SettingsDetailDialog(tr("无障碍诊断"), { detailDialog = null }) {
                     AccessibilityCard(
                         health = accessibilityHealth,
+                        pageRecognitionStatus = pageRecognitionStatus,
                         onRefresh = {
                             accessibilityHealth = AccessibilityCaptureHealth.snapshot(context)
+                            pageRecognitionStatus = PageRecognitionStatusMonitor.snapshot(context)
                         },
                         onOpen = {
                             runCatching {
@@ -1610,6 +1619,7 @@ private fun PermissionCard(
 @Composable
 private fun AccessibilityCard(
     health: AccessibilityCaptureHealth.Snapshot,
+    pageRecognitionStatus: PageRecognitionStatusMonitor.Snapshot,
     onRefresh: () -> Unit,
     onOpen: () -> Unit,
 ) {
@@ -1711,10 +1721,28 @@ private fun AccessibilityCard(
                     color = QingTextSecondary,
                 )
             }
-            if (health.interruptedAtMs > 0L) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(
+                text = tr("页面识别状态变化"),
+                style = MaterialTheme.typography.labelMedium,
+                color = QingTextSecondary,
+            )
+            val lastOffAtMs = pageRecognitionStatus.lastOffAtMs
+            if (lastOffAtMs > 0L) {
                 Text(
-                    "${tr("上次系统中断通知")}：${formatHealthTime(health.interruptedAtMs)}" +
-                        "（${tr("不代表断连")}）",
+                    text = tr("最近一次关闭：%s · 当时：%s").format(
+                        formatHealthTime(lastOffAtMs),
+                        tr(
+                            pageRecognitionStatus.lastOffLabel
+                                .ifBlank { ServiceSettingLabel.UNREADABLE },
+                        ),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = QingTextSecondary,
+                )
+            } else {
+                Text(
+                    text = tr("暂无记录"),
                     style = MaterialTheme.typography.bodySmall,
                     color = QingTextSecondary,
                 )
@@ -1836,7 +1864,7 @@ private fun RomGuideCard() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = tr("部分机型即使开启了上述开关，系统仍可能回收页面识别服务；日志里会出现「页面识别服务被系统中断」。这种情况下请同时确认自启动与耗电管理都已允许。"),
+                    text = tr("部分机型上，页面识别开着也可能过一段时间变成关闭。发现漏记时，先回来看它是否仍然开启；如果已经关了，重新打开，并确认自启动和耗电管理都仍然允许。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
