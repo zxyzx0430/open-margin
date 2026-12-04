@@ -1,7 +1,5 @@
 package com.qingheng.app.ui.components
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -20,6 +18,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.qingheng.app.ui.theme.LocalQingDark
 import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.animateQingColor
+import com.qingheng.app.ui.theme.animateQingFloat
 import com.qingheng.app.ui.theme.qingColors
 import com.qingheng.app.ui.theme.rememberReduceMotion
 
@@ -30,9 +30,16 @@ fun QingSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier
     val colors = qingColors
     val reduced = rememberReduceMotion()
     val haptic = LocalHapticFeedback.current
-    val position by animateFloatAsState(if (checked) 1f else 0f, QingMotionTokens.motionSnappy.spec(reduced), label = "switchPosition")
-    val track by animateColorAsState(if (checked) colors.accentPrimary else if (dark) Color(0xFF2D3531) else Color(0xFFE2E6E4),
-        QingMotionTokens.motionSnappy.spec(reduced), label = "switchTrack")
+    val position by animateQingFloat(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = QingMotionTokens.motionSnappy.spec(reduced),
+        label = "switchPosition",
+    )
+    val track by animateQingColor(
+        targetValue = if (checked) colors.accentPrimary else if (dark) Color(0xFF2D3531) else Color(0xFFE2E6E4),
+        animationSpec = QingMotionTokens.motionSnappy.spec(reduced),
+        label = "switchTrack",
+    )
     val travel = with(LocalDensity.current) { 20.dp.toPx() }
     val touch = if (onCheckedChange != null) Modifier.sizeIn(minHeight = 48.dp, minWidth = 50.dp)
         .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = {

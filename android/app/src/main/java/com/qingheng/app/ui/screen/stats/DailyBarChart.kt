@@ -2,8 +2,7 @@ package com.qingheng.app.ui.screen.stats
 
 import android.graphics.Paint
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
+import com.qingheng.app.ui.theme.QingMotionTokens
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +41,8 @@ import com.qingheng.app.ui.theme.QingPrimary
 import com.qingheng.app.ui.theme.QingPrimaryDeep
 import com.qingheng.app.ui.theme.QingSurface
 import com.qingheng.app.ui.theme.QingTextSecondary
+import com.qingheng.app.ui.theme.qingAnimateTo
+import com.qingheng.app.ui.theme.rememberReduceMotion
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
@@ -148,17 +149,21 @@ fun DailyBarChart(
     // 与洞察卡片一致：滚动到视口内才开始，否则用户在页面上方时柱子已经长完，
     // 滚下来只看到一张静止的图。
     val (revealModifier, revealed) = rememberViewportReveal()
+    val reduceMotion = rememberReduceMotion()
     val entranceMs = (dailyTotals.size - 1).coerceAtLeast(0) * BAR_STAGGER_MS + SPRING_SETTLE_MS
     val clock = remember { Animatable(0f) }
-    LaunchedEffect(dailyTotals, entranceMs, revealed) {
+    LaunchedEffect(dailyTotals, entranceMs, revealed, reduceMotion) {
         if (!revealed) return@LaunchedEffect
+        // 关掉动画时把时钟直接拨到终点：所有柱子按同一个值求一次几何就画完。
+        if (reduceMotion) {
+            clock.snapTo(entranceMs)
+            return@LaunchedEffect
+        }
         clock.snapTo(0f)
-        clock.animateTo(
+        clock.qingAnimateTo(
             targetValue = entranceMs,
-            animationSpec = tween(
-                durationMillis = entranceMs.toInt().coerceAtLeast(1),
-                easing = LinearEasing,
-            ),
+            animationSpec = QingMotionTokens.clockSpec(entranceMs.toInt().coerceAtLeast(1)),
+            reduceMotion = false,
         )
     }
 

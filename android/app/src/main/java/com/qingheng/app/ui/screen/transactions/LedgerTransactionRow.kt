@@ -9,6 +9,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import com.qingheng.app.ui.motion.journeyScreenBounds
 import com.qingheng.app.ui.motion.journeyPulse
 import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.qingAnimateTo
 import com.qingheng.app.ui.theme.qingPressFeedback
 
 import androidx.compose.runtime.Immutable
@@ -27,7 +28,6 @@ import com.qingheng.app.ui.theme.QingTypeTokens
 import com.qingheng.app.ui.theme.QingAmountIncome
 import com.qingheng.app.ui.theme.QingAmountExpense
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -132,7 +132,11 @@ internal fun LedgerTransactionRow(
             highlightAlpha.floatValue = 0.32f
             try {
                 delay(1_100L)
-                if (!reduced) Animatable(0.32f).animateTo(0f, tween(250)) {
+                if (!reduced) Animatable(0.32f).qingAnimateTo(
+                    0f,
+                    QingMotionTokens.tweenSpec<Float>(false, QingMotionTokens.durationHighlight),
+                    reduceMotion = false,
+                ) {
                     highlightAlpha.floatValue = value
                 }
                 onHighlightFinished(model.id)

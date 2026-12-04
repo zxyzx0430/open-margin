@@ -1,9 +1,10 @@
 package com.qingheng.app.onboarding
 
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.animateQingColor
+import com.qingheng.app.ui.theme.animateQingDp
+import com.qingheng.app.ui.theme.rememberReduceMotion
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -77,6 +78,7 @@ internal fun OnboardingWelcome(
     val pagerState = rememberPagerState(pageCount = { 5 })
     val scope = rememberCoroutineScope()
     val isLastPage = pagerState.currentPage == 4
+    val reducedMotion = rememberReduceMotion()
 
     Column(
         modifier = Modifier
@@ -157,14 +159,20 @@ internal fun OnboardingWelcome(
             ) {
                 repeat(5) { idx ->
                     val active = pagerState.currentPage == idx
-                    val width by animateDpAsState(
+                    val width by animateQingDp(
                         targetValue = if (active) 22.dp else 6.dp,
-                        animationSpec = tween(220),
+                        animationSpec = QingMotionTokens.tweenSpec(
+                            reducedMotion,
+                            QingMotionTokens.durationIndicator,
+                        ),
                         label = "dotWidth",
                     )
-                    val dotColor by animateColorAsState(
+                    val dotColor by animateQingColor(
                         targetValue = if (active) QingPrimary else colors.textSecondary.copy(alpha = 0.25f),
-                        animationSpec = tween(220),
+                        animationSpec = QingMotionTokens.tweenSpec(
+                            reducedMotion,
+                            QingMotionTokens.durationIndicator,
+                        ),
                         label = "dotColor",
                     )
                     Box(

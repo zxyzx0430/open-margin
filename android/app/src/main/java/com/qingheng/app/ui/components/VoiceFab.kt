@@ -2,8 +2,8 @@ package com.qingheng.app.ui.components
 
 import com.qingheng.app.ui.theme.rememberReduceMotion
 import android.os.SystemClock
-import androidx.compose.animation.core.animateFloatAsState
 import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.animateQingFloat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -54,6 +54,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.floor
 
 /**
  * 账单页右下角的「+」：点一下手动新建账单，**按住满 0.75 秒立刻开始录音**。
@@ -63,6 +64,8 @@ import kotlinx.coroutines.launch
  * - 双击：直接进入截图批量导入；
  * - 按住 100ms 后才切换麦克风及绘制进度弧，750ms 时立即开录音；
  * - 500ms 轻震，750ms 重震；滑出取消逻辑保持不变。
+ * - 系统关掉动画（reduceMotion）时进度弧改为 4 档离散跳变，松手立即归零；
+ *   计时、触发阈值与震动完全不变。
  *
  * 为什么手势装在 `pointerInput(Unit)` 上而不是 `pointerInput(enabled)`：满 0.75 秒时面板会打开，
  * 上层同时把 `enabled` 置 false（禁止再开第二个会话）。如果手势跟着 key 重建，正在按着的
@@ -103,7 +106,7 @@ fun VoiceFab(
     var armed by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     val reduceMotion = rememberReduceMotion()
-    val pressScale by animateFloatAsState(
+    val pressScale by animateQingFloat(
         targetValue = if (pressing) QingMotionTokens.cardPressedScale else 1f,
         animationSpec = QingMotionTokens.motionPress.spec(reduceMotion),
         label = "voiceFabPressScale",
@@ -115,7 +118,8 @@ fun VoiceFab(
         if (!pressing) {
             holdVisualStarted = false
             val from = progress
-            if (from > 0f) {
+            // reduceMotion 下不回收扫掠，直接归零：没有过渡帧，也避免把「松手」画成一段新动画。
+            if (from > 0f && !reduceMotion) {
                 val startFrame = withFrameNanos { it }
                 while (true) {
                     val now = withFrameNanos { it }
@@ -125,8 +129,8 @@ fun VoiceFab(
                     progress = from * (1f - fraction)
                     if (fraction >= 1f) break
                 }
-                progress = 0f
             }
+            progress = 0f
             return@LaunchedEffect
         }
         val startMs = SystemClock.uptimeMillis()
@@ -137,7 +141,9 @@ fun VoiceFab(
             if (!pressing) return@LaunchedEffect
             val elapsed = SystemClock.uptimeMillis() - startMs
             holdVisualStarted = elapsed >= QuickEntryRule.HOLD_VISUAL_DELAY_MS
-            progress = QuickEntryRule.visualRingProgress(elapsed)
+            val rawProgress = QuickEntryRule.visualRingProgress(elapsed)
+            // 只改绘制形态：reduceMotion 时量化成 4 档，elapsed 与下面的触发判定保持原样。
+            progress = if (reduceMotion) quantizedRingProgress(rawProgress) else rawProgress
             if (!ticked && QuickEntryRule.shouldTick(elapsed)) {
                 ticked = true
                 haptics.value.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -300,3 +306,15 @@ fun VoiceFab(
         }
     }
 }
+
+/** reduceMotion 下进度环的档数：0 / 0.25 / 0.5 / 0.75 / 1。 */
+private const val RING_STEP_COUNT = 4f
+
+/**
+ * 把 [QuickEntryRule.visualRingProgress] 的连续输出量化到 4 档，只影响绘制。
+ *
+ * 不新建计时器、不改 `elapsed`：0.25 档约 262ms、0.5 档约 425ms、0.75 档约 587ms、
+ * 1.0 档仍是 750ms 触发那一帧；松手后由调用处直接归零。
+ */
+private fun quantizedRingProgress(rawProgress: Float): Float =
+    (floor(rawProgress * RING_STEP_COUNT + 1e-4f) / RING_STEP_COUNT).coerceIn(0f, 1f)

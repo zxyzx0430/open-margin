@@ -14,7 +14,9 @@ import com.qingheng.app.ui.components.MerchantAvatar
 import com.qingheng.app.ui.components.AutoSizeAmountText
 import com.qingheng.app.ui.components.SoftBadge
 import com.qingheng.app.ui.components.WalletCardSurface
+import com.qingheng.app.ui.theme.QingMotionTokens
 import com.qingheng.app.ui.theme.QingTypeTokens
+import com.qingheng.app.ui.theme.qingAnimateTo
 import com.qingheng.app.ui.theme.QingAmountIncome
 import com.qingheng.app.ui.theme.QingAmountExpense
 import com.qingheng.app.ui.theme.QingRadiusTokens
@@ -58,8 +60,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import com.qingheng.app.ui.theme.rememberReduceMotion
@@ -553,8 +553,15 @@ private fun AmountHero(
     val usesShared = LocalQingLedgerTransition.current?.id == entry.id
     val progress = remember(entry.id) { Animatable(if (animateReceipt && !reduced && !usesShared) 0f else 1f) }
     LaunchedEffect(entry.id, reduced) {
-        if (reduced || usesShared) progress.snapTo(1f)
-        else progress.animateTo(1f, tween(150, easing = FastOutSlowInEasing))
+        progress.qingAnimateTo(
+            1f,
+            QingMotionTokens.tweenSpec<Float>(
+                reduceMotion = false,
+                durationMillis = QingMotionTokens.durationReceipt,
+                easing = QingMotionTokens.easeProgress,
+            ),
+            reduced || usesShared,
+        )
     }
     Column(
         modifier = Modifier.fillMaxWidth().graphicsLayer {

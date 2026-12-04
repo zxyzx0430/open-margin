@@ -1,10 +1,9 @@
 package com.qingheng.app.ui.screen.stats
 
 import androidx.compose.runtime.key
-import androidx.compose.animation.core.snap
+import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.animateQingFloat
 import com.qingheng.app.ui.theme.rememberReduceMotion
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -66,9 +65,6 @@ internal const val PIE_SLICE_GAP_DEGREES = 2f
 
 /** 扇区再小也留一点可见宽度，别因为缝隙把它抹掉。 */
 private const val PIE_MIN_SWEEP_DEGREES = 0.6f
-
-/** 选中动画时长。 */
-private const val PIE_SELECT_ANIMATION_MS = 200
 
 /** 环心文字最多占内圈直径的多少，留一圈呼吸空间。 */
 private const val PIE_CENTER_WIDTH_RATIO = 0.84f
@@ -226,9 +222,9 @@ fun CategoryPieChart(
     // 按分类存动画状态：扇区按金额排序，选中态切换时新旧两段各自过渡。
     val reduced = rememberReduceMotion()
     val animationByCategory: Map<TransactionCategory, State<Float>> = slices.associate { slice ->
-        slice.stat.category to key(slice.stat.category) { animateFloatAsState(
+        slice.stat.category to key(slice.stat.category) { animateQingFloat(
             targetValue = if (slice.stat.category == selectedCategory) 1f else 0f,
-            animationSpec = if (reduced) snap() else tween(durationMillis = PIE_SELECT_ANIMATION_MS),
+            animationSpec = QingMotionTokens.tweenSpec(reduced, QingMotionTokens.durationStandard),
             label = "pie-slice-${slice.stat.category.name}",
         ) }
     }

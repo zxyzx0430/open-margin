@@ -37,11 +37,27 @@ QingChromeSurface reserves tiers SOLID/TINTED/BLUR/ENHANCED, always solid before
 | Motion | dampingRatio | stiffness | Web |
 | --- | --- | --- | --- |
 | press | 1.0 | 900 | 100ms cubic-bezier(0.22,1,0.36,1) |
-| standard | 1.0 | 400 | 220ms cubic-bezier(0.22,1,0.36,1) |
-| gesture | 0.82 | 360 | 500ms cubic-bezier(0.32,0.72,0,1) |
-| snappy | 1.0 | 600 | 160ms cubic-bezier(0.22,1,0.36,1) |
+| standard | 0.92 | 400 | 220ms cubic-bezier(0.22,1,0.36,1) |
+| gesture | 0.90 | 380 | 500ms cubic-bezier(0.32,0.72,0,1) |
+| soft | 0.75 | 380 | — |
+| snappy | 0.8 | 600 | 160ms cubic-bezier(0.22,1,0.36,1) |
+| bouncy | 0.55 | 400 | — |
 
-Press scales 0.97 cards / 0.985 rows. P2 wires reduced motion, haptics and interruptibility. No decorative animation on high-frequency actions. P3 must retain explicit route transition protections until locally replaced and verified.
+Durations, easings and navigation geometry live in `QingMotionTokens`; the table above only names the six springs. `bouncy` is restricted to KPI numbers and trend badges; high-frequency rows, form controls and cards use `soft` or `snappy`. Every `tween`/`spring` call site and raw animation API must go through `QingMotionTokens` wrappers — `MotionTokenGuardTest` fails CI otherwise.
+
+Baseline discrepancy record (2026-12-04; each row was decided separately, not averaged):
+
+| Item and baseline value | Final value | Why this wins |
+| --- | --- | --- |
+| press: doc 1.0/900; shipping code 1.0/900 | 1.0/900 | Doc and code already agree; unchanged. |
+| standard: doc 1.0/400; shipping code 0.92/400 | 0.92/400 | 1.0 removes the intentional slight overshoot on press/settle; 0.92/400 is the shipped feel, so the doc was corrected instead of the runtime. |
+| gesture: doc 0.82/360; shipping code 0.90/380 | 0.90/380 | 0.82/360 did not exist in any shipping code; 0.90/380 is the actual drag/follow feel. |
+| snappy: doc 1.0/600; QingMotionTokens 0.94/560; QingMotion 0.8/600 | 0.8/600 | Two code sets disagreed. 0.8/600 matches the doc's stiffness 600 and the shipped stats-page feel; 0.94/560 existed only in the older P0 token file. |
+| soft: doc absent; QingMotion 0.75/380 | 0.75/380 | Existing runtime value; now documented. |
+| bouncy: doc absent; QingMotion 0.55/400 | 0.55/400 | Existing runtime value; now documented; KPI and trend badges only. |
+| press scales: doc absent; shipping code 0.97 cards / 0.985 rows | 0.97 / 0.985 | Existing runtime values; now documented. |
+
+Press scales 0.97 cards / 0.985 rows. Reduced motion (system animation scale 0) is handled by the tokens: every spec resolves to `snap()` and every transition to `None`. No decorative animation on high-frequency actions. P3 must retain explicit route transition protections until locally replaced and verified.
 Main card padding >=18dp, hero 20dp, row vertical 12-14dp, card gap 14-16dp; Web max width 1120px.
 Only defined hero gradients are allowed (#FFFFFF to #F4FAF7, #17211E to #121716); do not add them until P1.
 P3 subscription palette: #1B4D3E, #1E2226, #23303D, #332D29, #263830; white/light text >=7:1, 0.5dp 10% white highlight.

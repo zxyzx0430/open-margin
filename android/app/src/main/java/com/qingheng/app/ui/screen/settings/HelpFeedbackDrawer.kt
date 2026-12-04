@@ -1,7 +1,8 @@
 package com.qingheng.app.ui.screen.settings
 
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
+import com.qingheng.app.ui.theme.QingReveal
+import com.qingheng.app.ui.theme.rememberReduceMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -381,6 +382,7 @@ private fun FaqEntry(
     onToggle: () -> Unit,
     onWriteFeedback: () -> Unit,
 ) {
+    val reduceMotion = rememberReduceMotion()
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(QingRadiusTokens.radiusCard),
@@ -416,7 +418,7 @@ private fun FaqEntry(
                 color = QingTextSecondary,
                 modifier = Modifier.padding(top = 4.dp),
             )
-            AnimatedVisibility(visible = expanded) {
+            QingReveal(visible = expanded, reduceMotion = reduceMotion) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(
                         color = QingOutline.copy(alpha = 0.55f),

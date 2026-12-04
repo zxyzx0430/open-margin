@@ -2,10 +2,9 @@ package com.qingheng.app.ui.screen.capture
 
 import android.graphics.BitmapFactory
 import android.os.SystemClock
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.QingReveal
+import com.qingheng.app.ui.theme.qingScrollToItem
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -127,7 +126,7 @@ fun CaptureReviewDialog(
         // 已经记入/忽略的候选不在列表里：照常打开弹窗，只是没有可聚焦的卡。
         if (index < 0) return@LaunchedEffect
         handledFocusSequence = request.sequence
-        if (reduceMotion) pendingListState.scrollToItem(index) else pendingListState.animateScrollToItem(index)
+        pendingListState.qingScrollToItem(index, reduceMotion)
         highlightedCandidateId = request.candidateId
     }
     LaunchedEffect(highlightedCandidateId) {
@@ -370,10 +369,11 @@ fun CaptureReviewDialog(
                     ) {
                         items(displayRows, key = { it.candidateId }) { candidate ->
                             val isActive = candidate.candidateId in activeIds
-                            AnimatedVisibility(
+                            QingReveal(
                                 visible = isActive,
-                                exit = fadeOut(tween(CAPTURE_EXIT_MILLIS)) +
-                                    shrinkVertically(tween(CAPTURE_EXIT_MILLIS)),
+                                reduceMotion = reduceMotion,
+                                exitDurationMillis = CAPTURE_EXIT_MILLIS,
+                                exitFadeMillis = CAPTURE_EXIT_MILLIS,
                             ) {
                             CaptureCandidateCard(
                                 candidate = candidate,

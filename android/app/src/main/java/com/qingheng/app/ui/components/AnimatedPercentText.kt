@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import com.qingheng.app.ui.motion.QingMotion
+import com.qingheng.app.ui.theme.QingMotionTokens
 import com.qingheng.app.ui.theme.rememberReduceMotion
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -59,7 +59,7 @@ fun AnimatedPercentText(
         animate(
             initialValue = 0f,
             targetValue = targetPercent.toFloat(),
-            animationSpec = QingMotion.kpiTween<Float>(false),
+            animationSpec = QingMotionTokens.kpiTween<Float>(reduceMotion),
         ) { value, _ ->
             val now = System.nanoTime()
             if (now - lastEmitNanos >= 40_000_000L) {

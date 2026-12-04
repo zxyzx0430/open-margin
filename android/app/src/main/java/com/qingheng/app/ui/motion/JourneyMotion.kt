@@ -1,15 +1,7 @@
 package com.qingheng.app.ui.motion
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,12 +18,17 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.qingheng.app.ui.theme.QingMotionTokens
+import com.qingheng.app.ui.theme.QingReveal
+import com.qingheng.app.ui.theme.qingAnimateTo
 import com.qingheng.app.ui.theme.rememberReduceMotion
 import kotlin.math.roundToLong
 
-internal val JourneyEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-internal const val JourneyResponse = 200
-internal const val JourneyTransfer = 290
+/** 金额从旧值滚到新值的时长（200ms）。 */
+internal const val JourneyResponse = QingMotionTokens.durationStandard
+
+/** 脉冲回落与头像飞入的行程（290ms）。 */
+internal const val JourneyTransfer = QingMotionTokens.durationTravel
 
 internal fun journeyCentsAt(from: Long, to: Long, fraction: Float): Long = when {
     fraction <= 0f -> from
@@ -56,7 +53,11 @@ internal fun rememberJourneyAmount(
             return@LaunchedEffect
         }
         var lastSample = 0L
-        animate(0f, 1f, animationSpec = tween(JourneyResponse, easing = JourneyEase)) { fraction, _ ->
+        animate(
+            0f,
+            1f,
+            animationSpec = QingMotionTokens.tweenSpec<Float>(false, JourneyResponse),
+        ) { fraction, _ ->
             val now = System.nanoTime()
             if (now - lastSample >= 40_000_000L) {
                 val next = journeyCentsAt(from, target, fraction)
@@ -80,7 +81,11 @@ internal fun Modifier.journeyPulse(event: Any?, active: Boolean, onFirst: Boolea
         if (!active || reduced) pulse.snapTo(0f)
         else if (changed) {
             pulse.snapTo(1f)
-            pulse.animateTo(0f, tween(JourneyTransfer, easing = JourneyEase))
+            pulse.qingAnimateTo(
+                0f,
+                QingMotionTokens.tweenSpec<Float>(false, JourneyTransfer),
+                reduced,
+            )
         }
     }
     return if (active && !reduced) graphicsLayer {
@@ -92,13 +97,13 @@ internal fun Modifier.journeyPulse(event: Any?, active: Boolean, onFirst: Boolea
 
 @Composable
 internal fun JourneyFold(visible: Boolean, content: @Composable () -> Unit) {
-    val reduced = rememberReduceMotion()
-    AnimatedVisibility(
+    QingReveal(
         visible = visible,
-        enter = expandVertically(if (reduced) snap() else tween(JourneyResponse, easing = JourneyEase)) +
-            fadeIn(if (reduced) snap() else tween(160)),
-        exit = shrinkVertically(if (reduced) snap() else tween(160, easing = JourneyEase)) +
-            fadeOut(if (reduced) snap() else tween(100)),
+        reduceMotion = rememberReduceMotion(),
+        enterDurationMillis = JourneyResponse,
+        enterFadeMillis = QingMotionTokens.durationFast,
+        exitDurationMillis = QingMotionTokens.durationFast,
+        exitFadeMillis = QingMotionTokens.durationMicro,
     ) { content() }
 }
 
@@ -121,7 +126,13 @@ internal fun Modifier.journeyAvatarEntry(origin: Rect?): Modifier {
     val progress = remember(origin) { Animatable(0f) }
     var target by remember(origin) { mutableStateOf<Rect?>(null) }
     LaunchedEffect(origin, target != null) {
-        if (target != null) progress.animateTo(1f, tween(JourneyTransfer, easing = JourneyEase))
+        if (target != null) {
+            progress.qingAnimateTo(
+                1f,
+                QingMotionTokens.tweenSpec<Float>(false, JourneyTransfer),
+                reduced,
+            )
+        }
     }
     return onGloballyPositioned { if (target == null) target = it.journeyScreenBounds() }
         .graphicsLayer {
@@ -145,8 +156,11 @@ internal fun Modifier.journeyDrawerEntry(): Modifier {
     val progress = remember { Animatable(if (reduced) 1f else 0f) }
     val rise = with(LocalDensity.current) { 24.dp.toPx() }
     LaunchedEffect(reduced) {
-        if (reduced) progress.snapTo(1f)
-        else progress.animateTo(1f, tween(JourneyResponse, easing = JourneyEase))
+        progress.qingAnimateTo(
+            1f,
+            QingMotionTokens.tweenSpec<Float>(false, JourneyResponse),
+            reduced,
+        )
     }
     return if (reduced) this else graphicsLayer {
         translationY = (1f - progress.value) * rise
