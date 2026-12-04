@@ -378,14 +378,10 @@ fun TransactionListScreen(
     var notificationListenerEnabled by remember {
         mutableStateOf(NotificationListenerHelper.isEnabled(context))
     }
-    var pageRecognitionEnabled by remember {
-        mutableStateOf(isPageRecognitionEnabled(context))
-    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationListenerEnabled = NotificationListenerHelper.isEnabled(context)
-                pageRecognitionEnabled = isPageRecognitionEnabled(context)
                 statusRefresh++
                 updateBannerRefresh++
             }
@@ -509,11 +505,14 @@ fun TransactionListScreen(
                 (captureReview.ignored.isNotEmpty() && !captureReview.ignoredBannerDismissed) ||
                 captureReview.storageWarningKinds.isNotEmpty() ||
                 captureReview.intakeFailureNotice != null
-    val duplicatesIndex = 5 +
-        (if (!notificationListenerEnabled || !pageRecognitionEnabled) 1 else 0) +
-        (if (siteUpdateBanner != null) 1 else 0) +
-        (if (hasCaptureReviewSection) 1 else 0)
-    val dayGroupsStartIndex = duplicatesIndex + (if (duplicateCandidates.isNotEmpty()) 1 else 0)
+    val headerLayout = ledgerHeaderLayout(
+        showStatusRow = status.captureTone != StatusTone.POSITIVE ||
+            status.syncTone != StatusTone.POSITIVE,
+        hasSiteUpdateBanner = siteUpdateBanner != null,
+        hasCaptureReviewSection = hasCaptureReviewSection,
+    )
+    val duplicatesIndex = headerLayout.duplicatesIndex
+    val dayGroupsStartIndex = headerLayout.dayGroupsStartIndex(duplicateCandidates.isNotEmpty())
     val reduceMotion = rememberReduceMotion()
 
     LaunchedEffect(scrollTargetTransactionId, visibleDayGroups, ledgerLoadState, dayGroupsStartIndex) {
@@ -639,143 +638,138 @@ fun TransactionListScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp + LocalQingChromeOverlap.current),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-            ledgerSectionItem(key = "period") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = periodLabel,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (activeDrilldown != null || exactDateFilter != null) {
-                        TextButton(
-                            onClick = {
-                                activeDrilldown = null
-                                exactDateFilter = null
-                                viewModel.clearFilters()
-                            },
-                        ) {
-                            Text(tr("全部账单"))
-                        }
-                    }
-                }
-            }
-
-            ledgerSectionItem(key = "summary") {
-                if (ledgerLoadState == LedgerLoadState.READY && (!defaultMonthHero || currentMonthTotals != null)) {
-                    MonthlySummaryCard(
-                        expenseCents = if (defaultMonthHero) (currentMonthTotals?.first ?: 0L) else shownExpense,
-                        incomeCents = if (defaultMonthHero) (currentMonthTotals?.second ?: 0L) else shownIncome,
-                        monthly = defaultMonthHero || (timeFilter == LedgerTimeFilter.MONTH && exactDateFilter == null),
-                        budgetCents = monthlyBudget.monthlyTotalCents,
-                        animateExpense = searchQuery.isBlank(),
-                        expenseContext = listOf(timeFilter, budgetMonth, typeFilter, categoryFilter, accountFilter, exactDateFilter),
-                    )
-                } else {
-                    LoadingMonthlySummaryCard()
-                }
-            }
-
-            val showStatusRow = status.captureTone != StatusTone.POSITIVE || status.syncTone != StatusTone.POSITIVE
-            if (showStatusRow) {
-            ledgerSectionItem(key = "status") {
-                Column {
+            // One source for "what renders" and "where the day groups start":
+            // the loop below walks exactly the keys the scroll indices counted.
+            val headerContents: Map<String, @Composable LazyItemScope.() -> Unit> = mapOf(
+                "period" to {
                     Row(
-                        Modifier.fillMaxWidth().clickable { statusExpanded = !statusExpanded }.padding(vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(tr("采集与同步状态"), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(status.captureText, style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Icon(if (statusExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                            contentDescription = if (statusExpanded) tr("收起") else tr("展开"),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    JourneyFold(statusExpanded) { Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier.clickable {
-                            if (!notificationListenerEnabled) {
-                                NotificationListenerHelper.openSettings(context)
-                            } else {
-                                NotificationListenerHelper.requestRebind(context)
-                                statusRefresh++
-                            }
-                        },
-                    ) {
-                        StatusChip(
-                            text = status.captureText,
-                            tone = status.captureTone,
-                            icon = status.captureIcon,
+                        Text(
+                            text = periodLabel,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
                         )
+                        if (activeDrilldown != null || exactDateFilter != null) {
+                            TextButton(
+                                onClick = {
+                                    activeDrilldown = null
+                                    exactDateFilter = null
+                                    viewModel.clearFilters()
+                                },
+                            ) {
+                                Text(tr("全部账单"))
+                            }
+                        }
                     }
-                    StatusChip(
-                        text = status.syncText,
-                        tone = status.syncTone,
-                        icon = status.syncIcon,
-                    )
-                    if (duplicateCandidates.isNotEmpty()) {
+                },
+                "summary" to {
+                    if (ledgerLoadState == LedgerLoadState.READY && (!defaultMonthHero || currentMonthTotals != null)) {
+                        MonthlySummaryCard(
+                            expenseCents = if (defaultMonthHero) (currentMonthTotals?.first ?: 0L) else shownExpense,
+                            incomeCents = if (defaultMonthHero) (currentMonthTotals?.second ?: 0L) else shownIncome,
+                            monthly = defaultMonthHero || (timeFilter == LedgerTimeFilter.MONTH && exactDateFilter == null),
+                            budgetCents = monthlyBudget.monthlyTotalCents,
+                            animateExpense = searchQuery.isBlank(),
+                            expenseContext = listOf(timeFilter, budgetMonth, typeFilter, categoryFilter, accountFilter, exactDateFilter),
+                        )
+                    } else {
+                        LoadingMonthlySummaryCard()
+                    }
+                },
+                "status" to {
+                    Column {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { statusExpanded = !statusExpanded }.padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(tr("采集与同步状态"), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(status.captureText, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(if (statusExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                contentDescription = if (statusExpanded) tr("收起") else tr("展开"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        JourneyFold(statusExpanded) { Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Box(
                             modifier = Modifier.clickable {
-                                scope.launch { listState.qingScrollToItem(duplicatesIndex, reduceMotion) }
+                                if (!notificationListenerEnabled) {
+                                    NotificationListenerHelper.openSettings(context)
+                                } else {
+                                    NotificationListenerHelper.requestRebind(context)
+                                    statusRefresh++
+                                }
                             },
                         ) {
                             StatusChip(
-                                text = tr("待确认重复 ") + duplicateCandidates.size,
-                                tone = StatusTone.WARNING,
-                                icon = Icons.Outlined.ErrorOutline,
+                                text = status.captureText,
+                                tone = status.captureTone,
+                                icon = status.captureIcon,
                             )
                         }
+                        StatusChip(
+                            text = status.syncText,
+                            tone = status.syncTone,
+                            icon = status.syncIcon,
+                        )
+                        if (duplicateCandidates.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier.clickable {
+                                    scope.launch { listState.qingScrollToItem(duplicatesIndex, reduceMotion) }
+                                },
+                            ) {
+                                StatusChip(
+                                    text = tr("待确认重复 ") + duplicateCandidates.size,
+                                    tone = StatusTone.WARNING,
+                                    icon = Icons.Outlined.ErrorOutline,
+                                )
+                            }
+                        }
+                    } }
                     }
-                } }
-                }
-            }
-            }
-
-            if (siteUpdateBanner != null) {
-                ledgerSectionItem(key = "site_update_banner") {
-                    val banner = siteUpdateBanner ?: return@ledgerSectionItem
-                    SiteUpdateBanner(
-                        versionName = banner.versionName,
-                        summaryNote = banner.summaryNote,
-                        onUpdateNow = {
-                            if (banner.isPreview || !SiteUpdatePolicy.canAutoDownload(context.packageName)) {
-                                onOpenUpdateSettings()
-                            } else {
-                                scope.launch {
-                                    val manifest = withContext(Dispatchers.IO) {
-                                        SiteUpdateCoordinator.cachedManifest(context)
-                                    }
-                                    if (manifest != null) {
-                                        updateInstall.open(manifest.asCheckResult())
-                                    } else {
-                                        onOpenUpdateSettings()
+                },
+                "site_update_banner" to {
+                    val banner = siteUpdateBanner
+                    if (banner != null) {
+                        SiteUpdateBanner(
+                            versionName = banner.versionName,
+                            summaryNote = banner.summaryNote,
+                            onUpdateNow = {
+                                if (banner.isPreview || !SiteUpdatePolicy.canAutoDownload(context.packageName)) {
+                                    onOpenUpdateSettings()
+                                } else {
+                                    scope.launch {
+                                        val manifest = withContext(Dispatchers.IO) {
+                                            SiteUpdateCoordinator.cachedManifest(context)
+                                        }
+                                        if (manifest != null) {
+                                            updateInstall.open(manifest.asCheckResult())
+                                        } else {
+                                            onOpenUpdateSettings()
+                                        }
                                     }
                                 }
-                            }
-                        },
-                        onRemindLater = {
-                            SiteUpdateCoordinator.remindLater(banner.versionCode)
-                            siteUpdateBanner = null
-                        },
-                        onDismissForever = {
-                            SiteUpdateCoordinator.dismissBanner(context, banner.versionCode)
-                            siteUpdateBanner = null
-                        },
-                    )
-                }
-            }
-
-            if (hasCaptureReviewSection) {
-                ledgerSectionItem(key = "capture_review") {
+                            },
+                            onRemindLater = {
+                                SiteUpdateCoordinator.remindLater(banner.versionCode)
+                                siteUpdateBanner = null
+                            },
+                            onDismissForever = {
+                                SiteUpdateCoordinator.dismissBanner(context, banner.versionCode)
+                                siteUpdateBanner = null
+                            },
+                        )
+                    }
+                },
+                "capture_review" to {
                     CaptureReviewCard(
                         count = captureReview.pending.size,
                         ignoredCount = captureReview.ignored.size,
@@ -789,74 +783,77 @@ fun TransactionListScreen(
                         onAcknowledgeStorageWarning = captureReviewViewModel::acknowledgeStorageWarning,
                         onAcknowledgeIntakeFailure = captureReviewViewModel::acknowledgeIntakeFailureNotice,
                     )
-                }
-            }
-
-            ledgerSectionItem(key = "search") {
-                TransactionSearchBar(
-                    query = searchQuery,
-                    onQueryChange = viewModel::setSearchQuery,
-                )
-            }
-
-            ledgerSectionItem(key = "filters") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    accountFilter?.let { activeAccount ->
+                },
+                "search" to {
+                    TransactionSearchBar(
+                        query = searchQuery,
+                        onQueryChange = viewModel::setSearchQuery,
+                    )
+                },
+                "filters" to {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        accountFilter?.let { activeAccount ->
+                            LedgerFilterChip(
+                                label = accountFilterLabel(activeAccount),
+                                selected = true,
+                                leadingIcon = Icons.Default.Close,
+                                onClick = {
+                                    viewModel.setAccountFilter(null)
+                                    activeDrilldown = activeDrilldown?.copy(account = null)
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                         LedgerFilterChip(
-                            label = accountFilterLabel(activeAccount),
-                            selected = true,
-                            leadingIcon = Icons.Default.Close,
+                            label = categoryFilter?.let { tr(it.displayName) } ?: tr("分类"),
+                            selected = categoryFilter != null,
+                            onClick = { showCategorySheet = true },
+                            modifier = Modifier.weight(1f),
+                        )
+                        LedgerFilterChip(
+                            label = tr("支出"),
+                            selected = typeFilter == TransactionType.EXPENSE,
                             onClick = {
-                                viewModel.setAccountFilter(null)
-                                activeDrilldown = activeDrilldown?.copy(account = null)
+                                viewModel.setTypeFilter(
+                                    if (typeFilter == TransactionType.EXPENSE) null
+                                    else TransactionType.EXPENSE
+                                )
                             },
                             modifier = Modifier.weight(1f),
                         )
-                    }
-                    LedgerFilterChip(
-                        label = categoryFilter?.let { tr(it.displayName) } ?: tr("分类"),
-                        selected = categoryFilter != null,
-                        onClick = { showCategorySheet = true },
-                        modifier = Modifier.weight(1f),
-                    )
-                    LedgerFilterChip(
-                        label = tr("支出"),
-                        selected = typeFilter == TransactionType.EXPENSE,
-                        onClick = {
-                            viewModel.setTypeFilter(
-                                if (typeFilter == TransactionType.EXPENSE) null
-                                else TransactionType.EXPENSE
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    LedgerFilterChip(
-                        label = tr("收入"),
-                        selected = typeFilter == TransactionType.INCOME,
-                        onClick = {
-                            viewModel.setTypeFilter(
-                                if (typeFilter == TransactionType.INCOME) null
-                                else TransactionType.INCOME
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (filterActive) {
                         LedgerFilterChip(
-                            label = tr("清空"),
-                            selected = false,
+                            label = tr("收入"),
+                            selected = typeFilter == TransactionType.INCOME,
                             onClick = {
-                                activeDrilldown = null
-                                exactDateFilter = null
-                                viewModel.clearFilters()
+                                viewModel.setTypeFilter(
+                                    if (typeFilter == TransactionType.INCOME) null
+                                    else TransactionType.INCOME
+                                )
                             },
                             modifier = Modifier.weight(1f),
                         )
+                        if (filterActive) {
+                            LedgerFilterChip(
+                                label = tr("清空"),
+                                selected = false,
+                                onClick = {
+                                    activeDrilldown = null
+                                    exactDateFilter = null
+                                    viewModel.clearFilters()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
+                },
+            )
+            headerLayout.keys.forEach { key ->
+                ledgerSectionItem(key = key) {
+                    headerContents.getValue(key).invoke(this)
                 }
             }
 
@@ -1528,40 +1525,6 @@ private fun accountFilterLabel(account: String): String {
     }
 }
 
-@Composable
-private fun PermissionBanner(
-    title: String,
-    body: String,
-    onClick: () -> Unit,
-    error: Boolean,
-) {
-    val semantic = LocalQingSemanticColors.current
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (error) semantic.errorContainer else semantic.warningContainer,
-        ),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = if (error) MaterialTheme.colorScheme.onErrorContainer
-                        else semantic.warningText,
-            )
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
 private fun readLedgerStatus(context: Context): LedgerStatus {
     val health = CaptureHealth.snapshot(context, KeepAliveService.startedAtMs)
     val captureText: String
@@ -1678,17 +1641,35 @@ private fun readLedgerStatus(context: Context): LedgerStatus {
     )
 }
 
-private const val PAGE_RECOGNITION_COMPONENT =
-    "com.google.android.accessibility.selecttospeak.SelectToSpeakService"
+internal data class LedgerHeaderLayout(val keys: List<String>) {
+    /** Index of the duplicate-review card: one past the rendered headers. */
+    val duplicatesIndex: Int get() = keys.size
 
-private fun isPageRecognitionEnabled(context: Context): Boolean {
-    val expected = "${context.packageName}/$PAGE_RECOGNITION_COMPONENT"
-    val enabled = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-    ).orEmpty()
-    return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+    /** First day group; the duplicate card sits between headers and days. */
+    fun dayGroupsStartIndex(hasDuplicates: Boolean): Int =
+        keys.size + if (hasDuplicates) 1 else 0
 }
+
+/**
+ * The header items the list actually renders, in order. Both scroll indices are
+ * derived from this same list, so a conditional header can never reserve a slot
+ * without also being rendered.
+ */
+internal fun ledgerHeaderLayout(
+    showStatusRow: Boolean,
+    hasSiteUpdateBanner: Boolean,
+    hasCaptureReviewSection: Boolean,
+): LedgerHeaderLayout = LedgerHeaderLayout(
+    buildList {
+        add("period")
+        add("summary")
+        if (showStatusRow) add("status")
+        if (hasSiteUpdateBanner) add("site_update_banner")
+        if (hasCaptureReviewSection) add("capture_review")
+        add("search")
+        add("filters")
+    },
+)
 
 private fun openAppNotificationSettings(context: Context) {
     val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
