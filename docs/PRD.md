@@ -2,12 +2,13 @@
 
 > **本文件是唯一活文档**（owner 2026-12-04 指定）。`docs/ROADMAP.md` 与 `docs/PRODUCT_ITERATION_ROADMAP.md` 降级为背景资料，不再作为开发依据。
 > **PM review 段落优先**：当本文件其他部分与 `## PM review` 冲突时，以 PM review 为准。
-> 状态：DRAFT（v8，2026-12-04 修订），等待 owner 批准 ship。
+> 状态：DRAFT（v9，2026-12-04 修订），等待 owner 批准 ship。
 > v4 相比 v3：**产品边界按 owner 2026-12-04 决定改写——不再限制内置 AI**；新增「构想池」并纳入本地 VLM OCR，构想合并进本文件，不再单独建文档。
 > v5 相比 v4：OCR 构想记录 owner「坐标走重写」的决定（量级升级为换核心架构）；**新增 §3.2 内置 AI 管账构想**，核实出后端已有 18 个 MCP 工具可直接复用。
 > v6 相比 v5：owner 拍定内置 AI 两条岔路——**手机本地 AI** + **软删除撤销**；据此改写 §3.2.3/§3.2.5/§3.2.6，并给出「先做只读第一档」的切法建议。
 > v7 相比 v6：模型来源定为**用户自备 API Key**；新增 §3.2.8，列出内置免费额度的四项代价（尤其会推翻 README:78 的数据承诺），建议先不做。
 > v8 相比 v7：owner 拍定**不做内置免费额度**，以后有赞助商再走赞助商路线；§3.2.8 据此改写，四项代价保留作为将来谈赞助商时的检查清单。
+> v9 相比 v8：新增 **§4b Cut 20261204b 动效统一与铺满**（owner 2026-12-04 定「先收再铺」，真机验收由 owner 本人执行）。status 仍为 DRAFT，等 owner 批准 ship。
 
 ---
 
@@ -19,6 +20,7 @@
 - **本地 VLM OCR 仍是构想**：owner 已定「坐标走重写」，这使它从「加个引擎」变成「换核心解析架构」，季级工程。**真机 PoC 出结果前不建议排期**，见 §3.1。
 - **产品边界已按 owner 决定放开**：原「不内置 LLM」约束**作废**。新口径见 §1。已同步修改 `PRODUCT_ITERATION_ROADMAP.md` 与 `ANDROID_CLASSIFICATION_AND_LEARNING_SPEC.md` 中与之冲突的四处表述。
 - **生产后端追平**（Cut 20261204）仍在等 owner 决定是否部署，内容见 §4。
+- **动效统一已立 cut（§4b，owner 2026-12-04 决定「先收再铺」）**。核出四套并行参数、文档与代码已不一致（standard 文档 1.0/400 vs 代码 0.92/400）。**真机验收由 owner 本人执行**（AC-MOTION-7），这是唯一能判手感的一条。
 
 ---
 
@@ -367,6 +369,72 @@ Decision needed: 授权清单内的一次性删除（共 2,995 MiB，全部可�
 - 部署前后各一份 `/health` 与源码 SHA 对照。
 - 回滚点：旧 venv 路径 + `finance-wallos-extension:d24b5379a0d638dc` 镜像 tag + 数据库快照批次号。
 - 删除清单的实际释放量，与预估 2,995 MiB 的差额。
+
+---
+
+## 4b. Cut 20261204b — 动效统一与铺满（v1）
+
+Decision needed: 过冲（`springBouncy`，阻尼 0.55，约 10% 过冲）只保留给 KPI 数字与趋势徽章，其余全部改为不过冲（`springSoft` 0.75 / `springSnappy` 0.8）。这会改变统计页现有手感——**统计页里裸 `tween(160/320/900)` 共 5 处也要一并改**，不再是「原样照搬统计页」。
+
+> 事实基准：`e3921bde`（main HEAD）。行号会变，引用前重新确认。
+
+### In
+
+- **把四套并行的动效参数并成一套，作为唯一真源** — AC-MOTION-1
+- **设计系统文档与代码对齐**（现文档 standard 1.0/400、gesture 0.82/360；代码 0.92/400、0.90/380） — AC-MOTION-2
+- **`reduceMotion` 覆盖全部动画，包括 17 个直接写 `tween()`/`spring()` 的文件** — AC-MOTION-3
+- **九个页面区铺满动效**：账单 / 日历 / 统计 / 预算 / 订阅 / 采集 / 设置 / 账单导入 / 诊断 — AC-MOTION-4
+- **导航转场并入 token**（`RootNavigation.kt:313-360` 现为 tween 200/180/160 + `iosDecel` + 位移 0.08/0.06/0.28） — AC-MOTION-5
+- **CI 钉住「动画必须走 token」** — AC-MOTION-6
+
+### Out
+
+- **改变业务数据流、页面结构、信息架构** — why: 动效统一不得夹带重构；Critiquito 刚合完 settings 抽屉（`e3921bde`），再动结构会把两个变更搅在一起，出问题无法归因
+- **新增运行时依赖**（Lottie、Reanimated、Motion 库） — why: `DESIGN_SYSTEM.md:44` 明写「No new runtime dependencies」；现有 Compose animation 已够用
+- **改变五个底部 tab、VoiceFab 状态机、UI test tag、文案** — why: 属于交互与文案变更，需要独立评审
+- **补 `billimport` / `diagnostics` 的骨架屏或加载动画** — why: 这两个区现在 0/7、0/8 完全无动效，但它们的「无动效」部分是刻意（诊断页要稳、导入要准）。铺满只补**状态切换与列表进出**，不加装饰性动画（`DESIGN_SYSTEM.md:44`「No decorative animation on high-frequency actions」）
+- **性能与掉帧结论** — why: PM 无真机，模拟器判不了掉帧。见 AC-MOTION-7 由 owner 验
+
+### Acceptance criteria
+
+| id | criterion | proof type | 取证环境 | 判定人 | proof |
+|----|-----------|------------|----------|--------|-------|
+| AC-MOTION-1 | 全仓动画参数只剩一处定义来源。`ui/theme/QingMotionTokens.kt` 与 `ui/motion/QingMotion.kt` 合并为一，或明确分层且互不重复；`grep -rn "tween(\|spring(" ui/` 除该定义文件外为 0 处裸值 | 命令 + 输出原文 | CI（云端） | Engineering Lead | `grep` 完整输出；合并后 token 文件的完整内容与 SHA |
+| AC-MOTION-2 | `DESIGN_SYSTEM.md` 的 Motion 表与代码 token 逐项一致（dampingRatio / stiffness 数值相等），且表中不再有文档独有或代码独有的条目 | SHA + 逐项对照表 | CI（云端） | Engineering Lead | 文档 SHA；文档行号与代码行号的逐项对照表 |
+| AC-MOTION-3 | 系统动画缩放设为 0 时，全应用无任何过渡帧。逐项证明：所有动画调用点都经 `spec(reduceMotion)` 或 `if (reduceMotion)` 分支 | 命令 + 输出原文 + 截图 | `[sim:api33]` + CI | Engineering Lead | 开启「移除动画」后每个改动页面的截图；`grep` 证明无绕过 reduceMotion 的调用点 |
+| AC-MOTION-4 | 九个页面区各有指定动效，且**过冲只出现在 KPI 数字与趋势徽章**。列表行、表单控件、分组卡等高频元素不得过冲 | 截图 + 代码行号 | `[sim:api33]` | Engineering Lead | 每区一张开启动效的截图；`grep springBouncy` 输出只应命中数字/徽章类组件 |
+| AC-MOTION-5 | 导航转场走 token；切 tab、进出详情、返回三种路径的手感一致；切换 tab 时无闪白、无抖动 | 截图 + 代码行号 | `[sim:api33]` | Engineering Lead | 三条路径各一组截图；`RootNavigation.kt` 中转场参数的 token 引用行号 |
+| AC-MOTION-6 | CI 中存在测试/检查，会在新增裸 `tween()`/`spring()` 时失败；该检查在改动前跑红、改动后跑绿 | 命令 + 输出原文 | CI（云端） | Engineering Lead | 先跑红后跑绿的两次 run 链接与失败/通过原文 |
+| AC-MOTION-7 | **真机验收（owner 执行）**：在真机上逐区看动效，确认不晕、不卡、手感一致；重点看列表滚动与高频操作 | 截图 + owner 判定 | **`[device]`，owner 的设备** | **owner** | owner 实际使用截图；owner 明确说「手感可以」。**缺此条不得判通过** |
+
+> `[sim:api33]` 明确不能替代 `[device]` 判触控手感与掉帧（工作流纪律 §4）。AC-MOTION-7 是唯一能判「手感」的一条，由 owner 执行。
+
+### Unlock order
+
+1. **AC-1 / AC-2 先做**（收 token + 对齐文档）。不收就铺，等于把四种手感播到九个区，之后返工。
+2. **AC-3 同批做**。铺满会放大「关动画后有的区停有的区动」九倍，不能留到下版。
+3. **AC-6 在 AC-1 之后立刻加**，让后续所有改动都被 CI 挡住。
+4. **AC-4 / AC-5 按区推进**，每区一个可独立验收的提交。
+5. **打到测试 APK 后交 owner（AC-7）**。owner 说手感不行的那一区，只回退那一区，不动其他。
+
+### Proof Eng must attach
+
+- 每条 AC 一份证据，带取证时间与取证环境。
+- `[sim:api33]` 与 `[device]` 证据分开标注，不得混用。
+- **测试 APK 必须由云端 CI 构建**，并给出可下载链接（见下方「测试 APK 交付」）。
+
+### 测试 APK 交付
+
+Owner 要能直接下载安装验手感。约束与做法：
+
+- **同包名 `com.qingheng.app`、同正式签名**，这样能覆盖装在现有正式版上，**老用户账本数据还在**，验动效才有真实内容可用。
+- **`versionCode` 保持 71（与线上 1.49.0 相同），不要往上加。** 这是为了留退路：Android 只拒「降级」（新 code < 旧 code），等于时允许重装。owner 验完不满意，直接把 1.49.0 再装回去即可，不需要卸载、不丢数据。**若把测试包 code 设成 72，装完就再也装不回 71，只能卸载重装，本地账本全丢。**
+- **`versionName` 必须是可解析的语义化版本**（如 `1.50.0`），不能带 `-motion` 之类后缀——`ReleaseVersion.parse` 解析失败会让更新比较全部失效（`build.gradle.kts:19-21` 已记过这个坑）。
+- **不得进正式更新通道**：`/var/www/open-margin/installer/latest.json` 不动。测试包放独立路径 `/var/www/open-margin/test/`，页面与清单都独立，App 的自动更新永远看不到它。
+- **交付物**：一个可直接点开下载的 URL + SHA-256 + 构建它的 Action run 链接。owner 扫一眼就能确认下的是哪个包。
+
+
+---
 
 ---
 
