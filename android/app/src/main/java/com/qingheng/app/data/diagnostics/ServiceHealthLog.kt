@@ -168,25 +168,25 @@ object ServiceHealthLog {
         nowMs: Long,
     ): DisconnectSummary = summarizeDisconnectsLast24h(
         entries = entriesFromPrefs(prefs),
-        nowMs = nowMs,
         clearedAtMs = prefs.getLong(KEY_CLEARED_AT, 0L),
+        nowMs = nowMs,
     )
-
-    internal fun countDisconnectsLast24h(
-        entries: List<ServiceHealthEntry>,
-        nowMs: Long = System.currentTimeMillis(),
-        clearedAtMs: Long = 0L,
-    ): Int = summarizeDisconnectsLast24h(entries, nowMs, clearedAtMs).count
 
     /**
      * Counts [EVENT_DISCONNECTED] on every channel. [EVENT_DESTROYED] is a
      * separate lifecycle event and never inflates the disconnect count; it is
      * exposed only as [DisconnectSummary.destroyedCount] for diagnostics tests.
+     *
+     * [clearedAtMs] is required, never defaulted: a caller that does not pass
+     * the clear watermark produces a count that ignores the user's clear and
+     * disagrees with the export after a clear. Production code must reach this
+     * through [disconnectSummaryLast24h] / [disconnectSummaryFromPrefs]; the
+     * explicit parameter exists for tests.
      */
     internal fun summarizeDisconnectsLast24h(
         entries: List<ServiceHealthEntry>,
+        clearedAtMs: Long,
         nowMs: Long = System.currentTimeMillis(),
-        clearedAtMs: Long = 0L,
     ): DisconnectSummary {
         val cutoff = nowMs - DAY_MS
         var total = 0

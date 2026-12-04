@@ -18,6 +18,7 @@ import com.qingheng.app.notification.accessibility.AccessibilityCaptureHealth
 import com.qingheng.app.rom.DeviceRomDetector
 import com.qingheng.app.notification.capture.CaptureCandidate
 import com.qingheng.app.notification.capture.CaptureCandidateStore
+import com.qingheng.app.notification.accessibility.PageRecognitionStatusMonitor
 import com.qingheng.app.sync.TransactionSyncWorker
 import com.qingheng.app.ui.components.AutomationStatus
 import com.qingheng.app.ui.screen.settings.RawTextPolicy
@@ -590,7 +591,11 @@ internal object DiagnosticExportFormatter {
         val healthItems = listOf(
             "系统通知权限" to if (AutomationStatus.areNotificationsGranted(appContext)) "已允许" else "未允许",
             "通知使用权" to if (NotificationListenerHelper.isEnabled(appContext)) "已授权" else "未授权",
-            "页面识别服务" to if (AutomationStatus.isPageRecognitionEnabled(appContext)) "已开启" else "未开启",
+            "页面识别服务" to when (PageRecognitionStatusMonitor.readState(appContext)) {
+                ServiceSettingLabel.STILL_ENABLED -> "已开启"
+                ServiceSettingLabel.NO_LONGER_ENABLED -> "未开启"
+                else -> "正在确认"
+            },
             "无障碍兜底(可选)" to accHealth.state.name,
             "短信权限(可选)" to if (SmsPermissionHelper.isGranted(appContext)) "已授权" else "未开启",
             "通知采集状态" to "${captureHealth.state.name} (reason=${captureHealth.disconnectedReason.ifBlank { "none" }}, 近24h断开=$disconnectText)",

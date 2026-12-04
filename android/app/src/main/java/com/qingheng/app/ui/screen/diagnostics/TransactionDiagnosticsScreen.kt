@@ -74,13 +74,14 @@ import com.qingheng.app.capture.screenshot.ScreenshotWatchController
 import com.qingheng.app.data.diagnostics.DisconnectSummary
 import com.qingheng.app.data.diagnostics.ServiceHealthEntry
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
+import com.qingheng.app.data.diagnostics.ServiceSettingLabel
+import com.qingheng.app.notification.accessibility.PageRecognitionStatusMonitor
 import com.qingheng.app.data.local.entity.TransactionDiagnosticEventEntity
 import com.qingheng.app.i18n.EnglishUiText
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.notification.CaptureConnectionState
 import com.qingheng.app.notification.CaptureHealth
 import com.qingheng.app.notification.capture.CaptureCandidateStore
-import com.qingheng.app.ui.components.AutomationStatus
 import com.qingheng.app.ui.screen.settings.RawTextPolicy
 import com.qingheng.app.ui.screen.settings.SettingsGroupCard
 import java.text.SimpleDateFormat
@@ -94,7 +95,8 @@ import kotlinx.coroutines.withContext
 private data class CaptureOverviewSnapshot(
     val notificationState: CaptureConnectionState = CaptureConnectionState.UNKNOWN,
     val disconnectSummary: DisconnectSummary = DisconnectSummary(),
-    val pageRecognitionEnabled: Boolean = false,
+    /** One read of the setting; UNREADABLE until a read actually succeeds. */
+    val pageRecognitionState: String = ServiceSettingLabel.UNREADABLE,
     val pendingCount: Int = 0,
     val albumWatchActive: Boolean = false,
     val recentEntries: List<ServiceHealthEntry> = emptyList(),
@@ -105,13 +107,16 @@ private suspend fun loadCaptureOverview(context: Context): CaptureOverviewSnapsh
         val appContext = context.applicationContext
         val captureSnapshot = CaptureHealth.snapshot(appContext, serviceStartedAtMs = 0L)
         val entries = ServiceHealthLog.entries(appContext)
-        val disconnects = ServiceHealthLog.summarizeDisconnectsLast24h(entries)
+        // Prefs-aware on purpose: the export uses the same call, so the screen
+        // and the export agree about a cleared log instead of showing a
+        // trustworthy-looking count next to an "incomplete window" note.
+        val disconnects = ServiceHealthLog.disconnectSummaryLast24h(appContext)
         val pendingCount = runCatching { CaptureCandidateStore(appContext).pending().size }.getOrDefault(0)
         val albumActive = ScreenshotWatchController.state(appContext) == ScreenshotWatchController.State.ACTIVE
         CaptureOverviewSnapshot(
             notificationState = captureSnapshot.state,
             disconnectSummary = disconnects,
-            pageRecognitionEnabled = AutomationStatus.isPageRecognitionEnabled(appContext),
+            pageRecognitionState = PageRecognitionStatusMonitor.readState(appContext),
             pendingCount = pendingCount,
             albumWatchActive = albumActive,
             recentEntries = entries,
@@ -795,8 +800,14 @@ private fun CaptureOverviewCard(
                 )
                 OverviewMetric(
                     label = tr("页面识别"),
-                    value = if (overview.pageRecognitionEnabled) tr("已开启") else tr("未开启"),
-                    valueColor = if (overview.pageRecognitionEnabled) {
+                    value = when (overview.pageRecognitionState) {
+                        ServiceSettingLabel.STILL_ENABLED -> tr("已开启")
+                        ServiceSettingLabel.NO_LONGER_ENABLED -> tr("未开启")
+                        // A failed read is not a confirmed close; do not show
+                        // "未开启" for a setting we could not read.
+                        else -> tr("正在确认")
+                    },
+                    valueColor = if (overview.pageRecognitionState == ServiceSettingLabel.STILL_ENABLED) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant

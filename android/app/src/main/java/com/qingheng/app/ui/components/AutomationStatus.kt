@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
-import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.qingheng.app.i18n.tr
@@ -13,12 +12,11 @@ import com.qingheng.app.notification.BatteryOptimizationPolicy
 import com.qingheng.app.notification.NotificationListenerHelper
 import com.qingheng.app.notification.accessibility.AccessibilityCaptureHealth
 import com.qingheng.app.notification.accessibility.AccessibilityConnectionState
+import com.qingheng.app.notification.accessibility.PageRecognitionStatusMonitor
+import com.qingheng.app.notification.accessibility.PageRecognitionStatusPolicy
 
 /** Single source of truth for the four capabilities required by auto-tracking. */
 object AutomationStatus {
-    const val PAGE_RECOGNITION_COMPONENT =
-        "com.google.android.accessibility.selecttospeak.SelectToSpeakService"
-
     fun areNotificationsGranted(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -29,14 +27,17 @@ object AutomationStatus {
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    fun isPageRecognitionEnabled(context: Context): Boolean {
-        val expected = "${context.packageName}/$PAGE_RECOGNITION_COMPONENT"
-        val list = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-        ).orEmpty()
-        return list.split(':').any { it.equals(expected, ignoreCase = true) }
-    }
+    /**
+     * Same read-and-parse as the page-recognition monitor, never a second
+     * parser. An unreadable setting falls back to the last state actually
+     * observed; with no observation at all it answers "enabled", so an
+     * unreadable setting cannot raise a warning the user can never clear.
+     */
+    fun isPageRecognitionEnabled(context: Context): Boolean =
+        PageRecognitionStatusPolicy.resolvedEnabled(
+            label = PageRecognitionStatusMonitor.readState(context),
+            lastKnownState = PageRecognitionStatusMonitor.snapshot(context).state,
+        )
 
     fun missingNames(context: Context): List<String> = buildList {
         if (!areNotificationsGranted(context)) add(tr("通知权限"))

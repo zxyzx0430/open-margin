@@ -1,7 +1,6 @@
 package com.qingheng.app.notification.accessibility
 
 import android.accessibilityservice.AccessibilityService
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -9,7 +8,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -1699,15 +1697,7 @@ open class PageRecognitionService : AccessibilityService() {
             channel = ServiceHealthLog.CHANNEL_ACCESSIBILITY,
             event = ServiceHealthLog.EVENT_DISCONNECTED,
             summary = "页面识别服务已解绑",
-            detail = runCatching {
-                ServiceSettingLabel.fromEnabledList(
-                    Settings.Secure.getString(
-                        contentResolver,
-                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                    ),
-                    ComponentName(this, javaClass).flattenToString(),
-                )
-            }.getOrDefault(ServiceSettingLabel.UNREADABLE),
+            detail = PageRecognitionStatusMonitor.readState(applicationContext),
         )
         return super.onUnbind(intent)
     }
@@ -1746,18 +1736,13 @@ open class PageRecognitionService : AccessibilityService() {
                 "${candidate.kind}|${candidate.direction}|${candidate.amountCents}|$merchant|${event ?: ""}"
         }
         private const val MAX_SCREENSHOT_BYTES = 4 * 1024 * 1024
-        private const val PAGE_RECOGNITION_CLASS =
-            "com.google.android.accessibility.selecttospeak.SelectToSpeakService"
 
-        /** True when the compatibility page-recognition service is enabled. */
-        fun isEnabled(context: Context): Boolean {
-            val expected = "${context.packageName}/$PAGE_RECOGNITION_CLASS"
-            val enabled = Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-            ).orEmpty()
-            return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
-        }
+        /**
+         * True when the compatibility page-recognition service is enabled.
+         * One reader with the monitor; an unreadable setting is not "enabled".
+         */
+        fun isEnabled(context: Context): Boolean =
+            PageRecognitionStatusMonitor.readState(context) == ServiceSettingLabel.STILL_ENABLED
     }
 }
 

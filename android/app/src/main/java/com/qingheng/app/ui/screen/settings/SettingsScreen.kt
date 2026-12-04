@@ -213,7 +213,7 @@ fun SettingsScreen(
         mutableStateOf(areNotificationsGranted(context))
     }
     var pageRecognitionEnabled by remember {
-        mutableStateOf(isAccessibilityServiceEnabled(context, PAGE_RECOGNITION_COMPONENT))
+        mutableStateOf(AutomationStatus.isPageRecognitionEnabled(context))
     }
     var lastSyncMs by remember { mutableStateOf(syncPrefs.getLong("last_success_ms", 0L)) }
     var lastSyncCode by remember {
@@ -331,7 +331,7 @@ fun SettingsScreen(
                     smsGranted = SmsPermissionHelper.isGranted(context)
                     postNotificationsGranted = areNotificationsGranted(context)
                     pageRecognitionEnabled =
-                        isAccessibilityServiceEnabled(context, PAGE_RECOGNITION_COMPONENT)
+                        AutomationStatus.isPageRecognitionEnabled(context)
                     lastSyncMs = syncPrefs.getLong("last_success_ms", 0L)
                     lastSyncCode = syncPrefs.getString(TransactionSyncWorker.LAST_RESULT_CODE, null)
                     pendingUploads = readPendingCounts(syncPrefs).uploads
@@ -851,18 +851,6 @@ fun SettingsScreen(
             }
         }
     }
-}
-
-private const val PAGE_RECOGNITION_COMPONENT =
-    "com.google.android.accessibility.selecttospeak.SelectToSpeakService"
-
-private fun isAccessibilityServiceEnabled(context: Context, className: String): Boolean {
-    val expected = "${context.packageName}/$className"
-    val list = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-    ).orEmpty()
-    return list.split(':').any { it.equals(expected, ignoreCase = true) }
 }
 
 internal fun openAppDetailsSettings(context: Context) {

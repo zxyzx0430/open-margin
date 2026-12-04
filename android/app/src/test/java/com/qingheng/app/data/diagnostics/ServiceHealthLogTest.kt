@@ -78,12 +78,23 @@ class ServiceHealthLogTest {
         )
 
         val entries = ServiceHealthLog.entriesFromPrefs(prefs)
-        val summary = ServiceHealthLog.summarizeDisconnectsLast24h(entries = entries, nowMs = now)
+        val summary = ServiceHealthLog.summarizeDisconnectsLast24h(
+            entries = entries,
+            clearedAtMs = 0L,
+            nowMs = now,
+        )
         assertEquals(3, summary.count)
         assertEquals(2, summary.notificationCount)
         assertEquals(1, summary.accessibilityCount)
         assertTrue(summary.windowComplete)
-        assertEquals(3, ServiceHealthLog.countDisconnectsLast24h(entries = entries, nowMs = now))
+        assertEquals(
+            3,
+            ServiceHealthLog.summarizeDisconnectsLast24h(
+                entries = entries,
+                clearedAtMs = 0L,
+                nowMs = now,
+            ).count,
+        )
     }
 
     @Test
@@ -123,6 +134,7 @@ class ServiceHealthLogTest {
 
         val summary = ServiceHealthLog.summarizeDisconnectsLast24h(
             entries = ServiceHealthLog.entriesFromPrefs(prefs),
+            clearedAtMs = 0L,
             nowMs = now,
         )
         // The accessibility disconnect is outside the 24h window; destroyed
@@ -158,6 +170,7 @@ class ServiceHealthLogTest {
 
         val summary = ServiceHealthLog.summarizeDisconnectsLast24h(
             entries = ServiceHealthLog.entriesFromPrefs(prefs),
+            clearedAtMs = 0L,
             nowMs = now,
         )
         assertEquals(0, summary.count)
@@ -197,7 +210,11 @@ class ServiceHealthLogTest {
     fun `an empty log that was never cleared is a complete zero window`() {
         val now = 1_800_100_000_000L
 
-        val summary = ServiceHealthLog.summarizeDisconnectsLast24h(entries = emptyList(), nowMs = now)
+        val summary = ServiceHealthLog.summarizeDisconnectsLast24h(
+            entries = emptyList(),
+            clearedAtMs = 0L,
+            nowMs = now,
+        )
         assertTrue(summary.windowComplete)
         assertEquals(0, summary.count)
         assertEquals(0, summary.displayCount)
