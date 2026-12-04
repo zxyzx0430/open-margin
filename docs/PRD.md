@@ -441,7 +441,7 @@ token 归类按 `DESIGN_SYSTEM.md` 的 Motion 表，代码合并后以合并结�
 
 | id | criterion | proof type | 取证环境 | 判定人 | proof |
 |----|-----------|------------|----------|--------|-------|
-| AC-MOTION-1 | 全仓动画参数只剩一处定义来源。`ui/theme/QingMotionTokens.kt` 与 `ui/motion/QingMotion.kt` 合并为一，或明确分层且互不重复；`grep -rnE '(^|[^A-Za-z_])tween\(|(^|[^A-Za-z_])spring\(' android/app/src/main/java/com/qingheng/app/ --include=*.kt` 除 token 定义文件外为 0 处裸值 | 命令 + 输出原文 | CI（云端） | **Start QA**（自己扫，不读实现方结论） | `grep` 完整输出；合并后 token 文件的完整内容与 SHA |
+| AC-MOTION-1 | 全仓动画参数只剩一处定义来源。`ui/theme/QingMotionTokens.kt` 与 `ui/motion/QingMotion.kt` 合并为一，或明确分层且互不重复。**判据：token 定义源之外，`tween(` / `spring(` 的调用点为 0**——不是「没有字面量数字」为 0，是调用点本身为 0（口径见下方「AC-1 的三条硬规定」） | 脚本路径 + SHA + 输出原文 | CI（云端） | **Start QA**（自己跑脚本，不读实现方结论） | 脚本完整内容与 SHA；脚本输出；合并后 token 文件的完整内容与 SHA |
 | AC-MOTION-2 | `DESIGN_SYSTEM.md` 的 Motion 表与代码 token 逐项一致；**且基线差异被逐条处理**——每处不一致必须记录「以谁为准、为什么」 | SHA + 逐项对照表（含处理决定） | CI（云端） | **Start QA** | 文档 SHA；逐项对照表须含三列：基线值 / 最终值 / 处理理由。**只判「最后一致」不算通过——改文档去凑代码也能凑出一致。** |
 | AC-MOTION-3 | 系统动画缩放设为 0 时，全应用无任何过渡帧。**范围按四类形态分别成立，不得合成一个数字、也不得只做 A 类**。A 类：裸渐变值（`tween(`/`spring(` 直写字面量）。B 类：默认 spec 的 `AnimatedVisibility` / `animate*AsState` / `animateContentSize`（不写 spec 也照样动）。C 类：滚动动画（`animateScrollToItem` / `animateTo`）。D 类：按下反馈与手势跟随（`qingPressFeedback` 一类）。**每一类都必须给出「全仓已无未守卫调用点」的扫描证据；只做完 A 类判为未通过。**<br>**类别之间会重叠，这是正常的**：`animateFloatAsState(..., animationSpec = tween(...))` 同一处既算 A 又算 B。**计数按「每类各自扫」，不要求四类相加等于总数**；判定看的是每类各自是否已清零，不是总数对不对得上。<br>另分三档证据等级，不得合并：① **代码层（必判）**：所有动画调用点都经 `spec(reduceMotion)` 或 `if (reduceMotion)` 分支<br>② **模拟器补充证据（可选）**：x86 包，「移除动画」下截图，证明代码路径确实进了 `snap()`。**模拟器不掉帧，证明不了真机行为**<br>③ **真机行为（本 cut 无独立证据）**：真机上开移除动画是否真的立刻停、无残影——归入 AC-MOTION-7 由 owner 顺带确认 | ①四类各一份命令 + 输出原文<br>②截图（可选）<br>③无 | ①CI（云端）<br>②`[sim:api33]`<br>③`[device]` | **①Start QA（必判，四类逐类）**<br>**②Start QA（可选补充）**<br>**③owner（并入 AC-7）** | ①**四份独立扫描**：A 类扫直写字面量、B 类扫组件调用点、C 类扫滚动调用、D 类扫手势修饰符。每份须给出「扫描命令 + 命中清单 + 未守卫为 0」三样。<**只交 A 类不算通过**><br>②可选截图，标注「补充证据，非验收」<br>③**本 cut 不单独取证；不得因 ① 通过就写成「已验证运行时行为」** |
 | AC-MOTION-4 | 九个页面区**按下方「§4b.1 每区清单」逐行实现**，一行一条可核对的动效；且**过冲只出现在 KPI 数字与趋势徽章**，列表行、表单控件、分组卡等高频元素不得过冲。**清单外的装饰性动画不得新增** | 截图 + 代码行号，逐条对照 | `[sim:api33]`（云端 x86 包） | **Start QA**（结构性存在性，逐条）｜**owner**（手感） | 每区每个清单项一张截图 + 对应代码行号；`grep springBouncy` 输出只应命中数字/徽章类组件。**未列入清单的区不判、也不补**。两类证据分开记录 |
@@ -453,10 +453,27 @@ token 归类按 `DESIGN_SYSTEM.md` 的 Motion 表，代码合并后以合并结�
 >
 > **判定人按职责分离重划（2026-12-04，QA 建议，owner 未反对）**：实现方（Engineering Lead 派出的 worker）不得同时是唯一验收方。AC-1/2/3/6 的代码层判定归 Start QA；AC-4/5 拆成「结构性存在性（QA，`[sim:api33]`）」与「手感（owner，`[device]`）」两半，证据分开记。这样「实现 + 唯一验收 + 合并」不再由同一方承担。
 
-### 扫描命令的两个坑（2026-12-04，Start QA 实测，已改）
+### AC-1 的三条硬规定（2026-12-04，Start QA 实测后定）
 
-1. `grep "tween("` 会命中 `observeBetween(` / `observeTotalExpenseBetween(`——子串里含 `tween(`。照旧命令跑，`data/dao` 必然假红；加排除规则又可能把真命中一起排掉。**判据一律写 `[^A-Za-z_]tween\(`**（已改进 AC-1）。
-2. 旧 AC-1 的命令写死 `ui/`，但 `onboarding/OnboardingWelcome.kt` 不在 `ui/` 下，按旧命令**永远扫不到**，而它现在是未守卫的。**扫描根目录一律写 `android/app/src/main/java/com/qingheng/app/`**（已改进 AC-1）。
+**一、「裸值」指调用点为 0，不是「字面量数字为 0」。**
+判据是：token 定义源之外，任何 `tween(` / `spring(` **调用点**都为 0，即所有动画一律走 `QingMotion.*.spec(reduceMotion)`。`tween(JourneyResponse)` 这种「参数引用 token 但调用点自己写了」**不算通过**——它仍然把「这条动画用 tween 还是 spring」这个决定散在每个调用点，到不了「一处定义来源」。当前 38 个真实调用点全部要改。
+
+**二、判定用脚本，不用裸 `grep`。**
+`grep` 分不清注释、字符串和真调用，也排除不了定义文件——原样跑是 54 条命中，扣掉 14 条定义文件和 2 条注释才是 38 条真调用，判据写「0」会让这条 AC 永远过不了。所以：
+
+- CI 里放一个**脚本**（不是 grep 一行），它必须做三件事：剥掉行注释 / 块注释 / 字符串字面量；排除标了 token 标记的文件；输出剩余命中的 `file:line`。
+- 原始 `grep` 命令保留作**交叉校验**，只用来确认脚本的命中集是它的子集，不作为判据。
+- 脚本本身进 review，SHA 随证据一起交。
+
+**三、定义文件的排除要锚在结构上，不能钉死文件名。**
+AC-1 本身就要合并/分层 token 文件，文件名会变；硬编码四个文件名，重构后要么失效（定义文件自己被当裸值报红），要么有人为了让它绿把排除放宽成更大一条，把真命中一起盖掉。
+
+做法：token 定义源文件头部写标记注释 `// qing:motion-token-source`，脚本按标记排除。**并且脚本要断言带标记的文件不超过 2 个**——想靠「多打几个标记」放宽排除，本身就让检查变红。
+
+**另外两条扫描范围约定**（原「两个坑」，已并入命令）：
+
+- 判据一律写 `[^A-Za-z_]tween\(`：裸 `tween(` 会命中 `observeBetween(` / `observeTotalExpenseBetween(`，`data/dao` 必然假红。
+- 扫描根目录写 `android/app/src/main/java/com/qingheng/app/`：旧命令写死 `ui/`，扫不到 `onboarding/OnboardingWelcome.kt`。
 
 ### 基线快照（不是判据）
 
@@ -464,10 +481,12 @@ token 归类按 `DESIGN_SYSTEM.md` 的 Motion 表，代码合并后以合并结�
 
 | 类 | 扫描命令 | 命中总数 | 已守卫 | **未守卫** |
 |---|---|---|---|---|
-| A 裸字面量 | `grep -rnE '(^|[^A-Za-z_])tween\(\|(^|[^A-Za-z_])spring\(' <root> --include=*.kt`，剔除 `QingMotion.kt` / `QingMotionTokens.kt` / `JourneyMotion.kt` 三个定义文件 | 38 点 / 12 文件 | 24 | **13 点 / 4 文件**：`OnboardingWelcome.kt:162/167`、`RootNavigation.kt:745/746`、`CaptureReviewDialog.kt:375/376`、`StatsScreen.kt:347/348/349/350/1187/1437/1530` |
+| A 裸字面量 | 按上条脚本（剥注释/字符串 + 按标记排除定义文件）；交叉校验用 `grep -rnE '(^|[^A-Za-z_])tween\(\|(^|[^A-Za-z_])spring\(' <root> --include=*.kt` | 38 个调用点 / 12 文件 | 29 | **9 个调用点 / 12 行 / 4 文件**：`OnboardingWelcome.kt:162/167`、`RootNavigation.kt:745/746`、`CaptureReviewDialog.kt:375/376`、`StatsScreen.kt:347-350` + `:1187/1437/1530` |
 | B 默认 spec 组件 | 扫 `AnimatedVisibility` / `AnimatedContent` / `animate*AsState` / `animateContentSize` 中**未写 spec 或未接 reduceMotion** 的调用点 | 12 点 / 7 文件（5 纯 B + 7 与 A 重叠） | — | **12 点 / 7 文件** |
 | C 滚动 / animateTo | 扫 `animateScrollToItem` / `animateTo` | 4 点 | 2 | **2 点 / 2 文件**：`DailyBarChart.kt:156`、`SettingsScreen.kt:275` |
 | D 手势修饰符 | 扫 `qingPressFeedback` 及 `detect*Gesture` 动画 | 3 点 | 3 | **0**（靠 review 兜底） |
+
+**计数单位是「调用点」，不是「行」。** 一次调用表达式算一个点，哪怕它跨 4 行：`StatsScreen.kt:342` 的 `AnimatedContent(` 和它 `transitionSpec` 里的 `:347-350` 四条 `tween` 是**同一个调用点**，并集只算一次。行数与点数两个都记，因为行号便于定位、点数便于判定。
 
 **判据用并集，不用分类求和。** 一个调用点同时是「裸字面量」和「默认 spec 组件」时，两类各记一次，并集只记一次。**AC-3 的通过标准是「并集清单里未守卫为 0」**，不是任何一类的数字对得上。分类数字只服务于 AC-6——守门测试的覆盖面要能覆盖四类形态，所以需要按类各扫一次，看哪类漏了。
 
