@@ -2,12 +2,8 @@ package com.qingheng.app.ui.screen.settings
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -30,13 +26,11 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -57,33 +51,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.qingheng.app.BuildConfig
 import com.qingheng.app.i18n.tr
+import com.qingheng.app.ui.components.QingSegmentedControl
 import com.qingheng.app.ui.components.QingSheetGrabber
 import com.qingheng.app.ui.components.QingSwitch
+import com.qingheng.app.ui.components.WalletCardSurface
 import com.qingheng.app.ui.screen.diagnostics.DiagnosticChannelFilter
 import com.qingheng.app.ui.screen.diagnostics.DiagnosticFeedbackUploader
 import com.qingheng.app.ui.screen.diagnostics.DiagnosticOutcomeFilter
 import com.qingheng.app.ui.screen.diagnostics.FeedbackUploadResult
 import com.qingheng.app.ui.screen.diagnostics.TransactionDiagnosticsViewModel
 import com.qingheng.app.ui.screen.diagnostics.prepareExport
-import com.qingheng.app.ui.screen.diagnostics.sharePreparedExport
 import com.qingheng.app.ui.theme.QingOutline
 import com.qingheng.app.ui.theme.QingPrimary
 import com.qingheng.app.ui.theme.QingPrimaryContainer
 import com.qingheng.app.ui.theme.QingRadiusTokens
 import com.qingheng.app.ui.theme.QingSurface
-import com.qingheng.app.ui.theme.QingSurfaceVariant
 import com.qingheng.app.ui.theme.QingText
 import com.qingheng.app.ui.theme.QingTextSecondary
 import com.qingheng.app.ui.theme.qingColors
@@ -97,7 +87,10 @@ internal data class HelpDraft(
     val contact: String = "",
     val attachLogs: Boolean = true,
     val includeRawText: Boolean = true,
-    /** Drawer default is the whole 7-day window, unlike the diagnostics page. */
+    /**
+     * Kept for the saver: the drawer no longer offers a range picker, so a
+     * send always covers the whole 7-day window.
+     */
     val exportAll: Boolean = true,
 )
 
@@ -118,29 +111,23 @@ internal val HelpDraftSaver = listSaver<HelpDraft, Any>(
     restore = { helpDraftFromSaveable(it) },
 )
 
-private enum class HelpSegment(val label: String) {
-    FAQ("常见问题"),
-    FEEDBACK("反馈"),
-    DIAGNOSTICS("诊断"),
+/** Order matches the QingSegmentedControl labels below. */
+private enum class HelpSegment {
+    FAQ,
+    FEEDBACK,
 }
 
 /**
- * The one line that says exactly what an action carries.
- *
- * Send never includes screenshots (the upload endpoint is text only); local
- * share always exports the bundle and may carry screenshots. Both derive from
- * the same draft, so the summary and the payload cannot disagree.
+ * The one line that says exactly what the send button carries. It derives from
+ * the same draft as the payload, so the summary and the upload cannot disagree.
  */
 internal fun helpSummaryLine(
     attachLogs: Boolean,
     includeRawText: Boolean,
-    forShare: Boolean = false,
 ): String = when {
-    !attachLogs && !forShare -> tr("不附带诊断日志")
-    forShare && includeRawText -> tr("含原始文本（未脱敏）；含截图（如有）")
-    forShare -> tr("不含原始文本（只发处理步骤与结论）；含截图（如有）")
-    includeRawText -> tr("含原始文本（未脱敏）；不含截图")
-    else -> tr("不含原始文本（只发处理步骤与结论）；不含截图")
+    !attachLogs -> tr("只发送你写的这段文字")
+    includeRawText -> tr("发送：诊断日志 + 原始文本（未脱敏）")
+    else -> tr("发送：诊断日志（只含处理步骤与结论）")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -155,7 +142,9 @@ internal fun HelpFeedbackDrawer(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var segmentName by rememberSaveable { mutableStateOf(HelpSegment.FAQ.name) }
     var focusSignal by remember { mutableIntStateOf(0) }
-    val segment = HelpSegment.valueOf(segmentName)
+    // Restored instance state may still name the removed DIAGNOSTICS tab; fall
+    // back instead of throwing on upgrade.
+    val segment = HelpSegment.entries.firstOrNull { it.name == segmentName } ?: HelpSegment.FAQ
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -175,7 +164,9 @@ internal fun HelpFeedbackDrawer(
                         prepareExport(
                             context = context,
                             viewModel = viewModel,
-                            exportAll = draft.exportAll,
+                            // The drawer no longer offers a range picker: every
+                            // send covers the whole 7-day window.
+                            exportAll = true,
                             channelFilter = DiagnosticChannelFilter.ALL,
                             outcomeFilter = DiagnosticOutcomeFilter.ALL,
                             query = "",
@@ -204,37 +195,10 @@ internal fun HelpFeedbackDrawer(
                         // request was in flight must survive.
                         onSendSuccess(sentDescription, sentContact)
                     } else {
-                        actionError = tr("发送失败，请检查网络或改用本地分享")
+                        actionError = tr("发送失败，请检查网络；也可在「账单诊断日志」里导出后自行发送")
                     }
                 } catch (_: Exception) {
-                    actionError = tr("发送失败，请检查网络或改用本地分享")
-                } finally {
-                    sending = false
-                }
-            }
-        }
-    }
-
-    val share: () -> Unit = {
-        if (!sending) {
-            sending = true
-            actionError = null
-            scope.launch {
-                try {
-                    val prepared = prepareExport(
-                        context = context,
-                        viewModel = viewModel,
-                        exportAll = draft.exportAll,
-                        channelFilter = DiagnosticChannelFilter.ALL,
-                        outcomeFilter = DiagnosticOutcomeFilter.ALL,
-                        query = "",
-                        includeRawText = draft.includeRawText,
-                        includeScreenshot = true,
-                    )
-                    val shared = sharePreparedExport(context, prepared, tr("分享诊断日志"))
-                    if (!shared) actionError = tr("导出失败，请重试")
-                } catch (_: Exception) {
-                    actionError = tr("导出失败，请重试")
+                    actionError = tr("发送失败，请检查网络；也可在「账单诊断日志」里导出后自行发送")
                 } finally {
                     sending = false
                 }
@@ -276,9 +240,13 @@ internal fun HelpFeedbackDrawer(
                     )
                 }
             }
-            HelpSegmentedControl(
-                selected = segment,
-                onSelect = { segmentName = it.name },
+            QingSegmentedControl(
+                labels = listOf(tr("常见问题"), tr("反馈")),
+                selectedIndex = segment.ordinal,
+                onSelect = { segmentName = HelpSegment.entries[it].name },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
             )
             when (segment) {
                 HelpSegment.FAQ -> HelpFaqSegment(
@@ -296,58 +264,6 @@ internal fun HelpFeedbackDrawer(
                     receipt = receipt,
                     onDismissReceipt = { receipt = null },
                     onSend = { send(draft.attachLogs) },
-                    onShare = share,
-                )
-                HelpSegment.DIAGNOSTICS -> HelpDiagnosticsSegment(
-                    draft = draft,
-                    onDraftChange = onDraftChange,
-                    sending = sending,
-                    actionError = actionError,
-                    receipt = receipt,
-                    onDismissReceipt = { receipt = null },
-                    onSend = { send(true) },
-                    onShare = share,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HelpSegmentedControl(
-    selected: HelpSegment,
-    onSelect: (HelpSegment) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp)
-            .background(
-                color = QingSurfaceVariant.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(12.dp),
-            )
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        HelpSegment.entries.forEach { item ->
-            val active = item == selected
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(role = Role.Tab) { onSelect(item) },
-                shape = RoundedCornerShape(10.dp),
-                color = if (active) qingColors.surfaceCard else Color.Transparent,
-                shadowElevation = if (active) 1.dp else 0.dp,
-            ) {
-                Text(
-                    text = tr(item.label),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (active) QingText else QingTextSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
                 )
             }
         }
@@ -406,12 +322,12 @@ private fun HelpFaqSegment(onWriteFeedback: () -> Unit) {
             label = { Text(tr("搜索问题"), maxLines = 1) },
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = QingSurface,
-                unfocusedContainerColor = QingSurfaceVariant.copy(alpha = 0.45f),
+                unfocusedContainerColor = qingColors.surfaceElevated,
                 focusedBorderColor = QingPrimary,
                 unfocusedBorderColor = QingOutline.copy(alpha = 0.65f),
                 cursorColor = QingPrimary,
             ),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(QingRadiusTokens.radiusControl),
         )
         if (rows.isEmpty()) {
             Text(
@@ -465,13 +381,15 @@ private fun FaqEntry(
     onToggle: () -> Unit,
     onWriteFeedback: () -> Unit,
 ) {
-    Surface(
+    WalletCardSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = QingSurfaceVariant.copy(alpha = 0.45f),
         onClick = onToggle,
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = tr(item.title),
@@ -526,7 +444,6 @@ private fun HelpFeedbackSegment(
     receipt: FeedbackUploadResult?,
     onDismissReceipt: () -> Unit,
     onSend: () -> Unit,
-    onShare: () -> Unit,
 ) {
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(focusSignal) {
@@ -542,28 +459,30 @@ private fun HelpFeedbackSegment(
         OutlinedTextField(
             value = draft.description,
             onValueChange = { onDraftChange(draft.copy(description = it.take(2000))) },
-            label = { Text(tr("问题描述（可选）")) },
+            label = { Text(tr("说说遇到了什么")) },
             placeholder = { Text(tr("例如：微信支付后出现两笔待确认")) },
+            supportingText = { Text(tr("可以留空")) },
             minLines = 2,
             maxLines = 4,
             enabled = !sending,
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focusRequester),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(QingRadiusTokens.radiusControl),
         )
         OutlinedTextField(
             value = draft.contact,
             onValueChange = { onDraftChange(draft.copy(contact = it.take(200))) },
-            label = { Text(tr("称呼或联系方式（可选）")) },
+            label = { Text(tr("怎么联系你")) },
+            supportingText = { Text(tr("留邮箱或微信，方便我们回复")) },
             singleLine = true,
             enabled = !sending,
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(QingRadiusTokens.radiusControl),
         )
         HelpSwitchRow(
-            title = tr("附带诊断日志"),
-            subtitle = tr("默认开启；诊断日志只在本机生成，发送时才上传"),
+            title = tr("同时发送诊断日志"),
+            subtitle = tr("帮助定位问题；只在你点发送时才上传"),
             checked = draft.attachLogs,
             enabled = !sending,
             onCheckedChange = { onDraftChange(draft.copy(attachLogs = it)) },
@@ -588,14 +507,14 @@ private fun HelpFeedbackSegment(
         }
         Button(
             enabled = !sending,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(QingRadiusTokens.radiusControl),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp),
             onClick = onSend,
         ) {
             Text(
-                text = if (sending) tr("发送中…") else tr("发送反馈"),
+                text = if (sending) tr("发送中…") else tr("发送给开发者"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -607,140 +526,6 @@ private fun HelpFeedbackSegment(
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
             )
-        }
-        OutlinedButton(
-            enabled = !sending,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-            onClick = onShare,
-        ) {
-            Text(tr("本地分享"), maxLines = 1, softWrap = false)
-        }
-        Text(
-            text = helpSummaryLine(
-                attachLogs = true,
-                includeRawText = draft.includeRawText,
-                forShare = true,
-            ) + "\n" + tr("本地分享会把日志文件（含截图）交给你自己的邮件或 GitHub，不经过我们的服务器。"),
-            style = MaterialTheme.typography.bodySmall,
-            color = QingTextSecondary,
-        )
-        HorizontalDivider(color = QingOutline.copy(alpha = 0.55f))
-        val context = LocalContext.current
-        TextButton(
-            onClick = { openEmail(context, draft) },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(tr("发邮件到 zxyzx0430@outlook.com"), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        TextButton(
-            onClick = { openGitHubIssue(context, draft) },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(tr("在 GitHub 提 Issue"), maxLines = 1)
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun HelpDiagnosticsSegment(
-    draft: HelpDraft,
-    onDraftChange: (HelpDraft) -> Unit,
-    sending: Boolean,
-    actionError: String?,
-    receipt: FeedbackUploadResult?,
-    onDismissReceipt: () -> Unit,
-    onSend: () -> Unit,
-    onShare: () -> Unit,
-) {
-    var showOptions by rememberSaveable { mutableStateOf(false) }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = tr("导出范围：") + if (draft.exportAll) tr("全部 7 天") else tr("仅导出当前筛选范围"),
-                style = MaterialTheme.typography.bodyMedium,
-                color = QingText,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = { showOptions = !showOptions }, enabled = !sending) {
-                Text(if (showOptions) tr("收起") else tr("更改"))
-            }
-        }
-        AnimatedVisibility(visible = showOptions) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FilterChip(
-                        selected = !draft.exportAll,
-                        onClick = { if (!sending) onDraftChange(draft.copy(exportAll = false)) },
-                        label = { Text(tr("仅导出当前筛选范围"), maxLines = 1, softWrap = false) },
-                    )
-                    FilterChip(
-                        selected = draft.exportAll,
-                        onClick = { if (!sending) onDraftChange(draft.copy(exportAll = true)) },
-                        label = { Text(tr("导出全部 7 天"), maxLines = 1, softWrap = false) },
-                    )
-                }
-                HelpRawTextSection(
-                    includeRawText = draft.includeRawText,
-                    enabled = !sending,
-                    onChange = { onDraftChange(draft.copy(includeRawText = it)) },
-                )
-            }
-        }
-        Text(
-            text = helpSummaryLine(attachLogs = true, includeRawText = draft.includeRawText),
-            style = MaterialTheme.typography.bodySmall,
-            color = QingTextSecondary,
-        )
-        receipt?.let {
-            FeedbackReceiptCard(receipt = it, onDismiss = onDismissReceipt)
-        }
-        Button(
-            enabled = !sending,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-            onClick = onSend,
-        ) {
-            Text(
-                text = if (sending) tr("发送中…") else tr("发送反馈"),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-        }
-        actionError?.let { message ->
-            Text(
-                text = message,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        OutlinedButton(
-            enabled = !sending,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-            onClick = onShare,
-        ) {
-            Text(tr("本地分享"), maxLines = 1, softWrap = false)
         }
     }
 }
@@ -759,11 +544,15 @@ private fun HelpRawTextSection(
             enabled = enabled,
             onCheckedChange = onChange,
         )
-        Text(
-            text = tr(RawTextPolicy.LINE),
-            style = MaterialTheme.typography.bodySmall,
-            color = QingTextSecondary,
-        )
+        // Only meaningful while the switch is on: off already means the export
+        // leaves raw text out, so "you can turn it off" would be false.
+        if (includeRawText) {
+            Text(
+                text = tr(RawTextPolicy.LINE),
+                style = MaterialTheme.typography.bodySmall,
+                color = QingTextSecondary,
+            )
+        }
     }
 }
 
@@ -775,11 +564,16 @@ private fun HelpSwitchRow(
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Surface(
+    val onToggle: (() -> Unit)? = if (enabled) {
+        { onCheckedChange(!checked) }
+    } else {
+        // No press feedback while a send is in flight; the switch is then the
+        // only toggle target.
+        null
+    }
+    WalletCardSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = QingSurfaceVariant.copy(alpha = 0.45f),
-        onClick = { if (enabled) onCheckedChange(!checked) },
+        onClick = onToggle,
     ) {
         Row(
             modifier = Modifier
@@ -821,7 +615,7 @@ private fun FeedbackReceiptCard(
     val clipboard = LocalClipboardManager.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(QingRadiusTokens.radiusCard),
         color = QingPrimaryContainer,
     ) {
         Column(
@@ -851,35 +645,5 @@ private fun FeedbackReceiptCard(
                 Text(tr("完成"))
             }
         }
-    }
-}
-
-private fun feedbackDraftBody(draft: HelpDraft): String = buildString {
-    append(draft.description.trim().ifBlank { tr("（请描述遇到的问题）") })
-    append("\n\n---\n")
-    append(tr("反馈只带版本与机型，不含账本内容。"))
-}
-
-private fun openEmail(context: android.content.Context, draft: HelpDraft) {
-    val subject = "${tr("清衡反馈")} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
-    runCatching {
-        context.startActivity(
-            android.content.Intent(
-                android.content.Intent.ACTION_SENDTO,
-                android.net.Uri.parse(FeedbackReport.mailtoUri(subject, feedbackDraftBody(draft))),
-            ),
-        )
-    }
-}
-
-private fun openGitHubIssue(context: android.content.Context, draft: HelpDraft) {
-    val subject = "${tr("清衡反馈")} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
-    runCatching {
-        context.startActivity(
-            android.content.Intent(
-                android.content.Intent.ACTION_VIEW,
-                android.net.Uri.parse(FeedbackReport.issueUrl(subject, feedbackDraftBody(draft))),
-            ),
-        )
     }
 }
