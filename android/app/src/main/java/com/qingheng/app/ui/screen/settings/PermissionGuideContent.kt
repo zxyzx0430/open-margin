@@ -164,7 +164,9 @@ internal fun PermissionGuideSheet(
                     icon = Icons.Filled.PhotoCamera,
                     title = tr("自动识别新截图"),
                     subtitle = screenshotWatchSubtitle(watchState.value),
-                    trailing = screenshotWatchActionLabel(watchState.value)
+                    // 向导里没有开关，右侧一律用动词；点下去就执行那个动作。
+                    // 显示的动词与实际行为来自同一张表，避免「写着已开启、点下去是关掉」。
+                    trailing = screenshotWatchGuideActionLabel(watchState.value)
                         ?: screenshotWatchStatus(watchState.value).first,
                     onClick = { onWatchAction(watchState.value) },
                 )

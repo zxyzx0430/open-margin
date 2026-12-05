@@ -212,6 +212,8 @@ internal object EnglishUiText {
         "不可用" to "Unavailable",
         "打开系统设置" to "Open system settings",
         "授权全部照片" to "Allow all photos",
+        "开启识别" to "Turn on",
+        "关闭识别" to "Turn off",
         "自动识别新截图" to "Recognise new screenshots",
         "从相册选截图" to "Pick a screenshot",
         "识别微信 / 支付宝交易截图" to "Recognise WeChat / Alipay transaction screenshots",
@@ -1650,8 +1652,6 @@ internal object EnglishUiText {
         "上传内容、用途与保存期限" to "Upload scope, purpose and retention",
         "清衡诊断日志上传说明" to "Open Margin diagnostic log upload policy",
         "你发送的是什么" to "What you send",
-        "只有你主动点「直接发送给开发者」时，才会把最近 7 天的诊断日志传到清衡的自托管服务器。内容包括：每笔账的处理步骤和失败原因；待确认账单的金额、商户名和疑似重复标记；设备型号、Android 版本、App 版本；你填写的问题描述和可选联系方式；程序崩溃时的错误堆栈（只在你遇到过崩溃时才有）；以及原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。如果你是在诊断页按筛选范围发送的，还会带上当时的筛选条件和你输入的搜索词。不会包含你的完整账本、截图原图、账户密码或通讯录。" to
-            "Diagnostic logs from the last 7 days are uploaded to Open Margin's self-hosted server only when you tap “Send directly to developer”. They contain: the processing steps and failure reasons for each transaction; the amount, merchant name and suspected-duplicate flag of transactions awaiting confirmation; your device model, Android version and app version; the problem description and optional contact details you enter; the error stack trace if the app crashed (present only when a crash has occurred); and original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted), included by default and can be turned off before sending. If you send from the diagnostics page with a filter applied, it also carries the filters in effect, including any search terms you typed. They never contain your full ledger, original screenshots, account passwords or contacts.",
         "原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。" to
             "Original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted): included by default; you can turn it off before sending.",
         "帮助与反馈" to "Help & feedback",
@@ -1700,8 +1700,6 @@ internal object EnglishUiText {
         "截图记账没识别出来" to "A screenshot was not recognized",
         "只识别支付成功页或账单详情页；别的页面会被正确跳过。检查相册监听权限。" to
             "Only payment-success and bill-detail pages are recognized; other pages are correctly skipped. Check the album-watch permission.",
-        "先确认：截图必须是支付成功页或账单详情页；聊天列表、商品页、二维码页这类不是交易页面，会被正确跳过。另外检查相册监听权限是否开启，一次最多 10 张。截图原图只存在手机本地，不上传、不同步，按周期自动清理，账单详情里可以点开核对。" to
-            "First confirm the screenshot is a payment-success or bill-detail page; chat lists, product pages and QR-code pages are not transaction pages and are correctly skipped. Also check that the album-watch permission is on; at most 10 screenshots are handled at a time. Original screenshots stay only on this phone, are never uploaded or synced, are cleaned up periodically, and can be opened from the transaction detail for checking.",
         "为什么有的支付进了「待确认」而不是直接入账" to
             "Why some payments go to “Needs review” instead of being booked",
         "信息不全或疑似重复时会先问你，确认后才写入账本。" to
@@ -1714,36 +1712,22 @@ internal object EnglishUiText {
         "按顺序检查：待确认列表里有没有；通知使用权、无障碍、相册监听三项权限是否都开着；系统是否把清衡杀掉。仍然漏：在 诊断与关于 里导出诊断日志，直接发送给开发者，并写一句「哪笔、什么时候、哪个 App」。" to
             "Check in order: whether it is in the review list; whether notification access, accessibility and album-watch are all on; whether the system killed Open Margin. If it is still missing, export a diagnostic log under Diagnostics & about, send it to the developer, and add one line saying which payment, when, and in which app.",
         "同一笔记了两次" to "The same payment was recorded twice",
-        "在待确认里合并或忽略；已入账的去账单详情删掉多余那条。" to
-            "Merge or ignore it in the review list; if both are already booked, delete the extra entry in the transaction detail.",
-        "先看：待确认列表里是否两条都在，可以在那里合并或忽略。已经入账的：进账单详情删除多余那条。清衡的防重是按时间窗判断的，隔太久的两笔可能认不出来。" to
-            "First check whether both are in the review list; you can merge or ignore them there. If both are already booked, open the transaction detail and delete the extra entry. Open Margin deduplicates within a time window, so two payments far apart may not be recognized as duplicates.",
         "导入微信/支付宝账单后重复" to "Duplicates after importing WeChat/Alipay bills",
-        "导入前先预览比对；和手记过的同一笔金额时间有差异时可能对不上。" to
-            "Preview and compare before importing; a manual entry of the same payment may not match if the amount or time differs.",
-        "原因：导入时会和现有记录比对防重，但如果你之前手记过同一笔、金额或时间有差异，可能对不上。做法：导入前先预览，确认后再写入；重复的可以导入后批量清理。" to
-            "Reason: imports are compared with existing records to prevent duplicates, but if you manually recorded the same payment earlier with a different amount or time, it may not match. Preview before importing and confirm before writing; duplicates can be cleaned up in bulk afterwards.",
         "语音记账不识别" to "Voice entry is not recognized",
         "检查麦克风权限；语音在本地离线识别，不需要联网。" to
             "Check the microphone permission; speech is recognized offline on the device and needs no network.",
         "先检查麦克风权限；语音识别在手机本地离线完成，音频不上传，所以不需要联网。识别不准：说完整一句，例如「午饭 25 微信」，金额和支付方式分开说更容易识别。" to
             "First check the microphone permission; speech recognition runs offline on the phone, and audio is never uploaded, so no network is needed. If recognition is inaccurate, say a complete sentence such as “lunch 25 WeChat”, keeping the amount and payment method separate.",
         "你们会看到我的账本吗" to "Can you see my ledger?",
-        "不会自动看。只有你主动发送诊断日志时才会上传；关掉原始文本开关后，金额与商户仍会保留。" to
-            "Not automatically. Data is uploaded only when you actively send diagnostic logs; amounts and merchant names are still kept after you turn off the original text switch.",
         "想备份 / 换手机 / 多端同步" to "Backups, a new phone, or multi-device sync",
         "单机数据在本地，换机前导出；多端需要自建服务器或 WebDAV 备份。" to
             "Standalone data stays on the device, so export it before switching phones; multi-device use needs a self-hosted server or WebDAV backups.",
         "手机单机：数据在本地，换手机前用备份功能导出。多端同步：需要自建服务器（VPS 或 Windows 一键安装），手机端连上后与服务器双向同步；也可以用 WebDAV 自动备份到网盘。" to
             "Standalone: data is local; export it with the backup feature before switching phones. Multi-device: you need a self-hosted server (VPS or one-click Windows install), and the phone syncs both ways with it after connecting; WebDAV can also back up automatically to cloud storage.",
-        "不会自动看。数据默认只在你手机本地；只有你主动发送诊断日志时，才会把诊断日志传到我们自己的服务器，内容含每笔的处理步骤、待确认账单的金额与商户，以及原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。最长保留 7 天自动删除。完整账本、截图原图、账户密码不会上传。关掉「包含原始文本」之后：通知内容、短信原文、页面识别文字、语音转写就不写进日志文件了；但金额与商户仍会保留——那是定位问题必需的，没有它就没法排查你为什么漏记或记错。不想上传：用本地分享自己把日志发邮件或提 GitHub Issue。" to
-            "Not automatically. Data stays on your phone by default; diagnostic logs go to our own server only when you actively send them. They contain each payment's processing steps, the amount and merchant of transactions awaiting confirmation, and original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted), included by default and switchable off before sending. They are kept for at most 7 days and then deleted automatically. Your full ledger, original screenshots and account passwords are never uploaded. After you turn off \"Include original text\", notification content, SMS text, on-screen recognized text and voice transcripts are no longer written to the log file; amounts and merchant names are still kept — they are required to diagnose the problem, and without them we cannot work out why a payment was missed or recorded incorrectly. To avoid uploading, use Local share to send the log by email or a GitHub Issue yourself.",
         "入账" to "Booking",
         "包含原始文本（未脱敏）" to "Include original text (unredacted)",
         "含通知内容、短信、页面识别文字、语音转写" to
             "Notification content, SMS, on-screen recognized text and voice transcript",
-        "账本只存在本机，开启同步后保存在你自己的服务器；语音转写在手机本地完成。只有你主动发送诊断日志时才会上传，最长保留 7 天；原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。完整账本、截图原图、账户密码不上传。关掉原始文本开关后，金额与商户仍会保留。" to
-            "The ledger stays on this device and, with sync enabled, on your own server; voice transcription runs locally. Nothing is uploaded unless you actively send diagnostic logs, which are kept for at most 7 days. Original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted) is included by default and can be turned off before sending. Your full ledger, original screenshots and account passwords are never uploaded; amounts and merchant names are still kept after you turn off the original text switch.",
         "用来做什么" to "What it is used for",
         "仅用于定位和修复你报告的问题。不用于广告、不用于训练模型，不卖给或共享给任何第三方。" to
             "Used only to diagnose and fix the problem you reported. It is not used for advertising or model training, and is not sold or shared with any third party.",
@@ -2256,6 +2240,102 @@ internal object EnglishUiText {
         "去年无数据" to "No data last year",
         "持平" to "Flat",
         "新增" to "New",
+// ==== FAQ changed entries ====
+        "先确认：截图必须是支付成功页或账单详情页；聊天列表、商品页、二维码页这类不是交易页面，会被正确跳过。另外检查相册监听权限是否开启，选图导入一次最多 10 张。截图原图不上传，除非你在反馈里发送。按周期自动清理，账单详情里可以点开核对。" to
+            "First confirm the screenshot is a payment-success or bill-detail page; chat lists, product pages and QR-code pages are not transaction pages and are correctly skipped. Also check that the album-watch permission is on; album import handles at most 10 screenshots at a time. Original screenshots are not uploaded unless you send them with feedback. They are cleaned up periodically and can be opened from the transaction detail for checking.",
+        "没有合并按钮：两分钟内、订单号一致的会自动合并；其余的确认一条、忽略一条。" to
+            "There is no merge button. Payments within two minutes with the same order number merge automatically; otherwise confirm one and ignore the other.",
+        "清衡没有手动合并按钮。同一笔的自动合并只在订单号这类强标识一致、且两条相隔 120 秒以内时才会发生。过了这个窗口的两条会一起进待确认，你在那里只能确认一条、忽略另一条，或者两条都确认后去详情删掉多余的那条。如果两条都已经入账，进账单详情删掉多余的一条即可。" to
+            "Open Margin has no manual merge button. Automatic merging happens only when strong identifiers such as the order number match and the two entries arrive within 120 seconds. Outside that window both entries go to Needs review, where you can confirm one and ignore the other, or confirm both and delete the extra one in its detail view. If both are already booked, open the transaction detail and delete the extra entry.",
+        "导入预览会标出并跳过重复；导入后没有批量清理，只能逐条删。" to
+            "The import preview marks and skips duplicates. There is no bulk cleanup afterwards; delete them one by one.",
+        "导入时会和现有记录比对：预览页把疑似重复的标出来，确认导入时直接跳过，不会写第二遍。限制在于，如果你之前手记过同一笔、金额或时间有出入，可能对不上而被当成新记录。导入后没有批量清理功能，重复的只能进账单详情逐条删。" to
+            "Imports are compared with existing records: the preview marks suspected duplicates and the import skips them, so nothing is written twice. The limitation is that a payment you recorded by hand earlier may not match if the amount or time differs, and it is then treated as new. There is no bulk cleanup after importing; duplicates can only be deleted one by one in their detail views.",
+        "不会自动看。只有你主动发送诊断日志或反馈时才会上传；关掉原始文本开关后，金额与商户仍会保留。" to
+            "Not automatically. Data is uploaded only when you actively send diagnostics or feedback; amounts and merchant names are still kept after you turn off the original text switch.",
+        "不会自动看。数据默认只在你手机本地；只有你主动发送诊断日志或反馈时，才会传到我们自己的服务器，内容含每笔的处理步骤、待确认账单的金额与商户，以及原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。反馈里可以附上最近 7 天的截图，每张都可以在发送前移除。最长保留 7 天自动删除。完整账本和账户密码不会上传；截图原图不上传，除非你在反馈里发送。关掉「包含原始文本」之后：通知内容、短信原文、页面识别文字、语音转写就不写进日志文件了；但金额与商户仍会保留——那是定位问题必需的，没有它就没法排查你为什么漏记或记错。不想上传：用本地分享自己把日志发邮件或提 GitHub Issue。" to
+            "Not automatically. Data stays on your phone by default; it goes to our own server only when you actively send diagnostics or feedback, and then contains each payment's processing steps, the amount and merchant of transactions awaiting confirmation, and original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted), included by default and switchable off before sending. Feedback can carry screenshots from the last 7 days, and each one can be removed before sending. Everything is kept for at most 7 days and then deleted automatically. Your full ledger and account passwords are never uploaded. Original screenshots are not uploaded unless you send them with feedback. After you turn off \"Include original text\", notification content, SMS text, on-screen recognized text and voice transcripts are no longer written to the log file; amounts and merchant names are still kept — they are required to diagnose the problem, and without them we cannot work out why a payment was missed or recorded incorrectly. To avoid uploading, use Local share to send the log by email or a GitHub Issue yourself.",
+
+// ==== RawTextPolicy paragraphs ====
+        "只有你主动点「直接发送给开发者」时，才会把最近 7 天的诊断日志传到清衡的自托管服务器。内容包括：每笔账的处理步骤和失败原因；待确认账单的金额、商户名和疑似重复标记；设备型号、Android 版本、App 版本；你填写的问题描述和可选联系方式；程序崩溃时的错误堆栈（只在你遇到过崩溃时才有）；以及原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。如果你在反馈里附了截图，会连同最近 7 天的截图一起发送，发送前可以逐张移除。如果你是在诊断页按筛选范围发送的，还会带上当时的筛选条件和你输入的搜索词。不会包含你的完整账本、账户密码或通讯录；截图原图不上传，除非你在反馈里发送。" to
+            "Diagnostic logs from the last 7 days go to Open Margin's self-hosted server only when you tap Send to developer. They contain: the processing steps and failure reasons for each payment; the amount, merchant and suspected-duplicate flag of transactions awaiting confirmation; the device model, Android version and app version; the description and optional contact you entered; error stack traces from crashes (only if you have had one); and original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted), included by default and switchable off before sending. If you attach screenshots in feedback, they are sent together with the last 7 days of screenshots and each can be removed before sending. If you send from the diagnostics page with a filter, its scope and your search terms go too. It never contains your full ledger, account passwords or contacts. Original screenshots are not uploaded unless you send them with feedback.",
+        "账本只存在本机，开启同步后保存在你自己的服务器；语音转写在手机本地完成。只有你主动发送诊断日志时才会上传，最长保留 7 天；原始文本（通知内容、短信、页面识别文字、语音转写，未脱敏）：默认包含，发送前可以关掉。完整账本和账户密码不上传；截图原图不上传，除非你在反馈里发送。关掉原始文本开关后，金额与商户仍会保留。" to
+            "The ledger stays on this device and, with sync enabled, on your own server; voice transcription runs locally. Nothing is uploaded unless you actively send diagnostic logs, which are kept for at most 7 days. Original text (notification content, SMS, on-screen recognized text and voice transcript; unredacted) is included by default and can be turned off before sending. Your full ledger and account passwords are never uploaded. Original screenshots are not uploaded unless you send them with feedback. Amounts and merchant names are still kept after you turn off the original text switch.",
+
+// ==== FAQ new entries ====
+        "页面识别的开关自己关了" to "Page recognition turned itself off",
+        "部分系统会回收无障碍服务，回到设置重新打开一次。" to "Some systems reclaim the accessibility service; open Settings and turn it on again.",
+        "系统更新、省电清理、或长时间没打开清衡之后，有些机型会把无障碍服务关掉，页面识别随之停摆。清衡没法阻止系统回收，只能在下一次打开 App 时把状态如实显示出来。回到 设置 → 诊断与关于 看页面识别那一行，重新打开一次；如果反复被关，再按「电池优化白名单怎么加」那一条把自启动和后台白名单补齐。" to
+            "After a system update, a power-saving cleanup, or a long time without opening Open Margin, some phones turn the accessibility service off and page recognition stops. Open Margin cannot stop the system from reclaiming it and only shows an honest status the next time you open the app. Open Settings → Diagnostics & about, check the page-recognition row and turn it on again. If it keeps turning off, add autostart and background allowances as described in the battery-allowlist answer.",
+        "页面识别关了，其他记账会一起停吗" to "If page recognition is off, does everything else stop?",
+        "不会，通知与相册是独立通道，只少一部分信息。" to "No. Notifications and the album are separate channels; you only lose some detail.",
+        "不会。通知使用权、页面识别（无障碍）、相册监听是三条独立的采集通道，任何一条关着，另外两条照常工作，只是能拿到的信息少一部分——比如页面识别关了，通知里没有的收款人和订单号就补不上，重复扣款更难发现。三条通道现在各自是什么状态，在 设置 → 诊断与关于 里能看到。" to
+            "No. Notification access, page recognition (accessibility) and album watching are three independent capture channels. Any one being off leaves the other two working; you just lose some detail — for example, without page recognition the payee and order number that notifications lack cannot be filled in, and duplicate charges are harder to spot. Settings → Diagnostics & about shows the current state of all three.",
+        "怎么确认采集现在是不是开着" to "How do I check whether capture is running?",
+        "设置 → 诊断与关于 里，三路通道各显示状态。" to "Settings → Diagnostics & about shows the state of all three channels.",
+        "打开 设置 → 帮助与反馈 → 诊断：通知、页面识别、相册监听三路各有一行状态，显示通道是否连着、最近一次成功采集是什么时候。状态都正常却还是漏记的，发一份诊断日志给我们，里面有每一步的结论。" to
+            "Open Settings → Help & feedback → Diagnostics: notifications, page recognition and album watching each have a status row showing whether the channel is connected and when the last successful capture happened. If all three look fine and a payment is still missing, send us a diagnostic log; it records the conclusion of every step.",
+        "通知使用权已授权，为什么还是没记上" to "Notification access is granted, so why is nothing recorded?",
+        "授权不等于通道连着：关掉再打开一次，还不行发日志。" to "Granted does not mean connected. Turn it off and on again; if it persists, send a log.",
+        "系统里显示「已授权」只说明权限还在，不代表监听服务还连在系统上——后台进程被清理后，常见「授权在、通道断」的状态，界面上看着一切正常，实际已经收不到通知。做法：把通知使用权关掉再打开一次，回到清衡确认状态刷新。仍然不记的，发一份诊断日志，我们会看到通道断了多久、有没有重连过。" to
+            "A system grant only means the permission is still there, not that the listener is still connected. After the background process is killed, a grant that is still present but a channel that is dead is common: the screen looks fine while nothing is actually arriving. Turn notification access off and on again, then return to Open Margin and check that the status refreshes. If it still records nothing, send a diagnostic log; we can see how long the channel was down and whether it ever reconnected.",
+        "电池优化白名单怎么加" to "How do I add the battery-optimization allowlist?",
+        "加自启动 + 后台「不限制」，两项都要开。" to "Add autostart and set the background policy to unrestricted; both are needed.",
+        "设置 → 电池 → 电池优化 → 找到清衡 → 选「不优化」；再到品牌自己的启动管理里允许自启动，后台耗电策略选「不限制 / 允许后台运行」。这两项管的是不同机制，只开一个通常不够。设置 → 帮助与反馈 → 权限引导 里有按机型列出的具体路径。" to
+            "Settings → Battery → Battery optimization → find Open Margin → choose Don't optimize. Then allow autostart in your brand's startup manager and set the background power policy to unrestricted / allow background running. These two control different mechanisms, and one alone is usually not enough. Settings → Help & feedback → Permission guide lists the exact path for each phone brand.",
+        "相册截图监听是关着的" to "Album screenshot watching is off",
+        "默认关闭；在设置里打开并给相册权限。" to "Off by default; turn it on in Settings and allow photo access.",
+        "相册截图监听默认不开启。打开 设置 → 采集与同步状态 → 自动识别新截图，打开开关并在系统弹窗里允许访问相册；只授权了部分照片时监听不会运行。应用商店版（Play 构建）不包含相册监听，用分享或从相册选图导入。" to
+            "Album screenshot watching is off by default. Open Settings → Capture & sync status → Recognize new screenshots, turn the switch on and allow photo access in the system dialog; with partial photo access the watcher does not run. The store build (Play) has no album watcher; use share or pick a screenshot from the album instead.",
+        "通知能看到但账没记上" to "The notification appears but nothing is recorded",
+        "这条通知的格式还没解析，会被跳过；发日志定位。" to "That notification's format is not parsed yet and is skipped; send a log to locate it.",
+        "清衡按通知里的商户、金额、方向判断要不要入账。遇到没见过的格式会跳过，不会瞎记——比如某些银行的消费提醒、App 内部的转账通知。发一份诊断日志，并写一句「哪家银行或哪个 App、大概什么时候」，我们按原文补上解析。" to
+            "Open Margin decides whether to book from the merchant, amount and direction in the notification. Unfamiliar formats are skipped rather than guessed — for example, some bank spending alerts or in-app transfer notices. Send a diagnostic log with one line saying which bank or app and roughly when, and we will add parsing for it.",
+        "截图识别为什么没反应" to "Why does screenshot recognition stop responding?",
+        "连续截图会被系统限流，隔几秒再截，或改用选图导入。" to "Rapid screenshots are rate-limited by the system; wait a few seconds or use album import.",
+        "相册内容变化的通知有频率限制，短时间内连续截图会被系统拦下，清衡拿不到新图，看起来就像没反应。隔几秒再截一次；需要一次处理多张的，用「从相册选截图」，一次最多 10 张。" to
+            "Album-change notifications are rate-limited, so several screenshots taken within a few seconds are dropped by the system and Open Margin never receives them, which looks like nothing happens. Wait a few seconds and take another; to handle several at once, use Pick a screenshot, which accepts up to 10 at a time.",
+        "页面识别能识别哪些 App 和页面" to "Which apps and pages can page recognition read?",
+        "微信 / 支付宝的支付成功页和转账详情页；账单列表页跳过。" to "WeChat / Alipay payment-success and transfer-detail pages; bill lists are skipped.",
+        "页面识别只处理微信和支付宝的支付成功页、账单详情页和转账详情页，这些页面上有完整的金额、收款方和订单号。账单列表、聊天列表、商品页不读，避免把浏览页面记成交易。其他 App 暂不支持。" to
+            "Page recognition only handles WeChat and Alipay payment-success pages, bill-detail pages and transfer-detail pages, where the amount, payee and order number are complete. Bill lists, chat lists and product pages are not read, so browsing is never recorded as a transaction. Other apps are not supported yet.",
+        "误抓了一笔不该记的支出" to "A payment that should not be recorded was captured",
+        "进详情改成正确的分类，确实不该记的直接删除。" to "Change the category in the detail view, or delete it if it truly should not be there.",
+        "打开这笔账单，在详情里改成正确的分类；确实不该记的，删除这笔即可。删除只影响你本地的账本，不影响对方账户。同一类页面经常被误抓的，发一份诊断日志告诉我们它是哪个页面。" to
+            "Open the transaction and change it to the right category in the detail view; if it truly should not be recorded, delete it. Deleting only affects your local ledger and not the other party's account. If the same kind of page is often captured by mistake, send a diagnostic log and tell us which page it is.",
+        "支付后一直显示「进行中」" to "A payment stays \"In progress\" after paying",
+        "更新到 1.48.9 或更高；还停着重启一次。" to "Update to 1.48.9 or later; if it is still stuck, restart the app once.",
+        "「进行中」表示清衡收到了支付开始的通知，但没等到完成的那一条。先确认更新到 1.48.9 或更高；还停着就重启一次 App。大量出现「进行中」，通常说明通知通道被系统掐了，按「电池优化白名单怎么加」那一条检查自启动和后台限制。" to
+            "\"In progress\" means Open Margin received the start of the payment but not the completion. First confirm you are on 1.48.9 or later; if it is still stuck, restart the app once. Many entries stuck in progress usually mean the notification channel was cut by the system; check autostart and background limits as in the battery-allowlist answer.",
+        "金额或商户没认出来" to "The amount or merchant was not recognized",
+        "会进待确认或留空，手动补一次就好。" to "It goes to Needs review or is left blank; fill it in once.",
+        "页面或截图里没有清晰的金额、商户时，清衡不猜：这条会进待确认，或者入账时留空。打开那条记录补一次，同一类页面以后会更容易认对。补的时候不用管格式，填对数字和店名即可。" to
+            "When the page or screenshot has no clear amount or merchant, Open Margin does not guess: the entry goes to Needs review or is saved with the field blank. Open it and fill it in once; the same kind of page is easier to recognize afterwards. The format does not matter, only the right number and store name.",
+        "转账 / 还款 / 退款被记成消费或收入" to "A transfer, repayment or refund was booked as spending or income",
+        "1.48.9 起转账详情页按转账入账；旧账单手动改类型。" to "Since 1.48.9 transfer-detail pages book as transfers; change older entries by hand.",
+        "1.48.9 起，转账详情页会按转账入账，不再算成消费。之前记错的旧账单：打开详情把类型改成转账、还款或退款。还在错的，发一份诊断日志并写明是哪个页面。" to
+            "Since 1.48.9, transfer-detail pages are booked as transfers instead of spending. For older entries recorded wrong, open the detail view and change the type to transfer, repayment or refund. If it still happens, send a diagnostic log and say which page it is.",
+        "待确认的账单会自己消失吗" to "Do entries in Needs review disappear on their own?",
+        "不会，要你手动确认或忽略。" to "No; you confirm or ignore each one by hand.",
+        "不会自动消失，也不会自动并入账本。待确认列表里的每一条都要你点「确认」或「忽略」；放着不管它会一直留着，方便你回头核对。这也是为什么发现漏记时，第一步应该先看待确认列表。" to
+            "They do not disappear and are never merged into the ledger automatically. Every entry in the review list waits for you to confirm or ignore it; it stays until you do, so you can check it later. That is also why the review list is the first place to look when a payment seems missing.",
+        "二维码配对连不上" to "QR pairing will not connect",
+        "手机和电脑要在同一网络，服务器地址要填对。" to "The phone and computer must be on the same network, with the right server address.",
+        "先确认手机和电脑在同一个局域网，电脑上的同步服务已经启动。扫码不成功就手动填服务器地址；用域名或 VPS 的，确认端口转发和防火墙放行了同步端口。换了网络（比如从 Wi-Fi 切到移动数据）之后，需要重新配对一次。" to
+            "First check that the phone and computer are on the same LAN and that the sync service on the computer is running. If scanning fails, enter the server address by hand; with a domain or VPS, make sure port forwarding and the firewall allow the sync port. After switching networks (for example from Wi-Fi to mobile data), pair again.",
+        "服务器关机或断网还能记账吗" to "Can I keep recording when the server is off or the network is down?",
+        "能，本地先记，恢复后自动同步。" to "Yes; record locally first, and sync catches up when it is back.",
+        "能。账本以手机本地为准，服务器不在线时照常记账，联网后双向同步补上。两端同时离线改了同一笔，后同步的一边会提示冲突，让你选保留哪一边。" to
+            "Yes. The phone is the source of truth: record normally while the server is offline, and two-way sync catches up once it is back. If both sides changed the same entry while offline, the side that syncs later reports a conflict and lets you choose which version to keep.",
+        "更新后多了一个图标、旧账本不见了" to "An extra icon appeared and my old ledger is gone",
+        "1.48.9 起换了包名，新旧安装包并存，旧账本还在旧图标里。" to "Since 1.48.9 the package name changed; old and new installs live side by side, and the old ledger stays in the old icon.",
+        "1.48.9 起应用包名改为 com.qingheng.app，系统会把它当成另一个 App，所以桌面上会出现两个图标、两个独立的账本。新图标里是全新的空账本，旧账本和旧数据还在旧图标里。迁移：在旧版里导出备份，在新版里导入恢复，确认账目完整后再卸载旧版。" to
+            "Since 1.48.9 the package is com.qingheng.app, which the system treats as a different app: you get two icons and two separate ledgers. The new icon starts with an empty ledger; the old ledger and its data are still in the old icon. To migrate, export a backup from the old version, import and restore it in the new one, check that everything is there, then uninstall the old version.",
+        "反馈和诊断日志从哪里发、传什么" to "Where do I send feedback and diagnostic logs, and what is in them?",
+        "设置 → 帮助与反馈 → 反馈；发送前可以关掉原始文本和截图。" to "Settings → Help & feedback → feedback; original text and screenshots can be turned off before sending.",
+        "设置 → 帮助与反馈 → 反馈问题，写下遇到的情况，可选附上最近 7 天的截图，点「发送给开发者」。发送前可以关掉「包含原始文本」，关掉后通知、短信、页面文字和语音转写都不会写进日志，金额与商户仍保留；截图也可以逐张移除，一张不留就只发文字和日志。不想上传：用诊断页的本地分享，自己把日志发邮件或提 GitHub Issue。" to
+            "In Settings → Help & feedback → send feedback, describe what happened, optionally attach screenshots from the last 7 days, and tap Send to developer. Before sending you can turn off Include original text, which keeps notification content, SMS, on-screen text and voice transcripts out of the log while amounts and merchant names are still kept; screenshots can also be removed one by one, and with none left only text and the log are sent. To avoid uploading, use Local share on the diagnostics page to send the log by email or a GitHub Issue yourself.",
+
     )
 
     private val diagnosticDetailTranslationKeys: Map<String, String> = mapOf(
