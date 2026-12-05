@@ -23,6 +23,56 @@ class HelpDraftSummaryTest {
     }
 
     @Test
+    fun `summary names the screenshots that will actually be sent`() {
+        assertEquals(
+            "发送：诊断日志（处理步骤与结论，含金额与商户名）\n附带 7 天内 3 张截图（约 1.05 MB）",
+            helpSummaryLine(
+                attachLogs = true,
+                includeRawText = false,
+                attachmentCount = 3,
+                attachmentBytes = 1_100_000L,
+                availableCount = 3,
+            ),
+        )
+        // More exist than fit: say so instead of sending a smaller package silently.
+        assertEquals(
+            "发送：诊断日志（处理步骤与结论，含金额与商户名）\n附带 7 天内 2 张截图（约 0.50 MB）\n已按最近 2 张发送",
+            helpSummaryLine(
+                attachLogs = true,
+                includeRawText = false,
+                attachmentCount = 2,
+                attachmentBytes = 524_288L,
+                availableCount = 9,
+            ),
+        )
+        // Everything removed by hand: the line must not claim screenshots.
+        assertEquals(
+            "发送：诊断日志（处理步骤与结论，含金额与商户名）\n本次不带截图",
+            helpSummaryLine(
+                attachLogs = true,
+                includeRawText = false,
+                attachmentCount = 0,
+                attachmentBytes = 0L,
+                availableCount = 4,
+            ),
+        )
+    }
+
+    @Test
+    fun `summary never mentions screenshots when the diagnostic switch is off`() {
+        assertEquals(
+            "只发送你写的文字和机型信息",
+            helpSummaryLine(
+                attachLogs = false,
+                includeRawText = false,
+                attachmentCount = 4,
+                attachmentBytes = 2_000_000L,
+                availableCount = 4,
+            ),
+        )
+    }
+
+    @Test
     fun `draft saver keeps every field in order`() {
         val draft = HelpDraft(
             description = "支付后出现两笔待确认",
