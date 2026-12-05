@@ -769,6 +769,7 @@ internal object EnglishUiText {
         "用于读取银行交易短信" to "Used to read bank transaction SMS",
         "已授权" to "Granted",
         "未授权" to "Not granted",
+        "部分授权" to "Partly authorized",
         "无障碍权限" to "Accessibility access",
         "用于转账/红包兜底和页面识别" to "Used for transfer/red-packet fallback and page recognition",
         "页面识别（OCR 补充）" to "Page recognition (OCR supplement)",
