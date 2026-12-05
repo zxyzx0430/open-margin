@@ -13,7 +13,7 @@ internal object EnglishUiText {
         "附带 7 天内 %d 张截图（约 %s MB）" to "%d screenshots from the last 7 days (about %s MB)",
         "本次不带截图" to "No screenshots this time",
         "已按最近 %d 张发送" to "Sending the most recent %d",
-        "反馈包超过 8 MB 上限，已中止发送，可以移除几张后重试" to "The package is over the 8 MB limit and was not sent. Remove a few screenshots and try again.",
+        "反馈包超过上传上限，已中止发送，可以移除几张后重试" to "The package is over the upload limit and was not sent. Remove a few screenshots and try again.",
         "仅在清衡标记，未替你取消服务" to "Marked in Open Margin only. The service has not been canceled.",
         "标记后在日历和到期提醒中突出显示" to "Highlights this subscription in the calendar and renewal reminders.",
         "请输入金额" to "Enter an amount",
@@ -838,7 +838,8 @@ internal object EnglishUiText {
         "未知商户" to "Unknown merchant",
         "无法解析" to "Could not parse",
         "扫描只在本机保存结构化字段和截图，确认后才会写入账本。" to
-            "Scan data and screenshots stay on this device; the ledger is written only after you confirm.",
+            "Scan data is kept on this device; the ledger is written only after you confirm. " +
+                "Original screenshots are not uploaded unless you send them with feedback.",
         "没有待确认扫描结果" to "No pending scan results",
         "截图暂不可用；记入前请仔细核对提取的金额、商户、收支方向和时间。" to
             "Screenshot unavailable. Check the extracted amount, merchant, direction, and time before recording.",

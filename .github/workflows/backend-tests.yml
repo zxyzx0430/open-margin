@@ -25,3 +25,6 @@ jobs:
       - name: Run feedback server tests
         working-directory: deploy/feedback-server
         run: python -m unittest discover -p 'test_*.py' -v
+      - name: Run installer manifest tests
+        working-directory: deploy/installer
+        run: python -m unittest discover -p 'test_*.py' -v

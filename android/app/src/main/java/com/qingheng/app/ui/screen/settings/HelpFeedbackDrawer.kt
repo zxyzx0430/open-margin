@@ -271,8 +271,12 @@ internal fun HelpFeedbackDrawer(
                         // request was in flight must survive.
                         onSendSuccess(sentDescription, sentContact)
                     } else {
+                        // 413 comes from nginx or the receiver, so the limit that
+                        // refused this send is theirs, not the 7.5 MiB the client
+                        // plans to — naming a number here would be wrong whenever
+                        // the two drift (1.49.2 QA: 4m nginx, message said 8 MB).
                         actionError = if (result.errorCode == DiagnosticFeedbackUploader.ERROR_PAYLOAD_TOO_LARGE) {
-                            tr("反馈包超过 8 MB 上限，已中止发送，可以移除几张后重试")
+                            tr("反馈包超过上传上限，已中止发送，可以移除几张后重试")
                         } else {
                             tr("发送失败，请检查网络；也可在「账单诊断日志」里导出后自行发送")
                         }
