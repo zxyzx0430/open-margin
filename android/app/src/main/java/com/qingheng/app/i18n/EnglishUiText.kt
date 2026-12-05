@@ -838,7 +838,8 @@ internal object EnglishUiText {
         "未知商户" to "Unknown merchant",
         "无法解析" to "Could not parse",
         "扫描只在本机保存结构化字段和截图，确认后才会写入账本。" to
-            "Scan data and screenshots stay on this device; the ledger is written only after you confirm.",
+            "Scan data is kept on this device; the ledger is written only after you confirm. " +
+                "Original screenshots are not uploaded unless you send them with feedback.",
         "没有待确认扫描结果" to "No pending scan results",
         "截图暂不可用；记入前请仔细核对提取的金额、商户、收支方向和时间。" to
             "Screenshot unavailable. Check the extracted amount, merchant, direction, and time before recording.",
