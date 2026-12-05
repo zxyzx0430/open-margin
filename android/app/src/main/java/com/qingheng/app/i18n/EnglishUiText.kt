@@ -6,6 +6,14 @@ package com.qingheng.app.i18n
 internal object EnglishUiText {
     private val english: Map<String, String> = mapOf(
         "正在加载预算…" to "Loading budget…",
+        "正在整理近 7 天截图…" to "Preparing screenshots from the last 7 days…",
+        "近 7 天截图（可逐张移除）" to "Screenshots from the last 7 days (remove any)",
+        "反馈截图" to "Feedback screenshot",
+        "移除这张截图" to "Remove this screenshot",
+        "附带 7 天内 %d 张截图（约 %s MB）" to "%d screenshots from the last 7 days (about %s MB)",
+        "本次不带截图" to "No screenshots this time",
+        "已按最近 %d 张发送" to "Sending the most recent %d",
+        "反馈包超过 8 MB 上限，已中止发送，可以移除几张后重试" to "The package is over the 8 MB limit and was not sent. Remove a few screenshots and try again.",
         "仅在清衡标记，未替你取消服务" to "Marked in Open Margin only. The service has not been canceled.",
         "标记后在日历和到期提醒中突出显示" to "Highlights this subscription in the calendar and renewal reminders.",
         "请输入金额" to "Enter an amount",

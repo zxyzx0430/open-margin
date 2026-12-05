@@ -1,9 +1,13 @@
 package com.qingheng.app.ui.screen.settings
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import com.qingheng.app.ui.theme.QingReveal
 import com.qingheng.app.ui.theme.rememberReduceMotion
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -44,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
@@ -51,8 +56,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -67,6 +75,8 @@ import com.qingheng.app.ui.components.QingSwitch
 import com.qingheng.app.ui.screen.diagnostics.DiagnosticChannelFilter
 import com.qingheng.app.ui.screen.diagnostics.DiagnosticFeedbackUploader
 import com.qingheng.app.ui.screen.diagnostics.DiagnosticOutcomeFilter
+import com.qingheng.app.ui.screen.diagnostics.FeedbackAttachment
+import com.qingheng.app.ui.screen.diagnostics.FeedbackAttachmentCollector
 import com.qingheng.app.ui.screen.diagnostics.FeedbackUploadResult
 import com.qingheng.app.ui.screen.diagnostics.TransactionDiagnosticsViewModel
 import com.qingheng.app.ui.screen.diagnostics.prepareExport
@@ -81,6 +91,8 @@ import com.qingheng.app.ui.theme.qingColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
 
 /** Draft survives closing the drawer; nothing here is written to disk. */
 internal data class HelpDraft(
@@ -121,14 +133,48 @@ private enum class HelpSegment {
 /**
  * The one line that says exactly what the send button carries. It derives from
  * the same draft as the payload, so the summary and the upload cannot disagree.
+ *
+ * [attachmentCount] is the number of screenshots that will actually be sent,
+ * [availableCount] how many exist in the window; when fewer are sent the line
+ * says so instead of silently shipping a different package.
  */
 internal fun helpSummaryLine(
     attachLogs: Boolean,
     includeRawText: Boolean,
-): String = when {
-    !attachLogs -> tr("只发送你写的文字和机型信息")
-    includeRawText -> tr("发送：诊断日志 + 原始文本（未脱敏）")
-    else -> tr("发送：诊断日志（处理步骤与结论，含金额与商户名）")
+    attachmentCount: Int = 0,
+    attachmentBytes: Long = 0L,
+    availableCount: Int = attachmentCount,
+): String {
+    val base = when {
+        !attachLogs -> tr("只发送你写的文字和机型信息")
+        includeRawText -> tr("发送：诊断日志 + 原始文本（未脱敏）")
+        else -> tr("发送：诊断日志（处理步骤与结论，含金额与商户名）")
+    }
+    if (!attachLogs) return base
+    val screenshots = when {
+        attachmentCount > 0 -> format(
+            tr("附带 7 天内 %d 张截图（约 %s MB）"),
+            attachmentCount,
+            formatMegabytes(attachmentBytes),
+        )
+        availableCount > 0 -> tr("本次不带截图")
+        else -> return base
+    }
+    val truncated = if (attachmentCount in 1 until availableCount) {
+        "\n" + format(tr("已按最近 %d 张发送"), attachmentCount)
+    } else {
+        ""
+    }
+    return "$base\n$screenshots$truncated"
+}
+
+private fun format(template: String, vararg args: Any): String =
+    String.format(Locale.ROOT, template, *args)
+
+/** Two decimals below 10 MB keeps the shown size within 5% of the real bytes. */
+private fun formatMegabytes(bytes: Long): String {
+    val megabytes = bytes.coerceAtLeast(0L) / 1048576.0
+    return if (megabytes < 10.0) format("%.2f", megabytes) else format("%.1f", megabytes)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -152,6 +198,30 @@ internal fun HelpFeedbackDrawer(
     var sending by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var receipt by remember { mutableStateOf<FeedbackUploadResult?>(null) }
+    // Screenshots are gathered from the app's own stores when the drawer opens,
+    // so the count and size the user reads are the ones that get packed.
+    var attachments by remember { mutableStateOf<List<FeedbackAttachment>>(emptyList()) }
+    var availableShots by remember { mutableIntStateOf(0) }
+    var shotsLoading by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        val nowMs = System.currentTimeMillis()
+        val loaded = withContext(Dispatchers.IO) {
+            val available = runCatching {
+                FeedbackAttachmentCollector.availableCount(context, nowMs)
+            }.getOrDefault(0)
+            val collected = runCatching {
+                FeedbackAttachmentCollector.collect(
+                    context = context,
+                    nowMs = nowMs,
+                    reservedBytes = DiagnosticFeedbackUploader.MAX_LOG_UTF8_BYTES.toLong(),
+                )
+            }.getOrDefault(emptyList())
+            available to collected
+        }
+        availableShots = loaded.first
+        attachments = loaded.second
+        shotsLoading = false
+    }
 
     val send: (Boolean) -> Unit = { attachLogs ->
         if (!sending) {
@@ -179,15 +249,20 @@ internal fun HelpFeedbackDrawer(
                         null
                     }
                     val result = withContext(Dispatchers.IO) {
-                        DiagnosticFeedbackUploader.upload(
-                            logText = prepared?.text.orEmpty(),
-                            description = draft.description,
-                            contact = draft.contact,
-                            appVersion = BuildConfig.VERSION_NAME,
-                            versionCode = BuildConfig.VERSION_CODE,
-                            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
-                            androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
-                            fileName = prepared?.fileName.orEmpty(),
+                        DiagnosticFeedbackUploader.uploadWithAttachments(
+                            payloadJson = DiagnosticFeedbackUploader.buildPayloadJson(
+                                logText = prepared?.text.orEmpty(),
+                                description = draft.description,
+                                contact = draft.contact,
+                                appVersion = BuildConfig.VERSION_NAME,
+                                versionCode = BuildConfig.VERSION_CODE,
+                                deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+                                androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                                fileName = prepared?.fileName.orEmpty(),
+                            ),
+                            // Nothing leaves the phone unless the user keeps the
+                            // diagnostic switch on; removal only affects this send.
+                            attachments = if (attachLogs) attachments else emptyList(),
                         )
                     }
                     if (result.ok) {
@@ -196,7 +271,11 @@ internal fun HelpFeedbackDrawer(
                         // request was in flight must survive.
                         onSendSuccess(sentDescription, sentContact)
                     } else {
-                        actionError = tr("发送失败，请检查网络；也可在「账单诊断日志」里导出后自行发送")
+                        actionError = if (result.errorCode == DiagnosticFeedbackUploader.ERROR_PAYLOAD_TOO_LARGE) {
+                            tr("反馈包超过 8 MB 上限，已中止发送，可以移除几张后重试")
+                        } else {
+                            tr("发送失败，请检查网络；也可在「账单诊断日志」里导出后自行发送")
+                        }
                     }
                 } catch (_: Exception) {
                     actionError = tr("发送失败，请检查网络；也可在「账单诊断日志」里导出后自行发送")
@@ -264,6 +343,12 @@ internal fun HelpFeedbackDrawer(
                     actionError = actionError,
                     receipt = receipt,
                     onDismissReceipt = { receipt = null },
+                    attachments = attachments,
+                    availableShots = availableShots,
+                    shotsLoading = shotsLoading,
+                    onRemoveAttachment = { removed ->
+                        attachments = attachments.filterNot { it.attemptId == removed.attemptId }
+                    },
                     onSend = { send(draft.attachLogs) },
                 )
             }
@@ -450,6 +535,10 @@ private fun HelpFeedbackSegment(
     actionError: String?,
     receipt: FeedbackUploadResult?,
     onDismissReceipt: () -> Unit,
+    attachments: List<FeedbackAttachment>,
+    availableShots: Int,
+    shotsLoading: Boolean,
+    onRemoveAttachment: (FeedbackAttachment) -> Unit,
     onSend: () -> Unit,
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -500,11 +589,20 @@ private fun HelpFeedbackSegment(
                 enabled = !sending,
                 onChange = { onDraftChange(draft.copy(includeRawText = it)) },
             )
+            HelpAttachmentSection(
+                attachments = attachments,
+                shotsLoading = shotsLoading,
+                enabled = !sending,
+                onRemove = onRemoveAttachment,
+            )
         }
         Text(
             text = helpSummaryLine(
                 attachLogs = draft.attachLogs,
                 includeRawText = draft.includeRawText,
+                attachmentCount = attachments.size,
+                attachmentBytes = attachments.sumOf { it.bytes },
+                availableCount = availableShots,
             ),
             style = MaterialTheme.typography.bodySmall,
             color = QingTextSecondary,
@@ -536,6 +634,93 @@ private fun HelpFeedbackSegment(
         }
     }
 }
+
+@Composable
+private fun HelpAttachmentSection(
+    attachments: List<FeedbackAttachment>,
+    shotsLoading: Boolean,
+    enabled: Boolean,
+    onRemove: (FeedbackAttachment) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = if (shotsLoading) tr("正在整理近 7 天截图…") else tr("近 7 天截图（可逐张移除）"),
+            style = MaterialTheme.typography.labelLarge,
+            color = QingTextSecondary,
+        )
+        if (!shotsLoading) {
+            // Every screenshot is listed: the sheet scrolls, nothing is capped.
+            attachments.chunked(3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { attachment ->
+                        FeedbackAttachmentThumb(
+                            attachment = attachment,
+                            enabled = enabled,
+                            onRemove = { onRemove(attachment) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedbackAttachmentThumb(
+    attachment: FeedbackAttachment,
+    enabled: Boolean,
+    onRemove: () -> Unit,
+) {
+    val bitmap by produceState<Bitmap?>(initialValue = null, attachment.file.absolutePath) {
+        value = withContext(Dispatchers.IO) { loadThumbnail(attachment.file) }
+    }
+    Box(modifier = Modifier.size(96.dp)) {
+        bitmap?.let { frame ->
+            Image(
+                bitmap = frame.asImageBitmap(),
+                contentDescription = tr("反馈截图"),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(QingRadiusTokens.radiusCard)),
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = qingColors.surfaceElevated,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp),
+        ) {
+            IconButton(
+                onClick = onRemove,
+                enabled = enabled,
+                modifier = Modifier.size(22.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = tr("移除这张截图"),
+                    tint = QingText,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun loadThumbnail(file: File): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > 240 || bounds.outHeight / sample > 240) {
+        sample *= 2
+    }
+    BitmapFactory.decodeFile(
+        file.absolutePath,
+        BitmapFactory.Options().apply { inSampleSize = sample },
+    )
+}.getOrNull()
 
 @Composable
 private fun HelpRawTextSection(
