@@ -6,11 +6,14 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
+import com.qingheng.app.capture.screenshot.ScreenshotWatchSettings
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.notification.NotificationListenerHelper
 import com.qingheng.app.notification.accessibility.PageRecognitionState
@@ -153,6 +156,19 @@ internal fun PermissionGuideSheet(
                     runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 },
             )
+            // 同一条可选入口：判据、文案、目标页与设置页完全一致，不在这里另起一套。
+            if (ScreenshotWatchSettings.isAvailable()) {
+                val watchState = rememberScreenshotWatchState()
+                val onWatchAction = rememberScreenshotWatchAction(watchState)
+                SettingsActionRow(
+                    icon = Icons.Filled.PhotoCamera,
+                    title = tr("自动识别新截图"),
+                    subtitle = screenshotWatchSubtitle(watchState.value),
+                    trailing = screenshotWatchActionLabel(watchState.value)
+                        ?: screenshotWatchStatus(watchState.value).first,
+                    onClick = { onWatchAction(watchState.value) },
+                )
+            }
             PermissionGuidePath(tr("通用路径：设置 → 无障碍 → 已下载的应用（部分品牌叫「已安装的服务」）→ 找到清衡页面识别 → 打开。"))
             PermissionGuideWhy {
                 Text(

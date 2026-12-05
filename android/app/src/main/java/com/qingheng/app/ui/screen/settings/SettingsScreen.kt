@@ -500,8 +500,6 @@ fun SettingsScreen(
                     )
                 }
             }
-            item { ScreenshotCaptureCard() }
-
             item { SettingsAppearanceSectionHeader(tr("数据与同步")) }
             item {
                 SyncOverviewGroup(
@@ -1052,6 +1050,9 @@ private fun PermissionStatusGroup(
         )
 
         OptionalPermissionsDivider()
+
+        // 可选区第一项。Play 版整块（含它前面的分隔线）不渲染，由区块自己判断。
+        ScreenshotWatchSection()
 
         if (accessibilityHealth.state != AccessibilityConnectionState.PERMISSION_OFF) {
             SettingsStatusRow(
