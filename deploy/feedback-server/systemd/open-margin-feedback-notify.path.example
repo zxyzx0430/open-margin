@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the Open Margin feedback directory for new submissions
+
+[Path]
+PathModified=/var/lib/open-margin-feedback
+Unit=open-margin-feedback-notify.service
+
+[Install]
+WantedBy=multi-user.target

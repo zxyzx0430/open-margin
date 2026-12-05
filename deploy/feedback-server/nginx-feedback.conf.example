@@ -1,0 +1,30 @@
+# Feedback upload endpoint for the self-hosted site.
+# Paste inside the HTTPS server { } block that serves zxyzx.me.
+# Terminate TLS in the enclosing block (not shown).
+#
+# Both limits are 8 MiB on purpose:
+#   * client cap   - 1.49.2 packages at most 7.5 MiB of body.
+#   * nginx cap    - rejects anything larger before it reaches Python.
+#   * receiver cap - server.py MAX_BODY_BYTES = 8 MiB, the second line.
+# An oversized body always answers HTTP 413 with the JSON below, never a
+# silent truncation, so the client can show one readable error.
+
+location = /open-margin/feedback/upload {
+    client_max_body_size 8m;
+    proxy_pass http://127.0.0.1:18791/upload;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_read_timeout 120s;
+    proxy_send_timeout 120s;
+    add_header Cache-Control "no-store" always;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+
+    # Same body the receiver sends, so there is only one error shape.
+    error_page 413 = @open_margin_feedback_413;
+}
+
+location @open_margin_feedback_413 {
+    default_type application/json;
+    return 413 '{"ok":false,"error":"payload_too_large"}';
+}

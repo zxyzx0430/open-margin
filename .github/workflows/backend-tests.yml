@@ -22,3 +22,6 @@ jobs:
       - name: Run tests
         working-directory: backend
         run: python -m unittest discover -p 'test_*.py' -v
+      - name: Run feedback server tests
+        working-directory: deploy/feedback-server
+        run: python -m unittest discover -p 'test_*.py' -v
