@@ -1,0 +1,14 @@
+[Unit]
+Description=Open Margin feedback retention cleanup (7 days)
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /opt/open-margin-feedback/cleanup_feedback.py --apply
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/open-margin-feedback

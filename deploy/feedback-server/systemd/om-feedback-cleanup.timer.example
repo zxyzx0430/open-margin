@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Open Margin feedback retention cleanup
+
+[Timer]
+OnCalendar=*-*-* 03:20:00
+Persistent=true
+RandomizedDelaySec=600
+Unit=om-feedback-cleanup.service
+
+[Install]
+WantedBy=timers.target

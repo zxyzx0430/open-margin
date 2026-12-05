@@ -1,0 +1,9 @@
+[Unit]
+Description=Notify Orca when new Open Margin feedback arrives
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/open-margin-feedback/notify.py
+TimeoutStartSec=30

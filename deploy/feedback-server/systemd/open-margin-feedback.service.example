@@ -1,0 +1,12 @@
+[Unit]
+Description=Open Margin Diagnostic Feedback Receiver
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/open-margin-feedback/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
