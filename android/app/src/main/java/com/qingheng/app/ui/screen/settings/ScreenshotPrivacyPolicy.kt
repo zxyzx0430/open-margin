@@ -4,7 +4,7 @@ package com.qingheng.app.ui.screen.settings
  * The one sentence every place that mentions screenshots must carry.
  *
  * 1.49.2 lets a feedback send carry screenshots from the last 7 days, so the
- * old "screenshots are never uploaded" claim is no longer true on its own.
+ * old promise that originals never leave the phone is no longer true on its own.
  * The four sites (upload policy paragraph, about-sheet privacy paragraph, FAQ
  * privacy answer, FAQ screenshot answer) embed [LINE] and the English copy
  * embeds [ENGLISH_LINE] verbatim; ScreenshotPrivacyCopyTest pins that they
