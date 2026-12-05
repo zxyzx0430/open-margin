@@ -13,7 +13,7 @@ internal object EnglishUiText {
         "附带 7 天内 %d 张截图（约 %s MB）" to "%d screenshots from the last 7 days (about %s MB)",
         "本次不带截图" to "No screenshots this time",
         "已按最近 %d 张发送" to "Sending the most recent %d",
-        "反馈包超过 8 MB 上限，已中止发送，可以移除几张后重试" to "The package is over the 8 MB limit and was not sent. Remove a few screenshots and try again.",
+        "反馈包超过上传上限，已中止发送，可以移除几张后重试" to "The package is over the upload limit and was not sent. Remove a few screenshots and try again.",
         "仅在清衡标记，未替你取消服务" to "Marked in Open Margin only. The service has not been canceled.",
         "标记后在日历和到期提醒中突出显示" to "Highlights this subscription in the calendar and renewal reminders.",
         "请输入金额" to "Enter an amount",
