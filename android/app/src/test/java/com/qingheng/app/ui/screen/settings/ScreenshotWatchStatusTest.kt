@@ -43,6 +43,16 @@ class ScreenshotWatchStatusTest {
     }
 
     @Test
+    fun `guide row always names the action, never the state`() {
+        // 「已开启」在这行会读成状态确认，点下去却是关掉——这是本轮修掉的问题。
+        assertEquals("开启识别", screenshotWatchGuideActionLabel(ScreenshotWatchController.State.OFF))
+        assertEquals("关闭识别", screenshotWatchGuideActionLabel(ScreenshotWatchController.State.ACTIVE))
+        assertEquals("打开系统设置", screenshotWatchGuideActionLabel(ScreenshotWatchController.State.PERMISSION_MISSING))
+        assertEquals("授权全部照片", screenshotWatchGuideActionLabel(ScreenshotWatchController.State.PERMISSION_PARTIAL))
+        assertNull(screenshotWatchGuideActionLabel(ScreenshotWatchController.State.UNSUPPORTED))
+    }
+
+    @Test
     fun `every state has a subtitle`() {
         states.forEach { state -> assertTrue("$state needs a subtitle", screenshotWatchSubtitle(state).isNotBlank()) }
     }

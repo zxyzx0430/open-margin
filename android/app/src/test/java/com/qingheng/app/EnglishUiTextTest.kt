@@ -195,6 +195,8 @@ class EnglishUiTextTest {
             "不可用" to "Unavailable",
             "打开系统设置" to "Open system settings",
             "授权全部照片" to "Allow all photos",
+            "开启识别" to "Turn on",
+            "关闭识别" to "Turn off",
             "自动识别新截图" to "Recognise new screenshots",
             "从相册选截图" to "Pick a screenshot",
             "识别微信 / 支付宝交易截图" to "Recognise WeChat / Alipay transaction screenshots",

@@ -80,6 +80,23 @@ internal fun screenshotWatchActionLabel(state: ScreenshotWatchController.State):
     ScreenshotWatchController.State.UNSUPPORTED -> null
 }
 
+/**
+ * 向导里那一行的动作名：一律是动词，说清点下去会发生什么。
+ *
+ * 设置页那一行右侧是开关状态（已开启 / 未开启），点下去才切换；向导里没有开关，
+ * 如果也显示状态词，ACTIVE 时写着「已开启」而点一下实际是关掉——看起来像在确认
+ * 状态，实际会静默关掉一个采集通道。所以这里 OFF 给「开启」、ACTIVE 给「关闭」。
+ * 用「开启识别 / 关闭识别」而不是「开启 / 关闭」：后者在本项目里是图标按钮的
+ * "Close"（关面板），拿来做切换会读错；向导这一行单独给 Turn on / Turn off。
+ */
+internal fun screenshotWatchGuideActionLabel(state: ScreenshotWatchController.State): String? = when (state) {
+    ScreenshotWatchController.State.OFF -> tr("开启识别")
+    ScreenshotWatchController.State.ACTIVE -> tr("关闭识别")
+    ScreenshotWatchController.State.PERMISSION_MISSING -> tr("打开系统设置")
+    ScreenshotWatchController.State.PERMISSION_PARTIAL -> tr("授权全部照片")
+    ScreenshotWatchController.State.UNSUPPORTED -> null
+}
+
 /** 回到前台重新读状态：用户可能刚在系统设置里改过相册权限。 */
 @Composable
 internal fun rememberScreenshotWatchState(): MutableState<ScreenshotWatchController.State> {
