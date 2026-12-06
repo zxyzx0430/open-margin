@@ -1,4 +1,5 @@
 """Transaction query contract: shared parsing, HTTP, and MCP semantics."""
+import base64
 import tempfile
 import unittest
 from datetime import datetime
@@ -81,6 +82,8 @@ class TransactionQueryTest(unittest.TestCase):
             ({"date_from": "2026-12-03", "date_to": "2026-12-02"}, "date_from"),
             ({"direction": "TRANSFER"}, "direction"),
             ({"amount_min": -1}, "amount_min"),
+            ({"amount_min": 2**63}, "amount_min"),
+            ({"before_ms": 2**63}, "before_ms"),
             ({"amount_min": 200, "amount_max": 100}, "amount_min"),
             ({"amount_min": "1.5"}, "amount_min"),
             ({"limit": 0}, "limit"),
@@ -173,6 +176,26 @@ class TransactionQueryTest(unittest.TestCase):
                 body = mcp_service.list_transactions(**arguments)
                 self.assertIn("error", body)
                 self.assertTrue(body["error"])
+
+    def test_integer_bounds_are_validated_before_sqlite(self):
+        # SQLite binds signed 64-bit integers; larger values would otherwise
+        # raise OverflowError and turn into a 500 instead of a validation error.
+        too_big = str(2**63)
+        response = self.client.get("/api/v1/transactions",
+                                   params={"amount_min": too_big}, headers=self.admin)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("amount_min", response.json()["detail"])
+        body = mcp_service.list_transactions(amount_min=2**63)
+        self.assertIn("error", body)
+        self.assertIn("amount_min", body["error"])
+        cursor = base64.urlsafe_b64encode(f"{2**63}:1".encode()).decode().rstrip("=")
+        response = self.client.get("/api/v1/transactions",
+                                   params={"cursor": cursor}, headers=self.admin)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("cursor", response.json()["detail"])
+        body = mcp_service.list_transactions(cursor=cursor)
+        self.assertIn("error", body)
+        self.assertIn("cursor", body["error"])
 
     def test_cursor_paging_covers_every_row_once(self):
         complete = self.http(limit="500")

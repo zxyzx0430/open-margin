@@ -34,6 +34,9 @@ from config import LOCAL_TIMEZONE
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 500
 DIRECTIONS = ("EXPENSE", "INCOME")
+# Values outside SQLite's signed 64-bit integer range raise OverflowError when
+# bound, which would surface as a 500 instead of a validation error.
+SQLITE_MAX_INT = 2**63 - 1
 
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _INT_PATTERN = re.compile(r"^\d+$")
@@ -130,7 +133,10 @@ def _decode_cursor(value) -> tuple[int, int] | None:
         if separator != ":" or not _INT_PATTERN.fullmatch(stamp) \
                 or not _INT_PATTERN.fullmatch(tx_id):
             raise ValueError
-        return int(stamp), int(tx_id)
+        stamp_value, tx_id_value = int(stamp), int(tx_id)
+        if not 0 <= stamp_value <= SQLITE_MAX_INT or not 1 <= tx_id_value <= SQLITE_MAX_INT:
+            raise ValueError
+        return stamp_value, tx_id_value
     except (binascii.Error, UnicodeDecodeError, ValueError):
         raise QueryValidationError("cursor is invalid")
 
@@ -162,8 +168,8 @@ def parse_transaction_query(*, date_from=None, date_to=None, category=None,
         if direction not in DIRECTIONS:
             raise QueryValidationError("direction must be EXPENSE or INCOME")
 
-    amount_min = _integer(amount_min, "amount_min", minimum=0)
-    amount_max = _integer(amount_max, "amount_max", minimum=0)
+    amount_min = _integer(amount_min, "amount_min", minimum=0, maximum=SQLITE_MAX_INT)
+    amount_max = _integer(amount_max, "amount_max", minimum=0, maximum=SQLITE_MAX_INT)
     if amount_min is not None and amount_max is not None and amount_min > amount_max:
         raise QueryValidationError("amount_min must not be greater than amount_max")
 
@@ -182,7 +188,7 @@ def parse_transaction_query(*, date_from=None, date_to=None, category=None,
         amount_max=amount_max,
         limit=parsed_limit,
         cursor=_decode_cursor(cursor),
-        before_ms=_integer(before_ms, "before_ms", minimum=0),
+        before_ms=_integer(before_ms, "before_ms", minimum=0, maximum=SQLITE_MAX_INT),
     )
 
 
