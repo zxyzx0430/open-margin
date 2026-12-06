@@ -1,0 +1,108 @@
+{
+  "note": "A confirmed restore replaces the whole Finance database, including mcp_audit, so rows written after the exported backup are replaced by the archive's rows. Both snapshots are recorded here.",
+  "before_restore": [
+    {
+      "tool": "preview_import",
+      "scope": "finance:read",
+      "success": 1,
+      "duration_ms": 85,
+      "token_id": "oauth:c2e34b91b40894c1"
+    },
+    {
+      "tool": "execute_import",
+      "scope": "finance:write",
+      "success": 1,
+      "duration_ms": 29,
+      "token_id": "oauth:26e671d3ab576184"
+    },
+    {
+      "tool": "export_transactions_csv",
+      "scope": "finance:read",
+      "success": 1,
+      "duration_ms": 17,
+      "token_id": "oauth:c2e34b91b40894c1"
+    },
+    {
+      "tool": "restore_backup",
+      "scope": "finance:write",
+      "success": 0,
+      "duration_ms": 17,
+      "token_id": "oauth:26e671d3ab576184"
+    },
+    {
+      "tool": "export_backup",
+      "scope": "finance:read",
+      "success": 1,
+      "duration_ms": 146,
+      "token_id": "oauth:c2e34b91b40894c1"
+    }
+  ],
+  "after_restore": [
+    {
+      "tool": "preview_import",
+      "scope": "finance:read",
+      "success": 1,
+      "duration_ms": 85,
+      "token_id": "oauth:c2e34b91b40894c1"
+    },
+    {
+      "tool": "execute_import",
+      "scope": "finance:write",
+      "success": 1,
+      "duration_ms": 29,
+      "token_id": "oauth:26e671d3ab576184"
+    },
+    {
+      "tool": "export_transactions_csv",
+      "scope": "finance:read",
+      "success": 1,
+      "duration_ms": 17,
+      "token_id": "oauth:c2e34b91b40894c1"
+    },
+    {
+      "tool": "restore_backup",
+      "scope": "finance:write",
+      "success": 0,
+      "duration_ms": 17,
+      "token_id": "oauth:26e671d3ab576184"
+    },
+    {
+      "tool": "restore_backup",
+      "scope": "finance:write",
+      "success": 1,
+      "duration_ms": 199,
+      "token_id": "oauth:26e671d3ab576184"
+    },
+    {
+      "tool": "webdav_upload_backup",
+      "scope": "finance:write",
+      "success": 1,
+      "duration_ms": 2351,
+      "token_id": "oauth:26e671d3ab576184"
+    },
+    {
+      "tool": "webdav_list_backups",
+      "scope": "finance:read",
+      "success": 1,
+      "duration_ms": 257,
+      "token_id": "oauth:c2e34b91b40894c1"
+    },
+    {
+      "tool": "webdav_download_backup",
+      "scope": "finance:read",
+      "success": 1,
+      "duration_ms": 330,
+      "token_id": "oauth:c2e34b91b40894c1"
+    }
+  ],
+  "audited_tools": [
+    "execute_import",
+    "export_backup",
+    "export_transactions_csv",
+    "preview_import",
+    "restore_backup",
+    "webdav_download_backup",
+    "webdav_list_backups",
+    "webdav_upload_backup"
+  ]
+}

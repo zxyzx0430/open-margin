@@ -1,0 +1,44 @@
+{
+  "request": {
+    "tool": "webdav_download_backup",
+    "arguments": {
+      "name": "open-margin-backup-20261206-053849.zip"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "name": "open-margin-backup-20261206-053849.zip",
+      "size_bytes": 9633,
+      "sha256": "fed0b6fcb948f09c049c2abc2877b4737df5d01719c40506c9412430052278cf",
+      "manifest": {
+        "format": "open-margin-backend-backup",
+        "schema_version": 1,
+        "created_at": "2026-12-06T05:38:48.828484+00:00",
+        "databases": [
+          {
+            "name": "transactions",
+            "file": "transactions.sqlite3",
+            "sha256": "b82390cc6187a42daf955b2d8963cc99683ec8756e09e4e23f258d0b74706592",
+            "size_bytes": 180224,
+            "ledger": {
+              "transactions": 8,
+              "sha256": "0abb00c341a1abe1bb26feb11af8c19e9daf22b0cf65e68d77bd14897440fd0a"
+            }
+          },
+          {
+            "name": "oauth",
+            "file": "oauth.sqlite3",
+            "sha256": "a8bb07dee7c3ff4e81603a5740bd89d6faef730c80ea01a5333cd67cd27471be",
+            "size_bytes": 45056
+          }
+        ]
+      }
+    }
+  },
+  "archive": {
+    "path": "webdav-download.zip",
+    "sha256": "fed0b6fcb948f09c049c2abc2877b4737df5d01719c40506c9412430052278cf",
+    "size_bytes": 9633
+  }
+}

@@ -69,9 +69,9 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         tool_names = {tool["name"] for tool in r.json()["result"]["tools"]}
         self.assertEqual(tool_names, set(mcp_access.TOOL_SCOPES))
-        self.assertEqual(len(tool_names), 30)
-        self.assertEqual(len(mcp_access.READ_TOOLS), 11)
-        self.assertEqual(len(mcp_access.WRITE_TOOLS), 19)
+        self.assertEqual(len(tool_names), 38)
+        self.assertEqual(len(mcp_access.READ_TOOLS), 16)
+        self.assertEqual(len(mcp_access.WRITE_TOOLS), 22)
 
     def test_tool_annotations_match_read_write_scopes(self):
         """ChatGPT must not classify pure queries as write actions."""

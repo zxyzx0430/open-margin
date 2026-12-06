@@ -49,11 +49,12 @@
 - “帮我看看这个月的钱主要花在哪些地方了，和上个月比怎么样？”
 - “刚才在楼下买咖啡花了 22 块，微信付的，帮我记一下”
 - “我身上有哪些快续费的订阅，哪些平时几乎没用？”
+- “先预览这份账单 CSV，确认没问题再导入，然后把导入的那批撤销掉”
 
-AI 读写的是你自己的同一份账本，权限按需授权（只读 / 写入分离），账本控制权始终在你手里。
+AI 读写的是你自己的同一份账本，权限按需授权（只读 / 写入分离），账本控制权始终在你手里。导入、导出、备份恢复和 WebDAV 上传都属于 `finance:write`；预览、导出与列表属于 `finance:read`。
 
 <details>
-<summary>查看全部 30 个 MCP 工具（11 只读 / 19 写入）</summary>
+<summary>查看全部 38 个 MCP 工具（16 只读 / 22 写入）</summary>
 
 | 只读工具 | 写入工具 |
 |---|---|
@@ -68,14 +69,17 @@ AI 读写的是你自己的同一份账本，权限按需授权（只读 / 写�
 | `finance_reconciliation_queue` | `delete_merchant_rule` |
 | `finance_duplicate_review` | `link_refund` |
 | `list_merchant_rules` | `add_subscription` |
-| | `edit_subscription` |
-| | `delete_subscription` |
-| | `set_monthly_budget` |
-| | `create_category` |
-| | `rename_category` |
+| `preview_import`（CSV/XLSX 预览） | `edit_subscription` |
+| `export_transactions_csv`（App 同格式） | `delete_subscription` |
+| `export_backup`（SQLite 备份） | `set_monthly_budget` |
+| `webdav_list_backups` | `create_category` |
+| `webdav_download_backup` | `rename_category` |
 | | `delete_category` |
 | | `hide_category` |
 | | `restore_category` |
+| | `execute_import` |
+| | `restore_backup`（需 `confirm=true`） |
+| | `webdav_upload_backup` |
 
 </details>
 

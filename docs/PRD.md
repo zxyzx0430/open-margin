@@ -4,7 +4,7 @@
 > **PM review 段落优先**：当本文件其他部分与 `## PM review` 冲突时，以 PM review 为准。
 > 状态：DRAFT（v13，2026-12-04 修订），等待 owner 批准 ship。
 > v4 相比 v3：**产品边界按 owner 2026-12-04 决定改写——不再限制内置 AI**；新增「构想池」并纳入本地 VLM OCR，构想合并进本文件，不再单独建文档。
-> v5 相比 v4：OCR 构想记录 owner「坐标走重写」的决定（量级升级为换核心架构）；**新增 §3.2 内置 AI 管账构想**，核实出后端已有 18 个 MCP 工具可直接复用。
+> v5 相比 v4：OCR 构想记录 owner「坐标走重写」的决定（量级升级为换核心架构）；**新增 §3.2 内置 AI 管账构想**，核实出后端已有 30 个 MCP 工具可直接复用。
 > v6 相比 v5：owner 拍定内置 AI 两条岔路——**手机本地 AI** + **软删除撤销**；据此改写 §3.2.3/§3.2.5/§3.2.6，并给出「先做只读第一档」的切法建议。
 > v7 相比 v6：模型来源定为**用户自备 API Key**；新增 §3.2.8，列出内置免费额度的四项代价（尤其会推翻 README:78 的数据承诺），建议先不做。
 > v8 相比 v7：owner 拍定**不做内置免费额度**，以后有赞助商再走赞助商路线；§3.2.8 据此改写，四项代价保留作为将来谈赞助商时的检查清单。
@@ -157,18 +157,18 @@ Owner 的说法是「有了这个，识别就变得简单很多」。但按现�
 
 #### 3.2.2 关键发现：这件事一大半已经做完了
 
-清衡后端**已经有 30 个 MCP 工具**（`backend/mcp_service.py`），而且设计得相当克制：
+清衡后端**已经有 38 个 MCP 工具**（`backend/mcp_service.py`），而且设计得相当克制：
 
 | 类别 | 工具 | 数量 |
 |---|---|---:|
-| **读** | `get_bookkeeping_context`、`list_transactions`、`list_recent_transactions`、`spending_summary`、`get_subscription_list`、`get_recurring_expense_candidates`、`personal_finance_long_term_trends`、`finance_reconciliation_queue`、`finance_duplicate_review`、`get_monthly_budget`、`list_merchant_rules` | 11 |
-| **写** | `create_transactions`、`update_transactions`、`add_subscription`、`edit_subscription`、`delete_subscription`、`edit_record`、`add_record`、`exclude_record`、`delete_record`、`register_merchant_rule`、`update_merchant_rule`、`delete_merchant_rule`、`link_refund`、`set_monthly_budget`、`create_category`、`rename_category`、`delete_category`、`hide_category`、`restore_category` | 19 |
+| **读** | `get_bookkeeping_context`、`list_transactions`、`list_recent_transactions`、`spending_summary`、`get_subscription_list`、`get_recurring_expense_candidates`、`personal_finance_long_term_trends`、`finance_reconciliation_queue`、`finance_duplicate_review`、`get_monthly_budget`、`list_merchant_rules`、`preview_import`、`export_transactions_csv`、`export_backup`、`webdav_list_backups`、`webdav_download_backup` | 16 |
+| **写** | `create_transactions`、`update_transactions`、`add_subscription`、`edit_subscription`、`delete_subscription`、`edit_record`、`add_record`、`exclude_record`、`delete_record`、`register_merchant_rule`、`update_merchant_rule`、`delete_merchant_rule`、`link_refund`、`set_monthly_budget`、`create_category`、`rename_category`、`delete_category`、`hide_category`、`restore_category`、`execute_import`、`restore_backup`、`webdav_upload_backup` | 22 |
 
 **所以「给 AI 暴露 tool 让它管账」不是从零开始——已经有了一套，而且是按生产标准写的。**
 
 三个已经做对的地方（直接可复用，不用重造）：
 
-1. **权限分读写两级**：`mcp_access.py:12-38` 定义 `finance:read` / `finance:write` 两个 scope（`READ_TOOLS` `:12`、`WRITE_TOOLS` `:22`、`TOOL_SCOPES` `:34`）；**未登记的工具直接 fail closed**（`required_scope` `:44-64`）。这是白名单，不是黑名单。
+1. **权限分读写两级**：`mcp_access.py:16-50` 定义 `finance:read` / `finance:write` 两个 scope（`READ_TOOLS` `:16`、`WRITE_TOOLS` `:33`、`TOOL_SCOPES` `:50`）；**未登记的工具直接 fail closed**（`required_scope` `:73-94`）。这是白名单，不是黑名单。
 2. **危险操作强制二次确认**：`delete_subscription` / `delete_record` 都要 `confirm=true`（`mcp_service.py:228`、`:365`），默认 `False`。
 3. **删除有保护条件**：`delete_record` 拒绝删「有关联退款」或「已匹配银行流水」的记录（`mcp_service.py:372`、`:374`）——**先解绑才能删**，不是一键抹掉。
 4. **写操作幂等**：`add_record` 走 `request_id` 幂等（`MUTATES_IDEMPOTENT`），重试不会记两笔。
@@ -181,20 +181,20 @@ Owner 的说法是「有了这个，识别就变得简单很多」。但按现�
 - **手机本地**（Room，`SubscriptionEntity` / `TransactionEntity`）——单机用户的全部数据
 - **服务器**（Wallos + `finance.db`）——开了同步的用户才有
 
-而 18 个 MCP 工具**全部操作服务器那一套**。手机单机用户**一个工具都用不了**。
+而 30 个 MCP 工具**全部操作服务器那一套**。手机单机用户**一个工具都用不了**。
 
 所以「内置 AI 管账」有两条完全不同的路：
 
 | 路线 | 工具从哪来 | 覆盖谁 | 代价 |
 |---|---|---|---|
-| **A. 服务器 AI** | 复用现有 18 个 MCP 工具 | **只有部署了服务器的用户** | 几乎零后端改动；但单机用户享受不到，且要联网 |
+| **A. 服务器 AI** | 复用现有 30 个 MCP 工具 | **只有部署了服务器的用户** | 几乎零后端改动；但单机用户享受不到，且要联网 |
 | **B. 手机本地 AI** | 在 app 内实现一套等价工具，直接读写 Room | **全部用户** | 要重做一遍工具层 + 用手机本地模型或用户自带 API Key |
 
 **这两条路的工程量差一个数量级，必须先选。**
 
 > **owner 2026-12-04 已选：B 手机本地 AI。** 明确接受「重做整套工具层」的代价，换取全部用户可用。
 > 由此确定的三条：
-> 1. **工具层要在 app 内重做一套**，直接读写 Room，不依赖服务器。后端那 18 个工具**作为设计参考与语义基准**，不是直接复用——两套的入参、返回、边界条件应当对齐，避免同一个操作在手机和服务器上语义不同。
+> 1. **工具层要在 app 内重做一套**，直接读写 Room，不依赖服务器。后端那 30 个工具**作为设计参考与语义基准**，不是直接复用——两套的入参、返回、边界条件应当对齐，避免同一个操作在手机和服务器上语义不同。
 > 2. **单机用户是主战场。** 功能不能以「必须先部署服务器」为前提。
 > 3. **服务器那套保持原样**，供 MCP 客户端（ChatGPT / Claude）使用；手机这套是另一条独立实现，不互相依赖。
 
@@ -291,7 +291,7 @@ Owner 的说法是「有了这个，识别就变得简单很多」。但按现�
 
 **比 OCR 那个构想值得做得多，但「重做工具层」这个代价要算清楚。**
 
-后端那 18 个工具是**按生产标准建的**——读写分离、白名单 fail-closed、危险操作二次确认、写操作幂等。它们的价值不是「能直接复用」，而是**给出了语义基准**：手机端重写时要对齐同一套入参和返回，否则同一个操作在手机和服务器上行为不同，将来同步一定出问题。
+后端那 30 个工具是**按生产标准建的**——读写分离、白名单 fail-closed、危险操作二次确认、写操作幂等。它们的价值不是「能直接复用」，而是**给出了语义基准**：手机端重写时要对齐同一套入参和返回，否则同一个操作在手机和服务器上行为不同，将来同步一定出问题。
 
 所以手机本地 AI 的真实工作量是：
 

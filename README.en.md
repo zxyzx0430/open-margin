@@ -46,7 +46,7 @@ Amount, category, account, date and direction parse out on their own. You can al
 
 ## MCP: an AI that reads and manages the ledger
 
-清衡 exposes 30 MCP tools — 11 read, 19 write. Once connected and authorized, an AI can query spending, add records, change categories, set budgets, manage subscriptions and work the reconciliation queue.
+清衡 exposes 38 MCP tools — 16 read, 22 write. Once connected and authorized, an AI can query spending, add records, change categories, set budgets, manage subscriptions, work the reconciliation queue, preview and import a bill, export the App-format CSV, and manage SQLite / WebDAV backups.
 
 | Read | Write |
 |---|---|
@@ -61,14 +61,17 @@ Amount, category, account, date and direction parse out on their own. You can al
 | `finance_reconciliation_queue` | `delete_merchant_rule` |
 | `finance_duplicate_review` | `link_refund` |
 | `list_merchant_rules` | `add_subscription` |
-| | `edit_subscription` |
-| | `delete_subscription` |
-| | `set_monthly_budget` |
-| | `create_category` |
-| | `rename_category` |
+| `preview_import` (CSV/XLSX) | `edit_subscription` |
+| `export_transactions_csv` (App format) | `delete_subscription` |
+| `export_backup` (SQLite snapshot) | `set_monthly_budget` |
+| `webdav_list_backups` | `create_category` |
+| `webdav_download_backup` | `rename_category` |
 | | `delete_category` |
 | | `hide_category` |
 | | `restore_category` |
+| | `execute_import` |
+| | `restore_backup` (`confirm=true`) |
+| | `webdav_upload_backup` |
 
 Auth uses OAuth 2.1 dynamic client registration with S256 PKCE and scopes; a client that requests no scope is read-only. The ledger stays yours, and the AI works through the same data and permissions. Grant access only to clients you trust.
 
@@ -95,7 +98,7 @@ Calendar range totals, category breakdown, seven-day trend, monthly budget, reco
 | Open Margin app (local ledger) | Android phone | Finance API, HTTPS two-way sync |
 | Finance API (SQLite ledger) | Your server | phone, Wallos, MCP |
 | Wallos UI (subscriptions & reports) | Your server | Finance API; you open it in a desktop browser |
-| MCP service (18 tools) | Your server | Finance API; ChatGPT and other clients connect over OAuth 2.1 |
+| MCP service (30 tools) | Your server | Finance API; ChatGPT and other clients connect over OAuth 2.1 |
 
 The phone talks only to the API, the browser only to Wallos, the AI only to MCP. All three share one ledger.
 

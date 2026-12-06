@@ -959,3 +959,75 @@ def restore_backup(archive_base64:str, confirm:bool=False,
         return {"error": _error_detail(exc), "restored": False}
 
 
+@mcp.tool(annotations=READ_ONLY)
+def webdav_list_backups() -> dict:
+    """List backup archives on the configured WebDAV server.
+
+    Credentials come only from FINANCE_WEBDAV_URL / FINANCE_WEBDAV_USERNAME /
+    FINANCE_WEBDAV_PASSWORD and are never returned. Only files named
+    open-margin-backup-YYYYMMDD-HHMMSS.zip are listed, newest first.
+    """
+    from webdav_client import WebDavError, config_from_env, list_backups
+    try:
+        items = list_backups(config_from_env())
+        return {"items": items, "count": len(items)}
+    except WebDavError as exc:
+        return {"error": _error_detail(exc)}
+
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def webdav_upload_backup() -> dict:
+    """Create a verified backup archive and upload it to WebDAV.
+
+    The upload uses a temporary PUT followed by MOVE when the server supports
+    it, then keeps at most 10 remote backup files. Credentials are read from
+    the environment only and are never included in the response.
+    """
+    import base64, tempfile
+    from pathlib import Path
+    from webdav_client import (WebDavError, backup_name, config_from_env,
+                               prune_backups, upload_backup)
+    try:
+        config = config_from_env()
+        with tempfile.TemporaryDirectory(prefix="openmargin-upload-") as tmp:
+            path = Path(tmp) / "backup.zip"
+            info = _create_backup_archive(path)
+            data = path.read_bytes()
+        name = backup_name()
+        upload_backup(config, name, data)
+        try:
+            pruned = prune_backups(config, keep=10)
+        except WebDavError as exc:
+            return {"uploaded": True, "name": name, "size_bytes": len(data),
+                    "sha256": info["sha256"], "manifest": info["manifest"],
+                    "pruned": 0, "prune_error": _error_detail(exc)}
+        return {"uploaded": True, "name": name, "size_bytes": len(data),
+                "sha256": info["sha256"], "manifest": info["manifest"],
+                "pruned": pruned}
+    except (WebDavError, ValueError, OSError, RuntimeError) as exc:
+        return {"uploaded": False, "error": _error_detail(exc)}
+
+
+@mcp.tool(annotations=READ_ONLY)
+def webdav_download_backup(name:str) -> dict:
+    """Download one backup archive from WebDAV by its exact file name.
+
+    Returns the archive as base64 together with its SHA-256, size and verified
+    manifest. Credentials are read from the environment only and never
+    returned. Files larger than 64 MiB are rejected for MCP transport.
+    """
+    import base64, hashlib
+    import backup_snapshot
+    from webdav_client import WebDavError, config_from_env, download_backup
+    try:
+        data = download_backup(config_from_env(), name)
+        if len(data) > _MAX_ARCHIVE_BYTES:
+            raise ValueError("Backup archive is larger than the MCP transfer limit")
+        manifest, _entries = backup_snapshot.read_archive(data)
+        return {"name": name, "size_bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "manifest": manifest,
+                "archive_base64": base64.b64encode(data).decode("ascii")}
+    except (WebDavError, ValueError, OSError) as exc:
+        return {"error": _error_detail(exc)}
+

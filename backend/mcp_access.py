@@ -28,6 +28,8 @@ READ_TOOLS = frozenset({
     "preview_import",
     "export_transactions_csv",
     "export_backup",
+    "webdav_list_backups",
+    "webdav_download_backup",
 })
 WRITE_TOOLS = frozenset({
     "create_transactions",
@@ -51,6 +53,7 @@ WRITE_TOOLS = frozenset({
     "restore_category",
     "execute_import",
     "restore_backup",
+    "webdav_upload_backup",
 })
 TOOL_SCOPES = {
     **{name: "finance:read" for name in READ_TOOLS},
