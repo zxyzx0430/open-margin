@@ -45,7 +45,7 @@ python -m unittest discover -s backend -p 'test_packaging_manifest.py' -v
 # 期望：Ran 11 tests ... OK
 
 python -m unittest discover -s deploy/installer -p 'test_*.py' -v
-# 期望：Ran 26 tests ... OK
+# 期望：Ran 30 tests ... OK
 ```
 
 `check_backend_packaging.py` 失败时会直接点名缺哪个文件、该加到 `OpenMargin.iss` 还是 `backend/Dockerfile`。不要用通配符或跳过检查来「修」它：清单是有意写死的，新增模块必须显式入清单。
@@ -323,7 +323,7 @@ adb shell dumpsys package com.qingheng.app | Select-String 'versionCode=|version
 - `grep` 确认 `android/app/build.gradle.kts` 是 `versionCode = 74`、`versionName = "1.49.4"`。
 - `python scripts/check_backend_packaging.py` → `packaging=OK runtime=31 installer=31 dockerfile=30`。
 - `python -m unittest discover -s backend -p 'test_packaging_manifest.py' -v` → 11 tests OK。
-- `python -m unittest discover -s deploy/installer -p 'test_*.py' -v` → 26 tests OK（含新增 16 个签名校验用例）。
+- `python -m unittest discover -s deploy/installer -p 'test_*.py' -v` → 30 tests OK（含新增 20 个签名校验用例）。
 - `verify_release_apk.py` 用本机 Android build-tools 35.0.0 对一个**历史已签名 APK**（v1.48.1，证书同为 `0029505d…`）实跑：`verify=OK`，zipalign、证书解析、版本解析都走的是真实 `aapt`/`apksigner`/`zipalign`。换成 1.49.4 的期望值时，它会正确报出 package/versionCode/versionName 三项不符。
   - 这证明的是工具调用与解析链路；**不是** 1.49.4 的签名包。
 - PR 的 CI 结果在提 PR 后另行盯到全绿；本文件落盘时尚未跑完。

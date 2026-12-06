@@ -157,21 +157,48 @@ def tool_in(directory: Path, name: str) -> Path:
     raise VerifyError(f"{name} not found in {directory}")
 
 
+def _explicit_tool(value: Optional[str], label: str) -> Optional[Path]:
+    if not value:
+        return None
+    path = Path(value)
+    if not path.is_file():
+        raise VerifyError(f"{label} not found: {path}")
+    return path
+
+
+def _tool_directory(args, tools: Sequence[Optional[Path]]) -> Path:
+    if args.build_tools:
+        directory = Path(args.build_tools)
+        if not directory.is_dir():
+            raise VerifyError(f"build-tools directory not found: {directory}")
+        return directory
+    for tool in tools:
+        if tool is not None and tool.parent.is_dir():
+            return tool.parent
+    return find_build_tools(None)
+
+
 def resolve_tools(args) -> tuple[Path, Path, Optional[Path]]:
-    aapt = Path(args.aapt) if args.aapt else None
-    apksigner = Path(args.apksigner) if args.apksigner else None
-    zipalign = Path(args.zipalign) if args.zipalign else None
-    if aapt is None or apksigner is None:
-        build_tools = find_build_tools(args.build_tools)
-        aapt = aapt or tool_in(build_tools, "aapt")
-        apksigner = apksigner or tool_in(build_tools, "apksigner")
-        if zipalign is None and not args.no_zipalign:
-            try:
-                zipalign = tool_in(build_tools, "zipalign")
-            except VerifyError:
-                zipalign = None
+    aapt = _explicit_tool(args.aapt, "aapt")
+    apksigner = _explicit_tool(args.apksigner, "apksigner")
+    zipalign = _explicit_tool(args.zipalign, "zipalign")
     if args.no_zipalign:
         zipalign = None
+
+    # zipalign is part of the release gate: resolve it independently of the
+    # other two tools, and fail when it is missing instead of silently
+    # reporting verify=OK without the alignment check.
+    needs_directory = (
+        aapt is None
+        or apksigner is None
+        or (zipalign is None and not args.no_zipalign)
+    )
+    if needs_directory:
+        directory = _tool_directory(args, (aapt, apksigner, zipalign))
+        aapt = aapt or tool_in(directory, "aapt")
+        apksigner = apksigner or tool_in(directory, "apksigner")
+        if zipalign is None and not args.no_zipalign:
+            zipalign = tool_in(directory, "zipalign")
     return aapt, apksigner, zipalign
 
 

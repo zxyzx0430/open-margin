@@ -94,6 +94,8 @@ class CheckApkTest(unittest.TestCase):
         self.apk.write_bytes(b"synthetic apk bytes")
         self.aapt = self.root / "aapt"
         self.apksigner = self.root / "apksigner"
+        self.aapt.write_bytes(b"")
+        self.apksigner.write_bytes(b"")
         self.expectations = verify.Expectations("com.qingheng.app", 74, "1.49.4")
 
     def tearDown(self) -> None:
@@ -195,6 +197,72 @@ class CheckApkTest(unittest.TestCase):
                 ]
             )
         return code, buffer.getvalue()
+
+
+class ResolveToolsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.build_tools = self.root / "build-tools"
+        self.build_tools.mkdir()
+        for name in ("aapt", "apksigner", "zipalign"):
+            (self.build_tools / name).write_bytes(b"")
+        self.explicit = self.root / "explicit"
+        self.explicit.mkdir()
+        self.aapt = self.explicit / "aapt"
+        self.apksigner = self.explicit / "apksigner"
+        self.aapt.write_bytes(b"")
+        self.apksigner.write_bytes(b"")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def parse(self, *args):
+        return verify.build_parser().parse_args(["--apk", "synthetic.apk", *args])
+
+    def test_explicit_tools_still_find_zipalign_in_build_tools(self) -> None:
+        args = self.parse(
+            "--aapt", str(self.aapt),
+            "--apksigner", str(self.apksigner),
+            "--build-tools", str(self.build_tools),
+        )
+        _, _, zipalign = verify.resolve_tools(args)
+        self.assertEqual(self.build_tools / "zipalign", zipalign)
+
+    def test_zipalign_is_found_next_to_explicit_tools(self) -> None:
+        (self.explicit / "zipalign").write_bytes(b"")
+        args = self.parse("--aapt", str(self.aapt), "--apksigner", str(self.apksigner))
+        _, _, zipalign = verify.resolve_tools(args)
+        self.assertEqual(self.explicit / "zipalign", zipalign)
+
+    def test_missing_zipalign_fails_unless_explicitly_disabled(self) -> None:
+        empty = self.root / "empty"
+        empty.mkdir()
+        args = self.parse(
+            "--aapt", str(self.aapt),
+            "--apksigner", str(self.apksigner),
+            "--build-tools", str(empty),
+        )
+        with self.assertRaises(verify.VerifyError):
+            verify.resolve_tools(args)
+
+        disabled = self.parse(
+            "--aapt", str(self.aapt),
+            "--apksigner", str(self.apksigner),
+            "--build-tools", str(empty),
+            "--no-zipalign",
+        )
+        _, _, zipalign = verify.resolve_tools(disabled)
+        self.assertIsNone(zipalign)
+
+    def test_explicit_tool_must_exist(self) -> None:
+        args = self.parse(
+            "--aapt", str(self.root / "missing-aapt"),
+            "--apksigner", str(self.apksigner),
+            "--no-zipalign",
+        )
+        with self.assertRaises(verify.VerifyError):
+            verify.resolve_tools(args)
 
 
 if __name__ == "__main__":
