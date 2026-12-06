@@ -256,8 +256,14 @@ class MCPProtocolTest(unittest.TestCase):
             db.execute("""CREATE TABLE IF NOT EXISTS categories(id TEXT PRIMARY KEY,name TEXT,parent_id TEXT,
                 is_builtin INTEGER,is_hidden INTEGER,icon_key TEXT,color_argb TEXT,
                 updated_at_ms INTEGER,deleted_at_ms INTEGER)""")
-            db.execute("INSERT OR REPLACE INTO categories VALUES('FOOD','餐饮',NULL,1,0,NULL,NULL,0,NULL)")
-            db.execute("INSERT OR REPLACE INTO categories VALUES('CUSTOM_PET','宠物',NULL,0,1,NULL,NULL,0,NULL)")
+            db.execute("""INSERT OR REPLACE INTO categories
+                (id,name,parent_id,is_builtin,is_hidden,icon_key,color_argb,
+                 updated_at_ms,deleted_at_ms)
+                VALUES('FOOD','餐饮',NULL,1,0,NULL,NULL,0,NULL)""")
+            db.execute("""INSERT OR REPLACE INTO categories
+                (id,name,parent_id,is_builtin,is_hidden,icon_key,color_argb,
+                 updated_at_ms,deleted_at_ms)
+                VALUES('CUSTOM_PET','宠物',NULL,0,1,NULL,NULL,0,NULL)""")
             rows = [
                 ("test:ctx:expense", in_month, 1200, "EXPENSE", "FOOD", "confirmed"),
                 ("test:ctx:income", in_month, 5000, "INCOME", "SALARY", "confirmed"),
