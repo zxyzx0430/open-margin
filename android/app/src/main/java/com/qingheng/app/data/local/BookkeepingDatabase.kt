@@ -55,6 +55,12 @@ abstract class BookkeepingDatabase : RoomDatabase() {
          */
         fun build(context: Context, name: String = DB_NAME): BookkeepingDatabase =
             Room.databaseBuilder(context, BookkeepingDatabase::class.java, name)
+                // WorkManager opens its own instance on the same file (sync,
+                // retention, reminders). Without cross-instance invalidation a
+                // worker write — including a sync-applied delete — never
+                // reaches the UI's Room observers, so the ledger and stats
+                // keep serving the old rows until the app restarts.
+                .enableMultiInstanceInvalidation()
                 .addMigrations(
                     MIGRATION_1_2,
                     MIGRATION_2_3,

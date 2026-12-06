@@ -44,6 +44,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,8 +67,8 @@ import com.qingheng.app.ui.theme.QingRadiusTokens
 import com.qingheng.app.ui.theme.QingTypeTokens
 import com.qingheng.app.ui.theme.qingColors
 import com.qingheng.app.capture.screenshot.ReceiptEvidenceStore
+import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.local.entity.ReviewStatus
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
 import com.qingheng.app.data.local.entity.TransactionType
@@ -78,6 +79,7 @@ import com.qingheng.app.ui.components.LedgerDateTimePickerDialog
 import com.qingheng.app.ui.components.MerchantHistorySuggestions
 import com.qingheng.app.ui.components.TagPickerSheet
 import com.qingheng.app.ui.components.TagSelectionField
+import com.qingheng.app.ui.components.categoryDisplayName
 import com.qingheng.app.ui.screen.capture.CaptureImagePreview
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -95,7 +97,7 @@ fun TransactionEditScreen(
     initial: TransactionEntity,
     onCancel: () -> Unit,
     onDelete: () -> Unit,
-    onSave: (TransactionEditFields, List<String>) -> Unit,
+    onSave: (TransactionEditFields, List<String>, (Boolean) -> Unit) -> Unit,
     initialTags: List<String> = emptyList(),
     availableTags: List<String> = emptyList(),
     onCreateTag: (suspend (String) -> String)? = null,
@@ -111,11 +113,10 @@ fun TransactionEditScreen(
                 .getOrDefault(TransactionType.EXPENSE)
         )
     }
+    // 分类键直接按库里的原值保存：自定义分类不是枚举，任何 valueOf 回落都会
+    // 在用户只改金额时把分类写坏（AC-35）。空键才交给校验提示。
     var selectedCategory by remember(initial.id) {
-        mutableStateOf(
-            runCatching { TransactionCategory.valueOf(initial.category) }
-                .getOrDefault(TransactionCategory.OTHER)
-        )
+        mutableStateOf(initial.category)
     }
     var selectedSource by remember(initial.id) {
         mutableStateOf(
@@ -143,7 +144,30 @@ fun TransactionEditScreen(
     var reviewStatusTouched by remember(initial.id) { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    // 保存是异步写库：写成功前不关页，失败留在页面上给出可见提示，
+    // 避免「页面已经退出、账单其实没保存」（C1）。
+    var saving by remember(initial.id) { mutableStateOf(false) }
+    var saveError by remember(initial.id) { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    // 分类下拉吃目录而不是枚举：新建/删除/重命名自定义分类后，编辑页立即跟着变。
+    val categoryCatalog = remember(context) { CategoryCatalog.get(context) }
+    val catalogCategories by categoryCatalog.categories.collectAsState()
+    val categoryChoices = remember(catalogCategories, selectedCategory) {
+        buildCategoryChoices(
+            categories = catalogCategories,
+            selectedKey = selectedCategory,
+            displayNameOf = { key -> categoryDisplayName(key) },
+        )
+    }
+    val categoryKeys = remember(categoryChoices) { categoryChoices.map { it.key } }
+    val categoryLabel: (String) -> String = { key ->
+        val choice = categoryChoices.firstOrNull { it.key == key }
+        when {
+            choice == null -> tr(categoryDisplayName(key))
+            choice.parentName == null -> tr(choice.name)
+            else -> tr(choice.parentName) + " · " + tr(choice.name)
+        }
+    }
     val evidenceImagePath = remember(initial.id, initial.evidenceImageName) {
         ReceiptEvidenceStore(context).readablePath(initial.evidenceImageName)
     }
@@ -165,7 +189,7 @@ fun TransactionEditScreen(
         TransactionEditFields(
             amountCents = it,
             type = selectedType.name,
-            category = selectedCategory.name,
+            category = selectedCategory,
             merchant = merchant,
             note = note,
             account = account,
@@ -222,6 +246,14 @@ fun TransactionEditScreen(
             ) {
                 Column(modifier = Modifier.navigationBarsPadding()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    saveError?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -243,8 +275,17 @@ fun TransactionEditScreen(
                             Text(tr("取消"), color = qingColors.textSecondary, maxLines = 1)
                         }
                         Button(
-                            onClick = { fields?.let { onSave(it, selectedTags) } },
-                            enabled = canSave,
+                            onClick = {
+                                fields?.let { current ->
+                                    saving = true
+                                    saveError = null
+                                    onSave(current, selectedTags) { saved ->
+                                        saving = false
+                                        if (!saved) saveError = tr("保存失败，账单未保存，请重试")
+                                    }
+                                }
+                            },
+                            enabled = canSave && !saving,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.height(44.dp),
                         ) {
@@ -311,8 +352,8 @@ fun TransactionEditScreen(
             ChoiceField(
                 label = tr("分类"),
                 selected = selectedCategory,
-                options = TransactionCategory.entries,
-                optionLabel = { tr(it.displayName) },
+                options = categoryKeys,
+                optionLabel = { key -> categoryLabel(key) },
                 onSelect = { selectedCategory = it },
                 error = errors.category,
             )
@@ -332,7 +373,8 @@ fun TransactionEditScreen(
                 MerchantHistorySuggestions(
                     query = merchant,
                     onPick = { picked -> merchant = picked.name },
-                    onCategorySuggested = { suggested -> selectedCategory = suggested },
+                    // 商户记忆目前仍按内置枚举学习；自定义分类不会被历史建议覆盖。
+                    onCategorySuggested = { suggested -> selectedCategory = suggested.name },
                 )
             }
 

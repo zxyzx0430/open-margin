@@ -159,7 +159,7 @@ class CaptureReviewViewModel @Inject constructor(
     fun approve(
         candidate: CaptureCandidate,
         merchant: String,
-        category: TransactionCategory,
+        categoryKey: String,
         direction: String? = null,
         confirmedTime: Boolean = false,
         manualAmount: String = "",
@@ -186,7 +186,7 @@ class CaptureReviewViewModel @Inject constructor(
                     val entity = CaptureReviewMapping.toTransactionEntity(
                         candidate = resolved,
                         merchant = merchant,
-                        category = category,
+                        categoryKey = categoryKey,
                         evidenceImageName = evidenceImageName,
                     )
                     repository.insertApprovedCandidateResult(
@@ -216,7 +216,11 @@ class CaptureReviewViewModel @Inject constructor(
                 publish(message = AppLanguage.tr(context, "记入失败，请稍后重试"))
                 return@launch
             }
-            if (merchant.isNotBlank()) settings.recordCategoryLearning(merchant, category)
+            // 商户记忆仍是内置枚举模型；自定义分类键不参与学习，也不被回落覆盖。
+            val learned = runCatching { TransactionCategory.valueOf(categoryKey) }.getOrNull()
+            if (merchant.isNotBlank() && learned != null) {
+                settings.recordCategoryLearning(merchant, learned)
+            }
             val markResult = runCatching {
                 withContext(Dispatchers.IO) { store.mark(resolved, booking.candidateStatus) }
             }

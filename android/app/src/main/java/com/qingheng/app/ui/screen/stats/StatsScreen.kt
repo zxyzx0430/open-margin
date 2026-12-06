@@ -163,6 +163,9 @@ fun StatsScreen(
     viewModel: StatsViewModel = hiltViewModel(),
 ) {
     val selectedTab by viewModel.selectedTab.collectAsState()
+    // 每次进入统计页强制重查当前区间：写操作可能发生在离开本页的时候，
+    // 不能把上一轮的已加载快照当成当前数据继续展示（AC-28）。
+    LaunchedEffect(Unit) { viewModel.refreshCurrentRange() }
     val reduceMotion = rememberReduceMotion()
     val period by viewModel.period.collectAsState()
     val isFinancial = selectedTab != StatsTab.SUBSCRIPTION

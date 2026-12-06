@@ -70,6 +70,7 @@ import kotlinx.coroutines.launch
 fun MerchantIconPickerSheet(
     merchantName: String,
     category: TransactionCategory = TransactionCategory.OTHER,
+    categoryKey: String? = null,
     onDismiss: () -> Unit,
     onApplyBrand: (brandKey: String, applyToAllHistory: Boolean) -> Unit,
     onApplyImage: (imageFileName: String, applyToAllHistory: Boolean) -> Unit,
@@ -139,6 +140,7 @@ fun MerchantIconPickerSheet(
                         category = category,
                         size = 42.dp,
                         cornerRadius = 12.dp,
+                        categoryKey = categoryKey,
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(

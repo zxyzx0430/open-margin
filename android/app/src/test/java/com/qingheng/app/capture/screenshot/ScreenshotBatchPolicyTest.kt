@@ -100,7 +100,7 @@ class ScreenshotBatchPolicyTest {
         val entity = CaptureReviewMapping.toTransactionEntity(
             candidate = candidate,
             merchant = "新奥尔良烤鸡腿",
-            category = TransactionCategory.FOOD,
+            categoryKey = TransactionCategory.FOOD.name,
         )
         assertEquals("", entity.note)
     }
