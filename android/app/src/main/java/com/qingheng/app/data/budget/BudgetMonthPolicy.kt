@@ -65,6 +65,20 @@ object BudgetMonthPolicy {
         }.distinct()
     }
 
+    /**
+     * Months that currently store a budget for exactly [categoryKey]. Used when
+     * a custom category is renamed or deleted so its month-scoped preferences
+     * move/disappear with it instead of becoming invisible orphan keys.
+     */
+    fun storedMonthsForCategory(prefs: Preferences, categoryKey: String): List<String> {
+        val prefix = "$CATEGORY_PREFIX${categoryKey}_"
+        return prefs.asMap().keys.mapNotNull { key ->
+            val name = key.name
+            if (!name.startsWith(prefix)) return@mapNotNull null
+            name.removePrefix(prefix).takeIf { BudgetMonth.isValid(it) }
+        }.distinct()
+    }
+
     fun settings(prefs: Preferences, month: String): BudgetSettings {
         val total = (prefs[totalKey(month)] ?: 0L).coerceAtLeast(0L)
         val perCategory = storedCategoryKeys(prefs, month).mapNotNull { categoryKey ->

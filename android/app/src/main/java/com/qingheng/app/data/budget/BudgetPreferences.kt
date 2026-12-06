@@ -58,6 +58,31 @@ class BudgetPreferences @Inject constructor(
         setCategoryBudget(BudgetMonth.currentKey(), category.name, cents)
     }
 
+    /** Moves every month's budget from a renamed category key to its new key. */
+    suspend fun renameCategory(oldKey: String, newKey: String) {
+        if (oldKey == newKey) return
+        context.budgetDataStore.edit { prefs ->
+            BudgetMonthPolicy.storedMonthsForCategory(prefs, oldKey).forEach { month ->
+                val oldPrefKey = BudgetMonthPolicy.categoryKey(month, oldKey)
+                val cents = prefs[oldPrefKey] ?: 0L
+                if (cents > 0L) {
+                    val newPrefKey = BudgetMonthPolicy.categoryKey(month, newKey)
+                    if (prefs[newPrefKey] == null) prefs[newPrefKey] = cents
+                }
+                prefs.remove(oldPrefKey)
+            }
+        }
+    }
+
+    /** Drops every month's budget for a deleted category. */
+    suspend fun removeCategory(categoryKey: String) {
+        context.budgetDataStore.edit { prefs ->
+            BudgetMonthPolicy.storedMonthsForCategory(prefs, categoryKey).forEach { month ->
+                prefs.remove(BudgetMonthPolicy.categoryKey(month, categoryKey))
+            }
+        }
+    }
+
     private suspend fun migrateLegacyIfNeeded() {
         context.budgetDataStore.edit { prefs ->
             if (prefs[BudgetMonthPolicy.MIGRATED] == true) return@edit

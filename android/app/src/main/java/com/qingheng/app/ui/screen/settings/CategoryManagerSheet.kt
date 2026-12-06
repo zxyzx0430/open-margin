@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.qingheng.app.data.budget.BudgetPreferences
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.category.CategoryHierarchy
@@ -103,6 +104,9 @@ fun CategoryManagerSheet(
 ) {
     val context = LocalContext.current
     val catalog = remember(context) { CategoryCatalog.get(context) }
+    // Category budgets are stored by key across months; a rename/delete has to
+    // carry or clear them or the UI would silently lose a visible budget.
+    val budgetPreferences = remember(context) { BudgetPreferences(context.applicationContext) }
     val allCategories by catalog.categories.collectAsState()
     val activeCategories = remember(allCategories) { allCategories.filter { !it.isDeleted } }
     val deletedBuiltIns = remember(allCategories) { allCategories.filter { it.isBuiltIn && it.isDeleted } }
@@ -360,6 +364,7 @@ fun CategoryManagerSheet(
                         if (oldId != updated.id) {
                             scope.launch {
                                 runCatching { reassignCategory(oldId, updated.id) }
+                                runCatching { budgetPreferences.renameCategory(oldId, updated.id) }
                             }
                         }
                         if (parentId != oldParentId) {
@@ -443,6 +448,10 @@ fun CategoryManagerSheet(
                             try {
                                 reassignCategory(cat.id, targetReassignId)
                                 catalog.deleteCategory(cat.id).getOrThrow()
+                                // Deleting the category also deletes its budget,
+                                // so a later category with the same name does not
+                                // inherit an invisible old amount.
+                                runCatching { budgetPreferences.removeCategory(cat.id) }
                                 pendingDelete = null
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e

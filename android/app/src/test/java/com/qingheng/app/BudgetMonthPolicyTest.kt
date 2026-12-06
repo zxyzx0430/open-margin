@@ -52,6 +52,20 @@ class BudgetMonthPolicyTest {
         assertTrue(BudgetMonthPolicy.hasScopedValues(prefs, "2026-11"))
     }
 
+    @Test fun storedMonthsForCategoryMatchesOnlyThatExactKey() {
+        val prefs = mutablePreferencesOf()
+        prefs[BudgetMonthPolicy.categoryKey("2026-11", "咖啡")] = 12_000L
+        prefs[BudgetMonthPolicy.categoryKey("2026-12", "咖啡")] = 8_000L
+        prefs[BudgetMonthPolicy.categoryKey("2026-11", "咖啡豆")] = 3_000L
+        prefs[BudgetMonthPolicy.MIGRATED] = true
+
+        assertEquals(
+            listOf("2026-11", "2026-12"),
+            BudgetMonthPolicy.storedMonthsForCategory(prefs, "咖啡").sorted(),
+        )
+        assertTrue(BudgetMonthPolicy.storedMonthsForCategory(prefs, "咖").isEmpty())
+    }
+
     @Test fun migrationCopiesLegacyValuesWithoutSalary() {
         val prefs = mutablePreferencesOf()
         prefs[BudgetMonthPolicy.legacyTotalKey()] = 90_000L
