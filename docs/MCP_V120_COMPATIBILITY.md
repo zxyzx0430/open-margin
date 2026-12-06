@@ -1,6 +1,6 @@
 # 清衡 v1.2.0 · MCP 兼容性和权限验收
 
-适用范围：已有 MCP 连接、19 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
+适用范围：已有 MCP 连接、20 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
 
 ## 当前 MCP 接口
 
@@ -11,20 +11,20 @@
 - 旧的、已经签发的令牌不因本次变更被自动提权、降权或重新签发。令牌到期后的权限随原授权范围续期。
 - 管理员令牌的原有授权方式保持兼容（仅用于可信后端客户端）。
 
-### 19 个工具（9 只读 / 10 写入；原有 18 个名称和参数不变，新增查询工具 `list_transactions`）
+### 20 个工具（10 只读 / 10 写入；原有 18 个名称和参数不变，新增查询工具 `list_transactions` 与上下文工具 `get_bookkeeping_context`）
 
 | finance:read | finance:write |
 | --- | --- |
-| list_transactions | add_subscription |
-| list_recent_transactions | edit_subscription |
-| spending_summary | edit_record |
-| get_subscription_list | register_merchant_rule |
-| get_recurring_expense_candidates | link_refund |
-| personal_finance_long_term_trends | add_record |
-| finance_reconciliation_queue | exclude_record |
-| finance_duplicate_review | delete_record |
-| get_monthly_budget | delete_subscription |
-| | set_monthly_budget |
+| get_bookkeeping_context | add_subscription |
+| list_transactions | edit_subscription |
+| list_recent_transactions | edit_record |
+| spending_summary | register_merchant_rule |
+| get_subscription_list | link_refund |
+| get_recurring_expense_candidates | add_record |
+| personal_finance_long_term_trends | exclude_record |
+| finance_reconciliation_queue | delete_record |
+| finance_duplicate_review | delete_subscription |
+| get_monthly_budget | set_monthly_budget |
 
 `edit_subscription` 早已在源码中注册并属于 `finance:write`；此前文档写成 11 个工具（漏列该工具）是文档口径错误，不是服务端未暴露。若 ChatGPT 仍只看到旧工具，先确认部署的是当前 commit，再重新连接/重新授权以刷新客户端缓存的 `tools/list`。
 
@@ -50,6 +50,16 @@
 
 `list_recent_transactions` 保留为兼容别名（仅 `limit`，仍只返回 `items`），内部调用同一查询构造器。`GET /api/v1/transactions` 的旧 `before_ms` 参数继续接受，等价于 `timestamp_ms < before_ms`。
 
+### 上下文工具 `get_bookkeeping_context`（2026-12）
+
+只读，`finance:read`。一次调用返回记账前需要的上下文：
+
+- `categories`：每项含 `id`、`name`、`parent_id`、`builtin`、`hidden`。存在分类表时读取分类表（含隐藏分类）；旧库回退到内置分类 + 交易中已出现的分类，此时 `hidden` 均为 `false`。
+- `currencies`：账本中出现过的币种；`supported_currencies`：可写入的币种集合。
+- `scope` / `granted_scopes`：本次请求 token 的授权范围（管理员令牌为 `admin`）。
+- `month` / `month_summary`：本月的 `by_currency` 按币种 + 收支方向分别汇总（`count`、`total_cents`），与 `/api/v1/wallos-ledger/month` 使用同一 `ACTUAL_LEDGER_ROW` 排除规则（excluded、转账、退款、疑似重复不计入），不做汇率换算、不跨币种相加。
+- `tools`：当前 token 可调用的工具名。
+
 ## 可重现测试（必须使用隔离临时数据）
 
 在 Python 3.11 和项目依赖准备完成后运行：
@@ -60,9 +70,9 @@ python -m unittest test_mcp_protocol test_oauth -v
 python -m unittest discover -p 'test_*.py' -v
 ```
 
-`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 19 个工具，包括十个写工具。它验证：
+`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 20 个工具，包括十个写工具。它验证：
 
-1. 19 个工具全部在权限表中。
+1. 20 个工具全部在权限表中。
 2. 匿名请求及错误令牌返回 401，读令牌调用写工具和写令牌调用读工具返回 403。
 3. 未知工具、异常参数、无效 JSON 与批量请求 fail-closed。
 4. 读写工具可按现有 JSON-RPC 接口执行，返回值可用，模拟账本状态正确。

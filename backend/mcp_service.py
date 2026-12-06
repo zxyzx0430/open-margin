@@ -80,6 +80,83 @@ def list_recent_transactions(limit:int=30) -> dict:
     with core.db_connection() as db:
         return {"items":execute_transaction_query(db,TransactionQuery(limit=limit))["items"]}
 
+def _category_catalog(db) -> list[dict]:
+    """Merge the optional category table with built-ins and observed custom names.
+
+    The category table belongs to the category-model migration. It may not
+    exist yet on an older database; built-ins and category strings already
+    present on transactions still describe everything the ledger can contain.
+    """
+    import sqlite3
+    from wallos_ledger import CATEGORIES
+    entries: dict[str, dict] = {}
+    try:
+        rows = db.execute("""SELECT id,name,parent_id,is_builtin,is_hidden,deleted_at_ms
+                             FROM categories WHERE deleted_at_ms IS NULL""").fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    for row in rows:
+        entries[row["id"]] = {
+            "id": row["id"], "name": row["name"], "parent_id": row["parent_id"],
+            "builtin": bool(row["is_builtin"]), "hidden": bool(row["is_hidden"]),
+        }
+    for key, label in CATEGORIES.items():
+        entries.setdefault(key, {"id": key, "name": label, "parent_id": None,
+                                 "builtin": True, "hidden": False})
+    for row in db.execute("SELECT DISTINCT category FROM transactions WHERE category<>''"):
+        key = row[0]
+        entries.setdefault(key, {"id": key, "name": key, "parent_id": None,
+                                 "builtin": False, "hidden": False})
+    return sorted(entries.values(), key=lambda item: (item["hidden"], not item["builtin"], item["id"]))
+
+
+@mcp.tool(annotations=READ_ONLY)
+def get_bookkeeping_context() -> dict:
+    """Return the read context needed before bookkeeping work.
+
+    Includes every category (built-in, custom and hidden, with a hidden flag),
+    currencies seen in the ledger plus the supported set, this token's scope,
+    the current month's income/expense totals by currency, and the tool names
+    this token may call. Currencies are never combined and no FX rate is
+    assumed; month totals use the same exclusion rules as /api/v1/summary.
+    """
+    import app as core
+    from mcp_access import available_tool_names, current_scope, granted_scopes
+    from wallos_ledger import ACTUAL_LEDGER_ROW, CURRENCIES, LOCAL
+    scope = current_scope.get()
+    now = datetime.now(LOCAL)
+    start = datetime(now.year, now.month, 1, tzinfo=LOCAL)
+    end = (datetime(now.year + 1, 1, 1, tzinfo=LOCAL) if now.month == 12
+           else datetime(now.year, now.month + 1, 1, tzinfo=LOCAL))
+    start_ms, end_ms = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
+    with core.db_connection() as db:
+        db.execute("BEGIN")  # One WAL snapshot for categories, currencies and totals.
+        categories = _category_catalog(db)
+        currencies = [row[0] for row in db.execute(
+            "SELECT DISTINCT currency FROM transactions ORDER BY currency")]
+        totals = db.execute(f"""SELECT currency,direction,COUNT(*) AS count,
+                  SUM(amount_cents) AS total_cents FROM transactions
+                  WHERE timestamp_ms>=? AND timestamp_ms<? AND {ACTUAL_LEDGER_ROW}
+                  GROUP BY currency,direction ORDER BY currency,direction""",
+                  (start_ms, end_ms)).fetchall()
+    return {
+        "categories": categories,
+        "currencies": currencies,
+        "supported_currencies": sorted(CURRENCIES),
+        "scope": scope,
+        "granted_scopes": sorted(granted_scopes(scope)),
+        "month": now.strftime("%Y-%m"),
+        "month_summary": {
+            "start_ms": start_ms, "end_ms": end_ms,
+            "by_currency": [dict(row) for row in totals],
+            "note": ("Same exclusion rules as /api/v1/summary: excluded, transfer, "
+                     "refund and possible-duplicate rows are omitted; currencies are "
+                     "never added together."),
+        },
+        "tools": available_tool_names(scope),
+    }
+
+
 @mcp.tool(annotations=READ_ONLY)
 def spending_summary(start_ms:int,end_ms:int) -> dict:
     """Summarize spending, by currency and category, within an epoch-ms interval. Never combine currencies."""

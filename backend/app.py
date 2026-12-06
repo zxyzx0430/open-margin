@@ -398,7 +398,7 @@ from contextlib import asynccontextmanager
 from fastapi import Request
 from mcp_service import mcp
 from mcp_access import (
-    InvalidMCPCall, required_scope, include_read_details,
+    InvalidMCPCall, required_scope, include_read_details, current_scope,
 )
 from oauth_support import router as oauth_router, access_scopes
 from config import PUBLIC_HOST
@@ -473,9 +473,14 @@ async def mcp_authentication(scope, receive, send):
         receive = replay_body(body, receive)
 
     context = include_read_details.set(admin_ok or bool(scopes and "finance:read" in scopes))
+    # Tools such as get_bookkeeping_context report the scope this request was
+    # authorized under ("admin" for the local administrator token).
+    request_scope = "admin" if admin_ok else " ".join(sorted(scopes or ()))
+    scope_context = current_scope.set(request_scope)
     try:
         await _mcp_app(scope, receive, send)
     finally:
+        current_scope.reset(scope_context)
         include_read_details.reset(context)
 
 

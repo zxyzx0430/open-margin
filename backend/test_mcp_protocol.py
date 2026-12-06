@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -68,8 +69,8 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         tool_names = {tool["name"] for tool in r.json()["result"]["tools"]}
         self.assertEqual(tool_names, set(mcp_access.TOOL_SCOPES))
-        self.assertEqual(len(tool_names), 19)
-        self.assertEqual(len(mcp_access.READ_TOOLS), 9)
+        self.assertEqual(len(tool_names), 20)
+        self.assertEqual(len(mcp_access.READ_TOOLS), 10)
         self.assertEqual(len(mcp_access.WRITE_TOOLS), 10)
 
     def test_tool_annotations_match_read_write_scopes(self):
@@ -204,6 +205,7 @@ class MCPProtocolTest(unittest.TestCase):
     def test_every_read_tool_executes_with_a_read_grant(self):
         # Wallos data stays mocked; SQL readers operate on the temp ledger.
         calls = [
+            self.call("get_bookkeeping_context"),
             self.call("list_transactions", limit=1),
             self.call("list_recent_transactions", limit=1),
             self.call("spending_summary", start_ms=1791750000000, end_ms=1791760000000),
@@ -221,6 +223,62 @@ class MCPProtocolTest(unittest.TestCase):
                     self.assertEqual(response.status_code, 200, response.text)
                     self.assertFalse(response.json().get("result", {}).get("isError"),
                                      response.text)
+
+    def test_bookkeeping_context_reports_categories_scope_and_month(self):
+        """AC-20261206-4: one read returns categories, currencies, scope and totals."""
+        import wallos_ledger
+        now = datetime.now(wallos_ledger.LOCAL)
+        in_month = int(datetime(now.year, now.month, 3, 12, tzinfo=wallos_ledger.LOCAL).timestamp() * 1000)
+        previous_month = int((datetime(now.year, now.month, 1, tzinfo=wallos_ledger.LOCAL)
+                              - timedelta(days=2)).timestamp() * 1000)
+        with core.db_connection() as db:
+            # Mirrors the category-model migration; the tool must read it when present.
+            db.execute("""CREATE TABLE categories(id TEXT PRIMARY KEY,name TEXT,parent_id TEXT,
+                is_builtin INTEGER,is_hidden INTEGER,icon_key TEXT,color_argb TEXT,
+                updated_at_ms INTEGER,deleted_at_ms INTEGER)""")
+            db.execute("INSERT INTO categories VALUES('FOOD','餐饮',NULL,1,0,NULL,NULL,0,NULL)")
+            db.execute("INSERT INTO categories VALUES('CUSTOM_PET','宠物',NULL,0,1,NULL,NULL,0,NULL)")
+            rows = [
+                ("test:ctx:expense", in_month, 1200, "EXPENSE", "FOOD", "confirmed"),
+                ("test:ctx:income", in_month, 5000, "INCOME", "SALARY", "confirmed"),
+                ("test:ctx:excluded", in_month, 9999, "EXPENSE", "FOOD", "excluded"),
+                ("test:ctx:previous", previous_month, 7777, "EXPENSE", "FOOD", "confirmed"),
+            ]
+            for event_id, stamp, amount, direction, category, status in rows:
+                db.execute("""INSERT INTO transactions
+                    (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                     category,merchant,review_status)
+                    VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (event_id, stamp, amount, "CNY", direction, "MANUAL",
+                     category, "synthetic context", status))
+
+        def context(token):
+            response = self.post(token, self.call("get_bookkeeping_context"))
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()["result"]
+            self.assertFalse(result.get("isError"), response.text)
+            return json.loads(result["content"][0]["text"])
+
+        body = context(self.read)
+        self.assertEqual(body["scope"], "finance:read")
+        self.assertEqual(body["granted_scopes"], ["finance:read"])
+        self.assertEqual(body["tools"], sorted(mcp_access.READ_TOOLS))
+        self.assertEqual(body["month"], now.strftime("%Y-%m"))
+        categories = {item["id"]: item for item in body["categories"]}
+        self.assertTrue(categories["FOOD"]["builtin"])
+        self.assertFalse(categories["FOOD"]["hidden"])
+        self.assertTrue(categories["CUSTOM_PET"]["hidden"])
+        self.assertFalse(categories["CUSTOM_PET"]["builtin"])
+        self.assertIn("CNY", body["currencies"])
+        totals = {(item["currency"], item["direction"]): item
+                  for item in body["month_summary"]["by_currency"]}
+        self.assertEqual(totals[("CNY", "EXPENSE")]["total_cents"], 1200)
+        self.assertEqual(totals[("CNY", "EXPENSE")]["count"], 1)
+        self.assertEqual(totals[("CNY", "INCOME")]["total_cents"], 5000)
+
+        admin = context("isolated-test-admin-key")
+        self.assertEqual(admin["scope"], "admin")
+        self.assertEqual(set(admin["tools"]), set(mcp_access.TOOL_SCOPES))
 
     def test_all_write_tools_require_scope_and_work_on_synthetic_data(self):
         with core.db_connection() as db:

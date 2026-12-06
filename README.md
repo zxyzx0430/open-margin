@@ -53,11 +53,12 @@
 AI 读写的是你自己的同一份账本，权限按需授权（只读 / 写入分离），账本控制权始终在你手里。
 
 <details>
-<summary>查看全部 19 个 MCP 工具（9 只读 / 10 写入）</summary>
+<summary>查看全部 20 个 MCP 工具（10 只读 / 10 写入）</summary>
 
 | 只读工具 | 写入工具 |
 |---|---|
-| `list_transactions` | `add_record` |
+| `get_bookkeeping_context` | `add_record` |
+| `list_transactions` | `edit_record` |
 | `list_recent_transactions`（兼容别名） | `edit_record` |
 | `spending_summary` | `exclude_record` |
 | `personal_finance_long_term_trends` | `delete_record` |
