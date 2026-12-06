@@ -165,20 +165,21 @@ grep exit=1 (1 = zero matches)
 新增测试：
 
 ```text
-Ran 22 tests in 7.263s
+Ran 25 tests in 7.770s
 OK
 ```
 
 覆盖：
 
-- `test_mcp_import_export`：预览零写入、三态计数、preview/execute 分组一致、重复执行幂等、XLSX、墓碑、整文件错误、App 契约 golden、审核状态不过滤、scope 表
+- `test_mcp_import_export`：预览零写入、三态计数、preview/execute 分组一致、重复执行幂等、XLSX（含 DTD 拒绝、列越界拒绝、行超限拒绝）、同文件 `external_id` 重复、墓碑、整文件错误、App 契约 golden、审核状态不过滤、scope 表
 - `test_mcp_backup`：manifest/摘要、无 confirm 拒绝、事务恢复、损坏归档、表结构不匹配、约束失败回滚、operation 关联
 - `test_mcp_webdav`：上传/列出/下载、凭据不出现在错误与日志、非法文件名、未配置、保留 10 份
+- `test_mcp_protocol`：大请求体（5 MiB）能到达工具层，`/mcp/` 上限 96 MiB 足以承载 64 MiB 归档的 base64
 
 全量后端测试（rebase 到 `origin/main` 后）：
 
 ```text
-Ran 211 tests in 64.876s
+Ran 215 tests in 67.299s
 OK
 ```
 

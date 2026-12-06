@@ -43,7 +43,9 @@ def decode_rows(data: bytes, filename: str = "") -> tuple[list[dict], str]:
     is_xlsx = filename.lower().endswith(".xlsx") or data[:4] == b"PK\x03\x04"
     if is_xlsx:
         try:
-            table = read_rows(data, MAX_ROWS + 1)
+            # Read one row past the data limit so _table_to_rows can reject an
+            # oversized workbook instead of silently truncating it.
+            table = read_rows(data, MAX_ROWS + 2)
         except XlsxError as exc:
             raise ImportRejected(str(exc)) from exc
         return _table_to_rows(table), "xlsx"
@@ -121,6 +123,7 @@ def _classify(db: sqlite3.Connection, rows: list[dict], *, file_format: str,
     operation_id = operation_id or import_operations.new_operation_id("imp")
     now_ms = now_ms or int(time.time() * 1000)
     occurrences: dict[str, int] = defaultdict(int)
+    accepted: set[str] = set()
     results: list[dict] = []
     inserted_ids: list[int] = []
     valid = duplicates = invalid = skipped_deleted = 0
@@ -153,6 +156,12 @@ def _classify(db: sqlite3.Connection, rows: list[dict], *, file_format: str,
             continue
 
         if apply:
+            if dedup in accepted:
+                duplicates += 1
+                results.append({"row": row_number, "status": "duplicate",
+                                "event_id": dedup,
+                                "reason": "duplicate external_id in this file"})
+                continue
             cursor = db.execute("""INSERT OR IGNORE INTO transactions
                 (event_id,timestamp_ms,amount_cents,currency,direction,source,
                  category,merchant,review_status)
@@ -161,6 +170,7 @@ def _classify(db: sqlite3.Connection, rows: list[dict], *, file_format: str,
                  category, merchant, "unverified"))
             if cursor.rowcount == 1:
                 valid += 1
+                accepted.add(dedup)
                 transaction_id = int(cursor.lastrowid)
                 inserted_ids.append(transaction_id)
                 results.append({"row": row_number, "status": "valid",
@@ -173,12 +183,15 @@ def _classify(db: sqlite3.Connection, rows: list[dict], *, file_format: str,
         else:
             exists = db.execute("SELECT 1 FROM transactions WHERE event_id=?",
                                 (dedup,)).fetchone() is not None
-            if exists:
+            if exists or dedup in accepted:
                 duplicates += 1
                 results.append({"row": row_number, "status": "duplicate",
-                                "event_id": dedup, "reason": "already exists"})
+                                "event_id": dedup,
+                                "reason": "already exists" if exists
+                                          else "duplicate external_id in this file"})
             else:
                 valid += 1
+                accepted.add(dedup)
                 results.append({"row": row_number, "status": "valid",
                                 "event_id": dedup})
 

@@ -108,7 +108,7 @@
 
 - `preview_import` 只读：逐行返回 `valid` / `duplicate` / `error`，错误行带具体原因（如 `amount_cents must be an integer`），并给出 `valid`、`duplicates`、`skipped_deleted`、`invalid_rows` 计数。**任何情况下都不写库**。
 - `execute_import` 在 `BEGIN IMMEDIATE` 内重新走同一套分类并只写入 `valid` 行，返回 `operation_id`；插入的 `transaction_id` 逐条记录到 `import_operation_records`，供后续撤销使用。同一文件重试不会重复入账（相同 event id 被忽略）。
-- `duplicate` 的口径是“账本里已有相同 event id”，包括被 `sync_v2` 删除墓碑保护、不会再次导入的行（后者另计入 `skipped_deleted`）；同一文件内两笔完全相同的真实消费仍按原有语义视为两笔，不做合并。
+- `duplicate` 的口径是“账本里已有相同 event id”，包括被 `sync_v2` 删除墓碑保护、不会再次导入的行（后者另计入 `skipped_deleted`）；带 `external_id` 的行在同一文件内重复时，只有第一行算 `valid`，后续行按 `duplicate external_id in this file` 计为 `duplicate`，预览与执行结果一致。没有 `external_id` 的两笔完全相同的真实消费仍按原有语义视为两笔，不做合并。
 - `skipped_deleted` 不计入 `duplicates`，与旧 HTTP 响应保持兼容；三态总数用 `valid + duplicates + skipped_deleted + invalid_rows`。
 - XLSX 由 `backend/xlsx_reader.py` 用标准库读取（首个工作表、共享字符串、内联字符串、公式缓存值），不接受宏或外部链接；单文件上限 3 MB、10,000 行。
 - 这是**归一化账本 CSV/XLSX** 导入，不是微信/支付宝原始账单解析器；原始账单仍需 App 的 `BillImportParser` 解析。
@@ -126,6 +126,8 @@
 `export_backup` 只读，生成与 `deploy/backup.py` 相同布局的 zip：`transactions.sqlite3`、存在时的 `wallos.sqlite3` / `oauth.sqlite3`、`manifest.json`。快照使用 SQLite 在线备份 API，转换为独立 DELETE journal，执行 `integrity_check`，并在 manifest 中记录每个库的 SHA-256、大小和账本摘要（行数 + 规范行 SHA-256）。响应含 `archive_base64`、`sha256`、`size_bytes`、`manifest`；单次上限 64 MiB。
 
 `restore_backup(archive_base64, confirm, archive_sha256?)`：
+
+- 归档以 base64 放在 JSON-RPC 请求体里；`/mcp/` 的认证请求体上限是 96 MiB（64 MiB 归档 base64 后约 85 MiB）。反向代理（Caddy / nginx）的请求体上限需要至少同样大，否则请求在到达应用前就被拒绝。
 
 - **必须 `confirm=true`**；否则返回 `{"restored": false, "error": "confirm=true is required for backup restore"}`，不创建安全备份、不写库。
 - 写库前完成全部校验：zip 路径/大小、manifest 格式、每个库 SHA-256、SQLite `integrity_check`、`transactions` 必需列、目标库表集合；任一不满足直接拒绝。

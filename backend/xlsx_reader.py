@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 MAX_ENTRY_BYTES = 32 * 1024 * 1024
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_ROWS = 10_000
+MAX_COLUMNS = 16_384  # Excel's XFD limit
 
 
 class XlsxError(ValueError):
@@ -104,7 +105,13 @@ def _parse_sheet(data: bytes, shared: list[str], max_rows: int) -> list[list[str
             if _local(cell.tag) != "c":
                 continue
             ref = cell.get("r") or ""
+            if len(ref) > 16:
+                raise XlsxError(
+                    f"XLSX cell reference is outside the supported range: {ref[:32]}")
             column = _column_index(ref) if ref else sequential
+            if column >= MAX_COLUMNS:
+                raise XlsxError(
+                    f"XLSX cell reference is outside the supported range: {ref}")
             sequential = column + 1
             value = _cell_value(cell, shared)
             if len(values) <= column:

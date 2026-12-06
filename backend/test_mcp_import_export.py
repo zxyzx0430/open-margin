@@ -4,6 +4,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 from pathlib import Path
 
@@ -151,6 +152,47 @@ class MCPImportExportTest(unittest.TestCase):
         result = self.preview(output.getvalue(), "bill.xlsx")
         self.assertIn("must not contain a DTD", result["error"])
         self.assertEqual(self.count(), 1)
+
+    def test_xlsx_rejects_out_of_range_column(self):
+        sheet = ('<?xml version="1.0" encoding="UTF-8"?>'
+                 '<worksheet xmlns="http://schemas.openxmlformats.org/'
+                 'spreadsheetml/2006/main"><sheetData>'
+                 '<row r="1"><c r="ZZZZZZ1" t="inlineStr"><is><t>far</t></is></c></row>'
+                 '</sheetData></worksheet>')
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("xl/worksheets/sheet1.xml", sheet)
+        result = self.preview(output.getvalue(), "bill.xlsx")
+        self.assertIn("outside the supported range", result["error"])
+
+    def test_xlsx_rejects_an_oversized_sheet_instead_of_truncating(self):
+        data = _xlsx([
+            ["timestamp_ms", "amount_cents", "currency", "direction", "merchant",
+             "source", "category"],
+            [str(TS + 4000), "100", "CNY", "EXPENSE", "One", "WECHAT", "FOOD"],
+            [str(TS + 5000), "200", "CNY", "EXPENSE", "Two", "WECHAT", "FOOD"],
+            [str(TS + 6000), "300", "CNY", "EXPENSE", "Three", "WECHAT", "FOOD"],
+        ])
+        with unittest.mock.patch.object(transaction_import, "MAX_ROWS", 2):
+            result = self.preview(data, "bill.xlsx")
+        self.assertIn("Too many rows", result["error"])
+        self.assertEqual(self.count(), 1)
+
+    def test_same_file_external_id_is_duplicate_in_preview_and_execute(self):
+        header = ("timestamp_ms,amount_cents,currency,direction,merchant,source,"
+                  "category,external_id\n")
+        data = (header
+                + f"{TS + 7000},100,CNY,EXPENSE,Shop A,ALIPAY,FOOD,ext-1\n"
+                + f"{TS + 8000},200,CNY,EXPENSE,Shop B,ALIPAY,FOOD,ext-1\n").encode()
+        preview = self.preview(data)
+        self.assertEqual((preview["valid"], preview["duplicates"]), (1, 1))
+        self.assertEqual([row["status"] for row in preview["rows"]],
+                         ["valid", "duplicate"])
+        self.assertIn("duplicate external_id", preview["rows"][1]["reason"])
+        result = self.execute(data)
+        self.assertEqual([row["status"] for row in result["rows"]],
+                         [row["status"] for row in preview["rows"]])
+        self.assertEqual(self.count(), 2)
 
     def test_tombstoned_row_is_reported_and_not_reinserted(self):
         data = self.csv([f"{TS + 1000},500,CNY,EXPENSE,Tombstone Shop,WECHAT,FOOD"])
