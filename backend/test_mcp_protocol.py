@@ -68,8 +68,8 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         tool_names = {tool["name"] for tool in r.json()["result"]["tools"]}
         self.assertEqual(tool_names, set(mcp_access.TOOL_SCOPES))
-        self.assertEqual(len(tool_names), 18)
-        self.assertEqual(len(mcp_access.READ_TOOLS), 8)
+        self.assertEqual(len(tool_names), 19)
+        self.assertEqual(len(mcp_access.READ_TOOLS), 9)
         self.assertEqual(len(mcp_access.WRITE_TOOLS), 10)
 
     def test_tool_annotations_match_read_write_scopes(self):
@@ -170,9 +170,41 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(summary.status_code, 200, summary.text)
         self.assertIn("2345", json.dumps(summary.json()))
 
+    def test_list_transactions_filters_match_http(self):
+        """AC-20261206-2: the MCP tool and the HTTP route are one query."""
+        with core.db_connection() as db:
+            rows = [
+                ("test:parity:1", 1791756000000, 2500, "FOOD", "Synthetic Cafe", "EXPENSE"),
+                ("test:parity:2", 1791757000000, 900, "FOOD", "Synthetic Cafe", "EXPENSE"),
+                ("test:parity:3", 1791758000000, 2500, "TRANSPORT", "Synthetic Metro", "EXPENSE"),
+                ("test:parity:4", 1791759000000, 2500, "FOOD", "Synthetic Cafe", "INCOME"),
+                ("test:parity:5", 1791760000000, 3000, "FOOD", "Synthetic Bakery", "EXPENSE"),
+            ]
+            for event_id, stamp, amount, category, merchant, direction in rows:
+                db.execute("""INSERT INTO transactions
+                    (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                     category,merchant,review_status)
+                    VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (event_id, stamp, amount, "CNY", direction, "MANUAL",
+                     category, merchant, "confirmed"))
+        arguments = {"category": "FOOD", "direction": "EXPENSE",
+                     "amount_min": 2000, "merchant": "synthetic"}
+        response = self.post(self.read, self.call("list_transactions", **arguments))
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()["result"]
+        self.assertFalse(result.get("isError"), response.text)
+        mcp_body = json.loads(result["content"][0]["text"])
+        http_response = self.client.get("/api/v1/transactions", params=arguments,
+                                        headers={"X-Admin-Token": core.ADMIN_TOKEN})
+        self.assertEqual(http_response.status_code, 200, http_response.text)
+        self.assertEqual(mcp_body, http_response.json())
+        self.assertEqual([item["id"] for item in mcp_body["items"]],
+                         [5, 1])
+
     def test_every_read_tool_executes_with_a_read_grant(self):
         # Wallos data stays mocked; SQL readers operate on the temp ledger.
         calls = [
+            self.call("list_transactions", limit=1),
             self.call("list_recent_transactions", limit=1),
             self.call("spending_summary", start_ms=1791750000000, end_ms=1791760000000),
             self.call("get_subscription_list"),

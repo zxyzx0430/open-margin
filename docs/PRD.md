@@ -157,11 +157,11 @@ Owner 的说法是「有了这个，识别就变得简单很多」。但按现�
 
 #### 3.2.2 关键发现：这件事一大半已经做完了
 
-清衡后端**已经有 18 个 MCP 工具**（`backend/mcp_service.py`），而且设计得相当克制：
+清衡后端**已经有 19 个 MCP 工具**（`backend/mcp_service.py`），而且设计得相当克制：
 
 | 类别 | 工具 | 数量 |
 |---|---|---:|
-| **读** | `list_recent_transactions`、`spending_summary`、`get_subscription_list`、`get_recurring_expense_candidates`、`personal_finance_long_term_trends`、`finance_reconciliation_queue`、`finance_duplicate_review`、`get_monthly_budget` | 8 |
+| **读** | `list_transactions`、`list_recent_transactions`、`spending_summary`、`get_subscription_list`、`get_recurring_expense_candidates`、`personal_finance_long_term_trends`、`finance_reconciliation_queue`、`finance_duplicate_review`、`get_monthly_budget` | 9 |
 | **写** | `add_subscription`、`edit_subscription`、`delete_subscription`、`edit_record`、`add_record`、`exclude_record`、`delete_record`、`register_merchant_rule`、`link_refund`、`set_monthly_budget` | 10 |
 
 **所以「给 AI 暴露 tool 让它管账」不是从零开始——已经有了一套，而且是按生产标准写的。**

@@ -352,15 +352,23 @@ sync_router.add_api_route("/subscriptions/push",sync_subscriptions_push,methods=
 app.include_router(sync_router)
 
 @app.get("/api/v1/transactions", dependencies=[Depends(admin_auth)])
-def transactions(limit: int = Query(50,ge=1,le=500), before_ms: int | None = None):
+def transactions(date_from: str | None = None, date_to: str | None = None,
+                 category: str | None = None, merchant: str | None = None,
+                 direction: str | None = None, amount_min: str | None = None,
+                 amount_max: str | None = None, limit: str | None = None,
+                 cursor: str | None = None, before_ms: str | None = None):
+    """List ledger records. Parameters and semantics match the MCP
+    ``list_transactions`` tool; both call transaction_query."""
+    from transaction_query import QueryValidationError, execute_transaction_query, parse_transaction_query
+    try:
+        query = parse_transaction_query(
+            date_from=date_from, date_to=date_to, category=category,
+            merchant=merchant, direction=direction, amount_min=amount_min,
+            amount_max=amount_max, limit=limit, cursor=cursor, before_ms=before_ms)
+    except QueryValidationError as exc:
+        raise HTTPException(422, str(exc))
     with db_connection() as db:
-        if before_ms is None:
-            rows = db.execute("SELECT * FROM transactions ORDER BY timestamp_ms DESC LIMIT ?", (limit,)).fetchall()
-        else:
-            rows = db.execute("SELECT * FROM transactions WHERE timestamp_ms<? ORDER BY timestamp_ms DESC LIMIT ?", (before_ms,limit)).fetchall()
-    return {"items": [{**dict(row),
-                       "event_time_needs_confirmation":bool(row["event_time_needs_confirmation"])}
-                      for row in rows]}
+        return execute_transaction_query(db, query)
 
 @app.get("/api/v1/summary", dependencies=[Depends(admin_auth)])
 def summary(start_ms: int = Query(...), end_ms: int = Query(...)):

@@ -10,6 +10,7 @@ from contextvars import ContextVar
 include_read_details = ContextVar("mcp_include_read_details", default=True)
 
 READ_TOOLS = frozenset({
+    "list_transactions",
     "list_recent_transactions",
     "spending_summary",
     "get_subscription_list",
