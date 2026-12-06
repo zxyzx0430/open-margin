@@ -23,13 +23,17 @@ APK that is actually copied into the directory.
 
 ```bash
 python3 deploy/installer/publish_latest.py \
-    --apk /root/open-margin-release/open-margin-1.49.3-<sha8>.apk \
+    --apk /root/open-margin-release/open-margin-1.49.3-<commit8>.apk \
+    --apk-name open-margin-1.49.3-<commit8>.apk \
     --installer-dir /var/www/open-margin/installer \
     --version-name 1.49.3 --version-code 73 \
     --notes-file notes.json \
     --base-url https://zxyzx.me/open-margin/installer \
     --purge
 ```
+
+`--apk-name` must be the name of the APK asset on the GitHub Release; the
+gate refuses a name that is not attached to the release.
 
 `notes.json` is `{"notes": ["…", …], "notesEn": ["…", …]}`; the client shows at
 most five lines.

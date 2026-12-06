@@ -12,7 +12,8 @@ must be derived from the signed APK that is actually being served, never typed.
 Usage (on the VPS; nothing secret on the command line):
 
     python3 deploy/installer/publish_latest.py \
-        --apk /root/open-margin-release/open-margin-1.49.3-<sha8>.apk \
+        --apk /root/open-margin-release/open-margin-1.49.3-<commit8>.apk \
+        --apk-name open-margin-1.49.3-<commit8>.apk \
         --installer-dir /var/www/open-margin/installer \
         --version-name 1.49.3 --version-code 73 \
         --notes-file notes.json \
