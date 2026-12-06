@@ -1,0 +1,243 @@
+{
+  "scenario": "execute_import",
+  "seed_import": {
+    "dry_run": false,
+    "operation_id": "imp_965c88b25ed64bdda167e86509725450",
+    "format": "csv",
+    "total_rows": 1,
+    "valid": 1,
+    "duplicates": 0,
+    "skipped_deleted": 0,
+    "duplicate_total": 0,
+    "invalid_rows": 0,
+    "rows": [
+      {
+        "row": 2,
+        "status": "valid",
+        "event_id": "csv:5cd3c169478bc421ff434e37d4f86e3f945cbc8bab5ee48c9476c3c2e669ef9d",
+        "transaction_id": 6
+      }
+    ]
+  },
+  "before": {
+    "ids": [
+      1,
+      4,
+      5,
+      6
+    ],
+    "count": 4,
+    "total_cents": 4700,
+    "items": [
+      {
+        "id": 1,
+        "event_id": "test:ac13:seed",
+        "amount_cents": 800,
+        "merchant": "Seed Shop",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 4,
+        "event_id": "test:ac13:update:1",
+        "amount_cents": 1000,
+        "merchant": "Old One",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 5,
+        "event_id": "test:ac13:update:2",
+        "amount_cents": 2000,
+        "merchant": "Old Two",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 6,
+        "event_id": "csv:5cd3c169478bc421ff434e37d4f86e3f945cbc8bab5ee48c9476c3c2e669ef9d",
+        "amount_cents": 900,
+        "merchant": "Import Seed",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      }
+    ]
+  },
+  "imported": {
+    "dry_run": false,
+    "operation_id": "imp_00c377bff33844f1ac39160f098b64d1",
+    "format": "csv",
+    "total_rows": 2,
+    "valid": 2,
+    "duplicates": 0,
+    "skipped_deleted": 0,
+    "duplicate_total": 0,
+    "invalid_rows": 0,
+    "rows": [
+      {
+        "row": 2,
+        "status": "valid",
+        "event_id": "csv:6dd67b382667bdcb0d490afdf6b6dcc7d643931bc89b013a33af9e79896c1023",
+        "transaction_id": 7
+      },
+      {
+        "row": 3,
+        "status": "valid",
+        "event_id": "csv:777a7e359d5d4b3999107903b56fa8363367b76df5fea6f92151a68acc3b8c7a",
+        "transaction_id": 8
+      }
+    ]
+  },
+  "after_import": {
+    "ids": [
+      1,
+      4,
+      5,
+      6,
+      7,
+      8
+    ],
+    "count": 6,
+    "total_cents": 7100,
+    "items": [
+      {
+        "id": 1,
+        "event_id": "test:ac13:seed",
+        "amount_cents": 800,
+        "merchant": "Seed Shop",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 4,
+        "event_id": "test:ac13:update:1",
+        "amount_cents": 1000,
+        "merchant": "Old One",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 5,
+        "event_id": "test:ac13:update:2",
+        "amount_cents": 2000,
+        "merchant": "Old Two",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 6,
+        "event_id": "csv:5cd3c169478bc421ff434e37d4f86e3f945cbc8bab5ee48c9476c3c2e669ef9d",
+        "amount_cents": 900,
+        "merchant": "Import Seed",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 7,
+        "event_id": "csv:6dd67b382667bdcb0d490afdf6b6dcc7d643931bc89b013a33af9e79896c1023",
+        "amount_cents": 1100,
+        "merchant": "Import One",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 8,
+        "event_id": "csv:777a7e359d5d4b3999107903b56fa8363367b76df5fea6f92151a68acc3b8c7a",
+        "amount_cents": 1300,
+        "merchant": "Import Two",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      }
+    ]
+  },
+  "undo": {
+    "ok": true,
+    "undone": true,
+    "already_undone": false,
+    "operation_id": "imp_00c377bff33844f1ac39160f098b64d1",
+    "kind": "import",
+    "removed": 2,
+    "skipped": 0,
+    "items": [
+      {
+        "id": 7,
+        "event_id": "csv:6dd67b382667bdcb0d490afdf6b6dcc7d643931bc89b013a33af9e79896c1023",
+        "removed": true
+      },
+      {
+        "id": 8,
+        "event_id": "csv:777a7e359d5d4b3999107903b56fa8363367b76df5fea6f92151a68acc3b8c7a",
+        "removed": true
+      }
+    ]
+  },
+  "after_undo": {
+    "ids": [
+      1,
+      4,
+      5,
+      6
+    ],
+    "count": 4,
+    "total_cents": 4700,
+    "items": [
+      {
+        "id": 1,
+        "event_id": "test:ac13:seed",
+        "amount_cents": 800,
+        "merchant": "Seed Shop",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 4,
+        "event_id": "test:ac13:update:1",
+        "amount_cents": 1000,
+        "merchant": "Old One",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 5,
+        "event_id": "test:ac13:update:2",
+        "amount_cents": 2000,
+        "merchant": "Old Two",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 6,
+        "event_id": "csv:5cd3c169478bc421ff434e37d4f86e3f945cbc8bab5ee48c9476c3c2e669ef9d",
+        "amount_cents": 900,
+        "merchant": "Import Seed",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      }
+    ]
+  },
+  "comparison": {
+    "ids_equal": true,
+    "count_equal": true,
+    "total_cents_equal": true,
+    "before": {
+      "ids": [
+        1,
+        4,
+        5,
+        6
+      ],
+      "count": 4,
+      "total_cents": 4700
+    },
+    "after": {
+      "ids": [
+        1,
+        4,
+        5,
+        6
+      ],
+      "count": 4,
+      "total_cents": 4700
+    }
+  }
+}

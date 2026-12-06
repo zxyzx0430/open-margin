@@ -1,0 +1,138 @@
+{
+  "scenario": "delete_record",
+  "before": {
+    "id": 9,
+    "event_id": "test:ac13:delete",
+    "timestamp_ms": 1791756000000,
+    "amount_cents": 4321,
+    "currency": "CNY",
+    "direction": "EXPENSE",
+    "source": "MANUAL",
+    "category": "OTHER",
+    "merchant": "Come Back",
+    "event_time_needs_confirmation": 0,
+    "review_status": "confirmed",
+    "created_at": "2026-12-06 07:53:41",
+    "tag_revision": 0
+  },
+  "deleted": {
+    "deleted": true,
+    "tx_id": 9,
+    "event_id": "test:ac13:delete",
+    "operation_id": "del_34e7415d53f84c94b14419efbdd1bf2f",
+    "tombstone_revision": 18,
+    "tombstone_action": "delete",
+    "subscription_links_removed": 0,
+    "splits_removed": 1,
+    "verified": true
+  },
+  "after_delete": {
+    "server_id": "e099fa563b554f78acd12ca32e7ab88a",
+    "head_revision": 18,
+    "items": [
+      {
+        "revision": 18,
+        "event_id": "test:ac13:delete",
+        "action": "delete",
+        "record": null,
+        "changed_at_ms": 1796543621968
+      }
+    ],
+    "cursor": 18,
+    "has_more": false
+  },
+  "undo": {
+    "ok": true,
+    "undone": true,
+    "already_undone": false,
+    "operation_id": "del_34e7415d53f84c94b14419efbdd1bf2f",
+    "kind": "delete",
+    "restored": true,
+    "tx_id": 9,
+    "event_id": "test:ac13:delete",
+    "sync": {
+      "revision": 19,
+      "action": "upsert"
+    },
+    "tags_restored": [],
+    "tags_skipped": []
+  },
+  "after_undo": {
+    "id": 9,
+    "event_id": "test:ac13:delete",
+    "timestamp_ms": 1791756000000,
+    "amount_cents": 4321,
+    "currency": "CNY",
+    "direction": "EXPENSE",
+    "source": "MANUAL",
+    "category": "OTHER",
+    "merchant": "Come Back",
+    "event_time_needs_confirmation": 0,
+    "review_status": "confirmed",
+    "created_at": "2026-12-06 07:53:41",
+    "tag_revision": 0
+  },
+  "splits_restored": 1,
+  "journal_after_delete": [
+    {
+      "revision": 18,
+      "event_id": "test:ac13:delete",
+      "action": "delete",
+      "record": null,
+      "changed_at_ms": 1796543621968
+    }
+  ],
+  "journal_after_undo": [
+    {
+      "revision": 18,
+      "event_id": "test:ac13:delete",
+      "action": "delete",
+      "record": null,
+      "changed_at_ms": 1796543621968
+    },
+    {
+      "revision": 19,
+      "event_id": "test:ac13:delete",
+      "action": "upsert",
+      "record": {
+        "event_id": "test:ac13:delete",
+        "timestamp_ms": 1791756000000,
+        "amount_cents": 4321,
+        "currency": "CNY",
+        "direction": "EXPENSE",
+        "source": "MANUAL",
+        "category": "OTHER",
+        "merchant": "Come Back",
+        "review_status": "confirmed",
+        "event_time_needs_confirmation": false,
+        "tags": [],
+        "category_parent_id": null
+      },
+      "changed_at_ms": 1796543622059
+    }
+  ],
+  "client_replay": {
+    "test:ac13:delete": {
+      "syncDeleted": false,
+      "revision": 19,
+      "record": {
+        "event_id": "test:ac13:delete",
+        "timestamp_ms": 1791756000000,
+        "amount_cents": 4321,
+        "currency": "CNY",
+        "direction": "EXPENSE",
+        "source": "MANUAL",
+        "category": "OTHER",
+        "merchant": "Come Back",
+        "review_status": "confirmed",
+        "event_time_needs_confirmation": false,
+        "tags": [],
+        "category_parent_id": null
+      }
+    }
+  },
+  "comparison": {
+    "same_id": true,
+    "same_fields": true
+  }
+}

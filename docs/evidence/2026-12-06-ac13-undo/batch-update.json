@@ -1,0 +1,108 @@
+{
+  "scenario": "update_transactions",
+  "before": [
+    {
+      "id": 4,
+      "amount_cents": 1000,
+      "merchant": "Old One",
+      "category": "OTHER"
+    },
+    {
+      "id": 5,
+      "amount_cents": 2000,
+      "merchant": "Old Two",
+      "category": "OTHER"
+    }
+  ],
+  "updated": {
+    "ok": true,
+    "applied": true,
+    "written": 2,
+    "request_id": "ac13-batch-update",
+    "tool": "update_transactions",
+    "operation_id": "bop_fc631e974d06070fca679dacafc0e60d",
+    "items": [
+      {
+        "index": 0,
+        "ok": true,
+        "written": true,
+        "id": 4,
+        "changed_fields": [
+          "amount_cents",
+          "merchant"
+        ]
+      },
+      {
+        "index": 1,
+        "ok": true,
+        "written": true,
+        "id": 5,
+        "changed_fields": [
+          "category"
+        ]
+      }
+    ],
+    "idempotent_replay": false
+  },
+  "after_update": [
+    {
+      "id": 4,
+      "amount_cents": 1500,
+      "merchant": "New One",
+      "category": "OTHER"
+    },
+    {
+      "id": 5,
+      "amount_cents": 2000,
+      "merchant": "Old Two",
+      "category": "SHOPPING"
+    }
+  ],
+  "undo": {
+    "ok": true,
+    "undone": true,
+    "already_undone": false,
+    "operation_id": "bop_fc631e974d06070fca679dacafc0e60d",
+    "kind": "batch_update",
+    "restored": 2,
+    "items": [
+      {
+        "id": 4,
+        "old": {
+          "amount_cents": 1000,
+          "merchant": "Old One"
+        },
+        "new": {
+          "amount_cents": 1500,
+          "merchant": "New One"
+        }
+      },
+      {
+        "id": 5,
+        "old": {
+          "category": "OTHER"
+        },
+        "new": {
+          "category": "SHOPPING"
+        }
+      }
+    ]
+  },
+  "after_undo": [
+    {
+      "id": 4,
+      "amount_cents": 1000,
+      "merchant": "Old One",
+      "category": "OTHER"
+    },
+    {
+      "id": 5,
+      "amount_cents": 2000,
+      "merchant": "Old Two",
+      "category": "OTHER"
+    }
+  ],
+  "comparison": {
+    "rows_equal": true
+  }
+}
