@@ -103,6 +103,7 @@ import com.qingheng.app.ui.components.MerchantRuleDialog
 import com.qingheng.app.ui.components.StatusChip
 import com.qingheng.app.ui.components.StatusTone
 import com.qingheng.app.ui.components.TagPickerSheet
+import com.qingheng.app.ui.components.categoryDisplayName
 import com.qingheng.app.ui.components.formatCny
 import com.qingheng.app.ui.screen.capture.CaptureImagePreview
 import com.qingheng.app.ui.theme.LocalQingSemanticColors
@@ -131,6 +132,8 @@ fun TransactionDetailScreen(
     val transaction by detailViewModel.transaction.collectAsState()
     val tagNamesByTransaction by transactionViewModel.tagNamesByTransaction.collectAsState()
     val availableTags by transactionViewModel.activeTagNames.collectAsState()
+    // 行内动作（标签、状态、时间、删除）写库失败时的统一可见提示。
+    val writeFailure by transactionViewModel.writeFailure.collectAsState()
     val displayedEntry = if (transaction.loaded) transaction.entry else initialEntry
     TransactionDetailScreenContent(
         entry = displayedEntry,
@@ -142,7 +145,9 @@ fun TransactionDetailScreen(
         animateReceipt = initialEntry != null,
         loadingEntry = !transaction.loaded && initialEntry == null,
         onSaveMerchantRuleWithHistory = { merchant, category, update -> transactionViewModel.saveMerchantRule(merchant, category, update) },
-        onSave = { current, fields, tags -> transactionViewModel.saveTransaction(current, fields, tags) },
+        onSave = { current, fields, tags, onResult ->
+            transactionViewModel.saveTransaction(current, fields, tags, onResult)
+        },
         onSaveTags = { current, tags -> transactionViewModel.updateTags(current, tags) },
         onCreateTag = { name -> transactionViewModel.createTag(name) },
         onToggleExclude = { current ->
@@ -169,6 +174,17 @@ fun TransactionDetailScreen(
             )
         },
     )
+    writeFailure?.let { message ->
+        QingConfirmationSheet(
+            onDismissRequest = { transactionViewModel.clearWriteFailure() },
+            text = { Text(tr(message)) },
+            confirmButton = {
+                TextButton(onClick = { transactionViewModel.clearWriteFailure() }) {
+                    Text(tr("知道了"))
+                }
+            },
+        )
+    }
 }
 
 /**
@@ -179,7 +195,7 @@ fun TransactionDetailScreenContent(
     entry: TransactionEntity?,
     onBack: () -> Unit,
     onDeleted: () -> Unit,
-    onSave: (TransactionEntity, TransactionEditFields, List<String>) -> Unit,
+    onSave: (TransactionEntity, TransactionEditFields, List<String>, (Boolean) -> Unit) -> Unit,
     onToggleExclude: (TransactionEntity) -> Unit,
     onSaveMerchantRule: (String, TransactionCategory) -> Unit,
     onDelete: (TransactionEntity) -> Unit,
@@ -241,9 +257,12 @@ fun TransactionDetailScreenContent(
                 onCreateTag = onCreateTag,
                 onCancel = { editing = false },
                 onDelete = { confirmingDelete = true },
-                onSave = { fields, tags ->
-                    onSave(entry, fields, tags)
-                    editing = false
+                onSave = { fields, tags, onResult ->
+                    onSave(entry, fields, tags) { saved ->
+                        // 只有写库成功才退出编辑页；失败留在页面上提示重试。
+                        if (saved) editing = false
+                        onResult(saved)
+                    }
                 },
             )
         }
@@ -418,11 +437,9 @@ fun TransactionDetailScreenContent(
         val customStore = remember(context) {
             com.qingheng.app.data.merchant.CustomMerchantIconStore.get(context)
         }
-        val category = runCatching { TransactionCategory.valueOf(entry.category) }
-            .getOrDefault(TransactionCategory.OTHER)
         com.qingheng.app.ui.components.MerchantIconPickerSheet(
             merchantName = entry.merchant,
-            category = category,
+            categoryKey = entry.category,
             onDismiss = { pickingIcon = false },
             onApplyBrand = { brandKey, applyAll ->
                 customStore.setBrandIcon(entry.merchant, brandKey)
@@ -566,8 +583,9 @@ private fun DetailContent(
     onEditTags: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val category = runCatching { TransactionCategory.valueOf(entry.category) }
-        .getOrDefault(TransactionCategory.OTHER)
+    // 与账本行同一套显示名解析：自定义分类按目录取名，未知 key 原样显示，
+    // 不再用枚举 valueOf 回落成「其他」（AC-36）。
+    val categoryKey = entry.category
     val review = transactionReviewChip(entry)
     val evidencePath = remember(entry.id, entry.evidenceImageName) {
         ReceiptEvidenceStore(context).readablePath(entry.evidenceImageName)
@@ -581,14 +599,14 @@ private fun DetailContent(
     ) {
         AmountHero(
             entry = entry,
-            category = category,
+            categoryKey = categoryKey,
             animateReceipt = animateReceipt,
             onAvatarClick = onAvatarClick,
         )
         FieldCard(
             rows = buildList<Pair<String, String>> {
                 add(tr("收支类型") to transactionTypeLabel(entry.type))
-                add(tr("分类") to tr(category.displayName))
+                add(tr("分类") to tr(categoryDisplayName(categoryKey)))
                 // 账户只在有值时出现；空着就不占一行，也不显示「未设置」。
                 entry.account?.takeIf { it.isNotBlank() }?.let { add(tr("账户") to it) }
                 add(tr("来源") to transactionSourceLabel(entry.source))
@@ -619,7 +637,7 @@ private fun DetailContent(
 @Composable
 private fun AmountHero(
     entry: TransactionEntity,
-    category: TransactionCategory,
+    categoryKey: String,
     animateReceipt: Boolean,
     onAvatarClick: (() -> Unit)? = null,
 ) {
@@ -660,10 +678,12 @@ private fun AmountHero(
                 merchant = entry.merchant,
                 merchantIconKey = entry.merchantIconKey,
                 merchantIconPath = entry.merchantIconPath,
-                category = category,
+                // 分类图标一律走 categoryKey（目录 + 内置）；枚举参数只是
+                // MerchantAvatar 在 key 为空时的兜底，不再参与分类显示。
+                category = TransactionCategory.OTHER,
                 size = 52.dp,
                 cornerRadius = 15.dp,
-                categoryKey = entry.category,
+                categoryKey = categoryKey,
                 modifier = Modifier.journeyAvatarEntry(LocalJourneyAvatarOrigin.current)
                     .receiptAvatarReturn(Triple(entry.merchant, entry.merchantIconKey, entry.merchantIconPath)),
             )
@@ -688,7 +708,7 @@ private fun AmountHero(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(entry.merchant.ifBlank { tr(category.displayName) },
+        Text(entry.merchant.ifBlank { tr(categoryDisplayName(categoryKey)) },
             style = QingTypeTokens.title.copy(fontSize = 18.sp), textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
         AutoSizeAmountText(

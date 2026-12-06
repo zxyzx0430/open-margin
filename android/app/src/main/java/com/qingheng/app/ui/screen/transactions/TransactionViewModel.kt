@@ -162,6 +162,30 @@ class TransactionViewModel @Inject constructor(
     /** Catalog hierarchy: a parent filter has to reach the same children the stats donut shows. */
     private val catalogCategories = CategoryCatalog.get(appContext).categories
 
+    /**
+     * Last transaction write that failed. The UI shows it as a modal prompt:
+     * a write must never look like it succeeded just because a sheet already
+     * closed or the in-memory list already stopped showing the row.
+     */
+    private val _writeFailure = MutableStateFlow<String?>(null)
+    val writeFailure: StateFlow<String?> = _writeFailure
+
+    fun clearWriteFailure() {
+        _writeFailure.value = null
+    }
+
+    private fun launchWrite(failureMessage: String, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _writeFailure.value = failureMessage
+            }
+        }
+    }
+
     data class DuplicateCandidate(
         val candidate: TransactionEntity,
         val original: TransactionEntity?,
@@ -790,7 +814,7 @@ class TransactionViewModel @Inject constructor(
         note: String,
         timestampMs: Long = original.timestamp,
     ) {
-        viewModelScope.launch {
+        launchWrite("保存失败，账单未改动，请重试") {
             repository.update(
                 original.copy(
                     amountCents = amountCents,
@@ -802,7 +826,8 @@ class TransactionViewModel @Inject constructor(
                 )
             )
             if (original.category != category.name && merchant.isNotBlank()) {
-                settings.recordCategoryLearning(merchant, category)
+                // 学习是附带效果：它失败不代表账单没写进去。
+                runCatching { settings.recordCategoryLearning(merchant, category) }
             }
         }
     }
@@ -821,30 +846,48 @@ class TransactionViewModel @Inject constructor(
         original: TransactionEntity,
         fields: TransactionEditFields,
         tags: List<String>? = null,
+        onResult: ((Boolean) -> Unit)? = null,
     ) {
         val now = System.currentTimeMillis()
         // 与编辑页同一套校验；非法或没有改动就不写库，也不触发同步。
-        if (!TransactionEditRules.errorsOf(fields, now).isValid) return
+        if (!TransactionEditRules.errorsOf(fields, now).isValid) {
+            if (onResult != null) onResult(false) else _writeFailure.value = "保存失败，账单未保存，请重试"
+            return
+        }
         val fieldsChanged = TransactionEditRules.hasChanges(original, fields)
-        if (!fieldsChanged && tags == null) return
+        if (!fieldsChanged && tags == null) {
+            onResult?.invoke(true)
+            return
+        }
         viewModelScope.launch {
             val input = TransactionDiagnosticInput()
-            if (fieldsChanged) {
-                repository.update(TransactionEditRules.applyTo(original, fields), input)
-            }
-            if (tags != null) {
-                tagRepository.setTags(original.id, tags)
-            }
-            val category = runCatching { TransactionCategory.valueOf(fields.category) }.getOrNull()
-            if (category != null && original.category != fields.category && fields.merchant.isNotBlank()) {
-                settings.recordCategoryLearning(fields.merchant, category)
+            try {
+                if (fieldsChanged) {
+                    repository.update(TransactionEditRules.applyTo(original, fields), input)
+                }
+                if (tags != null) {
+                    tagRepository.setTags(original.id, tags)
+                }
+                runCatching {
+                    val category = runCatching { TransactionCategory.valueOf(fields.category) }.getOrNull()
+                    if (category != null && original.category != fields.category && fields.merchant.isNotBlank()) {
+                        settings.recordCategoryLearning(fields.merchant, category)
+                    }
+                }
+                onResult?.invoke(true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 编辑页只在收到 true 后才关闭；没有回调的调用方走统一失败提示。
+                if (onResult != null) onResult(false)
+                else _writeFailure.value = "保存失败，账单未保存，请重试"
             }
         }
     }
 
     /** Replaces tags from the detail sheet; marks the row dirty through the repository. */
     fun updateTags(entity: TransactionEntity, tags: List<String>) {
-        viewModelScope.launch {
+        launchWrite("标签保存失败，请重试") {
             tagRepository.setTags(entity.id, tags)
         }
     }
@@ -859,7 +902,7 @@ class TransactionViewModel @Inject constructor(
 
     fun saveMerchantRule(merchant: String, category: TransactionCategory, updateHistory: Boolean = true) {
         if (com.qingheng.app.data.merchant.isCleanupSingletonMerchant(merchant)) return
-        viewModelScope.launch {
+        launchWrite("规则保存失败，请重试") {
             settings.rememberMerchantCategory(merchant, category)
             if (updateHistory) {
                 repository.applyMerchantRuleToHistory(merchant, category)
@@ -869,10 +912,10 @@ class TransactionViewModel @Inject constructor(
 
     fun updateCategory(entity: TransactionEntity, category: TransactionCategory) {
         if (entity.category == category.name) return
-        viewModelScope.launch {
+        launchWrite("分类保存失败，账单未改动，请重试") {
             repository.update(entity.copy(category = category.name))
             if (entity.merchant.isNotBlank()) {
-                settings.recordCategoryLearning(entity.merchant, category)
+                runCatching { settings.recordCategoryLearning(entity.merchant, category) }
             }
         }
     }
@@ -888,7 +931,7 @@ class TransactionViewModel @Inject constructor(
             return
         }
         if (entity.remoteReviewStatus == ReviewStatus.REFUND) return
-        viewModelScope.launch {
+        launchWrite("状态保存失败，请重试") {
             repository.update(
                 entity.copy(
                     remoteReviewStatus = status,
@@ -898,13 +941,26 @@ class TransactionViewModel @Inject constructor(
         }
     }
 
-    fun delete(entity: TransactionEntity) {
-        viewModelScope.launch { repository.delete(entity) }
+    /**
+     * 删除走 repository 的墓碑写入。写库失败时行和列表都不会变，必须让用户
+     * 看到失败：调用方可以接 [onFailure] 自己提示，否则走统一的失败弹窗。
+     */
+    fun delete(entity: TransactionEntity, onFailure: ((String) -> Unit)? = null) {
+        viewModelScope.launch {
+            try {
+                repository.delete(entity)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                val message = "删除失败，账单仍在，请重试"
+                if (onFailure != null) onFailure(message) else _writeFailure.value = message
+            }
+        }
     }
 
     fun confirmEventTime(entity: TransactionEntity) {
         if (!entity.eventTimeNeedsConfirmation) return
-        viewModelScope.launch {
+        launchWrite("时间保存失败，请重试") {
             repository.update(entity.copy(eventTimeNeedsConfirmation = false))
         }
     }
@@ -912,7 +968,7 @@ class TransactionViewModel @Inject constructor(
     fun updateEventTime(entity: TransactionEntity, timestampMs: Long) {
         if (TransactionEditRules.timestampError(timestampMs, System.currentTimeMillis()) != null) return
         if (entity.timestamp == timestampMs && !entity.eventTimeNeedsConfirmation) return
-        viewModelScope.launch {
+        launchWrite("时间保存失败，请重试") {
             repository.update(
                 entity.copy(
                     timestamp = timestampMs,
@@ -923,7 +979,7 @@ class TransactionViewModel @Inject constructor(
     }
 
     fun keepBoth(entity: TransactionEntity) {
-        viewModelScope.launch { repository.keepBoth(entity) }
+        launchWrite("操作失败，请重试") { repository.keepBoth(entity) }
     }
 
     fun mergeDuplicate(original: TransactionEntity, duplicate: TransactionEntity) {
@@ -939,14 +995,20 @@ class TransactionViewModel @Inject constructor(
         onComplete: (Int) -> Unit = {},
     ) {
         viewModelScope.launch {
-            val count = repository.applyMerchantIcon(
-                transactionId = transactionId,
-                merchant = merchant,
-                iconKey = iconKey,
-                iconPath = iconPath,
-                applyToAllHistory = applyToAllHistory,
-            )
-            onComplete(count)
+            try {
+                val count = repository.applyMerchantIcon(
+                    transactionId = transactionId,
+                    merchant = merchant,
+                    iconKey = iconKey,
+                    iconPath = iconPath,
+                    applyToAllHistory = applyToAllHistory,
+                )
+                onComplete(count)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _writeFailure.value = "图标保存失败，请重试"
+            }
         }
     }
 

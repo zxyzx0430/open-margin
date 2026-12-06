@@ -1038,7 +1038,9 @@ fun TransactionListScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    viewModel.delete(entry)
+                    viewModel.delete(entry) { message ->
+                        scope.launch { snackbarHostState.showSnackbar(tr(message)) }
+                    }
                     pendingDelete = null
                 }) {
                     Text(tr("确认删除"), color = MaterialTheme.colorScheme.error)

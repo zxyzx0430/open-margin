@@ -180,7 +180,7 @@ class OpenMarginStressEvalTest {
             for(b in plan.bookings){
                 val candidate=ScreenshotCandidateFactory.create(b,IntakeSource.SHARE,time,"stress")
                 val merchant=candidate.merchantCandidates.firstOrNull().orEmpty()
-                val entity=CaptureReviewMapping.toTransactionEntity(candidate,merchant,CaptureReviewMapping.classificationFor(candidate,merchant,merchant).category)
+                val entity=CaptureReviewMapping.toTransactionEntity(candidate,merchant,CaptureReviewMapping.classificationFor(candidate,merchant,merchant).category.name)
                 val actualId=b.draft.orderId.orEmpty()
                 if(actualId != id || entity.sourceTransactionId != id || entity.source != platform ||
                     entity.type!="EXPENSE" || entity.currency!="CNY")unexpected++

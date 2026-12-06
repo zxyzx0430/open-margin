@@ -41,7 +41,11 @@ class CaptureReviewApprovalTest {
             assertNull(CaptureReviewMapping.approvalBlockReason(resolved))
             assertTrue(resolved.directionExplicit)
             assertEquals(raw.candidateId, resolved.candidateId)
-            val entity = CaptureReviewMapping.toTransactionEntity(resolved, "Test", TransactionCategory.OTHER)
+            val entity = CaptureReviewMapping.toTransactionEntity(
+                resolved,
+                "Test",
+                TransactionCategory.OTHER.name,
+            )
             assertEquals(925L, entity.amountCents)
             assertEquals(direction, entity.type)
         }

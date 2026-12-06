@@ -2,7 +2,6 @@ package com.qingheng.app.ui.screen.transactions
 
 import com.qingheng.app.data.MoneyAmount
 import com.qingheng.app.data.local.entity.ReviewStatus
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
 import com.qingheng.app.sync.EventTimeConfirmationPolicy
@@ -85,8 +84,14 @@ object TransactionEditRules {
             null
         }
 
+    /**
+     * Category keys are not limited to the built-in enum: the catalog also
+     * stores custom categories (and historical rows may keep a key whose
+     * category was since deleted). Any non-blank key is a valid stored value;
+     * only an empty one means the user has not chosen a category.
+     */
     fun categoryError(name: String): String? =
-        if (runCatching { TransactionCategory.valueOf(name) }.isSuccess) null else "请选择有效分类"
+        if (name.isBlank()) "请选择有效分类" else null
 
     fun sourceError(name: String): String? =
         if (runCatching { TransactionSource.valueOf(name) }.isSuccess) null else "请选择有效来源"

@@ -122,9 +122,13 @@ class TransactionEditRulesTest {
     }
 
     @Test
-    fun categoryAndSourceMustComeFromExistingEnums() {
+    fun categoryAcceptsAnyNonBlankCatalogKeyWhileSourceStaysAnEnum() {
         assertNull(TransactionEditRules.categoryError("FOOD"))
-        assertEquals("请选择有效分类", TransactionEditRules.categoryError("GROCERIES"))
+        // 自定义分类的 key 就是名称本身，历史行也可能指向已删除的分类（AC-35）。
+        assertNull(TransactionEditRules.categoryError("社团"))
+        assertNull(TransactionEditRules.categoryError("GROCERIES"))
+        assertEquals("请选择有效分类", TransactionEditRules.categoryError(""))
+        assertEquals("请选择有效分类", TransactionEditRules.categoryError("   "))
         assertNull(TransactionEditRules.sourceError("BANK_SMS"))
         assertEquals("请选择有效来源", TransactionEditRules.sourceError("WECHAT_PAY"))
     }
@@ -138,7 +142,7 @@ class TransactionEditRulesTest {
         val broken = TransactionEditRules.errorsOf(
             fields(
                 amountCents = 0L,
-                category = "NOPE",
+                category = "",
                 source = "NOPE",
                 reviewStatus = "NOPE",
                 timestampMs = now + 60 * 60_000L,
@@ -224,6 +228,19 @@ class TransactionEditRulesTest {
         assertEquals(original.duplicateOfId, edited.duplicateOfId)
         assertEquals(original.syncDirty, edited.syncDirty)
         assertEquals(original.syncModifiedMs, edited.syncModifiedMs)
+    }
+
+    @Test
+    fun applyToKeepsACustomCategoryKeyWhenOnlyTheAmountChanges() {
+        // AC-35：编辑金额不得把自定义分类改写回 OTHER，原始 key 原样写回。
+        val original = entity(category = "社团")
+        val edited = TransactionEditRules.applyTo(
+            original,
+            fields(amountCents = original.amountCents + 100L, category = "社团"),
+        )
+
+        assertEquals("社团", edited.category)
+        assertEquals(original.amountCents + 100L, edited.amountCents)
     }
 
     @Test

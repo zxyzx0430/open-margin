@@ -126,7 +126,7 @@ internal object CaptureEval {
                 val candidate = ScreenshotCandidateFactory.create(booking, IntakeSource.SHARE, EVAL_TIME, "eval-fixture")
                 val merchant = candidate.merchantCandidates.firstOrNull().orEmpty()
                 val entity = CaptureReviewMapping.toTransactionEntity(candidate, merchant,
-                    CaptureReviewMapping.classificationFor(candidate, merchant, merchant).category)
+                    CaptureReviewMapping.classificationFor(candidate, merchant, merchant).category.name)
                 JSONObject().put("amount_cents", entity.amountCents)
                     .put("direction", entity.type).put("currency", entity.currency)
             }))

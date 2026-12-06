@@ -363,8 +363,33 @@ fun CategoryManagerSheet(
                         editorTarget = null
                         if (oldId != updated.id) {
                             scope.launch {
-                                runCatching { reassignCategory(oldId, updated.id) }
-                                runCatching { budgetPreferences.renameCategory(oldId, updated.id) }
+                                // 改名会换 key：旧账必须一起迁到新 key，否则历史
+                                // 账单会挂在一个目录里不存在的 key 上（看起来丢了）。
+                                val moved = runCatching { reassignCategory(oldId, updated.id) }
+                                if (moved.isFailure) {
+                                    // 迁移是单事务的，失败即一笔都没动；把目录名改
+                                    // 回去，保证名字和账单仍然一致，再明确告诉用户。
+                                    val rolledBack = catalog.updateCustomCategory(
+                                        updated.id,
+                                        oldId,
+                                        iconKey,
+                                        colorArgb,
+                                    )
+                                    operationError = if (rolledBack.isFailure) {
+                                        tr("改名失败：旧账单没有迁移成功，且原名恢复失败，请重试")
+                                    } else {
+                                        tr("改名失败：旧账单没有迁移成功，已恢复原名，请重试")
+                                    }
+                                } else {
+                                    val budgetMoved = runCatching {
+                                        budgetPreferences.renameCategory(oldId, updated.id)
+                                    }
+                                    if (budgetMoved.isFailure) {
+                                        operationError = tr(
+                                            "账单已迁移，但分类预算没有跟着改名，请重新设置该分类预算"
+                                        )
+                                    }
+                                }
                             }
                         }
                         if (parentId != oldParentId) {

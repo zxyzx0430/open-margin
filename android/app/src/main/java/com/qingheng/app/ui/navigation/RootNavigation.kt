@@ -1,6 +1,7 @@
 package com.qingheng.app.ui.navigation
 
 import com.qingheng.app.ui.components.QingReceiptGestureSheet
+import com.qingheng.app.ui.components.QingConfirmationSheet
 import com.qingheng.app.ui.motion.LocalReceiptAnchor
 import com.qingheng.app.ui.motion.LocalReceiptRowAnchors
 import com.qingheng.app.ui.motion.ReceiptRowAnchors
@@ -93,6 +94,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -168,6 +170,8 @@ fun RootNavigation(
     val context = LocalContext.current
     val onboarding: OnboardingViewModel = hiltViewModel()
     val transactionViewModel: TransactionViewModel = hiltViewModel()
+    // 账单写入（删除、标签、状态、时间、编辑保存）失败时的统一可见提示。
+    val writeFailure by transactionViewModel.writeFailure.collectAsState()
     val tour by onboarding.state.collectAsState()
     var focusUpdateSettings by remember { mutableStateOf(false) }
     var openAutomationSettings by rememberSaveable { mutableStateOf(false) }
@@ -684,7 +688,9 @@ fun RootNavigation(
                     onSaveMerchantRuleWithHistory = { merchant, category, update ->
                         transactionViewModel.saveMerchantRule(merchant, category, update)
                     },
-                    onSave = { current, fields, tags -> transactionViewModel.saveTransaction(current, fields, tags) },
+                    onSave = { current, fields, tags, onResult ->
+                        transactionViewModel.saveTransaction(current, fields, tags, onResult)
+                    },
                     onSaveTags = { current, tags -> transactionViewModel.updateTags(current, tags) },
                     initialTags = tagNamesByTransaction[detailId]?.toList().orEmpty(),
                     availableTags = availableTags,
@@ -719,6 +725,19 @@ fun RootNavigation(
                 )
             }
         }
+    }
+
+    // 写库失败的可见提示：详情页可能已经关掉，不能让用户以为操作成功。
+    writeFailure?.let { message ->
+        QingConfirmationSheet(
+            onDismissRequest = { transactionViewModel.clearWriteFailure() },
+            text = { Text(tr(message)) },
+            confirmButton = {
+                TextButton(onClick = { transactionViewModel.clearWriteFailure() }) {
+                    Text(tr("知道了"))
+                }
+            },
+        )
     }
 
     if (voiceSheetOpen) {

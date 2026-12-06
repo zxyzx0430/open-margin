@@ -21,6 +21,15 @@ class EnglishUiTextTest {
     }
 
     @Test
+    fun deleteFailurePromptTranslates() {
+        // AC-38：删除写库失败必须可见；英文模式也要给出同一句提示。
+        assertEquals(
+            "Delete failed. The transaction is still here; try again.",
+            EnglishUiText.translate("删除失败，账单仍在，请重试"),
+        )
+    }
+
+    @Test
     fun webDavAndCategoryLabelsTranslate() {
         val expected = mapOf(
             "WebDAV 备份目录地址" to "WebDAV backup folder URL",

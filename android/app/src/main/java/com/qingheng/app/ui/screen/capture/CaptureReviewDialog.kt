@@ -77,6 +77,10 @@ import com.qingheng.app.ui.components.QingConfirmationSheet
 import com.qingheng.app.ui.components.CategoryIcon
 import com.qingheng.app.ui.components.LedgerFilterChip
 import com.qingheng.app.ui.components.MerchantHistorySuggestions
+import com.qingheng.app.ui.components.categoryDisplayName
+import com.qingheng.app.ui.screen.transactions.buildCategoryChoices
+import com.qingheng.app.data.category.CategoryCatalog
+import androidx.compose.ui.platform.LocalContext
 import com.qingheng.app.ui.theme.QingErrorContainer
 import com.qingheng.app.ui.theme.QingExpense
 import com.qingheng.app.ui.theme.QingIncome
@@ -446,7 +450,7 @@ private fun CaptureCandidateCard(
     highlighted: Boolean = false,
     approving: Boolean = false,
     onOpenPreview: () -> Unit,
-    onApprove: (String, TransactionCategory, String?, Boolean, String) -> Unit,
+    onApprove: (String, String, String?, Boolean, String) -> Unit,
     onIgnore: () -> Unit,
 ) {
     var merchant by remember(candidate.candidateId) {
@@ -459,16 +463,29 @@ private fun CaptureCandidateCard(
         mutableStateOf(
             when (candidate.kind) {
                 CaptureCandidate.KIND_TRANSFER,
-                CaptureCandidate.KIND_WITHDRAWAL -> TransactionCategory.TRANSFER
+                CaptureCandidate.KIND_WITHDRAWAL -> TransactionCategory.TRANSFER.name
                 CaptureCandidate.KIND_RED_PACKET ->
                     if (candidate.direction == CaptureCandidate.DIRECTION_INCOME) {
-                        TransactionCategory.GIFT
+                        TransactionCategory.GIFT.name
                     } else {
-                        TransactionCategory.TRANSFER
+                        TransactionCategory.TRANSFER.name
                     }
-                else -> CaptureReviewMapping.defaultCategory(candidate)
+                else -> CaptureReviewMapping.defaultCategoryKey(candidate)
             },
         )
+    }
+    // 下拉吃目录：自定义分类出现在审核卡里，删除后立即消失。
+    val reviewContext = LocalContext.current
+    val categoryCatalog = remember(reviewContext) { CategoryCatalog.get(reviewContext) }
+    val catalogCategories by categoryCatalog.categories.collectAsState()
+    val categoryChoices = remember(catalogCategories) { buildCategoryChoices(catalogCategories) }
+    val categoryLabel: (String) -> String = { key ->
+        val choice = categoryChoices.firstOrNull { it.key == key }
+        when {
+            choice == null -> tr(categoryDisplayName(key))
+            choice.parentName == null -> tr(choice.name)
+            else -> tr(choice.parentName) + " · " + tr(choice.name)
+        }
     }
     // 方向未知的候选只能由用户点选支出/收入后才能记入；默认不选中。
     val needsDirection = CaptureReviewDirection.requiresSelection(candidate)
@@ -636,7 +653,7 @@ private fun CaptureCandidateCard(
                         }
                     }
                 } else {
-                    CategoryIcon(category = category, size = 48.dp)
+                    CategoryIcon(categoryKey = category, size = 48.dp)
                 }
             }
             // 跨通道弱证据命中的候选仍可记入账本，这里只说明为什么要他核对、和哪一笔像。
@@ -751,7 +768,8 @@ private fun CaptureCandidateCard(
                 MerchantHistorySuggestions(
                     query = merchant,
                     onPick = { picked -> merchant = picked.name },
-                    onCategorySuggested = { suggested -> category = suggested },
+                    // 商户记忆是内置枚举模型，建议值转成 key；自定义分类不会被建议覆盖。
+                    onCategorySuggested = { suggested -> category = suggested.name },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -798,9 +816,9 @@ private fun CaptureCandidateCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            CategoryIcon(category = category, size = 20.dp)
+                            CategoryIcon(categoryKey = category, size = 20.dp)
                             Text(
-                                text = tr(category.displayName),
+                                text = categoryLabel(category),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = QingText,
                                 maxLines = 1,
@@ -819,11 +837,11 @@ private fun CaptureCandidateCard(
                         onDismissRequest = { categoryMenu = false },
                         modifier = Modifier.heightIn(max = 320.dp),
                     ) {
-                        TransactionCategory.entries.forEach { option ->
+                        categoryChoices.forEach { option ->
                             DropdownMenuItem(
-                                text = { Text(tr(option.displayName)) },
+                                text = { Text(categoryLabel(option.key)) },
                                 onClick = {
-                                    category = option
+                                    category = option.key
                                     categoryMenu = false
                                 },
                             )
@@ -1021,7 +1039,7 @@ private fun IgnoredCandidateRow(
                     )
                 } else {
                     CategoryIcon(
-                        category = CaptureReviewMapping.defaultCategory(candidate),
+                        categoryKey = CaptureReviewMapping.defaultCategoryKey(candidate),
                         size = 48.dp,
                     )
                 }

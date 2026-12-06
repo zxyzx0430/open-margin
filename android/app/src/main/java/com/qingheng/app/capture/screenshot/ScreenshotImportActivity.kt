@@ -104,7 +104,12 @@ import com.qingheng.app.notification.capture.CaptureBookGate
 import com.qingheng.app.notification.capture.CaptureCandidate
 import com.qingheng.app.notification.capture.CaptureCandidateStore
 import com.qingheng.app.ui.components.CategoryIcon
+import com.qingheng.app.ui.components.QingConfirmationSheet
 import com.qingheng.app.ui.components.LedgerFilterChip
+import com.qingheng.app.ui.components.categoryDisplayName
+import com.qingheng.app.data.category.CategoryCatalog
+import com.qingheng.app.ui.screen.transactions.buildCategoryChoices
+import androidx.compose.ui.platform.LocalContext
 import com.qingheng.app.ui.screen.capture.CaptureImagePreview
 import com.qingheng.app.ui.screen.capture.CaptureReviewDirection
 import com.qingheng.app.ui.screen.capture.CaptureReviewMapping
@@ -148,6 +153,8 @@ class ScreenshotImportActivity : ComponentActivity() {
     private val review = mutableStateOf(ScreenshotImportReviewState())
     private val batchProgress = mutableStateOf<BatchProgress?>(null)
     private val message = mutableStateOf<String?>(null)
+    // 导入结果页里对已入账账单的行内写操作失败时的可见提示。
+    private val writeError = mutableStateOf<String?>(null)
     private val selectedTransactionId = mutableStateOf<Long?>(null)
     private val highlightedTransactionId = mutableStateOf<Long?>(null)
     private val lastIgnoredCandidate = mutableStateOf<CaptureCandidate?>(null)
@@ -211,7 +218,9 @@ class ScreenshotImportActivity : ComponentActivity() {
                         },
                         onBack = { selectedTransactionId.value = null },
                         onDeleted = { selectedTransactionId.value = null },
-                        onSave = { current, fields, _ -> saveEditedTransaction(current, fields) },
+                        onSave = { current, fields, onResult ->
+                            saveEditedTransaction(current, fields, onResult)
+                        },
                         onToggleExclude = { current -> toggleExcludeTransaction(current) },
                         onSaveMerchantRule = { merchant, category ->
                             saveMerchantRule(merchant, category)
@@ -245,6 +254,18 @@ class ScreenshotImportActivity : ComponentActivity() {
                             confirm(candidate, merchant, category, direction)
                         },
                         onIgnore = { candidate -> ignore(candidate) },
+                    )
+                }
+                // 详情覆盖层的行内写操作失败：列表页的 message 看不到，单独弹一张。
+                writeError.value?.let { failure ->
+                    QingConfirmationSheet(
+                        onDismissRequest = { writeError.value = null },
+                        text = { Text(tr(failure)) },
+                        confirmButton = {
+                            TextButton(onClick = { writeError.value = null }) {
+                                Text(tr("知道了"))
+                            }
+                        },
                     )
                 }
             }
@@ -426,7 +447,7 @@ class ScreenshotImportActivity : ComponentActivity() {
     private fun confirm(
         candidate: CaptureCandidate,
         merchant: String,
-        category: TransactionCategory,
+        category: String,
         direction: String?,
     ) {
         val state = review.value
@@ -492,7 +513,7 @@ class ScreenshotImportActivity : ComponentActivity() {
     private suspend fun writeToLedger(
         candidate: CaptureCandidate,
         merchant: String,
-        category: TransactionCategory,
+        category: String,
     ): WriteOutcome = withContext(Dispatchers.IO) {
         if (!CaptureBookGate.mayConfirm(candidate) || candidate.amountCents == null) {
             return@withContext WriteOutcome.NOT_WRITABLE
@@ -503,7 +524,7 @@ class ScreenshotImportActivity : ComponentActivity() {
             CaptureReviewMapping.toTransactionEntity(
                 candidate = candidate,
                 merchant = merchant,
-                category = category,
+                categoryKey = category,
                 evidenceImageName = evidenceImageName,
             )
         } catch (_: Exception) {
@@ -565,16 +586,36 @@ class ScreenshotImportActivity : ComponentActivity() {
         }
     }
 
-    private fun saveEditedTransaction(original: TransactionEntity, fields: TransactionEditFields) {
+    private fun saveEditedTransaction(
+        original: TransactionEntity,
+        fields: TransactionEditFields,
+        onResult: (Boolean) -> Unit,
+    ) {
         val now = System.currentTimeMillis()
-        if (!TransactionEditRules.errorsOf(fields, now).isValid) return
-        if (!TransactionEditRules.hasChanges(original, fields)) return
-        val repo = repository ?: return
+        if (!TransactionEditRules.errorsOf(fields, now).isValid) {
+            onResult(false)
+            return
+        }
+        if (!TransactionEditRules.hasChanges(original, fields)) {
+            onResult(true)
+            return
+        }
+        val repo = repository ?: run {
+            onResult(false)
+            return
+        }
         scope.launch {
-            repo.update(TransactionEditRules.applyTo(original, fields), TransactionDiagnosticInput())
-            val category = runCatching { TransactionCategory.valueOf(fields.category) }.getOrNull()
-            if (category != null && original.category != fields.category && fields.merchant.isNotBlank()) {
-                runCatching { settings.recordCategoryLearning(fields.merchant, category) }
+            try {
+                repo.update(TransactionEditRules.applyTo(original, fields), TransactionDiagnosticInput())
+                val category = runCatching { TransactionCategory.valueOf(fields.category) }.getOrNull()
+                if (category != null && original.category != fields.category && fields.merchant.isNotBlank()) {
+                    runCatching { settings.recordCategoryLearning(fields.merchant, category) }
+                }
+                onResult(true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                onResult(false)
             }
         }
     }
@@ -588,30 +629,58 @@ class ScreenshotImportActivity : ComponentActivity() {
         }
         val repo = repository ?: return
         scope.launch {
-            repo.update(
-                entity.copy(
-                    remoteReviewStatus = nextStatus,
-                    duplicateOfId = if (nextStatus == ReviewStatus.EXCLUDED) null else entity.duplicateOfId,
-                ),
-            )
+            try {
+                repo.update(
+                    entity.copy(
+                        remoteReviewStatus = nextStatus,
+                        duplicateOfId = if (nextStatus == ReviewStatus.EXCLUDED) null else entity.duplicateOfId,
+                    ),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                runOnUiThread { writeError.value = "状态保存失败，请重试" }
+            }
         }
     }
 
     private fun saveMerchantRule(merchant: String, category: TransactionCategory) {
         if (com.qingheng.app.data.merchant.isCleanupSingletonMerchant(merchant)) return
-        scope.launch { settings.rememberMerchantCategory(merchant, category) }
+        scope.launch {
+            try {
+                settings.rememberMerchantCategory(merchant, category)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                runOnUiThread { writeError.value = "规则保存失败，请重试" }
+            }
+        }
     }
 
     private fun deleteTransaction(entity: TransactionEntity) {
         val repo = repository ?: return
-        scope.launch { repo.delete(entity) }
+        scope.launch {
+            try {
+                repo.delete(entity)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                runOnUiThread { writeError.value = "删除失败，账单仍在，请重试" }
+            }
+        }
     }
 
     private fun confirmTransactionTime(entity: TransactionEntity) {
         if (!entity.eventTimeNeedsConfirmation) return
         val repo = repository ?: return
         scope.launch {
-            repo.update(entity.copy(eventTimeNeedsConfirmation = false))
+            try {
+                repo.update(entity.copy(eventTimeNeedsConfirmation = false))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                runOnUiThread { writeError.value = "时间保存失败，请重试" }
+            }
         }
     }
 
@@ -620,12 +689,18 @@ class ScreenshotImportActivity : ComponentActivity() {
         if (entity.timestamp == timestampMs && !entity.eventTimeNeedsConfirmation) return
         val repo = repository ?: return
         scope.launch {
-            repo.update(
-                entity.copy(
-                    timestamp = timestampMs,
-                    eventTimeNeedsConfirmation = false,
-                ),
-            )
+            try {
+                repo.update(
+                    entity.copy(
+                        timestamp = timestampMs,
+                        eventTimeNeedsConfirmation = false,
+                    ),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                runOnUiThread { writeError.value = "时间保存失败，请重试" }
+            }
         }
     }
 
@@ -708,7 +783,7 @@ private sealed interface WriteOutcome {
 
 private data class ImportDraft(
     val merchant: String,
-    val category: TransactionCategory,
+    val category: String,
     val directionChoice: String? = null,
 ) {
     companion object {
@@ -1197,13 +1272,26 @@ private fun ImportCandidateCard(
     draft: ImportDraft,
     onDraftChange: (ImportDraft) -> Unit,
     onPreviewImage: (String) -> Unit,
-    onConfirm: (String, TransactionCategory, String?) -> Unit,
+    onConfirm: (String, String, String?) -> Unit,
     onIgnore: () -> Unit,
 ) {
     val candidate = row.candidate
     val saving = row.status == ScreenshotImportReviewState.Status.SAVING
     val merchant = draft.merchant
     val category = draft.category
+    // 分类下拉与编辑页同源：目录里的自定义分类会出现在这里，删除后立即消失。
+    val importContext = LocalContext.current
+    val categoryCatalog = remember(importContext) { CategoryCatalog.get(importContext) }
+    val catalogCategories by categoryCatalog.categories.collectAsState()
+    val categoryChoices = remember(catalogCategories) { buildCategoryChoices(catalogCategories) }
+    val categoryLabel: (String) -> String = { key ->
+        val choice = categoryChoices.firstOrNull { it.key == key }
+        when {
+            choice == null -> tr(categoryDisplayName(key))
+            choice.parentName == null -> tr(choice.name)
+            else -> tr(choice.parentName) + " · " + tr(choice.name)
+        }
+    }
     val needsDirection = CaptureReviewDirection.requiresSelection(candidate)
     val directionChoice = draft.directionChoice
     var categoryMenu by remember(candidate.candidateId) { mutableStateOf(false) }
@@ -1273,7 +1361,7 @@ private fun ImportCandidateCard(
                         }
                     }
                 } else {
-                    CategoryIcon(category = category, size = 56.dp)
+                    CategoryIcon(categoryKey = category, size = 56.dp)
                 }
                 Column(
                     modifier = Modifier.weight(1f),
@@ -1374,18 +1462,18 @@ private fun ImportCandidateCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     TextButton(onClick = { categoryMenu = true }, enabled = !saving) {
-                        Text(tr(category.displayName))
+                        Text(categoryLabel(category))
                     }
                     DropdownMenu(
                         expanded = categoryMenu,
                         onDismissRequest = { categoryMenu = false },
                         modifier = Modifier.heightIn(max = 320.dp),
                     ) {
-                        TransactionCategory.entries.forEach { option ->
+                        categoryChoices.forEach { option ->
                             DropdownMenuItem(
-                                text = { Text(tr(option.displayName)) },
+                                text = { Text(categoryLabel(option.key)) },
                                 onClick = {
-                                    onDraftChange(draft.copy(category = option))
+                                    onDraftChange(draft.copy(category = option.key))
                                     categoryMenu = false
                                 },
                             )
@@ -1458,14 +1546,14 @@ private fun timeLabel(candidate: CaptureCandidate): String {
     return time + order
 }
 
-private fun initialCategory(candidate: CaptureCandidate): TransactionCategory = when (candidate.kind) {
+private fun initialCategory(candidate: CaptureCandidate): String = when (candidate.kind) {
     CaptureCandidate.KIND_TRANSFER,
-    CaptureCandidate.KIND_WITHDRAWAL -> TransactionCategory.TRANSFER
+    CaptureCandidate.KIND_WITHDRAWAL -> TransactionCategory.TRANSFER.name
     CaptureCandidate.KIND_RED_PACKET ->
         if (candidate.direction == CaptureCandidate.DIRECTION_INCOME) {
-            TransactionCategory.GIFT
+            TransactionCategory.GIFT.name
         } else {
-            TransactionCategory.TRANSFER
+            TransactionCategory.TRANSFER.name
         }
-    else -> CaptureReviewMapping.defaultCategory(candidate)
+    else -> CaptureReviewMapping.defaultCategoryKey(candidate)
 }

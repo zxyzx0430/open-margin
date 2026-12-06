@@ -243,6 +243,27 @@ internal class BidirectionalSyncClient(
         if(previous!=null && previous.remoteRevision>=revision){
             return
         }
+        val action=change.getString("action")
+        if(SyncTombstonePolicy.localTombstoneWins(previous,action)){
+            // 本地删除是用户的最终意图：服务端 upsert 不能把墓碑写回活跃。
+            // 把 base revision 对齐到这条 upsert 并重新排队删除，两端收敛到「已删除」。
+            val row=previous!!
+            val reasserted=SyncTombstonePolicy.reassertDelete(
+                previous=row,
+                revision=revision,
+                nowMs=System.currentTimeMillis(),
+                mutationId=UUID.randomUUID().toString(),
+            )
+            try {
+                dao.updateIfUnchanged(row,reasserted)
+            } catch(failure:Exception) {
+                recordSync(row,TransactionDiagnostics.RESULT_FAILURE,diagnosticError())
+                throw failure
+            }
+            recordSync(reasserted,TransactionDiagnostics.RESULT_WARNING,
+                "Remote upsert ignored because the local transaction is deleted")
+            return
+        }
         if(previous?.syncDirty==true){
             // Pull can contain revisions superseded by later entries, so only
             // a push result may acknowledge an unsent local edit.
@@ -256,7 +277,7 @@ internal class BidirectionalSyncClient(
             return
         }
         val record=change.optJSONObject("record")
-        val next=serverValue(previous,id,revision,change.getString("action"),record)
+        val next=serverValue(previous,id,revision,action,record)
         if(next==null){
             recordSyncAttempt(
                 TransactionDiagnostics.RESULT_WARNING,
@@ -420,6 +441,20 @@ internal class BidirectionalSyncClient(
                         val phoneMs=live.syncModifiedMs
                         val serverRevision=current.getLong("revision")
                         val serverRecord=current.optJSONObject("record")
+                        if(SyncTombstonePolicy.localTombstoneWins(live,current.optString("action"))){
+                            // 本地已删而服务器仍是 upsert：冲突回执里不能把
+                            // 「业务内容相同」当成已确认，否则 delete 永远推不上去。
+                            val reasserted=SyncTombstonePolicy.reassertDelete(
+                                previous=live,
+                                revision=serverRevision,
+                                nowMs=System.currentTimeMillis(),
+                                mutationId=UUID.randomUUID().toString(),
+                            )
+                            if (!dao.updateIfUnchanged(live,reasserted)) continue
+                            recordSync(reasserted,TransactionDiagnostics.RESULT_WARNING,
+                                "Local delete kept; the delete will be pushed again")
+                            continue
+                        }
                         val equivalent = serverValue(live,id,serverRevision,
                             current.getString("action"),serverRecord)
                         if(equivalent != null && hasSameBusinessContent(live,equivalent) &&
