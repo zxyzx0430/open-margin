@@ -95,11 +95,10 @@ python scripts/verify_mcp_tags.py \
 
 ```sh
 cd backend
-python -m unittest test_transaction_query -v   # Ran 18 tests ... OK
-python -m unittest test_ledger_catalog -v      # Ran 17 tests ... OK
-python -m unittest test_mcp_protocol -v        # Ran 30 tests ... OK
+python -m unittest test_transaction_query test_ledger_catalog test_mcp_protocol
+                                               # Ran 67 tests in 18.825s ... OK
 FINANCE_PUBLIC_URL=https://finance.example.com/finance \
-  python -m unittest discover -p 'test_*.py'   # Ran 230 tests in 93.107s ... OK
+  python -m unittest discover -p 'test_*.py'   # Ran 243 tests in 110.623s ... OK
 ```
 
 | 证据 | 位置 |
@@ -111,6 +110,7 @@ FINANCE_PUBLIC_URL=https://finance.example.com/finance \
 | 批量原子/幂等/重放/未知字段 | `backend/test_mcp_protocol.py::test_tag_batch_is_atomic_idempotent_and_replay_safe` |
 | 标签筛选与 HTTP/MCP 双端一致 | `backend/test_transaction_query.py::test_tag_filter_is_and_case_insensitive_and_matches_http` |
 | 数据层标签生命周期与列级不变 | `backend/test_ledger_catalog.py::test_tag_lifecycle_never_changes_business_columns` |
+| 标签标识与 SQLite NOCASE 一致（`Straße` / `STRASSE`） | `backend/test_ledger_catalog.py::test_tag_identity_is_sqlite_nocase_not_python_casefold`、`backend/test_transaction_query.py::test_tag_filter_uses_sqlite_nocase_identity` |
 | 改名/删除到达已同步设备 | `backend/test_ledger_catalog.py::test_tag_rename_and_delete_reach_devices_that_already_synced` |
 | 只读 scope 矩阵（含新增写工具） | `python scripts/verify_mcp_scope_matrix.py --output <tmp>`，本次运行 `all_checks_pass: true` |
 | 查询双端一致回归 | `python scripts/verify_transaction_query_parity.py`，本次运行 `ok: true` |
