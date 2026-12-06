@@ -1,0 +1,2103 @@
+{
+  "generated_at": "2026-12-06T16:13:31+08:00",
+  "note": "Synthetic temporary SQLite; real ASGI app, OAuth middleware and FastMCP. Amounts are integer cents. The pre-existing rows are synthetic fixtures; every tag operation is a real MCP tools/call. Category totals and every business column are compared before and after all tag writes.",
+  "tool_policy": {
+    "read": [
+      "export_backup",
+      "export_transactions_csv",
+      "finance_duplicate_review",
+      "finance_reconciliation_queue",
+      "get_bookkeeping_context",
+      "get_monthly_budget",
+      "get_recurring_expense_candidates",
+      "get_subscription_list",
+      "list_merchant_rules",
+      "list_recent_transactions",
+      "list_tags",
+      "list_transactions",
+      "personal_finance_long_term_trends",
+      "preview_import",
+      "spending_summary",
+      "tag_summary",
+      "webdav_download_backup",
+      "webdav_list_backups"
+    ],
+    "write": [
+      "add_record",
+      "add_subscription",
+      "create_category",
+      "create_tag",
+      "create_transactions",
+      "delete_category",
+      "delete_merchant_rule",
+      "delete_record",
+      "delete_subscription",
+      "delete_tag",
+      "edit_record",
+      "edit_subscription",
+      "exclude_record",
+      "execute_import",
+      "hide_category",
+      "link_refund",
+      "register_merchant_rule",
+      "rename_category",
+      "rename_tag",
+      "restore_backup",
+      "restore_category",
+      "set_monthly_budget",
+      "tag_record",
+      "tag_transactions",
+      "update_merchant_rule",
+      "update_transactions",
+      "webdav_upload_backup"
+    ]
+  },
+  "operations": [
+    {
+      "step": "create_tag with finance:read (denied)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_tag",
+            "arguments": {
+              "name": "旅行"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "detail": "finance:write scope required"
+        }
+      },
+      "tool": {
+        "detail": "finance:write scope required"
+      }
+    },
+    {
+      "step": "list_tags with finance:write (denied)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_tags",
+            "arguments": {}
+          }
+        }
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "detail": "finance:read scope required"
+        }
+      },
+      "tool": {
+        "detail": "finance:read scope required"
+      }
+    },
+    {
+      "step": "create_tag 旅行",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_tag",
+            "arguments": {
+              "name": "旅行"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"created\": true,\n  \"revived\": false,\n  \"tag\": {\n    \"id\": 1,\n    \"name\": \"旅行\",\n    \"color_argb\": null,\n    \"created_at_ms\": 1796544809550,\n    \"updated_at_ms\": 1796544809550\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "created": true,
+        "revived": false,
+        "tag": {
+          "id": 1,
+          "name": "旅行",
+          "color_argb": null,
+          "created_at_ms": 1796544809550,
+          "updated_at_ms": 1796544809550
+        }
+      }
+    },
+    {
+      "step": "create_tag 出差 color_argb",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_tag",
+            "arguments": {
+              "name": "出差",
+              "color_argb": 4281558732
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"created\": true,\n  \"revived\": false,\n  \"tag\": {\n    \"id\": 2,\n    \"name\": \"出差\",\n    \"color_argb\": 4281558732,\n    \"created_at_ms\": 1796544809706,\n    \"updated_at_ms\": 1796544809706\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "created": true,
+        "revived": false,
+        "tag": {
+          "id": 2,
+          "name": "出差",
+          "color_argb": 4281558732,
+          "created_at_ms": 1796544809706,
+          "updated_at_ms": 1796544809706
+        }
+      }
+    },
+    {
+      "step": "create_tag 旅行 again (rejected)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_tag",
+            "arguments": {
+              "name": "旅行"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"error\": \"a tag with this name already exists\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "error": "a tag with this name already exists"
+      }
+    },
+    {
+      "step": "tag_record tx1 add 旅行+出差",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "tag_record",
+            "arguments": {
+              "tx_id": 1,
+              "add_tags": [
+                "旅行",
+                "出差"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"tx_id\": 1,\n  \"tags\": [\n    \"出差\",\n    \"旅行\"\n  ],\n  \"added\": [\n    \"旅行\",\n    \"出差\"\n  ],\n  \"removed\": [],\n  \"changed\": true,\n  \"tag_count\": 2\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "tx_id": 1,
+        "tags": [
+          "出差",
+          "旅行"
+        ],
+        "added": [
+          "旅行",
+          "出差"
+        ],
+        "removed": [],
+        "changed": true,
+        "tag_count": 2
+      }
+    },
+    {
+      "step": "tag_record tx2 add 旅行",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "tag_record",
+            "arguments": {
+              "tx_id": 2,
+              "add_tags": [
+                "旅行"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"tx_id\": 2,\n  \"tags\": [\n    \"旅行\"\n  ],\n  \"added\": [\n    \"旅行\"\n  ],\n  \"removed\": [],\n  \"changed\": true,\n  \"tag_count\": 1\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "tx_id": 2,
+        "tags": [
+          "旅行"
+        ],
+        "added": [
+          "旅行"
+        ],
+        "removed": [],
+        "changed": true,
+        "tag_count": 1
+      }
+    },
+    {
+      "step": "tag_record tx3 add 出差",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "tag_record",
+            "arguments": {
+              "tx_id": 3,
+              "add_tags": [
+                "出差"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"tx_id\": 3,\n  \"tags\": [\n    \"出差\"\n  ],\n  \"added\": [\n    \"出差\"\n  ],\n  \"removed\": [],\n  \"changed\": true,\n  \"tag_count\": 1\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "tx_id": 3,
+        "tags": [
+          "出差"
+        ],
+        "added": [
+          "出差"
+        ],
+        "removed": [],
+        "changed": true,
+        "tag_count": 1
+      }
+    },
+    {
+      "step": "tag_record tx4 add 旅行 (USD)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "tag_record",
+            "arguments": {
+              "tx_id": 4,
+              "add_tags": [
+                "旅行"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"tx_id\": 4,\n  \"tags\": [\n    \"旅行\"\n  ],\n  \"added\": [\n    \"旅行\"\n  ],\n  \"removed\": [],\n  \"changed\": true,\n  \"tag_count\": 1\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "tx_id": 4,
+        "tags": [
+          "旅行"
+        ],
+        "added": [
+          "旅行"
+        ],
+        "removed": [],
+        "changed": true,
+        "tag_count": 1
+      }
+    },
+    {
+      "step": "tag_record excluded row add 旅行",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "tag_record",
+            "arguments": {
+              "tx_id": 5,
+              "add_tags": [
+                "旅行"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"tx_id\": 5,\n  \"tags\": [\n    \"旅行\"\n  ],\n  \"added\": [\n    \"旅行\"\n  ],\n  \"removed\": [],\n  \"changed\": true,\n  \"tag_count\": 1\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "tx_id": 5,
+        "tags": [
+          "旅行"
+        ],
+        "added": [
+          "旅行"
+        ],
+        "removed": [],
+        "changed": true,
+        "tag_count": 1
+      }
+    },
+    {
+      "step": "tag_record tx1 add 旅行 again (no-op)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "tag_record",
+            "arguments": {
+              "tx_id": 1,
+              "add_tags": [
+                "旅行"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"tx_id\": 1,\n  \"tags\": [\n    \"出差\",\n    \"旅行\"\n  ],\n  \"added\": [],\n  \"removed\": [],\n  \"changed\": false,\n  \"tag_count\": 2\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "tx_id": 1,
+        "tags": [
+          "出差",
+          "旅行"
+        ],
+        "added": [],
+        "removed": [],
+        "changed": false,
+        "tag_count": 2
+      }
+    },
+    {
+      "step": "tag_record missing tx (rejected)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "tag_record",
+            "arguments": {
+              "tx_id": 999999,
+              "add_tags": [
+                "旅行"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"error\": \"transaction not found\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "error": "transaction not found"
+      }
+    },
+    {
+      "step": "tag_record add+remove same tag (rejected)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "tag_record",
+            "arguments": {
+              "tx_id": 1,
+              "add_tags": [
+                "旅行"
+              ],
+              "remove_tags": [
+                "旅行"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"error\": \"a tag cannot be added and removed in the same request\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "error": "a tag cannot be added and removed in the same request"
+      }
+    },
+    {
+      "step": "list_tags",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_tags",
+            "arguments": {}
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 2,\n      \"name\": \"出差\",\n      \"color_argb\": 4281558732,\n      \"created_at_ms\": 1796544809706,\n      \"updated_at_ms\": 1796544809706,\n      \"transaction_count\": 2\n    },\n    {\n      \"id\": 1,\n      \"name\": \"旅行\",\n      \"color_argb\": null,\n      \"created_at_ms\": 1796544809550,\n      \"updated_at_ms\": 1796544809550,\n      \"transaction_count\": 4\n    }\n  ],\n  \"count\": 2\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": [
+          {
+            "id": 2,
+            "name": "出差",
+            "color_argb": 4281558732,
+            "created_at_ms": 1796544809706,
+            "updated_at_ms": 1796544809706,
+            "transaction_count": 2
+          },
+          {
+            "id": 1,
+            "name": "旅行",
+            "color_argb": null,
+            "created_at_ms": 1796544809550,
+            "updated_at_ms": 1796544809550,
+            "transaction_count": 4
+          }
+        ],
+        "count": 2
+      }
+    },
+    {
+      "step": "list_transactions tags=[旅行]",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "tags": [
+                "旅行"
+              ],
+              "limit": 50
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 5,\n      \"event_id\": \"ac14:tx:excluded\",\n      \"timestamp_ms\": 1791756004000,\n      \"amount_cents\": 9999,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"excluded\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 1,\n      \"tags\": [\n        \"旅行\"\n      ]\n    },\n    {\n      \"id\": 4,\n      \"event_id\": \"ac14:tx:4\",\n      \"timestamp_ms\": 1791756003000,\n      \"amount_cents\": 500,\n      \"currency\": \"USD\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"SHOPPING\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 1,\n      \"tags\": [\n        \"旅行\"\n      ]\n    },\n    {\n      \"id\": 2,\n      \"event_id\": \"ac14:tx:2\",\n      \"timestamp_ms\": 1791756001000,\n      \"amount_cents\": 800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 1,\n      \"tags\": [\n        \"旅行\"\n      ]\n    },\n    {\n      \"id\": 1,\n      \"event_id\": \"ac14:tx:1\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": [
+          {
+            "id": 5,
+            "event_id": "ac14:tx:excluded",
+            "timestamp_ms": 1791756004000,
+            "amount_cents": 9999,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "FOOD",
+            "merchant": "Synthetic tag merchant",
+            "event_time_needs_confirmation": false,
+            "review_status": "excluded",
+            "created_at": "2026-12-06 08:13:29",
+            "tag_revision": 1,
+            "tags": [
+              "旅行"
+            ]
+          },
+          {
+            "id": 4,
+            "event_id": "ac14:tx:4",
+            "timestamp_ms": 1791756003000,
+            "amount_cents": 500,
+            "currency": "USD",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "SHOPPING",
+            "merchant": "Synthetic tag merchant",
+            "event_time_needs_confirmation": false,
+            "review_status": "confirmed",
+            "created_at": "2026-12-06 08:13:29",
+            "tag_revision": 1,
+            "tags": [
+              "旅行"
+            ]
+          },
+          {
+            "id": 2,
+            "event_id": "ac14:tx:2",
+            "timestamp_ms": 1791756001000,
+            "amount_cents": 800,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "FOOD",
+            "merchant": "Synthetic tag merchant",
+            "event_time_needs_confirmation": false,
+            "review_status": "confirmed",
+            "created_at": "2026-12-06 08:13:29",
+            "tag_revision": 1,
+            "tags": [
+              "旅行"
+            ]
+          },
+          {
+            "id": 1,
+            "event_id": "ac14:tx:1",
+            "timestamp_ms": 1791756000000,
+            "amount_cents": 1200,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "FOOD",
+            "merchant": "Synthetic tag merchant",
+            "event_time_needs_confirmation": false,
+            "review_status": "confirmed",
+            "created_at": "2026-12-06 08:13:29",
+            "tag_revision": 2,
+            "tags": [
+              "出差",
+              "旅行"
+            ]
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null
+      }
+    },
+    {
+      "step": "list_transactions tags=[旅行,出差] (AND)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "tags": [
+                "旅行",
+                "出差"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"event_id\": \"ac14:tx:1\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": [
+          {
+            "id": 1,
+            "event_id": "ac14:tx:1",
+            "timestamp_ms": 1791756000000,
+            "amount_cents": 1200,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "FOOD",
+            "merchant": "Synthetic tag merchant",
+            "event_time_needs_confirmation": false,
+            "review_status": "confirmed",
+            "created_at": "2026-12-06 08:13:29",
+            "tag_revision": 2,
+            "tags": [
+              "出差",
+              "旅行"
+            ]
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null
+      }
+    },
+    {
+      "step": "list_transactions tags=[旅行]+category+amount",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "tags": [
+                "旅行"
+              ],
+              "category": "FOOD",
+              "direction": "EXPENSE",
+              "amount_min": 1000,
+              "amount_max": 2000
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"event_id\": \"ac14:tx:1\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": [
+          {
+            "id": 1,
+            "event_id": "ac14:tx:1",
+            "timestamp_ms": 1791756000000,
+            "amount_cents": 1200,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "FOOD",
+            "merchant": "Synthetic tag merchant",
+            "event_time_needs_confirmation": false,
+            "review_status": "confirmed",
+            "created_at": "2026-12-06 08:13:29",
+            "tag_revision": 2,
+            "tags": [
+              "出差",
+              "旅行"
+            ]
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null
+      }
+    },
+    {
+      "step": "tag_transactions tx2 add 出差, tx1 remove 出差",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "tag_transactions",
+            "arguments": {
+              "request_id": "ac14-tag-batch-0001",
+              "items": [
+                {
+                  "id": 2,
+                  "add_tags": [
+                    "出差"
+                  ]
+                },
+                {
+                  "id": 1,
+                  "remove_tags": [
+                    "出差"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"applied\": true,\n  \"written\": 2,\n  \"request_id\": \"ac14-tag-batch-0001\",\n  \"tool\": \"tag_transactions\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ],\n      \"added\": [\n        \"出差\"\n      ],\n      \"removed\": []\n    },\n    {\n      \"index\": 1,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 1,\n      \"tags\": [\n        \"旅行\"\n      ],\n      \"added\": [],\n      \"removed\": [\n        \"出差\"\n      ]\n    }\n  ],\n  \"idempotent_replay\": false\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "applied": true,
+        "written": 2,
+        "request_id": "ac14-tag-batch-0001",
+        "tool": "tag_transactions",
+        "items": [
+          {
+            "index": 0,
+            "ok": true,
+            "written": true,
+            "id": 2,
+            "tags": [
+              "出差",
+              "旅行"
+            ],
+            "added": [
+              "出差"
+            ],
+            "removed": []
+          },
+          {
+            "index": 1,
+            "ok": true,
+            "written": true,
+            "id": 1,
+            "tags": [
+              "旅行"
+            ],
+            "added": [],
+            "removed": [
+              "出差"
+            ]
+          }
+        ],
+        "idempotent_replay": false
+      }
+    },
+    {
+      "step": "tag_transactions replay same request_id",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "tag_transactions",
+            "arguments": {
+              "request_id": "ac14-tag-batch-0001",
+              "items": [
+                {
+                  "id": 2,
+                  "add_tags": [
+                    "出差"
+                  ]
+                },
+                {
+                  "id": 1,
+                  "remove_tags": [
+                    "出差"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"applied\": true,\n  \"written\": 2,\n  \"request_id\": \"ac14-tag-batch-0001\",\n  \"tool\": \"tag_transactions\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ],\n      \"added\": [\n        \"出差\"\n      ],\n      \"removed\": []\n    },\n    {\n      \"index\": 1,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 1,\n      \"tags\": [\n        \"旅行\"\n      ],\n      \"added\": [],\n      \"removed\": [\n        \"出差\"\n      ]\n    }\n  ],\n  \"idempotent_replay\": true\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "applied": true,
+        "written": 2,
+        "request_id": "ac14-tag-batch-0001",
+        "tool": "tag_transactions",
+        "items": [
+          {
+            "index": 0,
+            "ok": true,
+            "written": true,
+            "id": 2,
+            "tags": [
+              "出差",
+              "旅行"
+            ],
+            "added": [
+              "出差"
+            ],
+            "removed": []
+          },
+          {
+            "index": 1,
+            "ok": true,
+            "written": true,
+            "id": 1,
+            "tags": [
+              "旅行"
+            ],
+            "added": [],
+            "removed": [
+              "出差"
+            ]
+          }
+        ],
+        "idempotent_replay": true
+      }
+    },
+    {
+      "step": "tag_transactions one bad id (whole batch rejected)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "tag_transactions",
+            "arguments": {
+              "request_id": "ac14-tag-batch-bad-01",
+              "items": [
+                {
+                  "id": 3,
+                  "add_tags": [
+                    "临时"
+                  ]
+                },
+                {
+                  "id": 999999,
+                  "add_tags": [
+                    "临时"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": false,\n  \"applied\": false,\n  \"written\": 0,\n  \"request_id\": \"ac14-tag-batch-bad-01\",\n  \"tool\": \"tag_transactions\",\n  \"error\": \"Batch validation failed; no records were written\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": false\n    },\n    {\n      \"index\": 1,\n      \"ok\": false,\n      \"written\": false,\n      \"error\": \"items[1]: transaction 999999 not found\"\n    }\n  ]\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": false,
+        "applied": false,
+        "written": 0,
+        "request_id": "ac14-tag-batch-bad-01",
+        "tool": "tag_transactions",
+        "error": "Batch validation failed; no records were written",
+        "items": [
+          {
+            "index": 0,
+            "ok": true,
+            "written": false
+          },
+          {
+            "index": 1,
+            "ok": false,
+            "written": false,
+            "error": "items[1]: transaction 999999 not found"
+          }
+        ]
+      }
+    },
+    {
+      "step": "list_transactions tags=[旅行,出差] after batch",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "tags": [
+                "旅行",
+                "出差"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 2,\n      \"event_id\": \"ac14:tx:2\",\n      \"timestamp_ms\": 1791756001000,\n      \"amount_cents\": 800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": [
+          {
+            "id": 2,
+            "event_id": "ac14:tx:2",
+            "timestamp_ms": 1791756001000,
+            "amount_cents": 800,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "FOOD",
+            "merchant": "Synthetic tag merchant",
+            "event_time_needs_confirmation": false,
+            "review_status": "confirmed",
+            "created_at": "2026-12-06 08:13:29",
+            "tag_revision": 2,
+            "tags": [
+              "出差",
+              "旅行"
+            ]
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null
+      }
+    },
+    {
+      "step": "rename_tag 旅行 -> 旅行出差",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "rename_tag",
+            "arguments": {
+              "tag": "旅行",
+              "new_name": "旅行出差"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"renamed\": true,\n  \"unchanged\": false,\n  \"tag\": {\n    \"id\": 1,\n    \"name\": \"旅行出差\",\n    \"color_argb\": null,\n    \"created_at_ms\": 1796544809550,\n    \"updated_at_ms\": 1796544810778\n  },\n  \"transactions_updated\": 4\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "renamed": true,
+        "unchanged": false,
+        "tag": {
+          "id": 1,
+          "name": "旅行出差",
+          "color_argb": null,
+          "created_at_ms": 1796544809550,
+          "updated_at_ms": 1796544810778
+        },
+        "transactions_updated": 4
+      }
+    },
+    {
+      "step": "list_transactions tags=[旅行出差]",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "tags": [
+                "旅行出差"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 5,\n      \"event_id\": \"ac14:tx:excluded\",\n      \"timestamp_ms\": 1791756004000,\n      \"amount_cents\": 9999,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"excluded\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"旅行出差\"\n      ]\n    },\n    {\n      \"id\": 4,\n      \"event_id\": \"ac14:tx:4\",\n      \"timestamp_ms\": 1791756003000,\n      \"amount_cents\": 500,\n      \"currency\": \"USD\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"SHOPPING\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"旅行出差\"\n      ]\n    },\n    {\n      \"id\": 2,\n      \"event_id\": \"ac14:tx:2\",\n      \"timestamp_ms\": 1791756001000,\n      \"amount_cents\": 800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 3,\n      \"tags\": [\n        \"出差\",\n        \"旅行出差\"\n      ]\n    },\n    {\n      \"id\": 1,\n      \"event_id\": \"ac14:tx:1\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 4,\n      \"tags\": [\n        \"旅行出差\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": [
+          {
+            "id": 5,
+            "event_id": "ac14:tx:excluded",
+            "timestamp_ms": 1791756004000,
+            "amount_cents": 9999,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "FOOD",
+            "merchant": "Synthetic tag merchant",
+            "event_time_needs_confirmation": false,
+            "review_status": "excluded",
+            "created_at": "2026-12-06 08:13:29",
+            "tag_revision": 2,
+            "tags": [
+              "旅行出差"
+            ]
+          },
+          {
+            "id": 4,
+            "event_id": "ac14:tx:4",
+            "timestamp_ms": 1791756003000,
+            "amount_cents": 500,
+            "currency": "USD",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "SHOPPING",
+            "merchant": "Synthetic tag merchant",
+            "event_time_needs_confirmation": false,
+            "review_status": "confirmed",
+            "created_at": "2026-12-06 08:13:29",
+            "tag_revision": 2,
+            "tags": [
+              "旅行出差"
+            ]
+          },
+          {
+            "id": 2,
+            "event_id": "ac14:tx:2",
+            "timestamp_ms": 1791756001000,
+            "amount_cents": 800,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "FOOD",
+            "merchant": "Synthetic tag merchant",
+            "event_time_needs_confirmation": false,
+            "review_status": "confirmed",
+            "created_at": "2026-12-06 08:13:29",
+            "tag_revision": 3,
+            "tags": [
+              "出差",
+              "旅行出差"
+            ]
+          },
+          {
+            "id": 1,
+            "event_id": "ac14:tx:1",
+            "timestamp_ms": 1791756000000,
+            "amount_cents": 1200,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "FOOD",
+            "merchant": "Synthetic tag merchant",
+            "event_time_needs_confirmation": false,
+            "review_status": "confirmed",
+            "created_at": "2026-12-06 08:13:29",
+            "tag_revision": 4,
+            "tags": [
+              "旅行出差"
+            ]
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null
+      }
+    },
+    {
+      "step": "rename_tag 旅行出差 -> 出差 (rejected)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "rename_tag",
+            "arguments": {
+              "tag": "旅行出差",
+              "new_name": "出差"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"error\": \"a tag with this name already exists\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "error": "a tag with this name already exists"
+      }
+    },
+    {
+      "step": "tag_summary range",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "tag_summary",
+            "arguments": {
+              "start_ms": 1791755999000,
+              "end_ms": 1791756010000
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"start_ms\": 1791755999000,\n  \"end_ms\": 1791756010000,\n  \"groups\": [\n    {\n      \"tag\": \"出差\",\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"count\": 1,\n      \"total_cents\": 800\n    },\n    {\n      \"tag\": \"出差\",\n      \"currency\": \"CNY\",\n      \"direction\": \"INCOME\",\n      \"count\": 1,\n      \"total_cents\": 5000\n    },\n    {\n      \"tag\": \"旅行出差\",\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"count\": 2,\n      \"total_cents\": 2000\n    },\n    {\n      \"tag\": \"旅行出差\",\n      \"currency\": \"USD\",\n      \"direction\": \"EXPENSE\",\n      \"count\": 1,\n      \"total_cents\": 500\n    }\n  ],\n  \"untagged\": [],\n  \"note\": \"Currencies are never added together. Tagged rows with several tags appear in several groups; pick one tag before summing. untagged never overlaps the tag groups.\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "start_ms": 1791755999000,
+        "end_ms": 1791756010000,
+        "groups": [
+          {
+            "tag": "出差",
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "count": 1,
+            "total_cents": 800
+          },
+          {
+            "tag": "出差",
+            "currency": "CNY",
+            "direction": "INCOME",
+            "count": 1,
+            "total_cents": 5000
+          },
+          {
+            "tag": "旅行出差",
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "count": 2,
+            "total_cents": 2000
+          },
+          {
+            "tag": "旅行出差",
+            "currency": "USD",
+            "direction": "EXPENSE",
+            "count": 1,
+            "total_cents": 500
+          }
+        ],
+        "untagged": [],
+        "note": "Currencies are never added together. Tagged rows with several tags appear in several groups; pick one tag before summing. untagged never overlaps the tag groups."
+      }
+    },
+    {
+      "step": "delete_tag 旅行出差 without confirm (rejected)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "delete_tag",
+            "arguments": {
+              "tag": "旅行出差"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"error\": \"confirm=true is required for tag deletion\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "error": "confirm=true is required for tag deletion"
+      }
+    },
+    {
+      "step": "delete_tag 旅行出差 confirm=true",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "delete_tag",
+            "arguments": {
+              "tag": "旅行出差",
+              "confirm": true
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"deleted\": true,\n  \"tag\": \"旅行出差\",\n  \"tag_id\": 1,\n  \"detached_transactions\": 4,\n  \"links_removed\": 4\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "deleted": true,
+        "tag": "旅行出差",
+        "tag_id": 1,
+        "detached_transactions": 4,
+        "links_removed": 4
+      }
+    },
+    {
+      "step": "list_tags after delete",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_tags",
+            "arguments": {}
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 2,\n      \"name\": \"出差\",\n      \"color_argb\": 4281558732,\n      \"created_at_ms\": 1796544809706,\n      \"updated_at_ms\": 1796544809706,\n      \"transaction_count\": 2\n    }\n  ],\n  \"count\": 1\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": [
+          {
+            "id": 2,
+            "name": "出差",
+            "color_argb": 4281558732,
+            "created_at_ms": 1796544809706,
+            "updated_at_ms": 1796544809706,
+            "transaction_count": 2
+          }
+        ],
+        "count": 1
+      }
+    },
+    {
+      "step": "list_transactions tags=[旅行出差] after delete",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "tags": [
+                "旅行出差"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": [],
+        "has_more": false,
+        "next_cursor": null
+      }
+    },
+    {
+      "step": "create_tag 旅行出差 again (revived, no old links)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_tag",
+            "arguments": {
+              "name": "旅行出差"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"created\": true,\n  \"revived\": true,\n  \"tag\": {\n    \"id\": 1,\n    \"name\": \"旅行出差\",\n    \"color_argb\": null,\n    \"created_at_ms\": 1796544809550,\n    \"updated_at_ms\": 1796544811159\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "created": true,
+        "revived": true,
+        "tag": {
+          "id": 1,
+          "name": "旅行出差",
+          "color_argb": null,
+          "created_at_ms": 1796544809550,
+          "updated_at_ms": 1796544811159
+        }
+      }
+    },
+    {
+      "step": "list_transactions tags=[旅行出差] after revive",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "tags": [
+                "旅行出差"
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": [],
+        "has_more": false,
+        "next_cursor": null
+      }
+    }
+  ],
+  "snapshots": {
+    "before_tag_writes": {
+      "business_rows": [
+        {
+          "id": 1,
+          "event_id": "ac14:tx:1",
+          "timestamp_ms": 1791756000000,
+          "amount_cents": 1200,
+          "currency": "CNY",
+          "direction": "EXPENSE",
+          "source": "MANUAL",
+          "category": "FOOD",
+          "merchant": "Synthetic tag merchant",
+          "review_status": "confirmed",
+          "event_time_needs_confirmation": 0
+        },
+        {
+          "id": 2,
+          "event_id": "ac14:tx:2",
+          "timestamp_ms": 1791756001000,
+          "amount_cents": 800,
+          "currency": "CNY",
+          "direction": "EXPENSE",
+          "source": "MANUAL",
+          "category": "FOOD",
+          "merchant": "Synthetic tag merchant",
+          "review_status": "confirmed",
+          "event_time_needs_confirmation": 0
+        },
+        {
+          "id": 3,
+          "event_id": "ac14:tx:3",
+          "timestamp_ms": 1791756002000,
+          "amount_cents": 5000,
+          "currency": "CNY",
+          "direction": "INCOME",
+          "source": "MANUAL",
+          "category": "SALARY",
+          "merchant": "Synthetic tag merchant",
+          "review_status": "confirmed",
+          "event_time_needs_confirmation": 0
+        },
+        {
+          "id": 4,
+          "event_id": "ac14:tx:4",
+          "timestamp_ms": 1791756003000,
+          "amount_cents": 500,
+          "currency": "USD",
+          "direction": "EXPENSE",
+          "source": "MANUAL",
+          "category": "SHOPPING",
+          "merchant": "Synthetic tag merchant",
+          "review_status": "confirmed",
+          "event_time_needs_confirmation": 0
+        },
+        {
+          "id": 5,
+          "event_id": "ac14:tx:excluded",
+          "timestamp_ms": 1791756004000,
+          "amount_cents": 9999,
+          "currency": "CNY",
+          "direction": "EXPENSE",
+          "source": "MANUAL",
+          "category": "FOOD",
+          "merchant": "Synthetic tag merchant",
+          "review_status": "excluded",
+          "event_time_needs_confirmation": 0
+        }
+      ],
+      "category_totals": [
+        {
+          "currency": "CNY",
+          "direction": "EXPENSE",
+          "category": "FOOD",
+          "tx_count": 3,
+          "total_cents": 11999
+        },
+        {
+          "currency": "CNY",
+          "direction": "INCOME",
+          "category": "SALARY",
+          "tx_count": 1,
+          "total_cents": 5000
+        },
+        {
+          "currency": "USD",
+          "direction": "EXPENSE",
+          "category": "SHOPPING",
+          "tx_count": 1,
+          "total_cents": 500
+        }
+      ],
+      "tags": [],
+      "transaction_tags": []
+    },
+    "after_tag_writes": {
+      "business_rows": [
+        {
+          "id": 1,
+          "event_id": "ac14:tx:1",
+          "timestamp_ms": 1791756000000,
+          "amount_cents": 1200,
+          "currency": "CNY",
+          "direction": "EXPENSE",
+          "source": "MANUAL",
+          "category": "FOOD",
+          "merchant": "Synthetic tag merchant",
+          "review_status": "confirmed",
+          "event_time_needs_confirmation": 0
+        },
+        {
+          "id": 2,
+          "event_id": "ac14:tx:2",
+          "timestamp_ms": 1791756001000,
+          "amount_cents": 800,
+          "currency": "CNY",
+          "direction": "EXPENSE",
+          "source": "MANUAL",
+          "category": "FOOD",
+          "merchant": "Synthetic tag merchant",
+          "review_status": "confirmed",
+          "event_time_needs_confirmation": 0
+        },
+        {
+          "id": 3,
+          "event_id": "ac14:tx:3",
+          "timestamp_ms": 1791756002000,
+          "amount_cents": 5000,
+          "currency": "CNY",
+          "direction": "INCOME",
+          "source": "MANUAL",
+          "category": "SALARY",
+          "merchant": "Synthetic tag merchant",
+          "review_status": "confirmed",
+          "event_time_needs_confirmation": 0
+        },
+        {
+          "id": 4,
+          "event_id": "ac14:tx:4",
+          "timestamp_ms": 1791756003000,
+          "amount_cents": 500,
+          "currency": "USD",
+          "direction": "EXPENSE",
+          "source": "MANUAL",
+          "category": "SHOPPING",
+          "merchant": "Synthetic tag merchant",
+          "review_status": "confirmed",
+          "event_time_needs_confirmation": 0
+        },
+        {
+          "id": 5,
+          "event_id": "ac14:tx:excluded",
+          "timestamp_ms": 1791756004000,
+          "amount_cents": 9999,
+          "currency": "CNY",
+          "direction": "EXPENSE",
+          "source": "MANUAL",
+          "category": "FOOD",
+          "merchant": "Synthetic tag merchant",
+          "review_status": "excluded",
+          "event_time_needs_confirmation": 0
+        }
+      ],
+      "category_totals": [
+        {
+          "currency": "CNY",
+          "direction": "EXPENSE",
+          "category": "FOOD",
+          "tx_count": 3,
+          "total_cents": 11999
+        },
+        {
+          "currency": "CNY",
+          "direction": "INCOME",
+          "category": "SALARY",
+          "tx_count": 1,
+          "total_cents": 5000
+        },
+        {
+          "currency": "USD",
+          "direction": "EXPENSE",
+          "category": "SHOPPING",
+          "tx_count": 1,
+          "total_cents": 500
+        }
+      ],
+      "tags": [
+        {
+          "id": 1,
+          "name": "旅行出差",
+          "color_argb": null,
+          "created_at_ms": 1796544809550,
+          "updated_at_ms": 1796544811159,
+          "deleted_at_ms": null
+        },
+        {
+          "id": 2,
+          "name": "出差",
+          "color_argb": 4281558732,
+          "created_at_ms": 1796544809706,
+          "updated_at_ms": 1796544809706,
+          "deleted_at_ms": null
+        }
+      ],
+      "transaction_tags": [
+        {
+          "tx_id": 2,
+          "tag_id": 2
+        },
+        {
+          "tx_id": 3,
+          "tag_id": 2
+        }
+      ]
+    },
+    "links_after_replay": 6,
+    "tx3_tags_after_failed_batch": [
+      "出差"
+    ],
+    "audited_tools": [
+      "create_tag",
+      "delete_tag",
+      "list_tags",
+      "list_transactions",
+      "rename_tag",
+      "tag_record",
+      "tag_summary",
+      "tag_transactions"
+    ]
+  },
+  "checks": {
+    "tool_count_is_45": true,
+    "read_tools_is_18": true,
+    "write_tools_is_27": true,
+    "tag_tools_are_scoped": true,
+    "read_token_cannot_write_tags": true,
+    "write_token_cannot_read_tags": true,
+    "create_tag_ok": true,
+    "create_tag_color": true,
+    "duplicate_tag_rejected": true,
+    "attach_both_tags": true,
+    "attach_reports_delta": true,
+    "repeat_attach_is_noop": true,
+    "missing_transaction_rejected": true,
+    "add_and_remove_same_tag_rejected": true,
+    "list_tags_counts": true,
+    "filter_single_tag": true,
+    "filter_multi_tag_is_and": true,
+    "filter_combines_with_other_filters": true,
+    "batch_written": true,
+    "batch_replay_idempotent": true,
+    "batch_replay_did_not_duplicate_links": true,
+    "batch_is_atomic": true,
+    "batch_failure_wrote_nothing": true,
+    "and_filter_reflects_batch": true,
+    "rename_keeps_links": true,
+    "rename_collision_rejected": true,
+    "summary_tag_dimension": true,
+    "summary_excludes_non_actual_rows": true,
+    "delete_requires_confirm": true,
+    "delete_reports_impact": true,
+    "delete_removes_from_catalog": true,
+    "deleted_tag_matches_nothing": true,
+    "revive_does_not_resurrect_links": true,
+    "category_totals_unchanged": true,
+    "business_columns_unchanged": true,
+    "tag_links_only_removed_by_delete": true,
+    "new_tools_audited": true
+  }
+}

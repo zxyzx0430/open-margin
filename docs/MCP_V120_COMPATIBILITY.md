@@ -1,6 +1,6 @@
 # 清衡 v1.2.0 · MCP 兼容性和权限验收
 
-适用范围：已有 MCP 连接、38 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
+适用范围：已有 MCP 连接、45 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
 
 ## 当前 MCP 接口
 
@@ -11,7 +11,7 @@
 - 旧的、已经签发的令牌不因本次变更被自动提权、降权或重新签发。令牌到期后的权限随原授权范围续期。
 - 管理员令牌的原有授权方式保持兼容（仅用于可信后端客户端）。
 
-### 38 个工具（16 只读 / 22 写入；原有 18 个名称和参数不变，新增查询、上下文、批量写入、分类与商户规则、导入导出、备份恢复与 WebDAV 工具）
+### 45 个工具（18 只读 / 27 写入；原有 18 个名称和参数不变，新增查询、上下文、批量写入、分类、标签与商户规则、导入导出、备份恢复与 WebDAV 工具）
 
 | finance:read | finance:write |
 | --- | --- |
@@ -19,21 +19,26 @@
 | list_transactions | edit_subscription |
 | list_recent_transactions | edit_record |
 | spending_summary | register_merchant_rule |
-| get_subscription_list | update_merchant_rule |
-| get_recurring_expense_candidates | delete_merchant_rule |
-| personal_finance_long_term_trends | link_refund |
-| finance_reconciliation_queue | add_record |
-| finance_duplicate_review | exclude_record |
-| get_monthly_budget | delete_record |
-| list_merchant_rules | delete_subscription |
-| preview_import | set_monthly_budget |
-| export_transactions_csv | create_transactions |
-| export_backup | update_transactions |
-| webdav_list_backups | create_category |
-| webdav_download_backup | rename_category |
-| | delete_category |
-| | hide_category |
+| tag_summary | update_merchant_rule |
+| get_subscription_list | delete_merchant_rule |
+| get_recurring_expense_candidates | link_refund |
+| personal_finance_long_term_trends | add_record |
+| finance_reconciliation_queue | exclude_record |
+| finance_duplicate_review | delete_record |
+| get_monthly_budget | delete_subscription |
+| list_merchant_rules | set_monthly_budget |
+| list_tags | create_transactions |
+| preview_import | update_transactions |
+| export_transactions_csv | create_category |
+| export_backup | rename_category |
+| webdav_list_backups | delete_category |
+| webdav_download_backup | hide_category |
 | | restore_category |
+| | create_tag |
+| | rename_tag |
+| | delete_tag |
+| | tag_record |
+| | tag_transactions |
 | | execute_import |
 | | restore_backup |
 | | webdav_upload_backup |
@@ -55,10 +60,13 @@
 | `merchant` | 商户名子串匹配，大小写不敏感；`%` / `_` 按字面量处理，不是通配符 |
 | `direction` | `EXPENSE` 或 `INCOME`，大小写不敏感 |
 | `amount_min` / `amount_max` | 闭区间，整数分 |
+| `tags` | 标签名数组；账目必须**同时具有全部**给定标签（AND，大小写不敏感，SQLite `NOCASE` 仅折叠 ASCII）。HTTP 用重复参数 `?tags=旅行&tags=出差`；空数组等价于不过滤；已删除或不存在的标签不命中 |
 | `limit` | 1..500，默认 50 |
 | `cursor` | 上一页响应里的 `next_cursor`，不透明值 |
 
-所有条件取交集；无命中返回 `{"items": []}` 而不是错误；非法参数返回 `{"error": "<原因>"}`（HTTP 对应 422 + `detail`）。排序为 `timestamp_ms DESC, id DESC`，同一毫秒的多笔记录也不会在翻页时重复或遗漏。响应含 `items`、`has_more`、`next_cursor`。
+所有条件取交集；无命中返回 `{"items": []}` 而不是错误；非法参数返回 `{"error": "<原因>"}`（HTTP 对应 422 + `detail`）。排序为 `timestamp_ms DESC, id DESC`，同一毫秒的多笔记录也不会在翻页时重复或遗漏。响应含 `items`、`has_more`、`next_cursor`；每个 item 额外带 `tags`（当前可见标签名，按名称排序）。
+
+多标签选 **AND** 而不是 OR：与既有“所有筛选条件取交集”的契约一致，增加一个标签只会收窄结果，不会意外把别的账目扩进来；需要“任一标签”时可以分多次查询后合并。
 
 `list_recent_transactions` 保留为兼容别名（仅 `limit`，仍只返回 `items`），内部调用同一查询构造器。`GET /api/v1/transactions` 的旧 `before_ms` 参数继续接受，等价于 `timestamp_ms < before_ms`。
 
@@ -80,7 +88,7 @@
 - **复用既有校验**：创建走 `NewEntry` + `check_new` + `add_manual_in`（与 `POST /api/v1/wallos-ledger/manual` 同一函数）；更新走 `Edit` + `prepare_edit` / `apply_edit`（与 `PATCH /api/v1/wallos-ledger/integration/transaction/{id}` 同一函数），不另造分类或商户规则。分类字段按下一节的统一语义解析。
 - `create_transactions` 的 item 字段与 `add_record` 相同（不含 `request_id`）：`timestamp_ms`、`amount_cents`、`direction`、`currency`、`category`、`merchant`。每条记录的事件 ID 由 `request_id + 序号` 确定性生成。
 - `update_transactions` 的 item 必须含 `id`，其余字段与 `edit_record` 相同，可带 `event_id` 做乐观并发校验。
-- **按 request_id 幂等**：同一 `request_id` 重放返回首次存储的响应（`idempotent_replay=true`），不会产生第二份记录；同一 `request_id` 配不同 items 会被拒绝。`mcp_batch_operations` 只存请求指纹（SHA-256）与响应摘要（记录 id、字段名），不存金额或商户原文。
+- **按 request_id 幂等**：同一 `request_id` 重放返回首次存储的响应（`idempotent_replay=true`），不会产生第二份记录；同一 `request_id` 配不同 items 会被拒绝。`mcp_batch_operations` 只存请求指纹（SHA-256）与响应摘要（记录 id、字段名），不存金额或商户原文；`tag_transactions` 的响应摘要还包含最终标签名（重放必须原样返回），仍不含金额或商户原文。
 
 ### 分类写入语义 `add_record` / `edit_record` / `create_transactions` / `update_transactions`（2026-12）
 
@@ -102,6 +110,31 @@
 - `delete_category(category, reassign_to="OTHER", confirm=false)`：仅自定义分类；必须显式传 `confirm=true`。有子分类时拒绝，需先移动或删除子分类。该分类引用的交易、拆分明细和商户规则先迁移到 `reassign_to`（默认「其他」），再把分类行写 `deleted_at_ms` 墓碑，与 App 删除分类时的「转移并删除」一致；内置分类不能删除，改用隐藏。若受影响交易存在退款关联，则拒绝迁移到 `TRANSFER`，与编辑/同步路径「先解绑退款再改为转账」的既有约束一致；迁移到普通分类不受影响。
 - `hide_category(category)`：写 `is_hidden=1`，从可用清单移除但保留全部历史；内置分类不能删除，隐藏是它们的主要移除路径，自定义分类也可临时隐藏。有子分类时要求先移动或删除子分类。`OTHER` / `TRANSFER` 是保底分类，不能隐藏。隐藏后不出现在 `get_bookkeeping_context` 的默认可用清单里，历史交易仍保留分类键并按名称显示。
 - `restore_category(category)`：清除 `is_hidden`，把隐藏分类恢复到可用清单；重复调用返回 `already_available=true`。
+
+### 标签工具 `list_tags` / `create_tag` / `rename_tag` / `delete_tag` / `tag_record` / `tag_transactions` / `tag_summary`（2026-12）
+
+全部复用链 1 已合并的 `backend/ledger_catalog.py` 标签实现与 `tags` / `transaction_tags` 表，不另建存储。标签名就是同步标识（大小写不敏感，SQLite `NOCASE` 仅折叠 ASCII；单标签最多 24 字符、单笔最多 20 个，去重与“既加又删”判定使用同一 ASCII 折叠，避免把 `Straße` 与 `STRASSE` 这类实际不同的标签误合并）；所有标签写操作**只写链接表**，不修改 `amount_cents`、`currency`、`direction`、`category`、`merchant` 或 `timestamp_ms`，因此分类统计不受影响。
+
+| 工具 | scope | 语义 |
+| --- | --- | --- |
+| `list_tags` | finance:read | 当前可见标签清单，含 `id`、`name`、`color_argb`、`transaction_count`；已删除标签是墓碑，不出现 |
+| `create_tag(name, color_argb?)` | finance:write | 创建标签；同名（大小写不敏感）存活标签拒绝；同名墓碑会被复活（`revived=true`），不会出现两个同名定义 |
+| `rename_tag(tag, new_name)` | finance:write | 只改显示名，全部历史链接保留；与其他标签重名拒绝；每个受影响账目递增 `tag_revision`，已同步设备下次拉取即可看到新名称 |
+| `delete_tag(tag, confirm=false)` | finance:write | 必须 `confirm=true`；把标签写 `deleted_at_ms` 墓碑并删除全部 `transaction_tags` 链接，与 App `TagRepository.deleteTag` 一致；响应含 `detached_transactions`（受影响账目数）与 `links_removed`（删除的链接行数） |
+| `tag_record(tx_id, add_tags?, remove_tags?)` | finance:write | 单条打标/去标；两列表都做规范化与按 SQLite `NOCASE`（仅 ASCII）去重，同一标签不能同时出现在两边；重复调用是 no-op（`changed=false`），返回最终 `tags`、真实 `added`/`removed` 与 `tag_count` |
+| `tag_transactions(request_id, items)` | finance:write | 批量打标/去标，1..100 条 `{id, add_tags?, remove_tags?}`；**整批原子**（任一条失败全部回滚，响应 `applied=false`、`written=0`），按 `request_id` 幂等重放；未知字段直接拒绝 |
+| `tag_summary(start_ms, end_ms)` | finance:read | 标签维度的支出/收入合计，按 `tag + currency + direction` 分组返回 `count` / `total_cents`；另给 `untagged` 分组 |
+
+`tag_summary` 的口径：
+
+- 排除规则与 `/api/v1/summary`、`spending_summary`、`get_bookkeeping_context.month_summary` 完全相同（`ACTUAL_LEDGER_ROW`：excluded、转账、退款、疑似重复不计入）。
+- 币种永不合并、不做汇率换算；每个币种单独成组。
+- 一笔账目带 N 个标签会出现在 N 个标签组里，因此**不能跨标签相加**；要得到总额必须先选定一个标签。`untagged` 与标签组不重叠。
+- 时间范围与 `spending_summary` 相同：`end_ms > start_ms` 且不超过 366 天。
+
+**分类总额不变的反证**：`backend/test_mcp_protocol.py::test_tag_crud_tagging_filtering_and_category_totals` 在全部标签写操作前后对比每一条账目的业务列（金额、币种、方向、分类、商户、时间、审核状态）以及 `GROUP BY currency,direction,category` 的 `COUNT`/`SUM`，两者逐字节相等；`backend/test_ledger_catalog.py::test_tag_lifecycle_never_changes_business_columns` 在数据层做同样对比；`test_tags_do_not_change_category_totals` 覆盖同步写入路径。
+
+**设备同步**：新增/删除链接由既有的 `transaction_tags_touch_*` 触发器递增 `tag_revision`，同步日志随之为每个受影响账目生成新 revision；改名不改链接，因此由 `rename_tag` 显式递增同一列。`backend/test_ledger_catalog.py::test_tag_rename_and_delete_reach_devices_that_already_synced` 验证已同步设备能拉到改名和删除结果。标签删除是墓碑而非物理删除，之后重新创建同名标签不会复活旧链接。
 
 ### 商户规则工具 `register_merchant_rule` / `list_merchant_rules` / `update_merchant_rule` / `delete_merchant_rule`（2026-12）
 
@@ -171,9 +204,9 @@ python -m unittest test_mcp_protocol test_oauth -v
 python -m unittest discover -p 'test_*.py' -v
 ```
 
-`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 38 个工具，包括二十二个写工具。它验证：
+`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 45 个工具，包括二十七个写工具。它验证：
 
-1. 38 个工具全部在权限表中。
+1. 45 个工具全部在权限表中。
 2. 匿名请求及错误令牌返回 401，读令牌调用写工具和写令牌调用读工具返回 403。
 3. 未知工具、异常参数、无效 JSON 与批量请求 fail-closed。
 4. 读写工具可按现有 JSON-RPC 接口执行，返回值可用，模拟账本状态正确。

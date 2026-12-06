@@ -46,29 +46,34 @@ Amount, category, account, date and direction parse out on their own. You can al
 
 ## MCP: an AI that reads and manages the ledger
 
-清衡 exposes 38 MCP tools — 16 read, 22 write. Once connected and authorized, an AI can query spending, add records, change categories, set budgets, manage subscriptions, work the reconciliation queue, preview and import a bill, export the App-format CSV, and manage SQLite / WebDAV backups.
+清衡 exposes 45 MCP tools — 18 read, 27 write. Once connected and authorized, an AI can query spending, add records, change categories, tag and filter transactions, set budgets, manage subscriptions, work the reconciliation queue, preview and import a bill, export the App-format CSV, and manage SQLite / WebDAV backups.
 
 | Read | Write |
 |---|---|
 | `get_bookkeeping_context` | `create_transactions` (batch) |
-| `list_transactions` | `update_transactions` (batch) |
+| `list_transactions` (tag filter) | `update_transactions` (batch) |
 | `list_recent_transactions` (compatibility alias) | `add_record` |
 | `spending_summary` | `edit_record` |
-| `personal_finance_long_term_trends` | `exclude_record` |
-| `get_subscription_list` | `delete_record` |
-| `get_recurring_expense_candidates` | `register_merchant_rule` |
-| `get_monthly_budget` | `update_merchant_rule` |
-| `finance_reconciliation_queue` | `delete_merchant_rule` |
-| `finance_duplicate_review` | `link_refund` |
-| `list_merchant_rules` | `add_subscription` |
-| `preview_import` (CSV/XLSX) | `edit_subscription` |
-| `export_transactions_csv` (App format) | `delete_subscription` |
-| `export_backup` (SQLite snapshot) | `set_monthly_budget` |
-| `webdav_list_backups` | `create_category` |
-| `webdav_download_backup` | `rename_category` |
-| | `delete_category` |
-| | `hide_category` |
+| `tag_summary` (per-tag totals) | `exclude_record` |
+| `personal_finance_long_term_trends` | `delete_record` |
+| `get_subscription_list` | `register_merchant_rule` |
+| `get_recurring_expense_candidates` | `update_merchant_rule` |
+| `get_monthly_budget` | `delete_merchant_rule` |
+| `finance_reconciliation_queue` | `link_refund` |
+| `finance_duplicate_review` | `add_subscription` |
+| `list_merchant_rules` | `edit_subscription` |
+| `list_tags` | `delete_subscription` |
+| `preview_import` (CSV/XLSX) | `set_monthly_budget` |
+| `export_transactions_csv` (App format) | `create_category` |
+| `export_backup` (SQLite snapshot) | `rename_category` |
+| `webdav_list_backups` | `delete_category` |
+| `webdav_download_backup` | `hide_category` |
 | | `restore_category` |
+| | `create_tag` |
+| | `rename_tag` |
+| | `delete_tag` |
+| | `tag_record` (single attach/detach) |
+| | `tag_transactions` (batch attach/detach) |
 | | `execute_import` |
 | | `restore_backup` (`confirm=true`) |
 | | `webdav_upload_backup` |
@@ -98,7 +103,7 @@ Calendar range totals, category breakdown, seven-day trend, monthly budget, reco
 | Open Margin app (local ledger) | Android phone | Finance API, HTTPS two-way sync |
 | Finance API (SQLite ledger) | Your server | phone, Wallos, MCP |
 | Wallos UI (subscriptions & reports) | Your server | Finance API; you open it in a desktop browser |
-| MCP service (38 tools) | Your server | Finance API; ChatGPT and other clients connect over OAuth 2.1 |
+| MCP service (45 tools) | Your server | Finance API; ChatGPT and other clients connect over OAuth 2.1 |
 
 The phone talks only to the API, the browser only to Wallos, the AI only to MCP. All three share one ledger.
 

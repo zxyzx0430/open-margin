@@ -91,6 +91,9 @@ class TransactionQueryTest(unittest.TestCase):
             ({"limit": "many"}, "limit"),
             ({"cursor": "not-a-cursor"}, "cursor"),
             ({"category": ["FOOD"]}, "category"),
+            ({"tags": 123}, "tags"),
+            ({"tags": [""]}, "tags"),
+            ({"tags": [f"tag-{i}" for i in range(21)]}, "tags"),
         ]
         for arguments, field in cases:
             with self.subTest(arguments=arguments):
@@ -150,6 +153,62 @@ class TransactionQueryTest(unittest.TestCase):
         self.assertFalse(body["has_more"])
         self.assertIsNone(body["next_cursor"])
         self.assertEqual(self.mcp(category="HEALTH"), body)
+
+    def test_tag_filter_is_and_case_insensitive_and_matches_http(self):
+        """AC-20261206-14: multiple tags intersect; either surface agrees."""
+        import ledger_catalog
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.set_transaction_tags(
+                db, self.ids["test:q:1"], ["Travel", "出差"])
+            ledger_catalog.set_transaction_tags(
+                db, self.ids["test:q:2"], ["travel"])
+            ledger_catalog.set_transaction_tags(
+                db, self.ids["test:q:3"], ["出差"])
+        single = self.http(tags=["TRAVEL"])
+        self.assertEqual([item["id"] for item in single["items"]],
+                         [self.ids["test:q:2"], self.ids["test:q:1"]])
+        self.assertEqual(single["items"][0]["tags"], ["Travel"])
+        both = self.http(tags=["travel", "出差"])
+        self.assertEqual([item["id"] for item in both["items"]],
+                         [self.ids["test:q:1"]])
+        self.assertEqual(both, self.mcp(tags=["travel", "出差"]))
+        # AND semantics: adding a tag can only narrow the result.
+        self.assertLessEqual({item["id"] for item in both["items"]},
+                             {item["id"] for item in single["items"]})
+        self.assertEqual(self.http(tags=["travel", "不存在"])["items"], [])
+        # Combining with the other filters still intersects.
+        combined = self.http(tags=["travel"], category="FOOD",
+                             amount_min="2000")
+        self.assertEqual([item["id"] for item in combined["items"]],
+                         [self.ids["test:q:1"]])
+        # A deleted tag is not a live filter value and matches nothing.
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.delete_tag(db, "Travel")
+        self.assertEqual(self.http(tags=["Travel"])["items"], [])
+        self.assertEqual(self.http(tags=["出差"])["items"][0]["id"],
+                         self.ids["test:q:3"])
+        untagged = self.http(tags=["travel"])
+        self.assertEqual(untagged["items"], [])
+
+    def test_tag_filter_uses_sqlite_nocase_identity(self):
+        """AC-20261206-14: Straße and STRASSE are two tags, not one predicate."""
+        import ledger_catalog
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.set_transaction_tags(
+                db, self.ids["test:q:1"], ["Straße", "STRASSE"])
+            ledger_catalog.set_transaction_tags(
+                db, self.ids["test:q:2"], ["Straße"])
+        both = self.http(tags=["Straße", "STRASSE"])
+        self.assertEqual([item["id"] for item in both["items"]],
+                         [self.ids["test:q:1"]])
+        self.assertEqual(both["items"][0]["tags"], ["STRASSE", "Straße"])
+        # ASCII case variants still collapse to one tag, matching NOCASE.
+        single = self.http(tags=["straße", "Straße"])
+        self.assertEqual({item["id"] for item in single["items"]},
+                         {self.ids["test:q:1"], self.ids["test:q:2"]})
 
     def test_invalid_http_parameters_return_422_with_reason(self):
         cases = [

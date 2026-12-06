@@ -369,16 +369,20 @@ app.include_router(sync_router)
 def transactions(date_from: str | None = None, date_to: str | None = None,
                  category: str | None = None, merchant: str | None = None,
                  direction: str | None = None, amount_min: str | None = None,
-                 amount_max: str | None = None, limit: str | None = None,
+                 amount_max: str | None = None,
+                 tags: list[str] | None = Query(None), limit: str | None = None,
                  cursor: str | None = None, before_ms: str | None = None):
     """List ledger records. Parameters and semantics match the MCP
-    ``list_transactions`` tool; both call transaction_query."""
+    ``list_transactions`` tool; both call transaction_query. ``tags`` is a
+    repeated query parameter (``?tags=旅行&tags=出差``) and requires the row
+    to carry every supplied tag (AND)."""
     from transaction_query import QueryValidationError, execute_transaction_query, parse_transaction_query
     try:
         query = parse_transaction_query(
             date_from=date_from, date_to=date_to, category=category,
             merchant=merchant, direction=direction, amount_min=amount_min,
-            amount_max=amount_max, limit=limit, cursor=cursor, before_ms=before_ms)
+            amount_max=amount_max, tags=tags, limit=limit, cursor=cursor,
+            before_ms=before_ms)
     except QueryValidationError as exc:
         raise HTTPException(422, str(exc))
     with db_connection() as db:

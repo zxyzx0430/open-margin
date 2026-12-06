@@ -24,6 +24,8 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from integration import Edit, apply_edit, prepare_edit
+from ledger_catalog import (CatalogError, normalize_tag_names,
+                            tag_identity, update_transaction_tags)
 from wallos_ledger import NewEntry, add_manual_in, check_new, require_writable_category
 
 MAX_BATCH_ITEMS = 100
@@ -242,6 +244,96 @@ def update_transactions(request_id: str, items: list[dict]) -> dict:
 
         response = {
             "ok": True, "applied": True, "written": len(results),
+            "request_id": request_id, "tool": tool,
+            "items": results, "idempotent_replay": False,
+        }
+        _store(db, request_id, tool, fingerprint, response)
+        return response
+
+
+def _tag_item(item: dict, index: int) -> tuple[int, list[str], list[str]]:
+    """Validate one tag-batch item; returns (tx_id, additions, removals)."""
+    payload = dict(item)
+    tx_id = payload.pop("id", None)
+    if not isinstance(tx_id, int) or isinstance(tx_id, bool) or tx_id <= 0:
+        raise BatchValidationError(f"items[{index}].id must be a positive integer")
+    add_raw = payload.pop("add_tags", None)
+    remove_raw = payload.pop("remove_tags", None)
+    if payload:
+        raise BatchValidationError(
+            f"items[{index}] has unknown fields: {', '.join(sorted(payload))}")
+    try:
+        additions = ([] if add_raw is None
+                     else normalize_tag_names(add_raw, f"items[{index}].add_tags"))
+        removals = ([] if remove_raw is None
+                    else normalize_tag_names(remove_raw, f"items[{index}].remove_tags"))
+    except CatalogError as exc:
+        raise BatchValidationError(f"items[{index}]: {exc}") from None
+    if not additions and not removals:
+        raise BatchValidationError(
+            f"items[{index}] requires add_tags or remove_tags")
+    overlap = ({tag_identity(name) for name in additions}
+               & {tag_identity(name) for name in removals})
+    if overlap:
+        raise BatchValidationError(
+            f"items[{index}] adds and removes the same tag: {sorted(overlap)[0]}")
+    return tx_id, additions, removals
+
+
+def tag_transactions(request_id: str, items: list[dict]) -> dict:
+    """Attach/detach tags on up to 100 ledger rows as one atomic batch."""
+    import app as core
+    tool = "tag_transactions"
+    try:
+        _validate_envelope(request_id, items)
+    except BatchValidationError as exc:
+        return {"ok": False, "error": str(exc), "request_id": request_id, "tool": tool}
+
+    fingerprint = _fingerprint(tool, items)
+    with core.db_connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        stored = db.execute("SELECT * FROM mcp_batch_operations WHERE request_id=?",
+                            (request_id,)).fetchone()
+        # A replay returns the first response even if the tags changed since.
+        if stored is not None:
+            return _stored_response(stored, tool, fingerprint)
+
+        updates: list[tuple[int, int, list[str], list[str]]] = []
+        errors: dict[int, str] = {}
+        for index, item in enumerate(items):
+            try:
+                tx_id, additions, removals = _tag_item(item, index)
+                if db.execute("SELECT 1 FROM transactions WHERE id=?",
+                              (tx_id,)).fetchone() is None:
+                    raise BatchValidationError(
+                        f"items[{index}]: transaction {tx_id} not found")
+                updates.append((index, tx_id, additions, removals))
+            except BatchValidationError as exc:
+                errors[index] = _detail(exc)
+        if errors:
+            return _failed(request_id, tool, len(items), errors)
+
+        results = []
+        try:
+            for index, tx_id, additions, removals in updates:
+                outcome = update_transaction_tags(
+                    db, tx_id, add_tags=additions, remove_tags=removals)
+                results.append({"index": index, "ok": True,
+                                "written": outcome["changed"], "id": tx_id,
+                                "tags": outcome["tags"],
+                                "added": outcome["added"],
+                                "removed": outcome["removed"]})
+        except (CatalogError, sqlite3.Error) as exc:
+            db.rollback()
+            errors = {index: _detail(exc)}
+            for later, _tx_id, _add, _remove in updates:
+                if later > index:
+                    errors.setdefault(later, "not applied because an earlier item failed")
+            return _failed(request_id, tool, len(items), errors)
+
+        response = {
+            "ok": True, "applied": True,
+            "written": sum(1 for item in results if item["written"]),
             "request_id": request_id, "tool": tool,
             "items": results, "idempotent_replay": False,
         }
