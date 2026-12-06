@@ -33,7 +33,7 @@ python scripts/verify_mcp_category_merchant_rules.py \
 - 改名只改显示名，稳定键不变。链 1 的 `categories_two_levels_update` 触发器明确禁止修改 `categories.id`；同时交易、商户规则和同步日志都存这个键。改显示名后历史交易仍解析到同一分类行，客户端显示新名称。
 - 隐藏写 `is_hidden=1`，不动任何交易；内置分类不能删除，所以隐藏是它们的主要移除路径，自定义分类也可以临时隐藏。隐藏有子分类的分类会被拒绝（需先移动或删除子分类），`OTHER` 与 `TRANSFER` 是保底分类，不能隐藏。
 - 删除只适用于自定义分类。这正是 App 的「转移并删除」口径：有旧账时先把它们归到用户选择的分类（默认「其他」），再删除分类定义；不是拒绝删除，也不是发明「级联删除账目」。有子分类时要求先移动或删除子分类，与 App 一致。
-- 删除会同时迁移 `transaction_splits.category` 和 `merchant_rules.category`，避免后台表留下指向已删除分类的悬挂引用。
+- 删除会同时迁移 `transaction_splits.category` 和 `merchant_rules.category`，避免后台表留下指向已删除分类的悬挂引用。若受影响交易存在退款关联，迁移目标为 `TRANSFER` 会被拒绝（与 `prepare_edit` / `sync_v2.push` 的「先解绑退款再改为转账」一致）；普通分类目标不受影响。
 
 ## AC-20261206-7：商户规则
 
@@ -56,11 +56,11 @@ python scripts/verify_mcp_category_merchant_rules.py \
 ```sh
 cd backend
 python -m unittest test_mcp_protocol -v
-Ran 23 tests in 5.887s
+Ran 23 tests in 6.130s
 OK
 
 python -m unittest discover -p 'test_*.py'
-Ran 191 tests in 57.483s
+Ran 192 tests in 64.059s
 OK
 ```
 
@@ -68,6 +68,7 @@ OK
 |---|---|
 | 五个分类操作的完整 MCP 流程、隐藏/恢复后的清单、删除迁移 | `backend/test_mcp_protocol.py::test_category_crud_hierarchy_hide_restore_and_delete` |
 | 分类 CRUD 单元级校验：两级约束、改名保键、删除迁移/墓碑、删除后可重建 | `backend/test_ledger_catalog.py::CatalogCrudTests` |
+| 删除迁移到 `TRANSFER` 时拒绝退款关联交易（与编辑/同步路径同一约束） | `backend/test_ledger_catalog.py::CatalogCrudTests::test_delete_to_transfer_rejects_refund_linked_transactions` |
 | 商户规则 增 → 列 → 改 → 删 → 再列 | `backend/test_mcp_protocol.py::test_merchant_rules_list_update_delete` |
 | 工具计数 30（11 只读 / 19 写入）与注解一致 | `test_list_is_stable_and_every_tool_is_scoped`、`test_tool_annotations_match_read_write_scopes` |
 | 隐藏分类默认不出现、`include_hidden=true` 时出现 | `test_bookkeeping_context_reports_categories_scope_and_month` |

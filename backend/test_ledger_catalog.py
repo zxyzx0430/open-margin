@@ -797,5 +797,65 @@ class CatalogCrudTests(unittest.TestCase):
             self.assertEqual(count, 1)
 
 
+    def test_delete_to_transfer_rejects_refund_linked_transactions(self):
+        """Category deletion must not bypass the refund/transfer guard.
+
+        prepare_edit and sync_v2.push require unlinking a refund before a
+        transaction is reclassified as TRANSFER; reassignment into TRANSFER
+        has to enforce the same rule, while normal targets stay allowed.
+        """
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.create_category(db, "咖啡")
+
+            def add_transaction(event_id, category, review_status="confirmed"):
+                return db.execute(
+                    """INSERT INTO transactions
+                       (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                        category,merchant,review_status)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (event_id, 1791756000000, 1000, "CNY", "EXPENSE",
+                     "MANUAL", category, "synthetic cafe", review_status),
+                ).lastrowid
+
+            original = add_transaction("test:catalog-crud:refund:original", "咖啡")
+            refund = add_transaction(
+                "test:catalog-crud:refund:refund", "OTHER", "refund")
+            db.execute(
+                """INSERT INTO refund_links(refund_tx_id,original_tx_id,amount_cents)
+                   VALUES(?,?,?)""",
+                (refund, original, 300),
+            )
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "refund"):
+                ledger_catalog.delete_category(db, "咖啡", "TRANSFER")
+            self.assertEqual(
+                db.execute("SELECT category FROM transactions WHERE id=?",
+                           (original,)).fetchone()[0],
+                "咖啡",
+            )
+            self.assertIsNotNone(ledger_catalog.find_category(db, "咖啡"))
+
+            # A normal target is still allowed with the refund link in place.
+            moved = ledger_catalog.delete_category(db, "咖啡", "OTHER")
+            self.assertEqual(moved["reassigned_transactions"], 1)
+            self.assertEqual(
+                db.execute("SELECT category FROM transactions WHERE id=?",
+                           (original,)).fetchone()[0],
+                "OTHER",
+            )
+
+            # Without a refund link, TRANSFER remains a legal target, matching
+            # the editor's rule for ordinary transactions.
+            ledger_catalog.create_category(db, "咖啡")
+            plain = add_transaction("test:catalog-crud:plain", "咖啡")
+            moved_to_transfer = ledger_catalog.delete_category(db, "咖啡", "TRANSFER")
+            self.assertEqual(moved_to_transfer["reassigned_transactions"], 1)
+            self.assertEqual(
+                db.execute("SELECT category FROM transactions WHERE id=?",
+                           (plain,)).fetchone()[0],
+                "TRANSFER",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

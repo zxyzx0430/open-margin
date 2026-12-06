@@ -430,6 +430,21 @@ def delete_category(
         raise CatalogError("cannot reassign to the category being deleted")
     if target["is_hidden"]:
         raise CatalogError("reassignment target category is hidden")
+    if target["id"] == "TRANSFER":
+        # prepare_edit and sync_v2.push both refuse to turn a refund-linked
+        # transaction into a transfer until the refund is unlinked; deleting a
+        # category must not bypass that invariant.
+        linked = db.execute(
+            """SELECT 1 FROM refund_links
+               WHERE original_tx_id IN (SELECT id FROM transactions WHERE category=?)
+                  OR refund_tx_id IN (SELECT id FROM transactions WHERE category=?)
+               LIMIT 1""",
+            (row["id"], row["id"]),
+        ).fetchone()
+        if linked is not None:
+            raise CatalogError(
+                "unlink refunds before reclassifying transactions as a transfer"
+            )
     transactions = db.execute(
         "UPDATE transactions SET category=? WHERE category=?",
         (target["id"], row["id"]),

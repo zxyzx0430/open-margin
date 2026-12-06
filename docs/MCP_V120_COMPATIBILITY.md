@@ -85,7 +85,7 @@
 
 - `create_category(name, parent_id=None)`：创建自定义分类；`parent_id` 指向现有的、未隐藏的一级分类，否则按两级约束拒绝。分类名同时是稳定键，不能与现有分类的键或名称重复，也不能占用内置键。
 - `rename_category(category, new_name)`：只改自定义分类的显示名，**稳定键不变**（历史交易的 `transactions.category`、商户规则和同步日志都存键）；内置分类不能改名。
-- `delete_category(category, reassign_to="OTHER", confirm=false)`：仅自定义分类；必须显式传 `confirm=true`。有子分类时拒绝，需先移动或删除子分类。该分类引用的交易、拆分明细和商户规则先迁移到 `reassign_to`（默认「其他」），再把分类行写 `deleted_at_ms` 墓碑，与 App 删除分类时的「转移并删除」一致；内置分类不能删除，改用隐藏。
+- `delete_category(category, reassign_to="OTHER", confirm=false)`：仅自定义分类；必须显式传 `confirm=true`。有子分类时拒绝，需先移动或删除子分类。该分类引用的交易、拆分明细和商户规则先迁移到 `reassign_to`（默认「其他」），再把分类行写 `deleted_at_ms` 墓碑，与 App 删除分类时的「转移并删除」一致；内置分类不能删除，改用隐藏。若受影响交易存在退款关联，则拒绝迁移到 `TRANSFER`，与编辑/同步路径「先解绑退款再改为转账」的既有约束一致；迁移到普通分类不受影响。
 - `hide_category(category)`：写 `is_hidden=1`，从可用清单移除但保留全部历史；内置分类不能删除，隐藏是它们的主要移除路径，自定义分类也可临时隐藏。有子分类时要求先移动或删除子分类。`OTHER` / `TRANSFER` 是保底分类，不能隐藏。隐藏后不出现在 `get_bookkeeping_context` 的默认可用清单里，历史交易仍保留分类键并按名称显示。
 - `restore_category(category)`：清除 `is_hidden`，把隐藏分类恢复到可用清单；重复调用返回 `already_available=true`。
 
