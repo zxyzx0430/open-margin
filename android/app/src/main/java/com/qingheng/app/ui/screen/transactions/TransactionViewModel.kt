@@ -1,5 +1,6 @@
 package com.qingheng.app.ui.screen.transactions
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
@@ -7,6 +8,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qingheng.app.data.budget.BudgetMonth
+import com.qingheng.app.data.category.CategoryCatalog
+import com.qingheng.app.data.category.CategoryHierarchy
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.local.dao.TransactionDao
@@ -20,10 +23,12 @@ import com.qingheng.app.data.settings.SettingsPreferences
 import com.qingheng.app.ui.screen.stats.AccountNormalization
 import com.qingheng.app.ui.screen.transactions.DuplicateCandidate as SaveCandidate
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -62,14 +67,14 @@ internal object LedgerFilter {
         transaction: TransactionEntity,
         query: String,
         type: TransactionType?,
-        category: TransactionCategory?,
+        categoryKeys: Set<String>?,
         startMs: Long?,
         endMs: Long?,
         account: String? = null,
         merchantQuery: String? = null,
     ): Boolean {
         if (type != null && transaction.type != type.name) return false
-        if (category != null && transaction.category != category.name) return false
+        if (categoryKeys != null && transaction.category !in categoryKeys) return false
         if (!AccountNormalization.matchesFilter(transaction, account)) return false
         if (!matchesMerchant(transaction, merchantQuery)) return false
         if (startMs != null && transaction.timestamp < startMs) return false
@@ -97,14 +102,14 @@ internal object LedgerFilter {
         transaction: TransactionEntity,
         query: String,
         type: TransactionType?,
-        category: TransactionCategory?,
+        categoryKeys: Set<String>?,
         startMs: Long?,
         endMs: Long?,
         account: String? = null,
         merchantQuery: String? = null,
     ): Boolean {
         if (type != null && transaction.type != type.name) return false
-        if (category != null && transaction.category != category.name) return false
+        if (categoryKeys != null && transaction.category !in categoryKeys) return false
         if (!AccountNormalization.matchesFilter(transaction, account)) return false
         if (!matchesMerchant(transaction, merchantQuery)) return false
         if (startMs != null && transaction.timestamp < startMs) return false
@@ -139,7 +144,11 @@ class TransactionViewModel @Inject constructor(
     private val repository: TransactionRepository,
     private val dao: TransactionDao,
     private val settings: SettingsPreferences,
+    @ApplicationContext appContext: Context,
 ) : ViewModel() {
+
+    /** Catalog hierarchy: a parent filter has to reach the same children the stats donut shows. */
+    private val catalogCategories = CategoryCatalog.get(appContext).categories
 
     data class DuplicateCandidate(
         val candidate: TransactionEntity,
@@ -154,7 +163,10 @@ class TransactionViewModel @Inject constructor(
 
     private data class FilterState(
         val type: TransactionType?,
-        val category: TransactionCategory?,
+        /** Selected catalog key (parent or child), kept for the filter chip label. */
+        val category: String?,
+        /** Exact keys matched by [category]; a parent expands to its children. */
+        val categoryKeys: Set<String>?,
         val account: String?,
         val period: PeriodState,
         val merchant: String?,
@@ -174,8 +186,8 @@ class TransactionViewModel @Inject constructor(
     private val _typeFilter = MutableStateFlow<TransactionType?>(null)
     val typeFilter: StateFlow<TransactionType?> = _typeFilter
 
-    private val _categoryFilter = MutableStateFlow<TransactionCategory?>(null)
-    val categoryFilter: StateFlow<TransactionCategory?> = _categoryFilter
+    private val _categoryFilter = MutableStateFlow<String?>(null)
+    val categoryFilter: StateFlow<String?> = _categoryFilter
 
     private val _accountFilter = MutableStateFlow<String?>(null)
     val accountFilter: StateFlow<String?> = _accountFilter
@@ -206,13 +218,24 @@ class TransactionViewModel @Inject constructor(
             PeriodState(LedgerTimeFilter.ALL, BudgetMonth.currentKey(), Calendar.getInstance().get(Calendar.YEAR)),
         )
 
+    /**
+     * Selected catalog key plus the exact keys to match. Combining with the
+     * catalog here (not only at selection time) keeps an active parent filter
+     * correct when the user adds/moves a child in the category manager.
+     */
+    private val categorySelection: Flow<Pair<String?, Set<String>?>> =
+        combine(_categoryFilter, catalogCategories) { selected, categories ->
+            selected to CategoryHierarchy.filterKeysFor(categories, selected)
+        }.distinctUntilChanged()
+
     private val filterState: StateFlow<FilterState> = combine(
-        _typeFilter, _categoryFilter, _accountFilter, _merchantFilter,
+        _typeFilter, categorySelection, _accountFilter, _merchantFilter,
         combine(periodState, _dateRangeFilter) { period, dateRange -> period to dateRange },
     ) { type, category, account, merchant, periodAndDateRange ->
         FilterState(
             type,
-            category,
+            category.first,
+            category.second,
             account,
             periodAndDateRange.first,
             merchant,
@@ -224,6 +247,7 @@ class TransactionViewModel @Inject constructor(
         FilterState(
             type = null,
             category = null,
+            categoryKeys = null,
             account = null,
             period = PeriodState(LedgerTimeFilter.ALL, BudgetMonth.currentKey(), Calendar.getInstance().get(Calendar.YEAR)),
             merchant = null,
@@ -274,7 +298,7 @@ class TransactionViewModel @Inject constructor(
                 val spec = ledgerQuerySpec(
                     searchQuery = query,
                     type = filters.type,
-                    category = filters.category,
+                    categoryKeys = filters.categoryKeys,
                     merchantQuery = filters.merchant,
                     periodRange = periodRange(filters.period),
                     dateRange = filters.dateRange,
@@ -282,7 +306,9 @@ class TransactionViewModel @Inject constructor(
                 dao.observeFiltered(
                     query = spec.query,
                     type = spec.type,
-                    category = spec.category,
+                    // Room needs a non-empty list even when the dimension is off.
+                    categories = spec.categories.ifEmpty { listOf("") },
+                    filterByCategory = if (spec.categories.isEmpty()) 0 else 1,
                     merchantQuery = spec.merchantQuery,
                     startMs = spec.startMs,
                     endMs = spec.endMs,
@@ -297,7 +323,7 @@ class TransactionViewModel @Inject constructor(
                                 it,
                                 query,
                                 filters.type,
-                                filters.category,
+                                filters.categoryKeys,
                                 spec.startMs,
                                 spec.endMs,
                                 filters.account,
@@ -409,8 +435,8 @@ class TransactionViewModel @Inject constructor(
         _typeFilter.value = type
     }
 
-    fun setCategoryFilter(category: TransactionCategory?) {
-        _categoryFilter.value = category
+    fun setCategoryFilter(categoryKey: String?) {
+        _categoryFilter.value = categoryKey
     }
 
     fun setAccountFilter(account: String?) {
@@ -448,11 +474,11 @@ class TransactionViewModel @Inject constructor(
         _typeFilter.value = type
     }
 
-    fun selectCategoryFilterOnly(category: TransactionCategory) {
+    fun selectCategoryFilterOnly(categoryKey: String) {
         _typeFilter.value = null
         _accountFilter.value = null
         _timeFilter.value = LedgerTimeFilter.ALL
-        _categoryFilter.value = category
+        _categoryFilter.value = categoryKey
     }
 
     fun setMonth(year: Int, month: Int) {
@@ -507,7 +533,10 @@ class TransactionViewModel @Inject constructor(
             transaction = transaction,
             query = _searchQuery.value,
             type = _typeFilter.value,
-            category = _categoryFilter.value,
+            categoryKeys = CategoryHierarchy.filterKeysFor(
+                catalogCategories.value,
+                _categoryFilter.value,
+            ),
             startMs = range.first,
             endMs = range.second,
             account = _accountFilter.value,
@@ -820,7 +849,8 @@ internal data class LedgerUiState(
 internal data class LedgerFilterUiState(
     val query: String = "",
     val type: TransactionType? = null,
-    val category: TransactionCategory? = null,
+    /** Selected catalog key; a parent key means the whole branch is matched. */
+    val category: String? = null,
     val account: String? = null,
     val merchant: String? = null,
     val dateRange: LedgerDateRange? = null,

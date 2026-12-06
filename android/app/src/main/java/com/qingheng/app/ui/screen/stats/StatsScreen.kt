@@ -47,6 +47,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
@@ -73,6 +74,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,6 +99,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,6 +111,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.qingheng.app.data.budget.BudgetMonth
 import com.qingheng.app.data.budget.MonthComparison
+import com.qingheng.app.data.category.CategoryCatalog
+import com.qingheng.app.data.category.CategoryHierarchy
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
@@ -119,6 +124,7 @@ import com.qingheng.app.ui.components.AnimatedPercentText
 import com.qingheng.app.ui.components.AnimatedTrendBadge
 import com.qingheng.app.ui.components.AutoSizeAmountText
 import com.qingheng.app.ui.components.CategoryIcon
+import com.qingheng.app.ui.components.categoryDisplayName
 import com.qingheng.app.ui.components.MonthPickerDialog
 import com.qingheng.app.ui.components.SectionHeader
 import com.qingheng.app.ui.components.formatCny
@@ -277,14 +283,14 @@ fun StatsScreen(
 
     var showMonthPicker by remember { mutableStateOf(false) }
     var showDayPicker by remember { mutableStateOf(false) }
-    var selectedCategory by remember { mutableStateOf<TransactionCategory?>(null) }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
     var selectedTrendDay by remember(selectedMonth, viewingType, period) { mutableStateOf<Int?>(null) }
     var accountsExpanded by remember(selectedMonth, selectedYear, selectedDate, viewingType, period) {
         mutableStateOf(false)
     }
 
     fun ledgerDrilldown(
-        category: TransactionCategory? = null,
+        category: String? = null,
         day: Int? = null,
         account: String? = null,
     ): StatsLedgerDrilldown {
@@ -391,6 +397,7 @@ fun StatsScreen(
                                         stats = stats,
                                         totalCents = totalCents,
                                         type = viewingType,
+                                        transactions = periodTransactions,
                                         onCategoryClick = { selectedCategory = it },
                                     )
                                     if (isAccountMostlyUncategorized) {
@@ -545,7 +552,7 @@ fun StatsScreen(
 
     selectedCategory?.let { category ->
         CategoryDetailDialog(
-            category = category,
+            categoryKey = category,
             month = selectedMonth,
             period = period,
             year = selectedYear,
@@ -554,7 +561,7 @@ fun StatsScreen(
             transactions = periodTransactions,
             onDismiss = { selectedCategory = null },
             onOpenLedger = { onOpenLedger(ledgerDrilldown(category = category)) },
-            onOpenOtherCleanup = if (category == TransactionCategory.OTHER) {
+            onOpenOtherCleanup = if (category == TransactionCategory.OTHER.name) {
                 {
                     onOpenOtherCleanup()
                     selectedCategory = null
@@ -1903,45 +1910,151 @@ private fun ComparisonValue(comparison: MonthComparison, type: TransactionType) 
     )
 }
 
+/**
+ * 分类环图卡片：默认按父分类聚合；点有子分类的父分类下钻到子分类，
+ * 并提供明确的返回父层入口。子层里父分类自己直接记账的部分单独列为
+ * 「未细分」，保证各段之和仍等于父分类总额，不会留下无解释的空洞。
+ */
 @Composable
 private fun CategoryDonutCard(
     stats: List<CategoryStat>,
     totalCents: Long,
     type: TransactionType,
-    onCategoryClick: (TransactionCategory) -> Unit,
+    transactions: List<TransactionEntity>,
+    onCategoryClick: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val catalog = remember(context) { CategoryCatalog.get(context) }
+    val allCategories by catalog.categories.collectAsState()
+    val activeCategories = remember(allCategories) { allCategories.filter { !it.isDeleted } }
+    // null = 父层；否则是正在下钻查看的父分类 key。
+    var drilldownParentKey by remember(stats, totalCents, type) { mutableStateOf<String?>(null) }
+    val drilldownParent = drilldownParentKey?.let { key ->
+        activeCategories.firstOrNull { it.id == key && it.parentId == null }
+    }
+    LaunchedEffect(stats, drilldownParentKey) {
+        if (drilldownParentKey != null && stats.none { it.categoryKey == drilldownParentKey }) {
+            drilldownParentKey = null
+        }
+    }
+    val childStats = remember(transactions, type, drilldownParent, activeCategories) {
+        drilldownParent?.let { parent ->
+            StatsAggregation.subdivisionStats(
+                transactions = transactions,
+                type = type,
+                parentKey = parent.id,
+                childKeys = CategoryHierarchy.childrenOf(activeCategories, parent.id).map { it.id },
+            )
+        }.orEmpty()
+    }
+    val visibleStats = if (drilldownParent != null) childStats else stats
+    val visibleTotal = if (drilldownParent != null) {
+        stats.firstOrNull { it.categoryKey == drilldownParent.id }?.totalCents
+            ?: childStats.sumOf { it.totalCents }
+    } else {
+        totalCents
+    }
     // 环图与图例共用同一个选中分类：点扇区高亮、点图例行去账单，两者互不抢状态。
-    var selectedCategory by remember(stats) { mutableStateOf<TransactionCategory?>(null) }
-    // 分类明细已经合并进图例，所以图例一次性展示全部，不再折叠。
-    val visibleStats = stats
+    var selectedCategory by remember(drilldownParentKey, stats) { mutableStateOf<String?>(null) }
     val (revealModifier, revealed) = rememberViewportReveal()
     WalletCardSurface(modifier = Modifier.fillMaxWidth().then(revealModifier)) {
         Column(
             modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SectionHeader(tr("分类占比"))
+            if (drilldownParent != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IconButton(onClick = { drilldownParentKey = null }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = tr("返回全部分类"),
+                            tint = QingPrimaryDeep,
+                        )
+                    }
+                    Text(
+                        text = "${tr(drilldownParent.name)} · ${tr("子分类")}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TextButton(onClick = { drilldownParentKey = null }) {
+                        Text(tr("返回"))
+                    }
+                }
+            } else {
+                SectionHeader(tr("分类占比"))
+            }
             CategoryPieChart(
-                stats = stats,
-                totalCents = totalCents,
-                centerLabel = if (type == TransactionType.INCOME) tr("总收入") else tr("总支出"),
+                stats = visibleStats,
+                totalCents = visibleTotal,
+                centerLabel = if (drilldownParent != null) {
+                    "${tr(drilldownParent.name)} · ${tr("子分类")}"
+                } else if (type == TransactionType.INCOME) {
+                    tr("总收入")
+                } else {
+                    tr("总支出")
+                },
                 // 环外不再有引线与标签，高度按圆环本体给：短边一半减去留白就是半径。
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(200.dp),
                 selectedCategory = selectedCategory,
-                onSliceClick = { selectedCategory = it },
+                onSliceClick = { clicked ->
+                    // 只有父层才有「点父下钻」；子层的点击保持原来的选中/取消行为。
+                    if (drilldownParent == null && clicked != null &&
+                        CategoryHierarchy.hasChildren(activeCategories, clicked)
+                    ) {
+                        selectedCategory = null
+                        drilldownParentKey = clicked
+                    } else {
+                        selectedCategory = clicked
+                    }
+                },
             )
+            if (drilldownParent != null && visibleStats.isEmpty()) {
+                Text(
+                    text = tr("这个父分类下暂无账目。"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = QingTextSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // 级联而不是齐滚：20 行金额同时跳数字像老虎机，逐行错开 60ms
                 // 才读得出「从多到少」的顺序。
                 visibleStats.forEachIndexed { index, stat ->
+                    val isDirectBucket = drilldownParent != null &&
+                        stat.categoryKey == drilldownParent.id
+                    val drillable = drilldownParent == null &&
+                        CategoryHierarchy.hasChildren(activeCategories, stat.categoryKey)
                     CategoryLegendRow(
                         stat = stat,
-                        selected = stat.category == selectedCategory,
+                        selected = stat.categoryKey == selectedCategory,
                         revealed = revealed,
                         index = index,
-                        onClick = { onCategoryClick(stat.category) },
+                        label = if (isDirectBucket) {
+                            tr("「%s」未细分").format(tr(drilldownParent.name))
+                        } else {
+                            null
+                        },
+                        showsDrilldown = drillable,
+                        onClick = {
+                            when {
+                                drillable -> {
+                                    selectedCategory = null
+                                    drilldownParentKey = stat.categoryKey
+                                }
+                                else -> onCategoryClick(stat.categoryKey)
+                            }
+                        },
                     )
                 }
             }
@@ -1972,6 +2085,8 @@ private fun CategoryLegendRow(
     onClick: () -> Unit,
     revealed: Boolean = true,
     index: Int = 0,
+    label: String? = null,
+    showsDrilldown: Boolean = false,
 ) {
     Row(
         modifier = Modifier
@@ -1988,10 +2103,10 @@ private fun CategoryLegendRow(
             modifier = Modifier
                 .size(8.dp)
                 .clip(RoundedCornerShape(50))
-                .background(categoryColor(stat.category)),
+                .background(categoryColor(stat.categoryKey)),
         )
         Text(
-            text = tr(stat.category.displayName),
+            text = label ?: tr(categoryDisplayName(stat.categoryKey)),
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f),
             maxLines = 1,
@@ -2026,6 +2141,14 @@ private fun CategoryLegendRow(
                 fontWeight = FontWeight.SemiBold,
                 startDelayMillis = StatsAmountStartDelayMs +
                     QingMotionTokens.staggerDelayMillis(index).toLong(),
+            )
+        }
+        if (showsDrilldown) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowRight,
+                contentDescription = tr("查看子分类"),
+                tint = QingTextSecondary,
+                modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -2301,7 +2424,7 @@ private fun EmptyStatsCard(
 
 @Composable
 private fun CategoryDetailDialog(
-    category: TransactionCategory,
+    categoryKey: String,
     month: String,
     period: StatsPeriod,
     year: Int,
@@ -2313,11 +2436,11 @@ private fun CategoryDetailDialog(
     onOpenOtherCleanup: (() -> Unit)? = null,
     onOpenTransaction: (Long) -> Unit,
 ) {
-    val rows = remember(transactions, category, type) {
+    val rows = remember(transactions, categoryKey, type) {
         transactions
             .filter {
                 it.type == type.name &&
-                    it.category == category.name &&
+                    it.category == categoryKey &&
                     it.currency == "CNY" &&
                     it.duplicateOfId == null &&
                     it.remoteReviewStatus !in setOf(
@@ -2349,14 +2472,14 @@ private fun CategoryDetailDialog(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CategoryIcon(category = category, size = 40.dp)
+                    CategoryIcon(categoryKey = categoryKey, size = 40.dp)
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .padding(start = 10.dp),
                     ) {
                         Text(
-                            text = tr(category.displayName),
+                            text = tr(categoryDisplayName(categoryKey)),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -2569,10 +2692,6 @@ private fun DayDetailDialog(
                         contentPadding = PaddingValues(bottom = 48.dp),
                     ) {
                         items(rows, key = { it.id }) { transaction ->
-                            val category = remember(transaction.category) {
-                                runCatching { TransactionCategory.valueOf(transaction.category) }
-                                    .getOrDefault(TransactionCategory.OTHER)
-                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2586,7 +2705,7 @@ private fun DayDetailDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                CategoryIcon(category = category, size = 32.dp)
+                                CategoryIcon(categoryKey = transaction.category, size = 32.dp)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = transaction.merchant.ifBlank { tr("未知商户") },
@@ -2595,7 +2714,7 @@ private fun DayDetailDialog(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     val sub = listOfNotNull(
-                                        tr(category.displayName),
+                                        tr(categoryDisplayName(transaction.category)),
                                         SimpleDateFormat("HH:mm", Locale.CHINA)
                                             .format(Date(transaction.timestamp)),
                                         transaction.note.takeIf { it.isNotBlank() },

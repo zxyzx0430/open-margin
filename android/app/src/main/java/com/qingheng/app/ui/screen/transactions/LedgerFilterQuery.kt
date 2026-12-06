@@ -1,6 +1,5 @@
 package com.qingheng.app.ui.screen.transactions
 
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionType
 import java.util.TimeZone
 
@@ -12,7 +11,12 @@ import java.util.TimeZone
 internal data class LedgerQuerySpec(
     val query: String,
     val type: String?,
-    val category: String?,
+    /**
+     * Accepted category keys. A parent selection expands to the parent plus
+     * its children in the ViewModel, so this is a set rather than one enum.
+     * Empty means the category dimension is not filtered.
+     */
+    val categories: List<String>,
     /** Already LIKE-escaped; see [escapeLikePattern]. */
     val merchantQuery: String,
     val startMs: Long?,
@@ -20,7 +24,7 @@ internal data class LedgerQuerySpec(
 ) {
     /** True when no dimension constrains the list: the full ledger is shown. */
     val isUnfiltered: Boolean
-        get() = query.isBlank() && type == null && category == null &&
+        get() = query.isBlank() && type == null && categories.isEmpty() &&
             merchantQuery.isBlank() && startMs == null && endMs == null
 }
 
@@ -39,7 +43,7 @@ internal data class LedgerQuerySpec(
 internal fun ledgerQuerySpec(
     searchQuery: String,
     type: TransactionType?,
-    category: TransactionCategory?,
+    categoryKeys: Set<String>?,
     merchantQuery: String?,
     periodRange: Pair<Long, Long>?,
     dateRange: LedgerDateRange?,
@@ -53,7 +57,8 @@ internal fun ledgerQuerySpec(
     return LedgerQuerySpec(
         query = if (amountQuery != null) "" else searchQuery,
         type = type?.name,
-        category = category?.name,
+        // Sorted so the SQL binding and any test assertion are deterministic.
+        categories = categoryKeys?.sorted().orEmpty(),
         merchantQuery = escapeLikePattern(merchantQuery?.trim().orEmpty()),
         startMs = range.first,
         endMs = range.second,

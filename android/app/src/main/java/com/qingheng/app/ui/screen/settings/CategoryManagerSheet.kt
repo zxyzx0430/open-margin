@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,8 +28,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,8 +62,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.qingheng.app.data.budget.BudgetPreferences
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryDefinition
+import com.qingheng.app.data.category.CategoryHierarchy
 import com.qingheng.app.data.category.CategoryPresets
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.i18n.tr
@@ -71,9 +77,22 @@ import com.qingheng.app.ui.theme.QingOutline
 import com.qingheng.app.ui.theme.QingPrimary
 import com.qingheng.app.ui.theme.QingPrimaryContainer
 import com.qingheng.app.ui.theme.QingSurface
+import com.qingheng.app.ui.theme.QingSurfaceVariant
 import com.qingheng.app.ui.theme.QingText
 import com.qingheng.app.ui.theme.QingTextSecondary
 import kotlinx.coroutines.launch
+
+/** One visual row in the two-level manager list. */
+private data class CategoryManagerRow(
+    val category: CategoryDefinition,
+    val depth: Int,
+    val childCount: Int,
+    val expanded: Boolean = false,
+    /** Display name of the child's parent, when [depth] is 1. */
+    val parentName: String? = null,
+    /** Rendered under an expanded parent that has no children yet. */
+    val isPlaceholder: Boolean = false,
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -85,6 +104,9 @@ fun CategoryManagerSheet(
 ) {
     val context = LocalContext.current
     val catalog = remember(context) { CategoryCatalog.get(context) }
+    // Category budgets are stored by key across months; a rename/delete has to
+    // carry or clear them or the UI would silently lose a visible budget.
+    val budgetPreferences = remember(context) { BudgetPreferences(context.applicationContext) }
     val allCategories by catalog.categories.collectAsState()
     val activeCategories = remember(allCategories) { allCategories.filter { !it.isDeleted } }
     val deletedBuiltIns = remember(allCategories) { allCategories.filter { it.isBuiltIn && it.isDeleted } }
@@ -93,10 +115,63 @@ fun CategoryManagerSheet(
 
     var editorTarget by remember { mutableStateOf<CategoryDefinition?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var createParentId by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<Pair<CategoryDefinition, Int>?>(null) }
     var targetReassignId by remember { mutableStateOf(TransactionCategory.OTHER.name) }
     var busy by remember { mutableStateOf(false) }
     var operationError by remember { mutableStateOf<String?>(null) }
+    // 默认展开所有已有子分类的父分类：层级是管理页的主角，不该藏在一次点击后面。
+    var expandedParents by remember(activeCategories) {
+        mutableStateOf(
+            activeCategories
+                .filter { parent -> activeCategories.any { it.parentId == parent.id } }
+                .map { it.id }
+                .toSet(),
+        )
+    }
+    val managerRows = remember(activeCategories, expandedParents) {
+        buildList {
+            CategoryHierarchy.topLevel(activeCategories).forEach { parent ->
+                val children = CategoryHierarchy.childrenOf(activeCategories, parent.id)
+                add(
+                    CategoryManagerRow(
+                        category = parent,
+                        depth = 0,
+                        childCount = children.size,
+                        expanded = parent.id in expandedParents,
+                    ),
+                )
+                if (parent.id in expandedParents) {
+                    if (children.isEmpty()) {
+                        add(
+                            CategoryManagerRow(
+                                category = parent,
+                                depth = 1,
+                                childCount = 0,
+                                isPlaceholder = true,
+                            ),
+                        )
+                    } else {
+                        children.forEach { child ->
+                            add(
+                                CategoryManagerRow(
+                                    category = child,
+                                    depth = 1,
+                                    childCount = 0,
+                                    parentName = parent.name,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun openCreate(parentId: String?) {
+        createParentId = parentId
+        showCreateDialog = true
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -122,7 +197,7 @@ fun CategoryManagerSheet(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = tr("可新建自定义分类，或删除不需要的分类（「其他」和「转账」保底保留）"),
+                        text = tr("两级分类：父分类下可再分子分类；账单可以只记在父分类。「其他」和「转账」保底保留。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -133,7 +208,7 @@ fun CategoryManagerSheet(
             }
 
             Button(
-                onClick = { showCreateDialog = true },
+                onClick = { openCreate(null) },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = QingPrimary),
@@ -146,93 +221,55 @@ fun CategoryManagerSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp),
+                    .heightIn(max = 460.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(activeCategories, key = { it.id }) { cat ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = QingSurface,
-                        border = BorderStroke(1.dp, QingOutline.copy(alpha = 0.65f)),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            CategoryIcon(categoryKey = cat.id, size = 36.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = tr(cat.name),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = when {
-                                        cat.isLocked -> tr("系统保底 · 不可删除")
-                                        cat.isBuiltIn -> tr("系统分类")
-                                        else -> tr("自定义分类")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = QingTextSecondary,
-                                )
-                            }
-                            if (cat.isLocked) {
-                                SoftBadge(text = tr("保底"), tone = StatusTone.NEUTRAL)
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = null,
-                                    tint = QingTextSecondary.copy(alpha = 0.5f),
-                                    modifier = Modifier.size(16.dp),
-                                )
+                items(managerRows, key = { row ->
+                    if (row.isPlaceholder) "placeholder:${row.category.id}" else row.category.id
+                }) { row ->
+                    if (row.isPlaceholder) {
+                        EmptyChildrenRow(onAdd = { openCreate(row.category.id) })
+                    } else {
+                        CategoryManagerRowItem(
+                            row = row,
+                            busy = busy,
+                            onToggleExpanded = {
+                                expandedParents = if (row.expanded) {
+                                    expandedParents - row.category.id
+                                } else {
+                                    expandedParents + row.category.id
+                                }
+                            },
+                            onAddChild = if (row.depth == 0) {
+                                { openCreate(row.category.id) }
                             } else {
-                                if (!cat.isBuiltIn) {
-                                    IconButton(
-                                        onClick = { editorTarget = cat },
-                                        enabled = !busy,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Edit,
-                                            contentDescription = tr("编辑"),
-                                            tint = QingTextSecondary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
+                                null
+                            },
+                            onEdit = { editorTarget = row.category },
+                            onDelete = {
+                                if (busy) return@CategoryManagerRowItem
+                                // 数据层也会拒绝，但在 UI 先拦住：删除流程会先转移账目，
+                                // 走到数据层才失败会留下「账已转、分类没删」的半成品。
+                                if (CategoryHierarchy.hasChildren(activeCategories, row.category.id)) {
+                                    operationError = tr("这个父分类下还有子分类，请先删除或移动子分类。")
+                                    return@CategoryManagerRowItem
+                                }
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        val count = countByCategory(row.category.id)
+                                        targetReassignId = TransactionCategory.OTHER.name
+                                        pendingDelete = row.category to count
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        operationError = tr(e.message ?: "Failed to count transactions")
+                                    } finally {
+                                        busy = false
                                     }
                                 }
-                                IconButton(
-                                    onClick = {
-                                        if (busy) return@IconButton
-                                        busy = true
-                                        scope.launch {
-                                            try {
-                                                val count = countByCategory(cat.id)
-                                                targetReassignId = TransactionCategory.OTHER.name
-                                                pendingDelete = cat to count
-                                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                                throw e
-                                            } catch (e: Exception) {
-                                                operationError = e.message ?: "Failed to count transactions"
-                                            } finally {
-                                                busy = false
-                                            }
-                                        }
-                                    },
-                                    enabled = !busy,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.DeleteOutline,
-                                        contentDescription = tr("删除"),
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
-                            }
-                        }
+                            },
+                        )
                     }
                 }
 
@@ -289,27 +326,54 @@ fun CategoryManagerSheet(
 
     if (showCreateDialog || editorTarget != null) {
         val editing = editorTarget
+        val parentOptions = activeCategories.filter {
+            it.parentId == null && it.id != editing?.id
+        }
         CategoryEditorDialog(
             initial = editing,
+            initialParentId = if (editing == null) createParentId else null,
+            parentOptions = parentOptions,
             onDismiss = {
                 showCreateDialog = false
+                createParentId = null
                 editorTarget = null
             },
-            onConfirm = { name, iconKey, colorArgb ->
+            onConfirm = { name, iconKey, colorArgb, parentId ->
                 if (editing == null) {
-                    catalog.addCustomCategory(name, iconKey, colorArgb).onSuccess { created ->
-                        showCreateDialog = false
-                        onCategoryCreated(created.id)
-                    }
+                    catalog.addCustomCategory(name, iconKey, colorArgb, parentId)
+                        .onSuccess { created ->
+                            showCreateDialog = false
+                            createParentId = null
+                            if (parentId != null) expandedParents = expandedParents + parentId
+                            onCategoryCreated(created.id)
+                        }
                 } else {
                     val oldId = editing.id
+                    val oldParentId = editing.parentId
+                    // 先调层级、再改名：改名可能因重名失败，此时把层级滚回原样，
+                    // 避免用户看到「名字没改，父分类却变了」。
+                    if (parentId != oldParentId) {
+                        val reparent = catalog.setCategoryParent(oldId, parentId)
+                        if (reparent.isFailure) {
+                            return@CategoryEditorDialog reparent
+                        }
+                    }
                     val result = catalog.updateCustomCategory(oldId, name, iconKey, colorArgb)
                     result.onSuccess { updated ->
                         editorTarget = null
                         if (oldId != updated.id) {
                             scope.launch {
                                 runCatching { reassignCategory(oldId, updated.id) }
+                                runCatching { budgetPreferences.renameCategory(oldId, updated.id) }
                             }
+                        }
+                        if (parentId != oldParentId) {
+                            expandedParents = parentId?.let { expandedParents + it } ?: expandedParents
+                        }
+                    }.onFailure {
+                        if (parentId != oldParentId) {
+                            // 尽力回滚；回滚失败也不掩盖真正的重名错误。
+                            catalog.setCategoryParent(oldId, oldParentId)
                         }
                     }
                     result
@@ -384,12 +448,16 @@ fun CategoryManagerSheet(
                             try {
                                 reassignCategory(cat.id, targetReassignId)
                                 catalog.deleteCategory(cat.id).getOrThrow()
+                                // Deleting the category also deletes its budget,
+                                // so a later category with the same name does not
+                                // inherit an invisible old amount.
+                                runCatching { budgetPreferences.removeCategory(cat.id) }
                                 pendingDelete = null
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
                             } catch (e: Exception) {
                                 pendingDelete = null
-                                operationError = e.message ?: "Failed to move transactions"
+                                operationError = tr(e.message ?: "Failed to move transactions")
                             } finally {
                                 busy = false
                             }
@@ -411,23 +479,163 @@ fun CategoryManagerSheet(
     }
 }
 
+@Composable
+private fun CategoryManagerRowItem(
+    row: CategoryManagerRow,
+    busy: Boolean,
+    onToggleExpanded: () -> Unit,
+    onAddChild: (() -> Unit)?,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val cat = row.category
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = if (row.depth > 0) 24.dp else 0.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = if (row.depth > 0) QingSurfaceVariant.copy(alpha = 0.35f) else QingSurface,
+        border = BorderStroke(1.dp, QingOutline.copy(alpha = 0.65f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (row.depth > 0) {
+                Icon(
+                    imageVector = Icons.Filled.SubdirectoryArrowRight,
+                    contentDescription = null,
+                    tint = QingTextSecondary.copy(alpha = 0.65f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            if (row.depth == 0 && row.childCount > 0) {
+                IconButton(onClick = onToggleExpanded) {
+                    Icon(
+                        imageVector = if (row.expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (row.expanded) tr("收起子分类") else tr("展开子分类"),
+                        tint = QingTextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            CategoryIcon(categoryKey = cat.id, size = if (row.depth > 0) 30.dp else 36.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = tr(cat.name),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = when {
+                        row.depth > 0 -> tr("子分类 · 归在「%s」下").format(
+                            tr(row.parentName.orEmpty()),
+                        )
+                        cat.isLocked -> tr("系统保底 · 不可删除")
+                        cat.isBuiltIn && row.childCount > 0 -> tr("系统分类 · %d 个子分类").format(row.childCount)
+                        cat.isBuiltIn -> tr("系统分类")
+                        row.childCount > 0 -> tr("自定义分类 · %d 个子分类").format(row.childCount)
+                        else -> tr("自定义分类")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = QingTextSecondary,
+                )
+            }
+            if (cat.isLocked) {
+                SoftBadge(text = tr("保底"), tone = StatusTone.NEUTRAL)
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = QingTextSecondary.copy(alpha = 0.5f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            if (onAddChild != null) {
+                IconButton(onClick = onAddChild, enabled = !busy) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = tr("添加子分类"),
+                        tint = QingPrimary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+            if (!cat.isLocked) {
+                if (!cat.isBuiltIn) {
+                    IconButton(onClick = onEdit, enabled = !busy) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = tr("编辑"),
+                            tint = QingTextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                IconButton(onClick = onDelete, enabled = !busy) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteOutline,
+                        contentDescription = tr("删除"),
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyChildrenRow(onAdd: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 48.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = tr("还没有子分类"),
+            style = MaterialTheme.typography.bodySmall,
+            color = QingTextSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onAdd) {
+            Text(tr("添加子分类"))
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CategoryEditorDialog(
     initial: CategoryDefinition?,
+    initialParentId: String?,
+    parentOptions: List<CategoryDefinition>,
     onDismiss: () -> Unit,
-    onConfirm: (String, String, Long) -> Result<CategoryDefinition>,
+    onConfirm: (String, String, Long, String?) -> Result<CategoryDefinition>,
 ) {
     var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
     var iconKey by remember(initial?.id) { mutableStateOf(initial?.iconKey ?: CategoryPresets.ICONS.first().key) }
     var colorArgb by remember(initial?.id) { mutableLongStateOf(initial?.colorArgb ?: CategoryPresets.COLORS.first()) }
+    var parentId by remember(initial?.id, initialParentId) {
+        mutableStateOf(initial?.parentId ?: initialParentId)
+    }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) tr("新建分类") else tr("编辑分类")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = {
@@ -439,6 +647,39 @@ private fun CategoryEditorDialog(
                     isError = error != null,
                     supportingText = error?.let { msg -> { Text(msg) } },
                     modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = tr("父分类"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = QingTextSecondary,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ParentChoiceChip(
+                        label = tr("顶级分类"),
+                        selected = parentId == null,
+                        onClick = {
+                            parentId = null
+                            error = null
+                        },
+                    )
+                    parentOptions.forEach { option ->
+                        ParentChoiceChip(
+                            label = tr(option.name),
+                            selected = parentId == option.id,
+                            onClick = {
+                                parentId = option.id
+                                error = null
+                            },
+                        )
+                    }
+                }
+                Text(
+                    text = tr("最多两级；已经有子分类的分类不能再移到别的分类下。"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = QingTextSecondary,
                 )
                 Text(
                     text = tr("选择图标"),
@@ -507,8 +748,10 @@ private fun CategoryEditorDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    onConfirm(name, iconKey, colorArgb).onFailure { failure ->
-                        error = failure.message ?: tr("保存失败")
+                    onConfirm(name, iconKey, colorArgb, parentId).onFailure { failure ->
+                        // 数据层的中文校验信息在这里翻成当前语言；未知信息原样显示，
+                        // 至少不会把真实原因吞掉。
+                        error = tr(failure.message ?: tr("保存失败"))
                     }
                 },
             ) {
@@ -521,4 +764,27 @@ private fun CategoryEditorDialog(
             }
         },
     )
+}
+
+@Composable
+private fun ParentChoiceChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (selected) QingPrimaryContainer else QingSurface,
+        border = BorderStroke(1.dp, if (selected) QingPrimary else QingOutline),
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) QingPrimary else QingText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }

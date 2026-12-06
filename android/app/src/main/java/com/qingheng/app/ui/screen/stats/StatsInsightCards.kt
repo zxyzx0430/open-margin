@@ -44,7 +44,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.ui.components.AnimatedAmountText
 import com.qingheng.app.ui.components.AutoSizeAmountText
@@ -514,7 +513,7 @@ private fun WaterfallRowItem(
     revealed: Boolean,
     reduceMotion: Boolean,
 ) {
-    val isRest = row.category == WATERFALL_REST_CATEGORY
+    val isRest = row.isRest
     val label = if (isRest) {
         // 「其余 N 类」：数据层把长尾并成一条，N 是被合并的分类数。
         // 这里必须说清 N，否则用户会以为剩下的钱只来自一个分类。

@@ -12,6 +12,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -141,7 +143,7 @@ private data class PendingSave(
 // "新建账单"底部面板
 // 所有数据从外部传入、所有事件通过回调传出；表单状态只在面板存活期间存在。
 // 顶部那句「一句话记账」只做预填（解析结果写进表单），保存仍然走 onConfirm。
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddTransactionDialog(
     onDismiss: () -> Unit,
@@ -483,14 +485,25 @@ fun AddTransactionDialog(
     val isExpense = selectedType == TransactionType.EXPENSE
     val accentColor = if (isExpense) QingExpense else QingIncome
     val activeIds = remember(activeCategories) { activeCategories.map { it.id }.toSet() }
-    val commonBase = remember(isExpense, activeIds, activeCategories) {
+    // 两级选择：第一行只放父分类；选中的父分类若有子分类，再在下面给一排
+    // 「可选细分」。选中父分类本身就是合法结果，不强制落到某个子分类。
+    val pickerState = remember(activeCategories, selectedCategory) {
+        buildCategoryPickerState(activeCategories, selectedCategory)
+    }
+    val selectedParent = pickerState.selectedParentKey?.let { key ->
+        activeCategories.firstOrNull { it.id == key }
+    }
+    val commonBase = remember(isExpense, pickerState.topLevel) {
         val preferred = (if (isExpense) COMMON_EXPENSE_CATEGORIES else COMMON_INCOME_CATEGORIES)
             .map { it.name }
-            .filter { it in activeIds }
-        (preferred + activeCategories.map { it.id }).distinct().take(4)
+            .filter { key -> pickerState.topLevel.any { it.id == key } }
+        (preferred + pickerState.topLevel.map { it.id }).distinct().take(4)
     }
-    val topCategoryIds = remember(commonBase, selectedCategory, activeIds) {
-        val current = if (selectedCategory in activeIds) selectedCategory else commonBase.firstOrNull() ?: TransactionCategory.OTHER.name
+    val topCategoryIds = remember(commonBase, pickerState.selectedParentKey, pickerState.topLevel) {
+        val current = pickerState.selectedParentKey
+            ?.takeIf { key -> pickerState.topLevel.any { it.id == key } }
+            ?: commonBase.firstOrNull()
+            ?: TransactionCategory.OTHER.name
         if (current in commonBase) {
             commonBase
         } else {
@@ -501,9 +514,9 @@ fun AddTransactionDialog(
         val byId = activeCategories.associateBy { it.id }
         topCategoryIds.mapNotNull { byId[it] }
     }
-    val extraCategories = remember(topCategoryIds, activeCategories) {
+    val extraCategories = remember(topCategoryIds, pickerState.topLevel) {
         val topSet = topCategoryIds.toSet()
-        activeCategories.filterNot { it.id in topSet }
+        pickerState.topLevel.filterNot { it.id in topSet }
     }
 
     EntryPanelLayout(
@@ -678,7 +691,7 @@ fun AddTransactionDialog(
                 },
             )
 
-            // 3. 常用分类图标条（4 个常用 +「更多」内联展开全部分类）
+            // 3. 常用分类图标条（4 个常用父分类 +「更多」内联展开全部父分类）
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -687,7 +700,7 @@ fun AddTransactionDialog(
                     topCategories.forEach { cat ->
                         CategoryTile(
                             category = cat,
-                            selected = selectedCategory == cat.id,
+                            selected = pickerState.selectedParentKey == cat.id,
                             onClick = {
                                 selectedCategory = cat.id
                                 categoryTouched = true
@@ -702,6 +715,41 @@ fun AddTransactionDialog(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                // 选中的父分类若有子分类：第二级是可选的，点父分类本身也能保存。
+                if (selectedParent != null && pickerState.childOptions.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = tr("细分（可选）"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = QingTextSecondary,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SubdivisionChip(
+                                label = tr("只记在「%s」").format(tr(selectedParent.name)),
+                                selected = selectedCategory == selectedParent.id,
+                                onClick = {
+                                    selectedCategory = selectedParent.id
+                                    categoryTouched = true
+                                    quickEntryPreview = quickEntryPreview?.copy(category = null)
+                                },
+                            )
+                            pickerState.childOptions.forEach { child ->
+                                SubdivisionChip(
+                                    label = tr(child.name),
+                                    selected = selectedCategory == child.id,
+                                    onClick = {
+                                        selectedCategory = child.id
+                                        categoryTouched = true
+                                        quickEntryPreview = quickEntryPreview?.copy(category = null)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
                 if (categoryMenuExpanded) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val gridItems: List<CategoryDefinition?> = extraCategories + listOf<CategoryDefinition?>(null)
@@ -714,7 +762,7 @@ fun AddTransactionDialog(
                                     if (item != null) {
                                         CategoryTile(
                                             category = item,
-                                            selected = selectedCategory == item.id,
+                                            selected = pickerState.selectedParentKey == item.id,
                                             onClick = {
                                                 selectedCategory = item.id
                                                 categoryTouched = true
@@ -1008,6 +1056,31 @@ private fun CategoryTile(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/** 两级选择里的子分类胶囊：可点选，也可点父分类那一枚回到「不细分」。 */
+@Composable
+private fun SubdivisionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (selected) QingPrimaryContainer else QingSurfaceVariant.copy(alpha = 0.45f),
+        border = if (selected) BorderStroke(1.2.dp, QingPrimary) else BorderStroke(1.dp, QingOutline.copy(alpha = 0.5f)),
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) QingPrimary else QingText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

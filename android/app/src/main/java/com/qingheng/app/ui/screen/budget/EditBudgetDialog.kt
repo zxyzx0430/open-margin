@@ -37,7 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.qingheng.app.data.local.entity.TransactionCategory
+import com.qingheng.app.data.category.CategoryDefinition
+import com.qingheng.app.ui.components.categoryDisplayName
 
 private const val MAX_CATEGORY_BUDGET_YUAN = 1_000_000.0
 
@@ -48,20 +49,21 @@ fun EditBudgetDialog(
     title: String,
     initialYuan: Double = 0.0,
     pickCategory: Boolean = false,
-    excludeCategories: Set<TransactionCategory> = emptySet(),
-    initialCategory: TransactionCategory? = null,
+    categoryOptions: List<CategoryDefinition> = emptyList(),
+    excludeCategoryKeys: Set<String> = emptySet(),
+    initialCategoryKey: String? = null,
     onDismiss: () -> Unit,
-    onConfirm: (category: TransactionCategory?, yuan: Double) -> Unit,
+    onConfirm: (categoryKey: String?, yuan: Double) -> Unit,
 ) {
     var amountText by remember {
         mutableStateOf(if (initialYuan > 0) "%.2f".format(initialYuan) else "")
     }
     var amountInputError by remember { mutableStateOf<String?>(null) }
-    var selectedCategory by remember { mutableStateOf(initialCategory) }
+    var selectedCategoryKey by remember { mutableStateOf(initialCategoryKey) }
     var menuExpanded by remember { mutableStateOf(false) }
 
     val amount = amountText.toDoubleOrNull()
-    val isCategoryBudget = pickCategory || initialCategory != null
+    val isCategoryBudget = pickCategory || initialCategoryKey != null
     val amountIsNegative = amountText.contains('-') || amountText.contains('−') ||
         (amount?.let { it < 0.0 } == true)
     val amountError = when {
@@ -74,16 +76,10 @@ fun EditBudgetDialog(
     }
     val amountValid = amountError == null && amount != null && amount.isFinite() && amount > 0.0 &&
         (!isCategoryBudget || amount <= MAX_CATEGORY_BUDGET_YUAN)
-    val categoryValid = !pickCategory || selectedCategory != null
+    val categoryValid = !pickCategory || selectedCategoryKey != null
 
-    val availableCategories = remember(excludeCategories) {
-        TransactionCategory.entries.filter {
-            it !in excludeCategories &&
-                it != TransactionCategory.SALARY &&
-                it != TransactionCategory.BONUS &&
-                it != TransactionCategory.GIFT &&
-                it != TransactionCategory.TRANSFER
-        }
+    val availableCategories = remember(categoryOptions, excludeCategoryKeys) {
+        categoryOptions.filter { it.id !in excludeCategoryKeys }
     }
 
     com.qingheng.app.ui.components.QingGestureSheet(onDismissRequest = onDismiss) {
@@ -124,9 +120,10 @@ fun EditBudgetDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = selectedCategory?.let { tr(it.displayName) } ?: tr("选择分类"),
+                                        text = selectedCategoryKey?.let { tr(categoryDisplayName(it)) }
+                                            ?: tr("选择分类"),
                                         style = MaterialTheme.typography.bodyLarge,
-                                        color = if (selectedCategory != null) {
+                                        color = if (selectedCategoryKey != null) {
                                             MaterialTheme.colorScheme.onSurface
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -146,14 +143,21 @@ fun EditBudgetDialog(
                             ) {
                                 availableCategories.forEach { cat ->
                                     DropdownMenuItem(
-                                        text = { Text(tr(cat.displayName)) },
+                                        text = { Text(tr(categoryDisplayName(cat.id))) },
                                         onClick = {
-                                            selectedCategory = cat
+                                            selectedCategoryKey = cat.id
                                             menuExpanded = false
                                         },
                                     )
                                 }
                             }
+                        }
+                        if (availableCategories.isEmpty()) {
+                            Text(
+                                text = tr("所有父分类都已设置预算"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -203,7 +207,7 @@ fun EditBudgetDialog(
                     Button(
                         onClick = {
                             if (amountValid && categoryValid) {
-                                amount?.let { onConfirm(selectedCategory, it) }
+                                amount?.let { onConfirm(selectedCategoryKey, it) }
                             }
                         },
                         enabled = amountValid && categoryValid,

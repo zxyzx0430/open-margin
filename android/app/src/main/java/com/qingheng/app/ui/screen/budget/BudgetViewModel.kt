@@ -1,5 +1,6 @@
 package com.qingheng.app.ui.screen.budget
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qingheng.app.data.budget.BudgetCalculations
@@ -7,12 +8,14 @@ import com.qingheng.app.data.budget.BudgetMonth
 import com.qingheng.app.data.budget.BudgetPreferences
 import com.qingheng.app.data.budget.BudgetSettings
 import com.qingheng.app.data.budget.BudgetSummary
-import com.qingheng.app.data.local.entity.TransactionCategory
+import com.qingheng.app.data.category.CategoryCatalog
+import com.qingheng.app.data.category.CategoryHierarchy
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.repository.TransactionRepository
 import com.qingheng.app.data.subscription.SubscriptionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,7 +34,11 @@ class BudgetViewModel @Inject constructor(
     private val budgetPrefs: BudgetPreferences,
     private val transactionRepository: TransactionRepository,
     private val subscriptionRepository: SubscriptionRepository,
+    @ApplicationContext appContext: Context,
 ) : ViewModel() {
+
+    /** Needed to roll child spending up to the parent that owns the budget row. */
+    private val catalogCategories = CategoryCatalog.get(appContext).categories
 
     val monthlyLockedSubscriptionCents: StateFlow<Long> = subscriptionRepository.observeActive()
         .map { subscriptionRepository.monthlyEquivalentTotalCnyCents() }
@@ -43,7 +50,11 @@ class BudgetViewModel @Inject constructor(
     data class MonthSnapshot(
         val month: String,
         val settings: BudgetSettings,
-        val expenseByCategory: Map<TransactionCategory, Long>,
+        /**
+         * Spending keyed by top-level category, so a child's rows are part of
+         * the parent's row and the parent budget covers the whole branch.
+         */
+        val expenseByCategory: Map<String, Long>,
         val summary: BudgetSummary,
     )
 
@@ -51,17 +62,23 @@ class BudgetViewModel @Inject constructor(
     // prevents rendering an old month's amounts under a new month title.
     val monthSnapshot: StateFlow<MonthSnapshot?> = _selectedMonth.flatMapLatest { month ->
         val (start, end) = BudgetMonth.range(month)
-        combine(budgetPrefs.observe(month), transactionRepository.observeBetween(start, end)) { settings, txs ->
-            val categories = txs.filter { it.countsAsBudgetExpense() }
-                .groupBy {
-                    runCatching { TransactionCategory.valueOf(it.category) }
-                        .getOrDefault(TransactionCategory.OTHER)
-                }.mapValues { (_, rows) -> rows.sumOf { it.amountCents } }
+        combine(
+            budgetPrefs.observe(month),
+            transactionRepository.observeBetween(start, end),
+            catalogCategories,
+        ) { settings, txs, catalog ->
+            val spendByCategory = txs.filter { it.countsAsBudgetExpense() }
+                .groupBy { CategoryHierarchy.topLevelKeyOf(catalog, it.category) }
+                .mapValues { (_, rows) -> rows.sumOf { it.amountCents } }
             MonthSnapshot(
                 month = month,
-                settings = settings,
-                expenseByCategory = categories,
-                summary = BudgetCalculations.summary(month, settings.monthlyTotalCents, categories.values.sum()),
+                // Any budget stored on a child (legacy/foreign data) is shown as
+                // part of its parent instead of as an independent child item.
+                settings = settings.copy(
+                    perCategory = CategoryHierarchy.foldBudgets(settings.perCategory, catalog),
+                ),
+                expenseByCategory = spendByCategory,
+                summary = BudgetCalculations.summary(month, settings.monthlyTotalCents, spendByCategory.values.sum()),
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -94,20 +111,31 @@ class BudgetViewModel @Inject constructor(
         }
     }
 
-    fun setCategoryBudget(category: TransactionCategory, yuan: Double) {
+    fun setCategoryBudget(categoryKey: String, yuan: Double) {
         val cents = validatedBudgetCents(yuan, MAX_CATEGORY_BUDGET_YUAN) ?: return
         viewModelScope.launch {
-            budgetPrefs.setCategoryBudget(
-                _selectedMonth.value,
-                category,
-                cents,
-            )
+            val month = _selectedMonth.value
+            clearChildBudgets(month, categoryKey)
+            budgetPrefs.setCategoryBudget(month, categoryKey, cents)
         }
     }
 
-    fun removeCategoryBudget(category: TransactionCategory) {
+    fun removeCategoryBudget(categoryKey: String) {
         viewModelScope.launch {
-            budgetPrefs.setCategoryBudget(_selectedMonth.value, category, 0L)
+            val month = _selectedMonth.value
+            clearChildBudgets(month, categoryKey)
+            budgetPrefs.setCategoryBudget(month, categoryKey, 0L)
+        }
+    }
+
+    /**
+     * A budget hangs on a parent only. If an older/foreign dataset stored a
+     * child budget, editing the parent replaces the folded total; leaving the
+     * child key around would fold it in again on the next read.
+     */
+    private suspend fun clearChildBudgets(month: String, parentKey: String) {
+        CategoryHierarchy.childrenOf(catalogCategories.value, parentKey).forEach { child ->
+            budgetPrefs.setCategoryBudget(month, child.id, 0L)
         }
     }
 

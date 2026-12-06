@@ -1,6 +1,7 @@
 package com.qingheng.app.ui.screen.stats
 
 import androidx.compose.ui.graphics.Color
+import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.local.entity.TransactionCategory
 
 /**
@@ -34,3 +35,15 @@ private val CATEGORY_FALLBACK_COLOR = Color(0xFF868E96)
 
 fun categoryColor(category: TransactionCategory): Color =
     CATEGORY_PALETTE[category] ?: CATEGORY_FALLBACK_COLOR
+
+/**
+ * Color by catalog key: a custom category uses its own stored color, a
+ * built-in falls back to the shared palette. The lookup goes through the
+ * catalog on every call, so renaming/recoloring a custom category is visible
+ * the next time the chart recomposes with its new key/stats.
+ */
+fun categoryColor(categoryKey: String): Color {
+    CategoryCatalog.peek()?.find(categoryKey)?.let { return Color(it.colorArgb) }
+    val builtIn = TransactionCategory.entries.firstOrNull { it.name == categoryKey }
+    return builtIn?.let { CATEGORY_PALETTE[it] } ?: CATEGORY_FALLBACK_COLOR
+}

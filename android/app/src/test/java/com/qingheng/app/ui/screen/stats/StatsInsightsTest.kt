@@ -674,7 +674,7 @@ class StatsInsightsTest {
 
     private fun stat(category: TransactionCategory, totalCents: Long): CategoryStat =
         CategoryStat(
-            category = category,
+            categoryKey = category.name,
             totalCents = totalCents,
             count = 1,
             percentage = 1f,

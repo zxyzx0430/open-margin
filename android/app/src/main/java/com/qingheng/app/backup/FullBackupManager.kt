@@ -13,7 +13,6 @@ import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.budget.BudgetSettings
 import com.qingheng.app.data.local.entity.SubscriptionCadence
 import com.qingheng.app.data.local.entity.SubscriptionEntity
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.merchant.MerchantRules
@@ -385,11 +384,8 @@ class FullBackupManager(
             val budgets = archive.entries[ENTRY_BUDGETS]?.let(::parseBudgets).orEmpty()
             for (entry in budgets) {
                 if (!BudgetMonth.isValid(entry.month)) continue
-                val categoryMap = entry.perCategory.mapNotNull { (catName, cents) ->
-                    val category = runCatching { TransactionCategory.valueOf(catName) }.getOrNull()
-                        ?: return@mapNotNull null
-                    if (cents > 0L) category to cents else null
-                }.toMap()
+                // Category ids are catalog keys, so custom categories restore too.
+                val categoryMap = entry.perCategory.filterValues { it > 0L }
                 val settings = BudgetSettings(
                     monthlyTotalCents = entry.monthlyTotalCents.coerceAtLeast(0L),
                     perCategory = categoryMap,

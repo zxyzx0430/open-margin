@@ -35,10 +35,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.ui.components.AnimatedAmountText
 import com.qingheng.app.ui.components.AutoSizeAmountText
+import com.qingheng.app.ui.components.categoryDisplayName
 import com.qingheng.app.ui.components.formatCny
 import com.qingheng.app.ui.theme.QingPrimaryDeep
 import com.qingheng.app.ui.theme.QingTextSecondary
@@ -190,13 +190,13 @@ fun CategoryPieChart(
     totalCents: Long,
     centerLabel: String,
     modifier: Modifier = Modifier,
-    selectedCategory: TransactionCategory? = null,
-    onSliceClick: (TransactionCategory?) -> Unit = {},
+    selectedCategory: String? = null,
+    onSliceClick: (String?) -> Unit = {},
 ) {
     if (stats.isEmpty() || totalCents <= 0L) return
     val slices = remember(stats, totalCents) { pieSlices(stats, totalCents) }
     if (slices.isEmpty()) return
-    val selectedSlice = slices.firstOrNull { it.stat.category == selectedCategory }?.stat
+    val selectedSlice = slices.firstOrNull { it.stat.categoryKey == selectedCategory }?.stat
 
     val density = LocalDensity.current
     val strokePx = with(density) { PIE_STROKE.toPx() }
@@ -221,15 +221,15 @@ fun CategoryPieChart(
 
     // 按分类存动画状态：扇区按金额排序，选中态切换时新旧两段各自过渡。
     val reduced = rememberReduceMotion()
-    val animationByCategory: Map<TransactionCategory, State<Float>> = slices.associate { slice ->
-        slice.stat.category to key(slice.stat.category) { animateQingFloat(
-            targetValue = if (slice.stat.category == selectedCategory) 1f else 0f,
+    val animationByCategory: Map<String, State<Float>> = slices.associate { slice ->
+        slice.stat.categoryKey to key(slice.stat.categoryKey) { animateQingFloat(
+            targetValue = if (slice.stat.categoryKey == selectedCategory) 1f else 0f,
             animationSpec = QingMotionTokens.tweenSpec(reduced, QingMotionTokens.durationStandard),
-            label = "pie-slice-${slice.stat.category.name}",
+            label = "pie-slice-${slice.stat.categoryKey}",
         ) }
     }
 
-    val sliceColors = slices.map { categoryColor(it.stat.category) }
+    val sliceColors = slices.map { categoryColor(it.stat.categoryKey) }
     // 手势协程会活过多次重组，选中态与回调必须取最新值，否则第二次点同一个扇区取消不掉。
     val currentSelection by rememberUpdatedState(selectedCategory)
     val currentOnSliceClick by rememberUpdatedState(onSliceClick)
@@ -243,7 +243,7 @@ fun CategoryPieChart(
                 append(" · ")
                 append(tr("最高"))
                 append(" ")
-                append(tr(it.category.displayName))
+                append(tr(categoryDisplayName(it.categoryKey)))
                 append(" ")
                 append(formatCny(it.totalCents))
             }
@@ -251,7 +251,7 @@ fun CategoryPieChart(
                 append(" · ")
                 append(tr("已选中"))
                 append(" ")
-                append(tr(it.category.displayName))
+                append(tr(categoryDisplayName(it.categoryKey)))
                 append(" ")
                 append(formatCny(it.totalCents))
                 append(" ")
@@ -268,7 +268,7 @@ fun CategoryPieChart(
                 val geom = geometry ?: return@pointerInput
                 detectTapGestures { touch ->
                     val hit = pieSliceHit(slices, geom, touch, tolerancePx)
-                    val category = hit?.let { slices[it].stat.category }
+                    val category = hit?.let { slices[it].stat.categoryKey }
                     // 点同一个扇区或点空白（环心、环外）都回到总计。
                     currentOnSliceClick(category.takeIf { it != currentSelection })
                 }
@@ -280,7 +280,7 @@ fun CategoryPieChart(
             // 扇区之间留一条细缝露出卡片底色，缝隙本身不画任何底色环。
             val gap = if (slices.size > 1) PIE_SLICE_GAP_DEGREES else 0f
             slices.forEachIndexed { index, slice ->
-                val progress = animationByCategory[slice.stat.category]?.value ?: 0f
+                val progress = animationByCategory[slice.stat.categoryKey]?.value ?: 0f
                 val extra = growthPx * progress
                 // 内半径固定、厚度增加 extra：drawArc 的中线半径随之外移 extra/2。
                 val midRadius = geom.ringRadius + extra / 2f
@@ -323,7 +323,7 @@ fun CategoryPieChart(
             )
             Text(
                 text = if (selectedSlice != null) {
-                    "${tr(selectedSlice.category.displayName)} · ${categoryPercentText(selectedSlice.percentage)}"
+                    "${tr(categoryDisplayName(selectedSlice.categoryKey))} · ${categoryPercentText(selectedSlice.percentage)}"
                 } else {
                     centerLabel
                 },

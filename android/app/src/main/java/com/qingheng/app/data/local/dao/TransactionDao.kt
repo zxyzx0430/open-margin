@@ -226,7 +226,7 @@ interface TransactionDao {
                OR note LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%')
           AND (:merchantQuery = '' OR merchant LIKE '%' || :merchantQuery || '%' ESCAPE '\')
           AND (:type IS NULL OR type = :type)
-          AND (:category IS NULL OR category = :category)
+          AND (:filterByCategory = 0 OR category IN (:categories))
           AND (:startMs IS NULL OR timestamp >= :startMs)
           AND (:endMs IS NULL OR timestamp < :endMs)
         ORDER BY timestamp DESC
@@ -234,7 +234,13 @@ interface TransactionDao {
     fun observeFiltered(
         query: String,
         type: String?,
-        category: String?,
+        /**
+         * Accepted category keys. Room binds a list into `IN (...)`, so the
+         * caller must pass a non-empty sentinel when [filterByCategory] is 0;
+         * an empty list would produce invalid SQL.
+         */
+        categories: List<String>,
+        filterByCategory: Int,
         merchantQuery: String,
         startMs: Long?,
         endMs: Long?,

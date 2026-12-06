@@ -69,7 +69,7 @@ class AndroidBackupStorage @Inject constructor(
                 BudgetMonthBackup(
                     month = month,
                     monthlyTotalCents = settings.monthlyTotalCents,
-                    perCategory = settings.perCategory.mapKeys { it.key.name },
+                    perCategory = settings.perCategory,
                 )
             } else {
                 null
