@@ -46,12 +46,13 @@ Amount, category, account, date and direction parse out on their own. You can al
 
 ## MCP: an AI that reads and manages the ledger
 
-清衡 exposes 20 MCP tools — 10 read, 10 write. Once connected and authorized, an AI can query spending, add records, change categories, set budgets, manage subscriptions and work the reconciliation queue.
+清衡 exposes 22 MCP tools — 10 read, 12 write. Once connected and authorized, an AI can query spending, add records, change categories, set budgets, manage subscriptions and work the reconciliation queue.
 
 | Read | Write |
 |---|---|
-| `get_bookkeeping_context` | `add_record` |
-| `list_transactions` | `edit_record` |
+| `get_bookkeeping_context` | `create_transactions` (batch) |
+| `list_transactions` | `update_transactions` (batch) |
+| `list_recent_transactions` (compatibility alias) | `add_record` |
 | `list_recent_transactions` (compatibility alias) | `edit_record` |
 | `spending_summary` | `exclude_record` |
 | `personal_finance_long_term_trends` | `delete_record` |

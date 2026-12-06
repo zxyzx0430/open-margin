@@ -26,6 +26,8 @@ READ_TOOLS = frozenset({
     "get_monthly_budget",
 })
 WRITE_TOOLS = frozenset({
+    "create_transactions",
+    "update_transactions",
     "add_subscription",
     "edit_subscription",
     "edit_record",

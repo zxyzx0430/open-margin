@@ -445,6 +445,38 @@ def add_record(request_id:str,timestamp_ms:int,amount_cents:int,direction:str="E
         return {"error":_error_detail(exc)}
 
 @mcp.tool(annotations=MUTATES_IDEMPOTENT)
+def create_transactions(request_id:str, items:list[dict]) -> dict:
+    """Create up to 100 manual entries in one all-or-nothing batch.
+
+    Each item accepts the same fields as add_record except request_id:
+    timestamp_ms (epoch ms), amount_cents (integer cents), direction
+    EXPENSE/INCOME, currency, category (must be an existing category name) and
+    merchant. If any item fails validation or writing, nothing is written;
+    per-item results carry ok/written plus id or error.
+
+    Idempotent: replaying the same request_id with the same items returns the
+    stored response (idempotent_replay=true) and never creates a second copy.
+    The same request_id with different items is rejected.
+    """
+    from mcp_batch import create_transactions as run_batch
+    return run_batch(request_id, items)
+
+@mcp.tool(annotations=MUTATES_IDEMPOTENT)
+def update_transactions(request_id:str, items:list[dict]) -> dict:
+    """Update up to 100 existing entries in one all-or-nothing batch.
+
+    Each item requires id (transaction id) and accepts the same edit fields as
+    edit_record: amount_cents, merchant, category, timestamp_ms. The optional
+    event_id guard rejects an item if the row changed since it was read. If any
+    item fails validation or writing, nothing is written; per-item results
+    carry ok/written plus changed_fields or error.
+
+    Idempotent by request_id with the same replay rules as create_transactions.
+    """
+    from mcp_batch import update_transactions as run_batch
+    return run_batch(request_id, items)
+
+@mcp.tool(annotations=MUTATES_IDEMPOTENT)
 def exclude_record(tx_id:int) -> dict:
     """Exclude one ledger record from spending/income totals without deleting it.
     The row stays visible for reconciliation. Refund-linked records must be unlinked first.

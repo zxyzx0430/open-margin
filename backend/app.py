@@ -141,6 +141,8 @@ def _initialize_database(db: sqlite3.Connection) -> None:
     v15_schema(db)
     from sync_v2 import schema as sync_schema
     sync_schema(db)
+    from mcp_batch import schema as mcp_batch_schema
+    mcp_batch_schema(db)
     db.commit()
 
 

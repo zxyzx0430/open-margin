@@ -69,9 +69,9 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         tool_names = {tool["name"] for tool in r.json()["result"]["tools"]}
         self.assertEqual(tool_names, set(mcp_access.TOOL_SCOPES))
-        self.assertEqual(len(tool_names), 20)
+        self.assertEqual(len(tool_names), 22)
         self.assertEqual(len(mcp_access.READ_TOOLS), 10)
-        self.assertEqual(len(mcp_access.WRITE_TOOLS), 10)
+        self.assertEqual(len(mcp_access.WRITE_TOOLS), 12)
 
     def test_tool_annotations_match_read_write_scopes(self):
         """ChatGPT must not classify pure queries as write actions."""
@@ -94,10 +94,12 @@ class MCPProtocolTest(unittest.TestCase):
                 annotations = tools[name]["annotations"]
                 self.assertIs(annotations["readOnlyHint"], False)
                 self.assertIs(annotations["destructiveHint"], True)
-                # add_record/exclude_record/set_monthly_budget are explicitly
-                # idempotent; permanent deletes are not advertised as retry-safe.
+                # add_record/exclude_record/set_monthly_budget and the batch
+                # tools are explicitly idempotent; permanent deletes are not
+                # advertised as retry-safe.
                 self.assertIs(annotations["idempotentHint"],
-                              name in {"add_record", "exclude_record", "set_monthly_budget"})
+                              name in {"add_record", "exclude_record", "set_monthly_budget",
+                                       "create_transactions", "update_transactions"})
                 self.assertIs(annotations["openWorldHint"], False)
 
     def test_edit_subscription_is_write_scoped(self):
@@ -294,6 +296,11 @@ class MCPProtocolTest(unittest.TestCase):
                     "MANUAL", "OTHER", "synthetic refund", "unverified")).lastrowid
         operations = [
             self.call("edit_record", tx_id=expense, merchant="edited synthetic expense"),
+            self.call("create_transactions", request_id="protocol-batch-create",
+                      items=[{"timestamp_ms": 1791759000000, "amount_cents": 700,
+                              "category": "OTHER", "merchant": "synthetic batch"}]),
+            self.call("update_transactions", request_id="protocol-batch-update",
+                      items=[{"id": refund, "merchant": "batch edited refund"}]),
             self.call("register_merchant_rule", needle="synthetic merchant", category="FOOD"),
             self.call("link_refund", original_tx_id=expense, refund_tx_id=refund, amount_cents=345),
             self.call("add_subscription", name="test only", amount_cents=300,
