@@ -36,8 +36,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,13 +52,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import com.qingheng.app.ui.components.QingField
+import com.qingheng.app.ui.components.QingFieldBox
+import com.qingheng.app.ui.components.QingFieldLabel
+import com.qingheng.app.ui.components.QingFieldSpec
 import com.qingheng.app.ui.components.QingSegmentedControl
 import com.qingheng.app.ui.components.WalletCardSurface
+import com.qingheng.app.ui.theme.QingRadiusTokens
+import com.qingheng.app.ui.theme.QingTypeTokens
 import com.qingheng.app.ui.theme.qingColors
 import com.qingheng.app.capture.screenshot.ReceiptEvidenceStore
 import com.qingheng.app.data.local.entity.TransactionCategory
@@ -251,42 +254,35 @@ fun TransactionEditScreen(
         },
     ) { innerPadding ->
         val colors = qingColors
-        val fieldShape = RoundedCornerShape(14.dp)
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = Color.Transparent,
-            unfocusedBorderColor = Color.Transparent,
-            focusedContainerColor = colors.surfaceElevated,
-            unfocusedContainerColor = colors.surfaceElevated,
-        )
+        val fieldShape = RoundedCornerShape(QingRadiusTokens.radiusControl)
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(
+                    horizontal = QingFieldSpec.PAGE_HORIZONTAL_PADDING_DP.dp,
+                    vertical = 12.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(QingFieldSpec.FIELD_GAP_DP.dp),
         ) {
-            // 收支类型
-            WalletCardSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    FieldLabel(tr("收支类型"))
-                    QingSegmentedControl(
-                        labels = listOf(tr("支出"), tr("收入")),
-                        selectedIndex = if (selectedType == TransactionType.EXPENSE) 0 else 1,
-                        onSelect = { idx ->
-                            selectedType = if (idx == 0) TransactionType.EXPENSE else TransactionType.INCOME
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+            // 收支类型：与其余字段同一节奏——标签在框外，控件本身已是实底。
+            Column(verticalArrangement = Arrangement.spacedBy(QingFieldSpec.LABEL_GAP_DP.dp)) {
+                QingFieldLabel(tr("收支类型"))
+                QingSegmentedControl(
+                    labels = listOf(tr("支出"), tr("收入")),
+                    selectedIndex = if (selectedType == TransactionType.EXPENSE) 0 else 1,
+                    onSelect = { idx ->
+                        selectedType = if (idx == 0) TransactionType.EXPENSE else TransactionType.INCOME
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             // 金额
-            OutlinedTextField(
+            QingField(
+                label = tr("金额（元）"),
                 value = amountText,
                 onValueChange = { raw ->
                     if (raw.contains('-') || raw.contains('−')) {
@@ -303,15 +299,10 @@ fun TransactionEditScreen(
                         }
                     }
                 },
-                label = { Text(tr("金额（元）")) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
-                shape = fieldShape,
-                colors = fieldColors,
-                isError = amountError != null,
-                supportingText = amountError?.let { err ->
-                    { Text(tr(err), color = MaterialTheme.colorScheme.error) }
-                },
+                textStyle = QingTypeTokens.rowAmount,
+                errorText = amountError?.let { tr(it) },
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -329,13 +320,11 @@ fun TransactionEditScreen(
             // 与输入框包在同一个 Column 里：联想条收起时是零高节点，放在父级 spacedBy 里会
             // 多出一个 14dp 的空隙。
             Column {
-                OutlinedTextField(
+                QingField(
+                    label = tr("商户/对方（可选）"),
                     value = merchant,
                     onValueChange = { merchant = it },
-                    label = { Text(tr("商户/对方（可选）")) },
                     singleLine = true,
-                    shape = fieldShape,
-                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 MerchantHistorySuggestions(
@@ -345,26 +334,23 @@ fun TransactionEditScreen(
                 )
             }
 
-            OutlinedTextField(
+            QingField(
+                label = tr("备注（可选）"),
                 value = note,
                 onValueChange = { note = it },
-                label = { Text(tr("备注（可选）")) },
-                minLines = 3,
-                maxLines = 6,
-                shape = fieldShape,
-                colors = fieldColors,
+                singleLine = false,
+                minLines = QingFieldSpec.NOTE_MIN_LINES,
+                maxLines = QingFieldSpec.NOTE_MAX_LINES,
                 modifier = Modifier.fillMaxWidth(),
             )
 
             // 账户：自由文本 + 常用值快捷填入（取值与自动抓取写入的中文一致）
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                QingField(
+                    label = tr("账户（可选）"),
                     value = account,
                     onValueChange = { account = it },
-                    label = { Text(tr("账户（可选）")) },
                     singleLine = true,
-                    shape = fieldShape,
-                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 FlowRow(
@@ -401,7 +387,7 @@ fun TransactionEditScreen(
 
             // 发生时间：日期 + 时间两个入口
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FieldLabel(tr("发生时间"))
+                QingFieldLabel(tr("发生时间"))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(
                         modifier = Modifier
@@ -559,15 +545,6 @@ fun TransactionEditScreen(
 }
 
 @Composable
-private fun FieldLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-@Composable
 private fun ReadOnlyField(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
@@ -612,7 +589,7 @@ private fun EditPillChip(
     }
 }
 
-/** 单选下拉：分类 / 来源 / 审核状态共用，统一样式。 */
+/** 单选下拉：分类 / 来源 / 审核状态共用，与文本字段同一个容器规格。 */
 @Composable
 private fun <T> ChoiceField(
     label: String,
@@ -623,22 +600,16 @@ private fun <T> ChoiceField(
     error: String? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val colors = qingColors
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        FieldLabel(label)
+    Column(verticalArrangement = Arrangement.spacedBy(QingFieldSpec.LABEL_GAP_DP.dp)) {
+        QingFieldLabel(label)
         Box(modifier = Modifier.fillMaxWidth()) {
-            Surface(
+            QingFieldBox(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(QingRadiusTokens.radiusControl))
                     .clickable { expanded = true },
-                shape = RoundedCornerShape(14.dp),
-                color = colors.surfaceElevated,
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {

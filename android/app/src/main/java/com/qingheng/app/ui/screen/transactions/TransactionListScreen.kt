@@ -844,11 +844,9 @@ fun TransactionListScreen(
                 },
                 "filters" to {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        // 两行同一套：内容宽 + FlowRow，放不下整组换行，不再用 weight
+                        // 把第一行拉成等宽分段控件。分组层级靠位置，不靠宽度。
+                        LedgerFilterRow(modifier = Modifier.fillMaxWidth()) {
                             accountFilter?.let { activeAccount ->
                                 LedgerFilterChip(
                                     label = accountFilterLabel(activeAccount),
@@ -858,14 +856,12 @@ fun TransactionListScreen(
                                         viewModel.setAccountFilter(null)
                                         activeDrilldown = activeDrilldown?.copy(account = null)
                                     },
-                                    modifier = Modifier.weight(1f),
                                 )
                             }
                             LedgerFilterChip(
                                 label = categoryFilter?.let { tr(categoryDisplayName(it)) } ?: tr("分类"),
                                 selected = categoryFilter != null,
                                 onClick = { showCategorySheet = true },
-                                modifier = Modifier.weight(1f),
                             )
                             LedgerFilterChip(
                                 label = tr("支出"),
@@ -876,7 +872,6 @@ fun TransactionListScreen(
                                         else TransactionType.EXPENSE
                                     )
                                 },
-                                modifier = Modifier.weight(1f),
                             )
                             LedgerFilterChip(
                                 label = tr("收入"),
@@ -887,7 +882,6 @@ fun TransactionListScreen(
                                         else TransactionType.INCOME
                                     )
                                 },
-                                modifier = Modifier.weight(1f),
                             )
                             if (filterActive) {
                                 LedgerFilterChip(
@@ -898,7 +892,6 @@ fun TransactionListScreen(
                                         exactDateFilter = null
                                         viewModel.clearFilters()
                                     },
-                                    modifier = Modifier.weight(1f),
                                 )
                             }
                         }

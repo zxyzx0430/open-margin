@@ -1,5 +1,6 @@
 package com.qingheng.app.ui.theme
 
+import com.qingheng.app.ui.components.QingFieldSpec
 import com.qingheng.app.ui.components.largeTitleProgress
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.ui.graphics.Color
@@ -40,6 +41,13 @@ class QingV3TokensTest {
         assertEquals("tnum", QingTypeTokens.heroAmount.fontFeatureSettings)
         assertEquals("tnum", QingTypeTokens.rowAmount.fontFeatureSettings)
         assertEquals(14.sp, QingTypeTokens.minimumAmountSize)
+    }
+
+    @Test fun billFormFieldSpecStaysOnTheCanonicalTokens() {
+        // AC-30 / AC-30b 的字段规格不能和主题 token 分叉：圆角走 radiusControl，
+        // 金额字级走 rowAmount（16sp / SemiBold / tnum）。
+        assertEquals(QingRadiusTokens.radiusControl.value, QingFieldSpec.CONTROL_RADIUS_DP, 0f)
+        assertEquals(QingTypeTokens.rowAmount.fontSize.value, QingFieldSpec.AMOUNT_VALUE_SIZE_SP, 0f)
     }
 
     @Test fun motionAndMaterialFallback() {

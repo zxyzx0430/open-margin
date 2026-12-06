@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -38,7 +37,6 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,16 +56,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.qingheng.app.data.MoneyAmount
 import com.qingheng.app.data.diagnostics.DiagnosticRawText
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
@@ -86,6 +81,8 @@ import com.qingheng.app.notification.CategoryClassifier
 import com.qingheng.app.ui.components.CategoryIcon
 import com.qingheng.app.ui.components.MerchantHistorySuggestions
 import com.qingheng.app.ui.components.QingConfirmationSheet
+import com.qingheng.app.ui.components.QingField
+import com.qingheng.app.ui.components.QingFieldSpec
 import com.qingheng.app.ui.components.QuickEntryBar
 import com.qingheng.app.ui.components.QuickEntryRule
 import com.qingheng.app.ui.components.TagPickerSheet
@@ -99,6 +96,7 @@ import com.qingheng.app.ui.theme.QingSurface
 import com.qingheng.app.ui.theme.QingSurfaceVariant
 import com.qingheng.app.ui.theme.QingText
 import com.qingheng.app.ui.theme.QingTextSecondary
+import com.qingheng.app.ui.theme.QingTypeTokens
 import com.qingheng.app.voice.VoiceTransactionParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -562,106 +560,76 @@ fun AddTransactionDialog(
         // 现在打开先看到完整表单，点金额框才开始输入。
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(QingFieldSpec.FIELD_GAP_DP.dp),
         ) {
-            // 1. Hero 金额区 + 右侧日期胶囊
+            // 1. 金额 + 右侧日期胶囊：金额与编辑页同一套字段组件
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Surface(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = QingSurfaceVariant.copy(alpha = 0.55f),
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (amountError != null) MaterialTheme.colorScheme.error else QingOutline.copy(alpha = 0.55f),
-                    ),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "¥",
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = accentColor,
-                        )
-                        BasicTextField(
-                            value = amountText,
-                            onValueChange = { raw ->
-                                if (raw.contains('-') || raw.contains('−')) {
-                                    amountInputError = tr("金额不能为负数，请用支出/收入切换方向")
+                    QingField(
+                        label = tr("金额（元）"),
+                        value = amountText,
+                        onValueChange = { raw ->
+                            if (raw.contains('-') || raw.contains('−')) {
+                                amountInputError = tr("金额不能为负数，请用支出/收入切换方向")
+                            } else {
+                                val candidate = raw.filter { c -> c.isDigit() || c == '.' }
+                                if (candidate.hasMoreThanTwoFractionDigits()) {
+                                    amountInputError = tr("金额最多保留两位小数")
                                 } else {
-                                    val candidate = raw.filter { c -> c.isDigit() || c == '.' }
-                                    if (candidate.hasMoreThanTwoFractionDigits()) {
-                                        amountInputError = tr("金额最多保留两位小数")
-                                    } else {
-                                        amountText = candidate
-                                        amountTouched = true
-                                        quickEntryPreview = quickEntryPreview?.copy(amountText = null)
-                                        amountInputError = null
-                                    }
+                                    amountText = candidate
+                                    amountTouched = true
+                                    quickEntryPreview = quickEntryPreview?.copy(amountText = null)
+                                    amountInputError = null
                                 }
-                            },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.headlineLarge.copy(
-                                fontSize = 34.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = QingText,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            cursorBrush = SolidColor(accentColor),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Decimal,
-                                imeAction = ImeAction.Done,
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }),
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusRequester(amountFocusRequester),
-                            decorationBox = { innerTextField ->
-                                Box(contentAlignment = Alignment.CenterStart) {
-                                    if (amountText.isEmpty()) {
-                                        Text(
-                                            text = if (initialQuickEntry.isNotBlank()) tr("请输入金额") else "0.00",
-                                            fontSize = 34.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = QingTextSecondary.copy(alpha = 0.35f),
-                                            maxLines = 1,
-                                        )
-                                    }
-                                    innerTextField()
-                                }
-                            },
-                        )
-                        Surface(
-                            onClick = { showDatePicker = true },
-                            shape = RoundedCornerShape(50),
-                            color = QingSurface,
-                            border = BorderStroke(1.dp, QingOutline.copy(alpha = 0.75f)),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CalendarMonth,
-                                    contentDescription = null,
-                                    tint = QingPrimary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = formatCompactDate(timestamp),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = QingPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
                             }
+                        },
+                        singleLine = true,
+                        textStyle = QingTypeTokens.rowAmount,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }),
+                        focusRequester = amountFocusRequester,
+                        leadingContent = {
+                            Text(
+                                text = "¥",
+                                style = QingTypeTokens.rowAmount,
+                                color = accentColor,
+                            )
+                        },
+                        placeholder = if (initialQuickEntry.isNotBlank()) tr("请输入金额") else "0.00",
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        onClick = { showDatePicker = true },
+                        shape = RoundedCornerShape(50),
+                        color = QingSurface,
+                        border = BorderStroke(1.dp, QingOutline.copy(alpha = 0.75f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CalendarMonth,
+                                contentDescription = null,
+                                tint = QingPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = formatCompactDate(timestamp),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = QingPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -856,60 +824,51 @@ fun AddTransactionDialog(
                 enabled = !saving,
             )
 
-            // 5. 商户 + 备注合并分组卡片
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = QingSurface,
-                border = BorderStroke(1.dp, QingOutline.copy(alpha = 0.7f)),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    CompactCardTextField(
-                        value = merchant,
-                        onValueChange = {
-                            merchant = it
-                            merchantTouched = true
-                            quickEntryPreview = quickEntryPreview?.copy(merchant = null)
-                        },
-                        placeholder = tr("商户/对方（可选）"),
-                        singleLine = true,
-                    )
-                    // 商户联想：先给「你自己记过的商户」（前缀优先、同档按次数），内置品牌补足。
-                    // 选中后按该商户的常用分类强制覆盖——用户要求「强制覆盖，但用户可以改」，
-                    // 所以这里不判断当前分类是不是默认值，也不弹确认。
-                    MerchantHistorySuggestions(
-                        query = merchant,
-                        onPick = { picked ->
-                            merchant = picked.name
-                            merchantTouched = true
-                            quickEntryPreview = quickEntryPreview?.copy(merchant = null)
-                        },
-                        onCategorySuggested = { category ->
-                            // 分类目录里没有这个 key（已删除 / 自定义）时不动，避免存进无效分类。
-                            if (category.name in activeIds) {
-                                selectedCategory = category.name
-                                categoryTouched = true
-                                quickEntryPreview = quickEntryPreview?.copy(category = null)
-                            }
-                        },
-                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        color = QingOutline.copy(alpha = 0.55f),
-                    )
-                    CompactCardTextField(
-                        value = note,
-                        onValueChange = {
-                            note = it
-                            noteTouched = true
-                        },
-                        placeholder = tr("备注（可选）"),
-                        singleLine = false,
-                        maxLines = 2,
-                    )
-                }
+            // 5. 商户 + 备注：与编辑页同一套字段（标签在框外、浅灰实底、聚焦描边）。
+            // 联想条与商户框包在同一个 Column 里：收起时是零高节点，放在父级
+            // spacedBy 里会多出一个 14dp 的空隙。
+            Column {
+                QingField(
+                    label = tr("商户/对方（可选）"),
+                    value = merchant,
+                    onValueChange = {
+                        merchant = it
+                        merchantTouched = true
+                        quickEntryPreview = quickEntryPreview?.copy(merchant = null)
+                    },
+                    singleLine = true,
+                )
+                // 商户联想：先给「你自己记过的商户」（前缀优先、同档按次数），内置品牌补足。
+                // 选中后按该商户的常用分类强制覆盖——用户要求「强制覆盖，但用户可以改」，
+                // 所以这里不判断当前分类是不是默认值，也不弹确认。
+                MerchantHistorySuggestions(
+                    query = merchant,
+                    onPick = { picked ->
+                        merchant = picked.name
+                        merchantTouched = true
+                        quickEntryPreview = quickEntryPreview?.copy(merchant = null)
+                    },
+                    onCategorySuggested = { category ->
+                        // 分类目录里没有这个 key（已删除 / 自定义）时不动，避免存进无效分类。
+                        if (category.name in activeIds) {
+                            selectedCategory = category.name
+                            categoryTouched = true
+                            quickEntryPreview = quickEntryPreview?.copy(category = null)
+                        }
+                    },
+                )
             }
+            QingField(
+                label = tr("备注（可选）"),
+                value = note,
+                onValueChange = {
+                    note = it
+                    noteTouched = true
+                },
+                singleLine = false,
+                minLines = QingFieldSpec.NOTE_MIN_LINES,
+                maxLines = QingFieldSpec.NOTE_MAX_LINES,
+            )
         }
 
         Spacer(Modifier.height(14.dp))
@@ -1235,41 +1194,6 @@ private fun AccountPill(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
         )
     }
-}
-
-@Composable
-private fun CompactCardTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    singleLine: Boolean,
-    maxLines: Int = if (singleLine) 1 else 2,
-) {
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = singleLine,
-        maxLines = maxLines,
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = QingText),
-        cursorBrush = SolidColor(QingPrimary),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 13.dp),
-        decorationBox = { innerTextField ->
-            Box(contentAlignment = Alignment.CenterStart) {
-                if (value.isEmpty()) {
-                    Text(
-                        text = placeholder,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = QingTextSecondary.copy(alpha = 0.7f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                innerTextField()
-            }
-        },
-    )
 }
 
 @Composable
