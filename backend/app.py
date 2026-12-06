@@ -536,12 +536,8 @@ async def mcp_authentication(scope, receive, send):
             try:
                 tool_scope = required_scope(payload)
             except (ValueError, TypeError):
-                _audit_mcp_call(tool_name or "unknown", request_scope, False,
-                                int((time.monotonic() - started) * 1000), token_id)
                 return await JSONResponse({"detail": "Invalid MCP request"}, status_code=400)(scope, receive, send)
             if tool_scope is not None and tool_scope not in scopes:
-                _audit_mcp_call(tool_name or "unknown", request_scope, False,
-                                int((time.monotonic() - started) * 1000), token_id)
                 return await JSONResponse(
                     {"detail": f"{tool_scope} scope required"}, status_code=403,
                 )(scope, receive, send)

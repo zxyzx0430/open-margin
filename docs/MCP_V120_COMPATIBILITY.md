@@ -76,7 +76,7 @@
 
 每个 HTTP MCP `tools/call` 在 `mcp_audit` 写一行：`at_ms`、`tool`、`scope`、`success`、`duration_ms`、`token_id`。`token_id` 是 token 的 SHA-256 前缀（`admin:` / `oauth:`），不保存原始 token。写入失败只记 warning，不影响工具调用本身。
 
-表中不保存金额、商户、备注、请求体或响应体，列只有上述七个。范围拒绝（403）与参数非法的工具调用同样记为失败。表由 `_initialize_database` 以 `CREATE TABLE IF NOT EXISTS` 原地创建，已有账本升级时无需手工迁移。本地 stdio 不经过 HTTP 中间件、也没有 token，因此不写审计行。
+表中不保存金额、商户、备注、请求体或响应体，列只有上述七个。只有进入工具分发的调用才写审计行；在鉴权或范围检查阶段被拒绝（400/403）的请求不写，保证被拒请求对数据库零副作用。已分发但参数非法、返回 `{"error": ...}` 的调用记为失败。表由 `_initialize_database` 以 `CREATE TABLE IF NOT EXISTS` 原地创建，已有账本升级时无需手工迁移。本地 stdio 不经过 HTTP 中间件、也没有 token，因此不写审计行。
 
 ## 可重现测试（必须使用隔离临时数据）
 

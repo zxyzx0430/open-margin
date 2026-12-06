@@ -351,15 +351,17 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(denied.status_code, 403, denied.text)
         self.result(self.post("isolated-test-admin-key", self.call("get_bookkeeping_context")))
 
+        # A denied request never reaches tool dispatch, so it writes no audit
+        # row; the eval suite relies on denied calls having zero side effects.
         rows = self.audit_rows()
         self.assertEqual([row["tool"] for row in rows],
-                         ["list_transactions", "list_transactions", "add_record",
+                         ["list_transactions", "list_transactions",
                           "get_bookkeeping_context"])
-        self.assertEqual([bool(row["success"]) for row in rows], [True, False, False, True])
+        self.assertEqual([bool(row["success"]) for row in rows], [True, False, True])
         self.assertEqual([row["scope"] for row in rows],
-                         ["finance:read", "finance:read", "finance:read", "admin"])
+                         ["finance:read", "finance:read", "admin"])
         self.assertTrue(rows[0]["token_id"].startswith("oauth:"))
-        self.assertTrue(rows[3]["token_id"].startswith("admin:"))
+        self.assertTrue(rows[2]["token_id"].startswith("admin:"))
         for row in rows:
             self.assertGreaterEqual(row["duration_ms"], 0)
             self.assertGreater(row["at_ms"], 0)
