@@ -52,6 +52,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +66,8 @@ import com.qingheng.app.billimport.BillDirection
 import com.qingheng.app.billimport.BillImportPreview
 import com.qingheng.app.billimport.BillPreviewKind
 import com.qingheng.app.billimport.BillPreviewRow
+import com.qingheng.app.data.category.CategoryCatalog
+import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.i18n.tr
@@ -85,6 +88,15 @@ private fun bilingual(zh: String, en: String): String =
     if (AppLanguage.current() == AppLanguage.ENGLISH) en else zh
 
 /**
+ * Custom category keys are ids that equal their name; built-in keys are enum
+ * names. Never call TransactionCategory.valueOf here: a custom key would crash.
+ */
+private fun categoryDisplayName(key: String, categories: List<CategoryDefinition>): String =
+    categories.firstOrNull { it.id == key || it.name == key }?.name
+        ?: TransactionCategory.entries.firstOrNull { it.name == key }?.displayName
+        ?: key
+
+/**
  * 账单导入页（独立路由 bill-import）。
  */
 @Composable
@@ -93,6 +105,8 @@ fun BillImportScreen(
     viewModel: BillImportViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    val context = LocalContext.current
+    val catalogCategories by CategoryCatalog.get(context).categories.collectAsState()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::load)
     }
@@ -184,7 +198,7 @@ fun BillImportScreen(
                     .padding(top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(preview.rows) { row -> ImportPreviewRow(row) }
+                items(preview.rows) { row -> ImportPreviewRow(row, catalogCategories) }
             }
             HorizontalDivider()
             Row(
@@ -236,11 +250,15 @@ internal fun BillImportExportSheet(
     onExportBills: () -> Unit,
     exportFeedback: String?,
     exportInProgress: Boolean,
+    includeOptionalColumns: Boolean,
+    onIncludeOptionalColumnsChanged: (Boolean) -> Unit,
     viewModel: BillImportViewModel,
     backupViewModel: FullBackupViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
     val backupState by backupViewModel.state.collectAsState()
+    val context = LocalContext.current
+    val catalogCategories by CategoryCatalog.get(context).categories.collectAsState()
 
     val billLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::load)
@@ -299,7 +317,7 @@ internal fun BillImportExportSheet(
                     .heightIn(max = 360.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(preview.rows) { row -> ImportPreviewRow(row) }
+                items(preview.rows) { row -> ImportPreviewRow(row, catalogCategories) }
             }
             HorizontalDivider()
             if (state.done) {
@@ -370,6 +388,8 @@ internal fun BillImportExportSheet(
                 BackupSectionCard(
                     includeEvidence = backupState.includeEvidence,
                     onIncludeEvidenceChanged = backupViewModel::setIncludeEvidence,
+                    includeOptionalColumns = includeOptionalColumns,
+                    onIncludeOptionalColumnsChanged = onIncludeOptionalColumnsChanged,
                     exportCsvInProgress = exportInProgress,
                     exportCsvFeedback = exportFeedback,
                     exportZipInProgress = backupState.exportingZip,
@@ -531,6 +551,8 @@ private fun MigrationSectionCard(
 private fun BackupSectionCard(
     includeEvidence: Boolean,
     onIncludeEvidenceChanged: (Boolean) -> Unit,
+    includeOptionalColumns: Boolean,
+    onIncludeOptionalColumnsChanged: (Boolean) -> Unit,
     exportCsvInProgress: Boolean,
     exportCsvFeedback: String?,
     exportZipInProgress: Boolean,
@@ -588,6 +610,44 @@ private fun BackupSectionCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !disabled) {
+                        onIncludeOptionalColumnsChanged(!includeOptionalColumns)
+                    }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = bilingual(
+                            "CSV 含标签、父分类、审核状态、币种",
+                            "CSV includes tags, parent category, review status, currency",
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = bilingual(
+                            "默认开启。关闭后只导出旧的 8 列，表头和前 8 列与历史文件逐字节一致。",
+                            "On by default. Turning it off exports the frozen 8 columns only, byte-identical to older files.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = QingTextSecondary,
+                    )
+                }
+                QingSwitch(
+                    checked = includeOptionalColumns,
+                    onCheckedChange = onIncludeOptionalColumnsChanged,
+                    enabled = !disabled,
                 )
             }
 
@@ -1078,6 +1138,24 @@ private fun ImportSummary(preview: BillImportPreview) {
             )
         }
     }
+    if (preview.optionalColumns.isNotEmpty()) {
+        Text(
+            text = tr("已识别可选列") + "：" + preview.optionalColumns.joinToString("、"),
+            style = MaterialTheme.typography.bodySmall,
+            color = QingTextSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    if (preview.ignoredColumns.isNotEmpty()) {
+        Text(
+            text = tr("已忽略的列") + "：" + preview.ignoredColumns.joinToString("、"),
+            style = MaterialTheme.typography.bodySmall,
+            color = QingTextSecondary,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
     if (preview.validRows.isEmpty() && preview.enrichableRows.isEmpty() &&
         preview.errorRows.isNotEmpty()
     ) {
@@ -1092,7 +1170,7 @@ private fun ImportSummary(preview: BillImportPreview) {
 }
 
 @Composable
-private fun ImportPreviewRow(row: BillPreviewRow) {
+private fun ImportPreviewRow(row: BillPreviewRow, categories: List<CategoryDefinition>) {
     val label = when (row.kind) {
         BillPreviewKind.VALID -> tr("有效")
         BillPreviewKind.DUPLICATE -> if (row.enrichable) tr("可补齐") else tr("重复")
@@ -1167,9 +1245,19 @@ private fun ImportPreviewRow(row: BillPreviewRow) {
         }
         val parsed = row.parsed
         if (parsed != null) {
-            val mappedCategory = BillImportMapping.toTransactionEntity(parsed)?.category
-            val category = mappedCategory?.let { TransactionCategory.valueOf(it) }
-                ?: BillImportMapping.classificationFor(parsed).category
+            // Show the raw CSV cell and where the row will actually land, so a
+            // renamed/hierarchical category is never silently rewritten.
+            val rawCategory = parsed.sourceCategory?.takeIf { it.isNotBlank() }
+            val finalKey = row.resolvedCategoryKey
+                ?: BillImportMapping.toTransactionEntity(parsed, categories)?.category
+                ?: BillImportMapping.classificationFor(parsed).category.name
+            val finalName = categoryDisplayName(finalKey, categories)
+            val categoryText = when {
+                rawCategory == null -> finalName
+                rawCategory == finalName || rawCategory.equals(finalKey, ignoreCase = true) ->
+                    rawCategory
+                else -> "$rawCategory → $finalName"
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1183,11 +1271,29 @@ private fun ImportPreviewRow(row: BillPreviewRow) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = tr(category.displayName),
+                    text = categoryText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.widthIn(max = 120.dp),
+                    modifier = Modifier.widthIn(max = 160.dp),
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (parsed.tags.isNotEmpty()) {
+                Text(
+                    text = tr("标签") + "：" + parsed.tags.joinToString("、"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            (listOfNotNull(row.categoryWarning) + parsed.warnings).forEach { warning ->
+                Text(
+                    text = warning,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = QingWarning,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

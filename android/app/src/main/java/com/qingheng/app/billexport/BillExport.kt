@@ -1,5 +1,6 @@
 package com.qingheng.app.billexport
 
+import com.qingheng.app.data.tag.TagNames
 import java.math.BigDecimal
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -8,7 +9,13 @@ import java.util.TimeZone
 
 /** Pure Kotlin CSV formatting for exporting the local ledger. */
 internal object BillExport {
+    /** Frozen v1 contract: never add, remove or reorder these eight columns. */
     val headers = listOf("时间", "类型", "金额（元）", "分类", "商户", "账户", "来源", "备注")
+
+    /** Appended as columns 9-12 only when the user keeps optional columns on. */
+    val optionalHeaders = listOf("标签", "父分类", "审核状态", "币种")
+
+    val headersV2: List<String> = headers + optionalHeaders
 
     data class Record(
         val timestampMs: Long,
@@ -19,6 +26,10 @@ internal object BillExport {
         val account: String?,
         val source: String,
         val note: String,
+        val tags: List<String> = emptyList(),
+        val parentCategory: String? = null,
+        val reviewStatus: String? = null,
+        val currency: String = "CNY",
     )
 
     private val typeLabels = mapOf("EXPENSE" to "支出", "INCOME" to "收入")
@@ -46,13 +57,26 @@ internal object BillExport {
         "BANK_SMS" to "银行短信",
         "OTHER" to "其他来源",
     )
+    private val reviewStatusLabels = mapOf(
+        "unverified" to "未审核",
+        "confirmed" to "已确认",
+        "excluded" to "已排除",
+        "transfer" to "转账",
+        "refund" to "退款",
+        "possible_duplicate" to "疑似重复",
+        "duplicate" to "重复",
+    )
 
-    fun rows(records: Iterable<Record>, timeZone: TimeZone = TimeZone.getDefault()): List<List<String>> {
+    fun rows(
+        records: Iterable<Record>,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        includeOptional: Boolean = true,
+    ): List<List<String>> {
         val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).apply {
             this.timeZone = timeZone
         }
         return records.map { record ->
-            listOf(
+            val base = listOf(
                 timeFormat.format(Date(record.timestampMs)),
                 typeLabels[record.type] ?: record.type,
                 formatAmount(record.amountCents),
@@ -62,22 +86,57 @@ internal object BillExport {
                 sourceLabels[record.source] ?: record.source,
                 record.note,
             )
+            if (!includeOptional) {
+                base
+            } else {
+                base + listOf(
+                    encodeTags(record.tags),
+                    record.parentCategory.orEmpty(),
+                    reviewStatusLabels[record.reviewStatus] ?: record.reviewStatus.orEmpty(),
+                    normalizeCurrency(record.currency),
+                )
+            }
         }
     }
 
     /** Returns a UTF-8 CSV string with BOM, Chinese headers, and RFC 4180 row endings. */
-    fun csv(records: Iterable<Record>, timeZone: TimeZone = TimeZone.getDefault()): String = buildString {
+    fun csv(
+        records: Iterable<Record>,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        includeOptional: Boolean = true,
+    ): String = buildString {
         append('\uFEFF')
-        append(headers.joinToString(",", transform = ::escapeCsv))
+        val activeHeaders = if (includeOptional) headersV2 else headers
+        append(activeHeaders.joinToString(",", transform = ::escapeCsv))
         append("\r\n")
-        rows(records, timeZone).forEach { row ->
+        rows(records, timeZone, includeOptional).forEach { row ->
             append(row.joinToString(",", transform = ::escapeCsv))
             append("\r\n")
         }
     }
 
-    fun csvBytes(records: Iterable<Record>, timeZone: TimeZone = TimeZone.getDefault()): ByteArray =
-        csv(records, timeZone).toByteArray(Charsets.UTF_8)
+    fun csvBytes(
+        records: Iterable<Record>,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        includeOptional: Boolean = true,
+    ): ByteArray = csv(records, timeZone, includeOptional).toByteArray(Charsets.UTF_8)
+
+    /**
+     * `|`-joined tags with backslash escaping. Normalization mirrors
+     * [TagNames.normalize] so an exported cell can always be imported back.
+     */
+    internal fun encodeTags(rawTags: List<String>): String =
+        TagNames.normalize(rawTags, strict = false)
+            .sortedWith(compareBy<String> { it.lowercase(Locale.ROOT) }.thenBy { it })
+            .joinToString("|") { tag ->
+                tag.replace("\\", "\\\\").replace("|", "\\|")
+            }
+
+    /** Blank currencies export as CNY; valid codes are upper-cased. */
+    internal fun normalizeCurrency(raw: String): String {
+        val code = raw.trim().uppercase(Locale.ROOT)
+        return code.ifEmpty { "CNY" }
+    }
 
     fun escapeCsv(value: String): String {
         val needsQuotes = value.any { it == ',' || it == '"' || it == '\r' || it == '\n' }

@@ -97,6 +97,9 @@ class FullBackupManager(
                 )
             },
             timeZone = timeZone,
+            // The archive restores tags through tags.json; keeping the embedded
+            // CSV on the frozen v1 contract avoids a second tag-writing path.
+            includeOptional = false,
         )
         val subscriptionsBytes = encodeSubscriptions(subscriptions).toByteArray(Charsets.UTF_8)
         val budgetsBytes = encodeBudgets(budgets).toByteArray(Charsets.UTF_8)

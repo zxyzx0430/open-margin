@@ -955,6 +955,8 @@ internal object EnglishUiText {
         "与第" to "Duplicate of row ",
         "行重复" to "",
         "未知商户" to "Unknown merchant",
+        "已识别可选列" to "Detected optional columns",
+        "已忽略的列" to "Ignored columns",
         "无法解析" to "Could not parse",
         "扫描只在本机保存结构化字段和截图，确认后才会写入账本。" to
             "Scan data is kept on this device; the ledger is written only after you confirm. " +

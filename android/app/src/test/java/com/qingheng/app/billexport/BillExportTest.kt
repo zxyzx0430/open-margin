@@ -54,4 +54,61 @@ class BillExportTest {
         assertArrayEquals(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()), bytes.copyOfRange(0, 3))
         assertTrue(String(bytes, Charsets.UTF_8).contains(BillExport.headers.joinToString(",")))
     }
+
+    private val record = BillExport.Record(
+        timestampMs = 0L,
+        type = "EXPENSE",
+        amountCents = 1L,
+        category = "咖啡",
+        merchant = "Cafe",
+        account = null,
+        source = "MANUAL",
+        note = "备注",
+        tags = listOf("c\\d", "a|b", "A|B"),
+        parentCategory = "餐饮",
+        reviewStatus = "confirmed",
+        currency = "usd",
+    )
+
+    @Test
+    fun optionalColumnsOffIsByteIdenticalToTheFrozenV1Contract() {
+        val text = BillExport.csv(listOf(record), TimeZone.getTimeZone("UTC"), includeOptional = false)
+        assertEquals(
+            "﻿时间,类型,金额（元）,分类,商户,账户,来源,备注\r\n" +
+                "1970-01-01 00:00:00,支出,0.01,咖啡,Cafe,,手动,备注\r\n",
+            text,
+        )
+    }
+
+    @Test
+    fun optionalColumnsOnAppendExactlyFourColumnsAfterV1() {
+        val text = BillExport.csv(listOf(record), TimeZone.getTimeZone("UTC"))
+        val lines = text.removePrefix("﻿").split("\r\n")
+        assertEquals(
+            "时间,类型,金额（元）,分类,商户,账户,来源,备注,标签,父分类,审核状态,币种",
+            lines[0],
+        )
+        assertEquals(
+            "1970-01-01 00:00:00,支出,0.01,咖啡,Cafe,,手动,备注,a\\|b|c\\\\d,餐饮,已确认,USD",
+            lines[1],
+        )
+    }
+
+    @Test
+    fun tagsAreNormalizedSortedAndSkippedWhenInvalid() {
+        val tooLong = "x".repeat(25)
+        val many = (1..21).map { "t$it" }
+        val encoded = BillExport.encodeTags(
+            listOf("B", "a", "A", " a ", tooLong) + many,
+        )
+        assertEquals(20, encoded.split("|").size)
+        assertTrue(encoded.split("|").take(2) == listOf("a", "B"))
+        assertTrue(encoded.split("|").none { it == tooLong })
+    }
+
+    @Test
+    fun blankCurrencyFallsBackToCny() {
+        assertEquals("CNY", BillExport.normalizeCurrency("  "))
+        assertEquals("USD", BillExport.normalizeCurrency("usd"))
+    }
 }

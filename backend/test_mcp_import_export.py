@@ -228,9 +228,10 @@ class MCPImportExportTest(unittest.TestCase):
                  category,merchant,review_status)
                 VALUES('export:salary',?,'500000','CNY','INCOME','BANK_SMS','SALARY',
                        'Employer','confirmed')""", (TS + 3000,))
-        result = mcp_service.export_transactions_csv()
+        result = mcp_service.export_transactions_csv(include_optional_columns=False)
         self.assertEqual(result["columns"],
                          ["时间", "类型", "金额（元）", "分类", "商户", "账户", "来源", "备注"])
+        self.assertEqual(result["csv_contract_version"], 1)
         self.assertEqual(result["row_count"], 3)
         text = result["csv"]
         self.assertTrue(text.startswith("﻿时间,类型,金额（元）,分类,商户,账户,来源,备注\r\n"))
@@ -251,9 +252,35 @@ class MCPImportExportTest(unittest.TestCase):
                  category,merchant,review_status)
                 VALUES('export:excluded',?,'100','CNY','EXPENSE','MANUAL','OTHER',
                        'Excluded','excluded')""", (TS + 4000,))
-        result = mcp_service.export_transactions_csv()
+        result = mcp_service.export_transactions_csv(include_optional_columns=False)
         self.assertEqual(result["row_count"], 2)
         self.assertIn("Excluded", result["csv"])
+
+    def test_csv_export_v2_appends_optional_columns(self):
+        with core.db_connection() as db:
+            db.execute("""INSERT INTO transactions
+                (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                 category,merchant,review_status)
+                VALUES('export:coffee',?,'4500','USD','EXPENSE','MANUAL','咖啡',
+                       'Coffee Shop','confirmed')""", (TS + 5000,))
+            tx_id = db.execute(
+                "SELECT id FROM transactions WHERE event_id='export:coffee'").fetchone()[0]
+            db.execute("""INSERT INTO categories(id,name,parent_id,is_builtin)
+                          VALUES('咖啡','咖啡','FOOD',0)""")
+            for name in ("a|b", "c\\d"):
+                db.execute("INSERT INTO tags(name) VALUES(?)", (name,))
+            db.execute("""INSERT INTO transaction_tags(tx_id,tag_id)
+                          SELECT ?,id FROM tags""", (tx_id,))
+        result = mcp_service.export_transactions_csv()
+        self.assertEqual(result["csv_contract_version"], 2)
+        self.assertEqual(result["columns"],
+                         ["时间", "类型", "金额（元）", "分类", "商户", "账户", "来源", "备注",
+                          "标签", "父分类", "审核状态", "币种"])
+        lines = result["csv"].split("\r\n")
+        self.assertEqual(lines[0], "﻿时间,类型,金额（元）,分类,商户,账户,来源,备注,"
+                                   "标签,父分类,审核状态,币种")
+        self.assertEqual(lines[1], "2026-10-12 06:00:05,支出,45.00,咖啡,Coffee Shop,,"
+                                   "手动,,a\\|b|c\\\\d,餐饮,已确认,USD")
 
     def test_new_tools_have_explicit_scopes(self):
         self.assertEqual(mcp_access.required_scope(
