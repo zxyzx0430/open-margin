@@ -130,6 +130,7 @@ import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.repository.CaptureMergePolicy
 import com.qingheng.app.i18n.AppLanguage
+import com.qingheng.app.i18n.CalendarDateText
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.notification.CaptureConnectionState
 import com.qingheng.app.notification.CaptureHealth
@@ -231,6 +232,8 @@ fun TransactionListScreen(
     val typeFilter = filters.type
     val categoryFilter = filters.category
     val accountFilter = filters.account
+    val merchantFilter = filters.merchant
+    val dateRangeFilter = filters.dateRange
     val timeFilter = filters.time
     val budgetMonth = filters.month
     val budgetContext = LocalContext.current.applicationContext
@@ -257,6 +260,9 @@ fun TransactionListScreen(
         onReviewFocusConsumed()
     }
     var showCategorySheet by remember { mutableStateOf(false) }
+    var showDateRangeSheet by remember { mutableStateOf(false) }
+    var showMerchantSheet by remember { mutableStateOf(false) }
+    var recentMerchants by remember { mutableStateOf<List<String>>(emptyList()) }
     var showVoiceHint by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<TransactionEntity?>(null) }
     var activeDrilldown by remember { mutableStateOf<StatsLedgerDrilldown?>(null) }
@@ -356,6 +362,13 @@ fun TransactionListScreen(
         showAddDialog = true
         onVoiceRequestConsumed()
     }
+    // The merchant sheet reads history only while it is open; a failed read
+    // leaves the free-text field usable instead of blocking the filter.
+    LaunchedEffect(showMerchantSheet) {
+        if (showMerchantSheet) {
+            recentMerchants = runCatching { viewModel.recentMerchants() }.getOrDefault(emptyList())
+        }
+    }
 
     val context = LocalContext.current
     // 首次进账单页的「长按 + 开始说话」气泡：看过一次就写 seen，之后不再出现。
@@ -449,6 +462,8 @@ fun TransactionListScreen(
         typeFilter == null &&
         categoryFilter == null &&
         accountFilter == null &&
+        merchantFilter == null &&
+        dateRangeFilter == null &&
         timeFilter == LedgerTimeFilter.ALL
     val filterActive = !noChips || exactDateFilter != null
     val categoryTotals = if (showCategorySheet) remember(periodTransactions, typeFilter) {
@@ -490,7 +505,8 @@ fun TransactionListScreen(
     }
     val shownExpense = if (exactDateFilter == null) periodExpense else exactTotals.first
     val shownIncome = if (exactDateFilter == null) periodIncome else exactTotals.second
-    val defaultMonthHero = timeFilter == LedgerTimeFilter.ALL && exactDateFilter == null && activeDrilldown == null
+    val defaultMonthHero = timeFilter == LedgerTimeFilter.ALL &&
+        exactDateFilter == null && activeDrilldown == null && dateRangeFilter == null
     val currentMonthTotals by androidx.compose.runtime.key(heroMonth) {
         produceState<Pair<Long, Long>?>(null, allTransactions, heroMonth) {
             value = withContext(Dispatchers.Default) {
@@ -670,10 +686,20 @@ fun TransactionListScreen(
                         MonthlySummaryCard(
                             expenseCents = if (defaultMonthHero) (currentMonthTotals?.first ?: 0L) else shownExpense,
                             incomeCents = if (defaultMonthHero) (currentMonthTotals?.second ?: 0L) else shownIncome,
-                            monthly = defaultMonthHero || (timeFilter == LedgerTimeFilter.MONTH && exactDateFilter == null),
+                            monthly = defaultMonthHero ||
+                                (timeFilter == LedgerTimeFilter.MONTH && exactDateFilter == null && dateRangeFilter == null),
                             budgetCents = monthlyBudget.monthlyTotalCents,
                             animateExpense = searchQuery.isBlank(),
-                            expenseContext = listOf(timeFilter, budgetMonth, typeFilter, categoryFilter, accountFilter, exactDateFilter),
+                            expenseContext = listOf(
+                                timeFilter,
+                                budgetMonth,
+                                typeFilter,
+                                categoryFilter,
+                                accountFilter,
+                                exactDateFilter,
+                                merchantFilter,
+                                dateRangeFilter,
+                            ),
                         )
                     } else {
                         LoadingMonthlySummaryCard()
@@ -791,61 +817,79 @@ fun TransactionListScreen(
                     )
                 },
                 "filters" to {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        accountFilter?.let { activeAccount ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            accountFilter?.let { activeAccount ->
+                                LedgerFilterChip(
+                                    label = accountFilterLabel(activeAccount),
+                                    selected = true,
+                                    leadingIcon = Icons.Default.Close,
+                                    onClick = {
+                                        viewModel.setAccountFilter(null)
+                                        activeDrilldown = activeDrilldown?.copy(account = null)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                             LedgerFilterChip(
-                                label = accountFilterLabel(activeAccount),
-                                selected = true,
-                                leadingIcon = Icons.Default.Close,
+                                label = categoryFilter?.let { tr(it.displayName) } ?: tr("分类"),
+                                selected = categoryFilter != null,
+                                onClick = { showCategorySheet = true },
+                                modifier = Modifier.weight(1f),
+                            )
+                            LedgerFilterChip(
+                                label = tr("支出"),
+                                selected = typeFilter == TransactionType.EXPENSE,
                                 onClick = {
-                                    viewModel.setAccountFilter(null)
-                                    activeDrilldown = activeDrilldown?.copy(account = null)
+                                    viewModel.setTypeFilter(
+                                        if (typeFilter == TransactionType.EXPENSE) null
+                                        else TransactionType.EXPENSE
+                                    )
                                 },
                                 modifier = Modifier.weight(1f),
                             )
-                        }
-                        LedgerFilterChip(
-                            label = categoryFilter?.let { tr(it.displayName) } ?: tr("分类"),
-                            selected = categoryFilter != null,
-                            onClick = { showCategorySheet = true },
-                            modifier = Modifier.weight(1f),
-                        )
-                        LedgerFilterChip(
-                            label = tr("支出"),
-                            selected = typeFilter == TransactionType.EXPENSE,
-                            onClick = {
-                                viewModel.setTypeFilter(
-                                    if (typeFilter == TransactionType.EXPENSE) null
-                                    else TransactionType.EXPENSE
-                                )
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        LedgerFilterChip(
-                            label = tr("收入"),
-                            selected = typeFilter == TransactionType.INCOME,
-                            onClick = {
-                                viewModel.setTypeFilter(
-                                    if (typeFilter == TransactionType.INCOME) null
-                                    else TransactionType.INCOME
-                                )
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (filterActive) {
                             LedgerFilterChip(
-                                label = tr("清空"),
-                                selected = false,
+                                label = tr("收入"),
+                                selected = typeFilter == TransactionType.INCOME,
                                 onClick = {
-                                    activeDrilldown = null
-                                    exactDateFilter = null
-                                    viewModel.clearFilters()
+                                    viewModel.setTypeFilter(
+                                        if (typeFilter == TransactionType.INCOME) null
+                                        else TransactionType.INCOME
+                                    )
                                 },
                                 modifier = Modifier.weight(1f),
+                            )
+                            if (filterActive) {
+                                LedgerFilterChip(
+                                    label = tr("清空"),
+                                    selected = false,
+                                    onClick = {
+                                        activeDrilldown = null
+                                        exactDateFilter = null
+                                        viewModel.clearFilters()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        // Date range and merchant are their own dimensions: they
+                        // stack with category/type/account instead of replacing them.
+                        // Tapping an active chip reopens its sheet, where the same
+                        // dimension can be cleared without touching the others.
+                        LedgerFilterRow(modifier = Modifier.fillMaxWidth()) {
+                            LedgerFilterChip(
+                                label = dateRangeFilter?.let(::dateRangeChipLabel) ?: tr("日期"),
+                                selected = dateRangeFilter != null,
+                                onClick = { showDateRangeSheet = true },
+                            )
+                            LedgerFilterChip(
+                                label = merchantFilter ?: tr("商户"),
+                                selected = merchantFilter != null,
+                                onClick = { showMerchantSheet = true },
                             )
                         }
                     }
@@ -1076,6 +1120,26 @@ fun TransactionListScreen(
                 showCategorySheet = false
             },
             onDismiss = { showCategorySheet = false },
+        )
+    }
+
+    if (showDateRangeSheet) {
+        LedgerDateRangeFilterSheet(
+            range = dateRangeFilter,
+            onChange = viewModel::setDateRangeFilter,
+            onDismiss = { showDateRangeSheet = false },
+        )
+    }
+
+    if (showMerchantSheet) {
+        LedgerMerchantFilterSheet(
+            selected = merchantFilter,
+            recentMerchants = recentMerchants,
+            onSelect = { merchant ->
+                viewModel.setMerchantFilter(merchant)
+                showMerchantSheet = false
+            },
+            onDismiss = { showMerchantSheet = false },
         )
     }
 }
@@ -1522,6 +1586,37 @@ private fun accountFilterLabel(account: String): String {
         "现金" -> "Cash"
         "银行卡" -> "Bank Card"
         else -> normalized
+    }
+}
+
+/** Chip label for the active date range; whole local days, end day included. */
+private fun dateRangeChipLabel(range: LedgerDateRange): String {
+    val start = range.start
+    val end = range.end
+    return when {
+        start != null && end != null -> {
+            if (start.year == end.year && start.month == end.month) {
+                CalendarDateText.sameMonthRange(start.year, start.month, start.day, end.day)
+            } else {
+                CalendarDateText.crossMonthRange(
+                    startYear = start.year,
+                    startMonth = start.month,
+                    startDay = start.day,
+                    endYear = end.year,
+                    endMonth = end.month,
+                    endDay = end.day,
+                )
+            }
+        }
+        start != null -> tr("%s起").replace(
+            "%s",
+            CalendarDateText.day(start.year, start.month, start.day),
+        )
+        end != null -> tr("至%s").replace(
+            "%s",
+            CalendarDateText.day(end.year, end.month, end.day),
+        )
+        else -> tr("日期")
     }
 }
 

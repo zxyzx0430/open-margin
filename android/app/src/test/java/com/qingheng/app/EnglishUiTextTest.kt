@@ -475,6 +475,36 @@ class EnglishUiTextTest {
     }
 
     @Test
+    fun ledgerDateAndMerchantFilterLabelsTranslate() {
+        // 账本筛选：日期区间与商户。中文是 key，缺一条英文就会在英文模式里露出中文。
+        val expected = mapOf(
+            "日期" to "Date",
+            "商户" to "Merchant",
+            "日期区间" to "Date range",
+            "开始日期" to "Start date",
+            "结束日期" to "End date",
+            "不限" to "Any",
+            "清除日期区间" to "Clear dates",
+            "%s起" to "From %s",
+            "至%s" to "Until %s",
+            "商户筛选" to "Merchant filter",
+            "按「%s」筛选" to "Filter by “%s”",
+            "包含匹配" to "Partial match",
+            "全部商户" to "All merchants",
+            "不限制商户" to "No merchant filter",
+            "完成" to "Done",
+            "按本地时区，包含起止当天；只设一端也可以。" to
+                "Uses your local time zone and includes both start and end days. You can set just one end.",
+            "输入商户名，按包含匹配；也可以从最近商户中选择。" to
+                "Type part of a merchant name, or pick a recent merchant.",
+        )
+        expected.forEach { (source, translated) ->
+            assertTrue("Missing English UI label: $source", EnglishUiText.hasTranslation(source))
+            assertEquals(translated, EnglishUiText.translate(source))
+        }
+    }
+
+    @Test
     fun statsReadabilityLabelsTranslate() {
         // 统计页环形图标签、图例展开与分类明细跳转文案：中文是 key，缺一条英文就会静默显示中文。
         assertEquals("Last month", EnglishUiText.translate("上月金额"))

@@ -66,10 +66,12 @@ internal object LedgerFilter {
         startMs: Long?,
         endMs: Long?,
         account: String? = null,
+        merchantQuery: String? = null,
     ): Boolean {
         if (type != null && transaction.type != type.name) return false
         if (category != null && transaction.category != category.name) return false
         if (!AccountNormalization.matchesFilter(transaction, account)) return false
+        if (!matchesMerchant(transaction, merchantQuery)) return false
         if (startMs != null && transaction.timestamp < startMs) return false
         if (endMs != null && transaction.timestamp >= endMs) return false
         val q = query.trim()
@@ -99,10 +101,12 @@ internal object LedgerFilter {
         startMs: Long?,
         endMs: Long?,
         account: String? = null,
+        merchantQuery: String? = null,
     ): Boolean {
         if (type != null && transaction.type != type.name) return false
         if (category != null && transaction.category != category.name) return false
         if (!AccountNormalization.matchesFilter(transaction, account)) return false
+        if (!matchesMerchant(transaction, merchantQuery)) return false
         if (startMs != null && transaction.timestamp < startMs) return false
         if (endMs != null && transaction.timestamp >= endMs) return false
         val q = query.trim()
@@ -121,6 +125,12 @@ internal object LedgerFilter {
         return contains(transaction.merchant) ||
             contains(transaction.note) ||
             contains(transaction.category)
+    }
+
+    /** Contains match, the same rule the search box already uses for merchant names. */
+    private fun matchesMerchant(transaction: TransactionEntity, merchantQuery: String?): Boolean {
+        val needle = merchantQuery?.trim().orEmpty()
+        return needle.isEmpty() || transaction.merchant.contains(needle, ignoreCase = true)
     }
 }
 
@@ -147,7 +157,16 @@ class TransactionViewModel @Inject constructor(
         val category: TransactionCategory?,
         val account: String?,
         val period: PeriodState,
+        val merchant: String?,
+        val dateRange: LedgerDateRange?,
     )
+
+    /** Half-open local-time bounds that the ledger list, totals and category sheet share. */
+    private data class RangeState(val startMs: Long?, val endMs: Long?) {
+        fun contains(timestampMs: Long): Boolean =
+            (startMs == null || timestampMs >= startMs) &&
+                (endMs == null || timestampMs < endMs)
+    }
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
@@ -160,6 +179,14 @@ class TransactionViewModel @Inject constructor(
 
     private val _accountFilter = MutableStateFlow<String?>(null)
     val accountFilter: StateFlow<String?> = _accountFilter
+
+    /** Contains match, same rule the search box uses for merchant names. */
+    private val _merchantFilter = MutableStateFlow<String?>(null)
+    val merchantFilter: StateFlow<String?> = _merchantFilter
+
+    /** Custom local-day range; independent of the month/year period and intersected with it. */
+    private val _dateRangeFilter = MutableStateFlow<LedgerDateRange?>(null)
+    internal val dateRangeFilter: StateFlow<LedgerDateRange?> = _dateRangeFilter
 
     private val _timeFilter = MutableStateFlow(LedgerTimeFilter.ALL)
     val timeFilter: StateFlow<LedgerTimeFilter> = _timeFilter
@@ -179,6 +206,44 @@ class TransactionViewModel @Inject constructor(
             PeriodState(LedgerTimeFilter.ALL, BudgetMonth.currentKey(), Calendar.getInstance().get(Calendar.YEAR)),
         )
 
+    private val filterState: StateFlow<FilterState> = combine(
+        _typeFilter, _categoryFilter, _accountFilter, _merchantFilter,
+        combine(periodState, _dateRangeFilter) { period, dateRange -> period to dateRange },
+    ) { type, category, account, merchant, periodAndDateRange ->
+        FilterState(
+            type,
+            category,
+            account,
+            periodAndDateRange.first,
+            merchant,
+            periodAndDateRange.second,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        FilterState(
+            type = null,
+            category = null,
+            account = null,
+            period = PeriodState(LedgerTimeFilter.ALL, BudgetMonth.currentKey(), Calendar.getInstance().get(Calendar.YEAR)),
+            merchant = null,
+            dateRange = null,
+        ),
+    )
+
+    private val rangeState: StateFlow<RangeState> =
+        combine(periodState, _dateRangeFilter) { period, dateRange ->
+            val range = LedgerDateRangePolicy.intersect(
+                period = periodRange(period),
+                custom = LedgerDateRangePolicy.rangeMs(dateRange),
+            )
+            RangeState(range.first, range.second)
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            RangeState(null, null),
+        )
+
     private val _ledgerLoadState = MutableStateFlow(LedgerLoadState.INITIAL)
     val ledgerLoadState: StateFlow<LedgerLoadState> = _ledgerLoadState
 
@@ -193,12 +258,9 @@ class TransactionViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), false)
 
     val periodTransactions: StateFlow<List<TransactionEntity>> =
-        combine(allTransactions, periodState) { all, period ->
-            val range = periodRange(period)
+        combine(allTransactions, rangeState) { all, range ->
             all.filter { transaction ->
-                !transaction.syncDeleted &&
-                    (range == null ||
-                        (transaction.timestamp >= range.first && transaction.timestamp < range.second))
+                !transaction.syncDeleted && range.contains(transaction.timestamp)
             }
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
 
@@ -206,37 +268,40 @@ class TransactionViewModel @Inject constructor(
     val displayedTransactions: StateFlow<List<TransactionEntity>> =
         combine(
             _searchQuery.debounce(220),
-            combine(_typeFilter, _categoryFilter, _accountFilter, periodState) { type, category, account, period ->
-                FilterState(type, category, account, period)
-            },
+            filterState,
         ) { query, filters -> query to filters }
             .flatMapLatest { (query, filters) ->
-                val range = periodRange(filters.period)
-                val start = range?.first
-                val end = range?.second
-                val amountQuery = LedgerFilter.parseAmountCents(query)
-                val daoQuery = if (amountQuery != null) "" else query
+                val spec = ledgerQuerySpec(
+                    searchQuery = query,
+                    type = filters.type,
+                    category = filters.category,
+                    merchantQuery = filters.merchant,
+                    periodRange = periodRange(filters.period),
+                    dateRange = filters.dateRange,
+                )
                 dao.observeFiltered(
-                    query = daoQuery,
-                    type = filters.type?.name,
-                    category = filters.category?.name,
-                    startMs = start,
-                    endMs = end,
+                    query = spec.query,
+                    type = spec.type,
+                    category = spec.category,
+                    merchantQuery = spec.merchantQuery,
+                    startMs = spec.startMs,
+                    endMs = spec.endMs,
                 ).map { list ->
                     val visible = list.filter {
                         !CaptureMergePolicy.isAutoMergedDuplicate(it) &&
                             AccountNormalization.matchesFilter(it, filters.account)
                     }
-                    if (amountQuery != null) {
+                    if (LedgerFilter.parseAmountCents(query) != null) {
                         visible.filter {
                             LedgerFilter.matches(
                                 it,
                                 query,
                                 filters.type,
                                 filters.category,
-                                start,
-                                end,
+                                spec.startMs,
+                                spec.endMs,
                                 filters.account,
+                                filters.merchant,
                             )
                         }
                     } else {
@@ -318,9 +383,20 @@ class TransactionViewModel @Inject constructor(
 
     internal val ledgerFilterUiState: StateFlow<LedgerFilterUiState> = combine(
         searchQuery, typeFilter, categoryFilter, accountFilter,
-        combine(timeFilter, selectedMonth) { time, month -> time to month },
-    ) { query, type, category, account, period ->
-        LedgerFilterUiState(query, type, category, account, period.first, period.second)
+        combine(merchantFilter, dateRangeFilter, timeFilter, selectedMonth) { merchant, dateRange, time, month ->
+            LedgerSecondaryFilterUiState(merchant, dateRange, time, month)
+        },
+    ) { query, type, category, account, secondary ->
+        LedgerFilterUiState(
+            query = query,
+            type = type,
+            category = category,
+            account = account,
+            merchant = secondary.merchant,
+            dateRange = secondary.dateRange,
+            time = secondary.time,
+            month = secondary.month,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), LedgerFilterUiState())
 
     suspend fun freshRuleHistory(): List<TransactionEntity> = repository.observeAll().first()
@@ -340,6 +416,18 @@ class TransactionViewModel @Inject constructor(
     fun setAccountFilter(account: String?) {
         _accountFilter.value = account?.trim()?.let { AccountNormalization.normalize(it) }
     }
+
+    fun setMerchantFilter(merchant: String?) {
+        _merchantFilter.value = merchant?.trim()?.takeUnless { it.isEmpty() }
+    }
+
+    /** Stores the range in chronological order; an empty range clears the dimension. */
+    internal fun setDateRangeFilter(range: LedgerDateRange?) {
+        _dateRangeFilter.value = range?.takeUnless { it.isEmpty }?.normalized()
+    }
+
+    /** Merchants for the filter sheet, most recently used first. */
+    suspend fun recentMerchants(limit: Int = 40): List<String> = repository.recentMerchants(limit)
 
     fun setTimeFilter(time: LedgerTimeFilter) {
         _timeFilter.value = time
@@ -383,6 +471,8 @@ class TransactionViewModel @Inject constructor(
         _typeFilter.value = null
         _categoryFilter.value = null
         _accountFilter.value = null
+        _merchantFilter.value = null
+        _dateRangeFilter.value = null
         _selectedMonth.value = BudgetMonth.currentKey()
         _selectedYear.value = Calendar.getInstance().get(Calendar.YEAR)
         _timeFilter.value = LedgerTimeFilter.ALL
@@ -394,6 +484,8 @@ class TransactionViewModel @Inject constructor(
         _typeFilter.value = null
         _categoryFilter.value = null
         _accountFilter.value = null
+        _merchantFilter.value = null
+        _dateRangeFilter.value = null
         _timeFilter.value = LedgerTimeFilter.ALL
     }
 
@@ -401,21 +493,25 @@ class TransactionViewModel @Inject constructor(
         if (transaction.syncDeleted || CaptureMergePolicy.isAutoMergedDuplicate(transaction)) {
             return false
         }
-        val range = periodRange(
-            PeriodState(
-                time = _timeFilter.value,
-                month = _selectedMonth.value,
-                year = _selectedYear.value,
-            )
+        val range = LedgerDateRangePolicy.intersect(
+            period = periodRange(
+                PeriodState(
+                    time = _timeFilter.value,
+                    month = _selectedMonth.value,
+                    year = _selectedYear.value,
+                )
+            ),
+            custom = LedgerDateRangePolicy.rangeMs(_dateRangeFilter.value),
         )
         return LedgerFilter.matchesDisplayed(
             transaction = transaction,
             query = _searchQuery.value,
             type = _typeFilter.value,
             category = _categoryFilter.value,
-            startMs = range?.first,
-            endMs = range?.second,
+            startMs = range.first,
+            endMs = range.second,
             account = _accountFilter.value,
+            merchantQuery = _merchantFilter.value,
         )
     }
 
@@ -726,6 +822,15 @@ internal data class LedgerFilterUiState(
     val type: TransactionType? = null,
     val category: TransactionCategory? = null,
     val account: String? = null,
+    val merchant: String? = null,
+    val dateRange: LedgerDateRange? = null,
+    val time: LedgerTimeFilter = LedgerTimeFilter.ALL,
+    val month: String = BudgetMonth.currentKey(),
+)
+
+internal data class LedgerSecondaryFilterUiState(
+    val merchant: String? = null,
+    val dateRange: LedgerDateRange? = null,
     val time: LedgerTimeFilter = LedgerTimeFilter.ALL,
     val month: String = BudgetMonth.currentKey(),
 )

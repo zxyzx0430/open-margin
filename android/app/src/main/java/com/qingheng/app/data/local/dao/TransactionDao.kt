@@ -224,6 +224,7 @@ interface TransactionDao {
         WHERE syncDeleted = 0
           AND (:query = '' OR merchant LIKE '%' || :query || '%'
                OR note LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%')
+          AND (:merchantQuery = '' OR merchant LIKE '%' || :merchantQuery || '%' ESCAPE '\')
           AND (:type IS NULL OR type = :type)
           AND (:category IS NULL OR category = :category)
           AND (:startMs IS NULL OR timestamp >= :startMs)
@@ -234,6 +235,7 @@ interface TransactionDao {
         query: String,
         type: String?,
         category: String?,
+        merchantQuery: String,
         startMs: Long?,
         endMs: Long?,
     ): Flow<List<TransactionEntity>>
