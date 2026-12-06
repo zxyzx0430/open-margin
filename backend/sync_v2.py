@@ -23,6 +23,7 @@ from ledger_catalog import (
     CatalogError,
     enrich_records,
     ensure_category,
+    resolve_ledger_category,
     set_transaction_tags,
 )
 from review_status import ReviewStatusValue
@@ -384,6 +385,9 @@ def push(body:Mutations):
                                         (operation.event_id,)).fetchone()
                     try:
                         if existing:
+                            # A category deleted on another device wins: resolve
+                            # the tombstone before any invariant check or write.
+                            stored_category=resolve_ledger_category(db,record.category)
                             # Preserve refund accounting constraints: edits to linked
                             # amounts/direction/currency must first unlink the refund.
                             linked=db.execute("""SELECT 1 FROM refund_links
@@ -401,7 +405,7 @@ def push(body:Mutations):
                             if linked and (existing["amount_cents"]!=record.amount_cents
                                     or existing["currency"]!=record.currency
                                     or existing["direction"]!=record.direction
-                                    or (record.category=="TRANSFER" and existing["category"]!="TRANSFER")
+                                    or (stored_category=="TRANSFER" and existing["category"]!="TRANSFER")
                                     or existing["review_status"]!=requested_status):
                                 results.append({"mutation_id":operation.mutation_id,
                                                 "status":"linked_refund"})
@@ -412,30 +416,34 @@ def push(body:Mutations):
                               event_time_needs_confirmation=?
                               WHERE event_id=?""",
                               (record.timestamp_ms,record.amount_cents,record.currency,
-                               record.direction,record.category,record.merchant,
+                               record.direction,stored_category,record.merchant,
                                requested_status,int(needs_confirmation),operation.event_id))
                             transaction_id=int(existing["id"])
                         else:
                             resolved=resolve_category(db,record.merchant,record.category)
+                            stored_category=resolve_ledger_category(db,resolved)
                             cursor=db.execute("""INSERT INTO transactions(event_id,timestamp_ms,amount_cents,
                               currency,direction,source,category,merchant,review_status,
                               event_time_needs_confirmation)
                               VALUES(?,?,?,?,?,?,?,?,?,?)""",
                               (operation.event_id,record.timestamp_ms,record.amount_cents,
                                record.currency,record.direction,record.source,
-                               resolved,record.merchant,
+                               stored_category,record.merchant,
                                record.review_status or "unverified",
                                int(record.event_time_needs_confirmation)))
                             transaction_id=int(cursor.lastrowid)
                         # The category row is the hierarchy's source of truth.
                         # An omitted category_parent_id leaves an existing parent
                         # alone; an explicit null promotes a child back to top level.
-                        if "category_parent_id" in record.model_fields_set:
+                        # A remapped tombstone skips hierarchy fields: the target
+                        # category's own parent is not this transaction's to change.
+                        can_set_parent=stored_category==record.category
+                        if "category_parent_id" in record.model_fields_set and can_set_parent:
                             ensure_category(
-                                db,record.category,record.category_parent_id
+                                db,stored_category,record.category_parent_id
                             )
                         else:
-                            ensure_category(db,record.category)
+                            ensure_category(db,stored_category)
                         if "tags" in record.model_fields_set:
                             set_transaction_tags(db,transaction_id,record.tags or [])
                     except (CatalogError,sqlite3.IntegrityError) as exc:

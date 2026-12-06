@@ -102,6 +102,11 @@ interface TagDao {
     @Query("UPDATE tags SET deletedAtMs = NULL, updatedAtMs = :nowMs WHERE id = :id")
     suspend fun restore(id: Long, nowMs: Long)
 
+    // `key` is immutable catalog identity: a rename only changes the display
+    // name, so a later snapshot can still find this row by its creation key.
+    // The key namespace stays occupied, which is why createTag() rejects a
+    // name that matches another row's key instead of letting index_tags_key
+    // fail mid-insert.
     @Query("UPDATE tags SET name = :name, updatedAtMs = :nowMs WHERE id = :id")
     suspend fun rename(id: Long, name: String, nowMs: Long)
 

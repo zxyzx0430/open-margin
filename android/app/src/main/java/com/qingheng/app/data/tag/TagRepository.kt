@@ -166,6 +166,14 @@ class TagRepository internal constructor(
             val existing = tagDao.findByName(name)
             when {
                 existing == null -> {
+                    // Keys are a permanent namespace (plan §5): a renamed tag
+                    // keeps its creation key, so a new tag with that name would
+                    // collide on index_tags_key and split the server identity.
+                    // Explicit creation is rejected instead of crashing on the
+                    // insert.
+                    if (tagDao.findByKey(name) != null) {
+                        throw IllegalArgumentException("标签名称已存在")
+                    }
                     val id = tagDao.insert(
                         TagEntity(name = name, createdAtMs = nowMs, updatedAtMs = nowMs),
                     )
@@ -181,8 +189,9 @@ class TagRepository internal constructor(
     }
 
     /**
-     * Renames a tag in place. The name is tag identity in the sync payload, so
-     * every row carrying it is queued for upload with the new name.
+     * Renames a tag in place. The immutable key is the catalog identity; the
+     * name is only its display value, so every row carrying the tag is queued
+     * for upload with the new name while the key stays put.
      *
      * A tombstoned tag holding the target name is revived and the current links
      * move onto it; this avoids an invisible unique-index conflict after the
@@ -431,6 +440,14 @@ class TagRepository internal constructor(
             val createdAt = entry.createdAtMs.takeIf { it > 0L } ?: nowMs
             val updatedAt = entry.updatedAtMs.takeIf { it > 0L } ?: nowMs
             val existing = tagDao.findByName(name)
+            if (existing == null && tagDao.findByKey(name) != null) {
+                // The backup name is occupied as another tag's immutable key
+                // (that tag was renamed, so its display name differs). Keying
+                // a restore by it would merge two identities; skip the entry
+                // and report its links as skipped instead of failing the
+                // whole restore on index_tags_key.
+                continue
+            }
             val localId = when {
                 existing != null -> {
                     if (existing.deletedAtMs != null) {
@@ -521,7 +538,10 @@ class TagRepository internal constructor(
     }
 
     private suspend fun ensureTagId(name: String, nowMs: Long): Long {
-        val existing = tagDao.findByName(name)
+        // The old name of a renamed tag is still its immutable key; resolving
+        // it to the same row matches the server alias rule and avoids a
+        // PRIMARY KEY collision on index_tags_key when the name is re-attached.
+        val existing = tagDao.findByName(name) ?: tagDao.findByKey(name)
         if (existing != null) {
             if (existing.deletedAtMs != null) tagDao.restore(existing.id, nowMs)
             return existing.id

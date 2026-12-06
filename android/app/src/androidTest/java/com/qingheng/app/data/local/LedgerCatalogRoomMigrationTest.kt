@@ -50,10 +50,12 @@ class LedgerCatalogRoomMigrationTest {
             val tagId = tagDao.insert(TagEntity(name = "咖啡", createdAtMs = 1, updatedAtMs = 1))
             tagDao.link(TransactionTagEntity(transactionId = 1L, tagId = tagId))
             assertEquals(listOf("咖啡"), tagDao.tagsFor(1L).map { it.name })
-            // New catalog identity: old writes default key to the name and
-            // start at revision 0 / createdBy=local.
+            // New catalog identity: a tag inserted through the existing paths
+            // defaults key to its creation name and starts at revision 0 /
+            // pendingSync=false / createdBy=local.
             val inserted = tagDao.findByKey("咖啡")
             assertEquals(tagId, inserted?.id)
+            assertEquals(false, inserted?.pendingSync)
             assertEquals(0L, inserted?.serverRevision)
             assertEquals("local", inserted?.createdBy)
 
