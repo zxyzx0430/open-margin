@@ -69,9 +69,9 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         tool_names = {tool["name"] for tool in r.json()["result"]["tools"]}
         self.assertEqual(tool_names, set(mcp_access.TOOL_SCOPES))
-        self.assertEqual(len(tool_names), 45)
+        self.assertEqual(len(tool_names), 46)
         self.assertEqual(len(mcp_access.READ_TOOLS), 18)
-        self.assertEqual(len(mcp_access.WRITE_TOOLS), 27)
+        self.assertEqual(len(mcp_access.WRITE_TOOLS), 28)
 
     def test_tool_annotations_match_read_write_scopes(self):
         """ChatGPT must not classify pure queries as write actions."""
@@ -101,7 +101,8 @@ class MCPProtocolTest(unittest.TestCase):
                 self.assertIs(annotations["idempotentHint"],
                               name in {"add_record", "exclude_record", "set_monthly_budget",
                                        "create_transactions", "update_transactions",
-                                       "tag_record", "tag_transactions"})
+                                       "tag_record", "tag_transactions",
+                                       "undo_operation"})
                 self.assertIs(annotations["openWorldHint"], False)
 
     def test_edit_subscription_is_write_scoped(self):
@@ -660,6 +661,7 @@ class MCPProtocolTest(unittest.TestCase):
                                  "items": [{"id": expense, "add_tags": ["矩阵"]}]},
             "execute_import": {"content_base64": __import__("base64").b64encode(bill).decode(),
                                "filename": "scope.csv"},
+            "undo_operation": {"operation_id": "imp_scope_matrix"},
             "restore_backup": {"archive_base64": exported["archive_base64"],
                                "confirm": True, "archive_sha256": exported["sha256"]},
             "webdav_upload_backup": {},

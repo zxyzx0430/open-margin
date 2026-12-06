@@ -1,0 +1,89 @@
+{
+  "operation_id": "imp_42fe046dfa5c417b872e9a3f32aac9bd",
+  "first_undo": {
+    "ok": true,
+    "undone": true,
+    "already_undone": false,
+    "operation_id": "imp_42fe046dfa5c417b872e9a3f32aac9bd",
+    "kind": "import",
+    "removed": 2,
+    "skipped": 0,
+    "items": [
+      {
+        "id": 7,
+        "event_id": "csv:6dd67b382667bdcb0d490afdf6b6dcc7d643931bc89b013a33af9e79896c1023",
+        "removed": true
+      },
+      {
+        "id": 8,
+        "event_id": "csv:777a7e359d5d4b3999107903b56fa8363367b76df5fea6f92151a68acc3b8c7a",
+        "removed": true
+      }
+    ]
+  },
+  "second_undo": {
+    "ok": true,
+    "undone": false,
+    "already_undone": true,
+    "operation_id": "imp_42fe046dfa5c417b872e9a3f32aac9bd",
+    "kind": "import",
+    "removed": 2,
+    "skipped": 0,
+    "items": [
+      {
+        "id": 7,
+        "event_id": "csv:6dd67b382667bdcb0d490afdf6b6dcc7d643931bc89b013a33af9e79896c1023",
+        "removed": true
+      },
+      {
+        "id": 8,
+        "event_id": "csv:777a7e359d5d4b3999107903b56fa8363367b76df5fea6f92151a68acc3b8c7a",
+        "removed": true
+      }
+    ]
+  },
+  "after_second_undo": {
+    "ids": [
+      1,
+      4,
+      5,
+      6
+    ],
+    "count": 4,
+    "total_cents": 4700,
+    "items": [
+      {
+        "id": 1,
+        "event_id": "test:ac13:seed",
+        "amount_cents": 800,
+        "merchant": "Seed Shop",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 4,
+        "event_id": "test:ac13:update:1",
+        "amount_cents": 1000,
+        "merchant": "Old One",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 5,
+        "event_id": "test:ac13:update:2",
+        "amount_cents": 2000,
+        "merchant": "Old Two",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 6,
+        "event_id": "csv:5cd3c169478bc421ff434e37d4f86e3f945cbc8bab5ee48c9476c3c2e669ef9d",
+        "amount_cents": 900,
+        "merchant": "Import Seed",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      }
+    ]
+  }
+}

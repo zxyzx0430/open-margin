@@ -107,7 +107,8 @@ def attach(api, core):
             with core.db_connection() as db:
                 db.execute("BEGIN IMMEDIATE")
                 result = transaction_import.import_parsed_rows(
-                    db, rows, file_format=file_format, filename=filename)
+                    db, rows, file_format=file_format, filename=filename,
+                    principal="admin")
         except transaction_import.ImportTooLarge as exc:
             raise HTTPException(413, str(exc))
         except transaction_import.ImportRejected as exc:

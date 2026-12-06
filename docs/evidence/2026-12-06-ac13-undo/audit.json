@@ -1,0 +1,45 @@
+{
+  "undo_operation_rows": [
+    {
+      "tool": "undo_operation",
+      "scope": "finance:read finance:write",
+      "success": 1
+    },
+    {
+      "tool": "undo_operation",
+      "scope": "finance:read finance:write",
+      "success": 1
+    },
+    {
+      "tool": "undo_operation",
+      "scope": "finance:read finance:write",
+      "success": 1
+    },
+    {
+      "tool": "undo_operation",
+      "scope": "finance:read finance:write",
+      "success": 1
+    },
+    {
+      "tool": "undo_operation",
+      "scope": "finance:read finance:write",
+      "success": 1
+    },
+    {
+      "tool": "undo_operation",
+      "scope": "finance:read finance:write",
+      "success": 0
+    },
+    {
+      "tool": "undo_operation",
+      "scope": "finance:read finance:write",
+      "success": 1
+    },
+    {
+      "tool": "undo_operation",
+      "scope": "finance:write",
+      "success": 1
+    }
+  ],
+  "count": 8
+}

@@ -9,6 +9,7 @@ COPY backend/app.py backend/app_csv_export.py backend/backup_snapshot.py backend
      backend/mcp_stdio.py backend/oauth_support.py backend/request_limits.py backend/sync_v2.py \
      backend/transaction_import.py backend/transaction_query.py backend/v15_reconciliation.py backend/wallos_api.py \
      backend/wallos_bridge.py backend/wallos_ledger.py backend/web_login.py backend/webdav_client.py backend/xlsx_reader.py \
+     backend/undo_operations.py \
      backend/connections.html backend/connections.js backend/dashboard.html /app/
 USER 33:33
 EXPOSE 8767

@@ -97,24 +97,29 @@ def preview(db: sqlite3.Connection, data: bytes, filename: str = "") -> dict:
 
 
 def execute(db: sqlite3.Connection, data: bytes, filename: str = "",
-            *, operation_id: str | None = None) -> dict:
+            *, operation_id: str | None = None,
+            principal: str = "local-stdio") -> dict:
     """Insert valid rows. The caller must hold ``BEGIN IMMEDIATE``."""
     rows, file_format = decode_rows(data, filename)
     return _classify(db, rows, file_format=file_format, apply=True,
-                     filename=filename, operation_id=operation_id)
+                     filename=filename, operation_id=operation_id,
+                     principal=principal)
 
 
 def import_parsed_rows(db: sqlite3.Connection, rows: list[dict], *,
                        file_format: str = "csv", filename: str = "",
-                       operation_id: str | None = None) -> dict:
+                       operation_id: str | None = None,
+                       principal: str = "local-stdio") -> dict:
     """Insert already-decoded rows (used by the legacy HTTP route)."""
     return _classify(db, rows, file_format=file_format, apply=True,
-                     filename=filename, operation_id=operation_id)
+                     filename=filename, operation_id=operation_id,
+                     principal=principal)
 
 
 def _classify(db: sqlite3.Connection, rows: list[dict], *, file_format: str,
               apply: bool, filename: str, now_ms: int = 0,
-              operation_id: str | None = None) -> dict:
+              operation_id: str | None = None,
+              principal: str = "local-stdio") -> dict:
     if len(rows) > MAX_ROWS:
         raise ImportTooLarge("Too many rows")
     from sync_v2 import latest
@@ -203,6 +208,9 @@ def _classify(db: sqlite3.Connection, rows: list[dict], *, file_format: str,
             duplicate_rows=duplicates, error_rows=invalid,
             details={"format": file_format})
         import_operations.link(db, operation_id, "transaction", inserted_ids)
+        import undo_operations
+        undo_operations.register(db, operation_id=operation_id, kind="import",
+                                 principal=principal, created_at_ms=now_ms)
 
     return {
         "dry_run": not apply,

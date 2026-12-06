@@ -422,7 +422,7 @@ def exchange_grant(body: dict[str, str]):
         db.execute("DELETE FROM used_refresh_tokens WHERE expires<?",(now,))
     return JSONResponse(issued,headers={"Cache-Control":"no-store","Pragma":"no-cache"})
 
-def access_scopes(token: str) -> frozenset[str] | None:
+def _valid_access_row(token: str):
     if not token:
         return None
     with store() as db:
@@ -431,7 +431,24 @@ def access_scopes(token: str) -> frozenset[str] | None:
     if (not row or not row["owner_version"] or row["owner_version"] != owner_credential_version()
             or is_revoked(row["client_id"], row["family"] or "")):
         return None
-    return frozenset(row["scope"].split())
+    return row
+
+
+def access_scopes(token: str) -> frozenset[str] | None:
+    row = _valid_access_row(token)
+    return None if row is None else frozenset(row["scope"].split())
+
+
+def access_identity(token: str) -> tuple[frozenset[str], str] | None:
+    """Return the granted scopes and the stable principal behind this token.
+
+    The principal is the OAuth client id, not the individual access token, so
+    a token refresh keeps the ability to undo the client's own operations.
+    """
+    row = _valid_access_row(token)
+    if row is None:
+        return None
+    return frozenset(row["scope"].split()), "client:" + row["client_id"]
 
 
 def verify_access_token(token:str,scope:str|None=None)->bool:

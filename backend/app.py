@@ -155,6 +155,8 @@ def _initialize_database(db: sqlite3.Connection) -> None:
     mcp_audit_schema(db)
     from import_operations import schema as import_operations_schema
     import_operations_schema(db)
+    from undo_operations import schema as undo_operations_schema
+    undo_operations_schema(db)
     db.commit()
 
 
@@ -419,8 +421,9 @@ from mcp_service import MAX_MCP_REQUEST_BYTES, mcp
 MCP_MAX_BODY_BYTES = MAX_MCP_REQUEST_BYTES
 from mcp_access import (
     InvalidMCPCall, required_scope, include_read_details, current_scope,
+    token_identity,
 )
-from oauth_support import router as oauth_router, access_scopes
+from oauth_support import router as oauth_router, access_identity
 from config import PUBLIC_HOST
 from starlette.concurrency import run_in_threadpool
 from request_limits import read_bounded_body, replay_body, LimitOAuthRequests
@@ -518,8 +521,10 @@ async def mcp_authentication(scope, receive, send):
     if scheme.lower() != "bearer":
         token = ""
     admin_ok = bool(ADMIN_TOKEN and token and hmac.compare_digest(ADMIN_TOKEN.encode(), token.encode()))
-    scopes = await run_in_threadpool(access_scopes, token) if token and not admin_ok else None
-    if not admin_ok and scopes is None:
+    identity = (await run_in_threadpool(access_identity, token)
+                if token and not admin_ok else None)
+    scopes = identity[0] if identity is not None else None
+    if not admin_ok and identity is None:
         return await JSONResponse(
             {"detail": "OAuth authorization required"}, status_code=401,
             headers={"WWW-Authenticate": f'Bearer resource_metadata="{PUBLIC_BASE}/.well-known/oauth-protected-resource"'},
@@ -557,6 +562,8 @@ async def mcp_authentication(scope, receive, send):
 
     context = include_read_details.set(admin_ok or bool(scopes and "finance:read" in scopes))
     scope_context = current_scope.set(request_scope)
+    identity_context = token_identity.set(
+        "admin" if admin_ok else (identity[1] if identity is not None else ""))
     captured = bytearray()
     status = {"code": 200}
 
@@ -575,6 +582,7 @@ async def mcp_authentication(scope, receive, send):
     finally:
         current_scope.reset(scope_context)
         include_read_details.reset(context)
+        token_identity.reset(identity_context)
         if tool_name is not None:
             _audit_mcp_call(tool_name, request_scope, success,
                             int((time.monotonic() - started) * 1000), token_id)

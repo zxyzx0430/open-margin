@@ -1,0 +1,158 @@
+{
+  "scenario": "create_transactions",
+  "before": {
+    "ids": [
+      1
+    ],
+    "count": 1,
+    "total_cents": 800,
+    "items": [
+      {
+        "id": 1,
+        "event_id": "test:ac13:seed",
+        "amount_cents": 800,
+        "merchant": "Seed Shop",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      }
+    ]
+  },
+  "created": {
+    "ok": true,
+    "applied": true,
+    "written": 2,
+    "request_id": "ac13-batch-create",
+    "tool": "create_transactions",
+    "operation_id": "bop_f52824e754c4dc6cbb1d71a3c730a94e",
+    "items": [
+      {
+        "index": 0,
+        "ok": true,
+        "written": true,
+        "id": 2,
+        "created": true
+      },
+      {
+        "index": 1,
+        "ok": true,
+        "written": true,
+        "id": 3,
+        "created": true
+      }
+    ],
+    "idempotent_replay": false
+  },
+  "after_create": {
+    "ids": [
+      1,
+      2,
+      3
+    ],
+    "count": 3,
+    "total_cents": 5000,
+    "items": [
+      {
+        "id": 1,
+        "event_id": "test:ac13:seed",
+        "amount_cents": 800,
+        "merchant": "Seed Shop",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 2,
+        "event_id": "wallos:manual:7c9714a9-2ead-587d-99e4-e15b11246b3f",
+        "amount_cents": 1200,
+        "merchant": "Batch Cafe",
+        "category": "FOOD",
+        "direction": "EXPENSE"
+      },
+      {
+        "id": 3,
+        "event_id": "wallos:manual:f4313dde-2eab-5d1e-8f51-92d77fbda840",
+        "amount_cents": 3000,
+        "merchant": "Batch Store",
+        "category": "SHOPPING",
+        "direction": "EXPENSE"
+      }
+    ]
+  },
+  "undo": {
+    "ok": true,
+    "undone": true,
+    "already_undone": false,
+    "operation_id": "bop_f52824e754c4dc6cbb1d71a3c730a94e",
+    "kind": "batch_create",
+    "removed": 2,
+    "skipped": 0,
+    "items": [
+      {
+        "id": 2,
+        "event_id": "wallos:manual:7c9714a9-2ead-587d-99e4-e15b11246b3f",
+        "removed": true
+      },
+      {
+        "id": 3,
+        "event_id": "wallos:manual:f4313dde-2eab-5d1e-8f51-92d77fbda840",
+        "removed": true
+      }
+    ]
+  },
+  "after_undo": {
+    "ids": [
+      1
+    ],
+    "count": 1,
+    "total_cents": 800,
+    "items": [
+      {
+        "id": 1,
+        "event_id": "test:ac13:seed",
+        "amount_cents": 800,
+        "merchant": "Seed Shop",
+        "category": "OTHER",
+        "direction": "EXPENSE"
+      }
+    ]
+  },
+  "comparison": {
+    "ids_equal": true,
+    "count_equal": true,
+    "total_cents_equal": true,
+    "before": {
+      "ids": [
+        1
+      ],
+      "count": 1,
+      "total_cents": 800
+    },
+    "after": {
+      "ids": [
+        1
+      ],
+      "count": 1,
+      "total_cents": 800
+    }
+  },
+  "checks": {
+    "create_wrote_two_rows": true,
+    "undo_removed_the_two_rows": true,
+    "ids_equal": true,
+    "count_equal": true,
+    "total_cents_equal": true,
+    "before": {
+      "ids": [
+        1
+      ],
+      "count": 1,
+      "total_cents": 800
+    },
+    "after": {
+      "ids": [
+        1
+      ],
+      "count": 1,
+      "total_cents": 800
+    }
+  }
+}

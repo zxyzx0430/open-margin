@@ -59,6 +59,7 @@ WRITE_TOOLS = frozenset({
     "tag_record",
     "tag_transactions",
     "execute_import",
+    "undo_operation",
     "restore_backup",
     "webdav_upload_backup",
 })

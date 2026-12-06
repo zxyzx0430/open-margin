@@ -1,0 +1,30 @@
+{
+  "generated_at": "2026-12-06",
+  "checks": {
+    "tokens_are_different": true,
+    "batch_create_succeeded": true,
+    "batch_create_undo_restores_state": true,
+    "batch_create_undo_removed_two": true,
+    "batch_update_succeeded": true,
+    "batch_update_undo_restores_old_values": true,
+    "import_wrote_two_new_rows": true,
+    "import_undo_restores_ids_and_total": true,
+    "import_undo_keeps_pre_import_rows": true,
+    "second_undo_reports_already_undone": true,
+    "second_undo_changes_nothing": true,
+    "delete_succeeded": true,
+    "delete_undo_restores_same_id_and_fields": true,
+    "undo_publishes_newer_upsert_revision": true,
+    "old_client_converges_to_restored_record": true,
+    "delete_undo_restores_tags": true,
+    "other_client_cannot_undo": true,
+    "other_client_undo_changes_nothing": true,
+    "owner_can_still_undo": true,
+    "write_only_undo_hides_old_values": true,
+    "undo_operation_registered_write": true,
+    "undo_calls_are_audited": true,
+    "other_ledger_undo_is_rejected": true,
+    "all_checks_pass": true
+  },
+  "ok": true
+}

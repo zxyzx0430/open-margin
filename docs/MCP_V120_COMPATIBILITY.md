@@ -1,6 +1,6 @@
 # 清衡 v1.2.0 · MCP 兼容性和权限验收
 
-适用范围：已有 MCP 连接、45 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
+适用范围：已有 MCP 连接、46 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
 
 ## 当前 MCP 接口
 
@@ -11,7 +11,7 @@
 - 旧的、已经签发的令牌不因本次变更被自动提权、降权或重新签发。令牌到期后的权限随原授权范围续期。
 - 管理员令牌的原有授权方式保持兼容（仅用于可信后端客户端）。
 
-### 45 个工具（18 只读 / 27 写入；原有 18 个名称和参数不变，新增查询、上下文、批量写入、分类、标签与商户规则、导入导出、备份恢复与 WebDAV 工具）
+### 46 个工具（18 只读 / 28 写入；原有 18 个名称和参数不变，新增查询、上下文、批量写入、分类、标签与商户规则、导入导出、备份恢复、WebDAV 与撤销工具）
 
 | finance:read | finance:write |
 | --- | --- |
@@ -40,6 +40,7 @@
 | | tag_record |
 | | tag_transactions |
 | | execute_import |
+| | undo_operation |
 | | restore_backup |
 | | webdav_upload_backup |
 
@@ -157,6 +158,19 @@
 - XLSX 由 `backend/xlsx_reader.py` 用标准库读取（首个工作表、共享字符串、内联字符串、公式缓存值），不接受宏或外部链接；单文件上限 3 MB、10,000 行。
 - 这是**归一化账本 CSV/XLSX** 导入，不是微信/支付宝原始账单解析器；原始账单仍需 App 的 `BillImportParser` 解析。
 
+### 撤销 `undo_operation`（2026-12）
+
+`undo_operation(operation_id)` 需要 `finance:write`，可撤销 `create_transactions`、`update_transactions`、`execute_import` 与 `delete_record` 产生的操作：
+
+- **按记录回退，不猜状态**：每个可撤销操作在 `undo_operations` 里保存它实际写入/修改/删除的记录 id；批量更新另存被改字段的旧值和新值，删除另存整行快照、拆分明细、订阅关联和标签。撤销只读这些记录，不按当前账本反推。
+- **原子与幂等**：撤销在单个 `BEGIN IMMEDIATE` 内完成，任一记录冲突则整体回滚。同一 `operation_id` 第二次调用返回 `already_undone=true`、`undone=false`，不再写库。
+- **更新冲突保护**：批量更新撤销前逐字段核对“操作后的值”是否仍是当前值；任一被后续编辑改过就拒绝整次撤销并列出冲突字段，避免覆盖后来的修改。恢复值还要满足 `prepare_edit` 的既有约束：退款关联金额不得超过恢复后的金额、已关联退款的交易不能恢复为 `TRANSFER`、旧分类必须仍然存在（已删除的分类会让整次撤销失败）。
+- **读写分离**：只有 `finance:write`、没有 `finance:read` 的客户端撤销时，响应不返回记录内容：批量更新的 `items` 只保留 `id` 与 `changed_fields`，冲突只保留 `id`/`field`/`reason`，删除撤销不返回标签名；冲突响应与 `already_undone` 重放同样按此裁剪。撤销本身照常执行。
+- **删除可撤销**：`delete_record` 仍立即删除行并写 `sync_v2` 墓碑，普通客户端看到的仍是删除；删除同时移除标签链接，标签计数不再包含已删记录。撤销在同一事务内以原 `id`、原字段重新插入，并按快照恢复标签（经 `ledger_catalog.find_tag`，与 `tag_identity()` 相同的 ASCII NOCASE 身份；已删除的标签跳过），`sync_journal` 产生**更高版本**的 `upsert`，先收到删除的客户端再收到恢复，最终收敛到同一记录。若删除后同一 `event_id` 已被新记录占用，撤销拒绝而不是覆盖。
+- **不误伤已有行**：`execute_import` 撤销只删除 `import_operation_records` 里本次写入的 id；导入前已存在的行、重复行和错误行不受影响。
+- **归属校验**：操作记录创建它的 OAuth 客户端（`client:<client_id>`）与账本身份（`sync_v2_server_id`）。OAuth 客户端只能撤销自己的操作；本地管理员可撤销当前账本上的任意操作；账本身份变化（恢复备份后轮换）后旧操作拒绝撤销。升级前创建的导入/批量操作没有归属记录，只有本地管理员能撤销它们。
+- **限制**：撤销导入/批量创建时，如果目标记录已关联退款或已匹配银行流水，会拒绝整次撤销，需先解绑；批量更新的撤销不会恢复被编辑副作用清掉的银行流水匹配（既有触发器只解绑、不重绑）。`backup_restore` 不属于可撤销操作；`tag_transactions` 标签批次也不在撤销范围内（仍按 `request_id` 幂等重放）。
+
 ### App 同格式导出 `export_transactions_csv`（2026-12）
 
 只读，返回 `csv` 文本、`row_count`、`sha256`（对 UTF-8 字节，含 BOM）、`columns` 与 `timezone`。列名、列序、中文标签、金额两位小数、RFC 4180 引号、UTF-8 BOM、CRLF 和“按时间倒序”与 Android `BillExport.kt` 一致：`时间,类型,金额（元）,分类,商户,账户,来源,备注`。
@@ -204,9 +218,9 @@ python -m unittest test_mcp_protocol test_oauth -v
 python -m unittest discover -p 'test_*.py' -v
 ```
 
-`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 45 个工具，包括二十七个写工具。它验证：
+`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 46 个工具，包括二十八个写工具。它验证：
 
-1. 45 个工具全部在权限表中。
+1. 46 个工具全部在权限表中。
 2. 匿名请求及错误令牌返回 401，读令牌调用写工具和写令牌调用读工具返回 403。
 3. 未知工具、异常参数、无效 JSON 与批量请求 fail-closed。
 4. 读写工具可按现有 JSON-RPC 接口执行，返回值可用，模拟账本状态正确。

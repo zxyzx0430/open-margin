@@ -1,0 +1,45 @@
+{
+  "owner_token": "client a",
+  "other_token": "client b",
+  "operation": {
+    "ok": true,
+    "applied": true,
+    "written": 1,
+    "request_id": "ac13-ownership",
+    "tool": "create_transactions",
+    "operation_id": "bop_05e3ddc6da90267319e908d2a05eeed9",
+    "items": [
+      {
+        "index": 0,
+        "ok": true,
+        "written": true,
+        "id": 10,
+        "created": true
+      }
+    ],
+    "idempotent_replay": false
+  },
+  "other_token_undo": {
+    "ok": false,
+    "undone": false,
+    "operation_id": "bop_05e3ddc6da90267319e908d2a05eeed9",
+    "kind": "batch_create",
+    "error": "operation belongs to a different MCP client"
+  },
+  "owner_undo": {
+    "ok": true,
+    "undone": true,
+    "already_undone": false,
+    "operation_id": "bop_05e3ddc6da90267319e908d2a05eeed9",
+    "kind": "batch_create",
+    "removed": 1,
+    "skipped": 0,
+    "items": [
+      {
+        "id": 10,
+        "event_id": "wallos:manual:f84b6765-5516-5e24-b317-4014b50a2173",
+        "removed": true
+      }
+    ]
+  }
+}

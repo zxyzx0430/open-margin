@@ -1,0 +1,11 @@
+{
+  "tool_count": 46,
+  "read_count": 18,
+  "write_count": 28,
+  "undo_operation": {
+    "registered": true,
+    "scope": "finance:write",
+    "read_only_hint": false,
+    "idempotent_hint": true
+  }
+}

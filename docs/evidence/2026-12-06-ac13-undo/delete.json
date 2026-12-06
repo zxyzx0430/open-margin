@@ -1,0 +1,175 @@
+{
+  "scenario": "delete_record",
+  "before": {
+    "id": 9,
+    "event_id": "test:ac13:delete",
+    "timestamp_ms": 1791756000000,
+    "amount_cents": 4321,
+    "currency": "CNY",
+    "direction": "EXPENSE",
+    "source": "MANUAL",
+    "category": "OTHER",
+    "merchant": "Come Back",
+    "event_time_needs_confirmation": 0,
+    "review_status": "confirmed",
+    "created_at": "2026-12-06 08:43:04",
+    "tag_revision": 1
+  },
+  "deleted": {
+    "deleted": true,
+    "tx_id": 9,
+    "event_id": "test:ac13:delete",
+    "operation_id": "del_2e7806f3659e453e982124da9aa22cf0",
+    "tombstone_revision": 20,
+    "tombstone_action": "delete",
+    "subscription_links_removed": 0,
+    "splits_removed": 1,
+    "verified": true
+  },
+  "after_delete": {
+    "server_id": "6b1f747b625248289227e014ac5e63c1",
+    "head_revision": 20,
+    "items": [
+      {
+        "revision": 20,
+        "event_id": "test:ac13:delete",
+        "action": "delete",
+        "record": null,
+        "changed_at_ms": 1796546584870
+      }
+    ],
+    "cursor": 20,
+    "has_more": false
+  },
+  "undo": {
+    "ok": true,
+    "undone": true,
+    "already_undone": false,
+    "operation_id": "del_2e7806f3659e453e982124da9aa22cf0",
+    "kind": "delete",
+    "restored": true,
+    "tx_id": 9,
+    "event_id": "test:ac13:delete",
+    "sync": {
+      "revision": 22,
+      "action": "upsert"
+    },
+    "tags_restored": [
+      "ac13-delete"
+    ],
+    "tags_skipped": []
+  },
+  "after_undo": {
+    "id": 9,
+    "event_id": "test:ac13:delete",
+    "timestamp_ms": 1791756000000,
+    "amount_cents": 4321,
+    "currency": "CNY",
+    "direction": "EXPENSE",
+    "source": "MANUAL",
+    "category": "OTHER",
+    "merchant": "Come Back",
+    "event_time_needs_confirmation": 0,
+    "review_status": "confirmed",
+    "created_at": "2026-12-06 08:43:04",
+    "tag_revision": 2
+  },
+  "splits_restored": 1,
+  "tags_before": [
+    "ac13-delete"
+  ],
+  "tags_after_delete": [],
+  "tag_rows_after_delete": 0,
+  "tags_after_undo": [
+    "ac13-delete"
+  ],
+  "tag_rows_after_undo": 1,
+  "journal_after_delete": [
+    {
+      "revision": 20,
+      "event_id": "test:ac13:delete",
+      "action": "delete",
+      "record": null,
+      "changed_at_ms": 1796546584870
+    }
+  ],
+  "journal_after_undo": [
+    {
+      "revision": 20,
+      "event_id": "test:ac13:delete",
+      "action": "delete",
+      "record": null,
+      "changed_at_ms": 1796546584870
+    },
+    {
+      "revision": 21,
+      "event_id": "test:ac13:delete",
+      "action": "upsert",
+      "record": {
+        "event_id": "test:ac13:delete",
+        "timestamp_ms": 1791756000000,
+        "amount_cents": 4321,
+        "currency": "CNY",
+        "direction": "EXPENSE",
+        "source": "MANUAL",
+        "category": "OTHER",
+        "merchant": "Come Back",
+        "review_status": "confirmed",
+        "event_time_needs_confirmation": false,
+        "tags": [
+          "ac13-delete"
+        ],
+        "category_parent_id": null
+      },
+      "changed_at_ms": 1796546584977
+    },
+    {
+      "revision": 22,
+      "event_id": "test:ac13:delete",
+      "action": "upsert",
+      "record": {
+        "event_id": "test:ac13:delete",
+        "timestamp_ms": 1791756000000,
+        "amount_cents": 4321,
+        "currency": "CNY",
+        "direction": "EXPENSE",
+        "source": "MANUAL",
+        "category": "OTHER",
+        "merchant": "Come Back",
+        "review_status": "confirmed",
+        "event_time_needs_confirmation": false,
+        "tags": [
+          "ac13-delete"
+        ],
+        "category_parent_id": null
+      },
+      "changed_at_ms": 1796546584977
+    }
+  ],
+  "client_replay": {
+    "test:ac13:delete": {
+      "syncDeleted": false,
+      "revision": 22,
+      "record": {
+        "event_id": "test:ac13:delete",
+        "timestamp_ms": 1791756000000,
+        "amount_cents": 4321,
+        "currency": "CNY",
+        "direction": "EXPENSE",
+        "source": "MANUAL",
+        "category": "OTHER",
+        "merchant": "Come Back",
+        "review_status": "confirmed",
+        "event_time_needs_confirmation": false,
+        "tags": [
+          "ac13-delete"
+        ],
+        "category_parent_id": null
+      }
+    }
+  },
+  "comparison": {
+    "same_id": true,
+    "same_fields": true
+  }
+}

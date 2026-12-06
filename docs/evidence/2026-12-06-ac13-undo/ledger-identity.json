@@ -1,0 +1,27 @@
+{
+  "operation": {
+    "ok": true,
+    "applied": true,
+    "written": 1,
+    "request_id": "ac13-ledger-identity",
+    "tool": "create_transactions",
+    "operation_id": "bop_99febd24d1b36eaee5e32b3ec149a557",
+    "items": [
+      {
+        "index": 0,
+        "ok": true,
+        "written": true,
+        "id": 12,
+        "created": true
+      }
+    ],
+    "idempotent_replay": false
+  },
+  "undo_after_rotation": {
+    "ok": false,
+    "undone": false,
+    "operation_id": "bop_99febd24d1b36eaee5e32b3ec149a557",
+    "kind": "batch_create",
+    "error": "operation belongs to a different ledger"
+  }
+}
