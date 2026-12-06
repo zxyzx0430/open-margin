@@ -128,7 +128,7 @@ python scripts/verify_mcp_undo.py `
 
 ```text
 python -m unittest test_mcp_undo          # Ran 15 tests, OK
-python -m unittest discover -p 'test_*.py'  # Ran 238 tests in 87.125s, OK
+python -m unittest discover -p 'test_*.py'  # Ran 249 tests, OK
 ```
 
 `test_mcp_undo` 覆盖：创建/更新/导入/删除四类撤销、幂等重放、事务回滚（一条已关联退款时整批不删）、后续编辑冲突、退款金额约束、同一行在批次内被更新两次、事件 id 复用拒绝、跨客户端拒绝、跨账本拒绝、升级前 create 批量可撤销、升级前 update 批量明确拒绝、未知操作与 `backup_restore` 拒绝、注册表 scope。
