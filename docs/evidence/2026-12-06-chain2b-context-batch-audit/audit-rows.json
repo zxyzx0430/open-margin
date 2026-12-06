@@ -1,0 +1,20 @@
+[
+  {
+    "id": 1,
+    "at_ms": 1796531958493,
+    "tool": "list_transactions",
+    "scope": "finance:read",
+    "success": 1,
+    "duration_ms": 75,
+    "token_id": "oauth:274902ed4530898f"
+  },
+  {
+    "id": 2,
+    "at_ms": 1796531958549,
+    "tool": "list_transactions",
+    "scope": "finance:read",
+    "success": 0,
+    "duration_ms": 19,
+    "token_id": "oauth:274902ed4530898f"
+  }
+]

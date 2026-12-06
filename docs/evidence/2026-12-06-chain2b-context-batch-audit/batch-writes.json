@@ -1,0 +1,818 @@
+{
+  "generated_at": "2026-12-06T12:23:00+08:00",
+  "note": "Synthetic temporary SQLite; real ASGI app, finance:write OAuth token and MCP JSON-RPC. Amounts are integer cents. Counts are measured before and after each call.",
+  "scenarios": {
+    "create_normal": {
+      "request": {
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_transactions",
+            "arguments": {
+              "request_id": "ac5-create-normal",
+              "items": [
+                {
+                  "timestamp_ms": 1791756000000,
+                  "amount_cents": 1200,
+                  "currency": "CNY",
+                  "direction": "EXPENSE",
+                  "category": "FOOD",
+                  "merchant": "Synthetic Cafe"
+                },
+                {
+                  "timestamp_ms": 1791756001000,
+                  "amount_cents": 5000,
+                  "currency": "CNY",
+                  "direction": "INCOME",
+                  "category": "SALARY",
+                  "merchant": "Synthetic Payroll"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"applied\": true,\n  \"written\": 2,\n  \"request_id\": \"ac5-create-normal\",\n  \"tool\": \"create_transactions\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 1,\n      \"created\": true\n    },\n    {\n      \"index\": 1,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 2,\n      \"created\": true\n    }\n  ],\n  \"idempotent_replay\": false\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "applied": true,
+        "written": 2,
+        "request_id": "ac5-create-normal",
+        "tool": "create_transactions",
+        "items": [
+          {
+            "index": 0,
+            "ok": true,
+            "written": true,
+            "id": 1,
+            "created": true
+          },
+          {
+            "index": 1,
+            "ok": true,
+            "written": true,
+            "id": 2,
+            "created": true
+          }
+        ],
+        "idempotent_replay": false
+      },
+      "counts_before": {
+        "transactions": 0,
+        "transaction_edits": 0,
+        "mcp_batch_operations": 0
+      },
+      "counts_after": {
+        "transactions": 2,
+        "transaction_edits": 0,
+        "mcp_batch_operations": 1
+      }
+    },
+    "create_invalid": {
+      "request": {
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_transactions",
+            "arguments": {
+              "request_id": "ac5-create-invalid",
+              "items": [
+                {
+                  "timestamp_ms": 1791756000000,
+                  "amount_cents": 1200,
+                  "category": "FOOD",
+                  "merchant": "Would Be Rolled Back"
+                },
+                {
+                  "timestamp_ms": 1791756000000,
+                  "amount_cents": 0,
+                  "category": "FOOD",
+                  "merchant": "Invalid Amount"
+                },
+                {
+                  "timestamp_ms": 1791756000000,
+                  "amount_cents": 700,
+                  "category": "NOT_A_CATEGORY",
+                  "merchant": "Invalid Category"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": false,\n  \"applied\": false,\n  \"written\": 0,\n  \"request_id\": \"ac5-create-invalid\",\n  \"tool\": \"create_transactions\",\n  \"error\": \"Batch validation failed; no records were written\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": false\n    },\n    {\n      \"index\": 1,\n      \"ok\": false,\n      \"written\": false,\n      \"error\": \"amount_cents: Input should be greater than 0\"\n    },\n    {\n      \"index\": 2,\n      \"ok\": false,\n      \"written\": false,\n      \"error\": \"Invalid currency, direction, or category\"\n    }\n  ]\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": false,
+        "applied": false,
+        "written": 0,
+        "request_id": "ac5-create-invalid",
+        "tool": "create_transactions",
+        "error": "Batch validation failed; no records were written",
+        "items": [
+          {
+            "index": 0,
+            "ok": true,
+            "written": false
+          },
+          {
+            "index": 1,
+            "ok": false,
+            "written": false,
+            "error": "amount_cents: Input should be greater than 0"
+          },
+          {
+            "index": 2,
+            "ok": false,
+            "written": false,
+            "error": "Invalid currency, direction, or category"
+          }
+        ]
+      },
+      "counts_before": {
+        "transactions": 2,
+        "transaction_edits": 0,
+        "mcp_batch_operations": 1
+      },
+      "counts_after": {
+        "transactions": 2,
+        "transaction_edits": 0,
+        "mcp_batch_operations": 1
+      }
+    },
+    "create_replay_three_times": {
+      "attempts": [
+        {
+          "request": {
+            "headers": {
+              "Authorization": "Bearer <finance:write token>"
+            },
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "create_transactions",
+                "arguments": {
+                  "request_id": "ac5-create-replay",
+                  "items": [
+                    {
+                      "timestamp_ms": 1791756002000,
+                      "amount_cents": 800,
+                      "category": "TRANSPORT",
+                      "merchant": "Synthetic Metro"
+                    },
+                    {
+                      "timestamp_ms": 1791756003000,
+                      "amount_cents": 900,
+                      "category": "SHOPPING",
+                      "merchant": "Synthetic Shop"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\n  \"ok\": true,\n  \"applied\": true,\n  \"written\": 2,\n  \"request_id\": \"ac5-create-replay\",\n  \"tool\": \"create_transactions\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 3,\n      \"created\": true\n    },\n    {\n      \"index\": 1,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 4,\n      \"created\": true\n    }\n  ],\n  \"idempotent_replay\": false\n}"
+                  }
+                ],
+                "isError": false
+              }
+            }
+          },
+          "tool": {
+            "ok": true,
+            "applied": true,
+            "written": 2,
+            "request_id": "ac5-create-replay",
+            "tool": "create_transactions",
+            "items": [
+              {
+                "index": 0,
+                "ok": true,
+                "written": true,
+                "id": 3,
+                "created": true
+              },
+              {
+                "index": 1,
+                "ok": true,
+                "written": true,
+                "id": 4,
+                "created": true
+              }
+            ],
+            "idempotent_replay": false
+          },
+          "counts_before": {
+            "transactions": 2,
+            "transaction_edits": 0,
+            "mcp_batch_operations": 1
+          },
+          "counts_after": {
+            "transactions": 4,
+            "transaction_edits": 0,
+            "mcp_batch_operations": 2
+          }
+        },
+        {
+          "request": {
+            "headers": {
+              "Authorization": "Bearer <finance:write token>"
+            },
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "create_transactions",
+                "arguments": {
+                  "request_id": "ac5-create-replay",
+                  "items": [
+                    {
+                      "timestamp_ms": 1791756002000,
+                      "amount_cents": 800,
+                      "category": "TRANSPORT",
+                      "merchant": "Synthetic Metro"
+                    },
+                    {
+                      "timestamp_ms": 1791756003000,
+                      "amount_cents": 900,
+                      "category": "SHOPPING",
+                      "merchant": "Synthetic Shop"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\n  \"ok\": true,\n  \"applied\": true,\n  \"written\": 2,\n  \"request_id\": \"ac5-create-replay\",\n  \"tool\": \"create_transactions\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 3,\n      \"created\": true\n    },\n    {\n      \"index\": 1,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 4,\n      \"created\": true\n    }\n  ],\n  \"idempotent_replay\": true\n}"
+                  }
+                ],
+                "isError": false
+              }
+            }
+          },
+          "tool": {
+            "ok": true,
+            "applied": true,
+            "written": 2,
+            "request_id": "ac5-create-replay",
+            "tool": "create_transactions",
+            "items": [
+              {
+                "index": 0,
+                "ok": true,
+                "written": true,
+                "id": 3,
+                "created": true
+              },
+              {
+                "index": 1,
+                "ok": true,
+                "written": true,
+                "id": 4,
+                "created": true
+              }
+            ],
+            "idempotent_replay": true
+          },
+          "counts_before": {
+            "transactions": 4,
+            "transaction_edits": 0,
+            "mcp_batch_operations": 2
+          },
+          "counts_after": {
+            "transactions": 4,
+            "transaction_edits": 0,
+            "mcp_batch_operations": 2
+          }
+        },
+        {
+          "request": {
+            "headers": {
+              "Authorization": "Bearer <finance:write token>"
+            },
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "create_transactions",
+                "arguments": {
+                  "request_id": "ac5-create-replay",
+                  "items": [
+                    {
+                      "timestamp_ms": 1791756002000,
+                      "amount_cents": 800,
+                      "category": "TRANSPORT",
+                      "merchant": "Synthetic Metro"
+                    },
+                    {
+                      "timestamp_ms": 1791756003000,
+                      "amount_cents": 900,
+                      "category": "SHOPPING",
+                      "merchant": "Synthetic Shop"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\n  \"ok\": true,\n  \"applied\": true,\n  \"written\": 2,\n  \"request_id\": \"ac5-create-replay\",\n  \"tool\": \"create_transactions\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 3,\n      \"created\": true\n    },\n    {\n      \"index\": 1,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 4,\n      \"created\": true\n    }\n  ],\n  \"idempotent_replay\": true\n}"
+                  }
+                ],
+                "isError": false
+              }
+            }
+          },
+          "tool": {
+            "ok": true,
+            "applied": true,
+            "written": 2,
+            "request_id": "ac5-create-replay",
+            "tool": "create_transactions",
+            "items": [
+              {
+                "index": 0,
+                "ok": true,
+                "written": true,
+                "id": 3,
+                "created": true
+              },
+              {
+                "index": 1,
+                "ok": true,
+                "written": true,
+                "id": 4,
+                "created": true
+              }
+            ],
+            "idempotent_replay": true
+          },
+          "counts_before": {
+            "transactions": 4,
+            "transaction_edits": 0,
+            "mcp_batch_operations": 2
+          },
+          "counts_after": {
+            "transactions": 4,
+            "transaction_edits": 0,
+            "mcp_batch_operations": 2
+          }
+        }
+      ]
+    },
+    "update_normal": {
+      "request": {
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "update_transactions",
+            "arguments": {
+              "request_id": "ac5-update-normal",
+              "items": [
+                {
+                  "id": 5,
+                  "merchant": "Update After One"
+                },
+                {
+                  "id": 6,
+                  "merchant": "Update After Two",
+                  "category": "SHOPPING"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"applied\": true,\n  \"written\": 2,\n  \"request_id\": \"ac5-update-normal\",\n  \"tool\": \"update_transactions\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 5,\n      \"changed_fields\": [\n        \"merchant\"\n      ]\n    },\n    {\n      \"index\": 1,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 6,\n      \"changed_fields\": [\n        \"merchant\",\n        \"category\"\n      ]\n    }\n  ],\n  \"idempotent_replay\": false\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "applied": true,
+        "written": 2,
+        "request_id": "ac5-update-normal",
+        "tool": "update_transactions",
+        "items": [
+          {
+            "index": 0,
+            "ok": true,
+            "written": true,
+            "id": 5,
+            "changed_fields": [
+              "merchant"
+            ]
+          },
+          {
+            "index": 1,
+            "ok": true,
+            "written": true,
+            "id": 6,
+            "changed_fields": [
+              "merchant",
+              "category"
+            ]
+          }
+        ],
+        "idempotent_replay": false
+      },
+      "counts_before": {
+        "transactions": 6,
+        "transaction_edits": 0,
+        "mcp_batch_operations": 2
+      },
+      "counts_after": {
+        "transactions": 6,
+        "transaction_edits": 3,
+        "mcp_batch_operations": 3
+      }
+    },
+    "update_invalid": {
+      "request": {
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "update_transactions",
+            "arguments": {
+              "request_id": "ac5-update-invalid",
+              "items": [
+                {
+                  "id": 5,
+                  "merchant": "Should Not Persist"
+                },
+                {
+                  "id": 999999,
+                  "merchant": "Missing Transaction"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": false,\n  \"applied\": false,\n  \"written\": 0,\n  \"request_id\": \"ac5-update-invalid\",\n  \"tool\": \"update_transactions\",\n  \"error\": \"Batch validation failed; no records were written\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": false\n    },\n    {\n      \"index\": 1,\n      \"ok\": false,\n      \"written\": false,\n      \"error\": \"Transaction not found\"\n    }\n  ]\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": false,
+        "applied": false,
+        "written": 0,
+        "request_id": "ac5-update-invalid",
+        "tool": "update_transactions",
+        "error": "Batch validation failed; no records were written",
+        "items": [
+          {
+            "index": 0,
+            "ok": true,
+            "written": false
+          },
+          {
+            "index": 1,
+            "ok": false,
+            "written": false,
+            "error": "Transaction not found"
+          }
+        ]
+      },
+      "counts_before": {
+        "transactions": 6,
+        "transaction_edits": 3,
+        "mcp_batch_operations": 3
+      },
+      "counts_after": {
+        "transactions": 6,
+        "transaction_edits": 3,
+        "mcp_batch_operations": 3
+      }
+    },
+    "update_replay_three_times": {
+      "attempts": [
+        {
+          "request": {
+            "headers": {
+              "Authorization": "Bearer <finance:write token>"
+            },
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "update_transactions",
+                "arguments": {
+                  "request_id": "ac5-update-replay",
+                  "items": [
+                    {
+                      "id": 6,
+                      "merchant": "Update Replayed"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\n  \"ok\": true,\n  \"applied\": true,\n  \"written\": 1,\n  \"request_id\": \"ac5-update-replay\",\n  \"tool\": \"update_transactions\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 6,\n      \"changed_fields\": [\n        \"merchant\"\n      ]\n    }\n  ],\n  \"idempotent_replay\": false\n}"
+                  }
+                ],
+                "isError": false
+              }
+            }
+          },
+          "tool": {
+            "ok": true,
+            "applied": true,
+            "written": 1,
+            "request_id": "ac5-update-replay",
+            "tool": "update_transactions",
+            "items": [
+              {
+                "index": 0,
+                "ok": true,
+                "written": true,
+                "id": 6,
+                "changed_fields": [
+                  "merchant"
+                ]
+              }
+            ],
+            "idempotent_replay": false
+          },
+          "counts_before": {
+            "transactions": 6,
+            "transaction_edits": 3,
+            "mcp_batch_operations": 3
+          },
+          "counts_after": {
+            "transactions": 6,
+            "transaction_edits": 4,
+            "mcp_batch_operations": 4
+          }
+        },
+        {
+          "request": {
+            "headers": {
+              "Authorization": "Bearer <finance:write token>"
+            },
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "update_transactions",
+                "arguments": {
+                  "request_id": "ac5-update-replay",
+                  "items": [
+                    {
+                      "id": 6,
+                      "merchant": "Update Replayed"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\n  \"ok\": true,\n  \"applied\": true,\n  \"written\": 1,\n  \"request_id\": \"ac5-update-replay\",\n  \"tool\": \"update_transactions\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 6,\n      \"changed_fields\": [\n        \"merchant\"\n      ]\n    }\n  ],\n  \"idempotent_replay\": true\n}"
+                  }
+                ],
+                "isError": false
+              }
+            }
+          },
+          "tool": {
+            "ok": true,
+            "applied": true,
+            "written": 1,
+            "request_id": "ac5-update-replay",
+            "tool": "update_transactions",
+            "items": [
+              {
+                "index": 0,
+                "ok": true,
+                "written": true,
+                "id": 6,
+                "changed_fields": [
+                  "merchant"
+                ]
+              }
+            ],
+            "idempotent_replay": true
+          },
+          "counts_before": {
+            "transactions": 6,
+            "transaction_edits": 4,
+            "mcp_batch_operations": 4
+          },
+          "counts_after": {
+            "transactions": 6,
+            "transaction_edits": 4,
+            "mcp_batch_operations": 4
+          }
+        },
+        {
+          "request": {
+            "headers": {
+              "Authorization": "Bearer <finance:write token>"
+            },
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "update_transactions",
+                "arguments": {
+                  "request_id": "ac5-update-replay",
+                  "items": [
+                    {
+                      "id": 6,
+                      "merchant": "Update Replayed"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\n  \"ok\": true,\n  \"applied\": true,\n  \"written\": 1,\n  \"request_id\": \"ac5-update-replay\",\n  \"tool\": \"update_transactions\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 6,\n      \"changed_fields\": [\n        \"merchant\"\n      ]\n    }\n  ],\n  \"idempotent_replay\": true\n}"
+                  }
+                ],
+                "isError": false
+              }
+            }
+          },
+          "tool": {
+            "ok": true,
+            "applied": true,
+            "written": 1,
+            "request_id": "ac5-update-replay",
+            "tool": "update_transactions",
+            "items": [
+              {
+                "index": 0,
+                "ok": true,
+                "written": true,
+                "id": 6,
+                "changed_fields": [
+                  "merchant"
+                ]
+              }
+            ],
+            "idempotent_replay": true
+          },
+          "counts_before": {
+            "transactions": 6,
+            "transaction_edits": 4,
+            "mcp_batch_operations": 4
+          },
+          "counts_after": {
+            "transactions": 6,
+            "transaction_edits": 4,
+            "mcp_batch_operations": 4
+          }
+        }
+      ]
+    }
+  },
+  "checks": {
+    "create_normal_wrote_two": true,
+    "create_normal_counts": true,
+    "create_invalid_wrote_zero": true,
+    "create_invalid_counts_unchanged": true,
+    "create_invalid_reports_the_bad_columns": true,
+    "create_replay_one_copy": true,
+    "create_replay_flags": true,
+    "create_replay_returns_same_ids": true,
+    "update_normal_wrote_two": true,
+    "update_normal_rows": true,
+    "update_invalid_wrote_zero": true,
+    "update_replay_one_history": true,
+    "update_replay_flags": true
+  }
+}

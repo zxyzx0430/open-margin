@@ -1,0 +1,248 @@
+"""Atomic, idempotent MCP batch writes.
+
+``create_transactions`` and ``update_transactions`` accept an array of items
+and a caller-supplied ``request_id``. The whole batch runs in one SQLite
+transaction: if any item fails validation or writing, nothing is persisted.
+Replaying the same ``request_id`` returns the stored response instead of
+writing a second copy.
+
+Validation is not reimplemented here. Creates go through the same ``NewEntry``
++ ``check_new`` rules as ``POST /api/v1/wallos-ledger/manual``; updates go
+through the same ``Edit`` + ``prepare_edit`` rules as
+``PATCH /api/v1/wallos-ledger/integration/transaction/{id}``.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import time
+import uuid
+
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from integration import Edit, apply_edit, prepare_edit
+from wallos_ledger import NewEntry, add_manual_in, check_new
+
+MAX_BATCH_ITEMS = 100
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
+_BATCH_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "open-margin/mcp-batch")
+
+
+class BatchValidationError(ValueError):
+    """The batch envelope (request_id or items array) cannot be honored."""
+
+
+def schema(db: sqlite3.Connection) -> None:
+    db.execute("""CREATE TABLE IF NOT EXISTS mcp_batch_operations (
+        request_id TEXT PRIMARY KEY,
+        tool TEXT NOT NULL,
+        request_fingerprint TEXT NOT NULL,
+        response_json TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL)""")
+
+
+def _detail(exc: Exception) -> str:
+    if isinstance(exc, HTTPException):
+        return str(exc.detail)[:300]
+    if isinstance(exc, ValidationError):
+        first = exc.errors()[0]
+        field = ".".join(str(part) for part in first["loc"])
+        return f"{field}: {first['msg']}" if field else str(first["msg"])
+    return str(exc)[:300]
+
+
+def _item_uuid(request_id: str, index: int) -> uuid.UUID:
+    return uuid.uuid5(_BATCH_NAMESPACE, f"{request_id}:{index}")
+
+
+def _fingerprint(tool: str, items: list) -> str:
+    canonical = json.dumps({"tool": tool, "items": items}, sort_keys=True,
+                           separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _validate_envelope(request_id, items) -> None:
+    if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
+        raise BatchValidationError(
+            "request_id must be 8-128 characters of A-Z a-z 0-9 . _ : -")
+    if not isinstance(items, list) or not items:
+        raise BatchValidationError("items must be a non-empty array")
+    if len(items) > MAX_BATCH_ITEMS:
+        raise BatchValidationError(f"items must contain at most {MAX_BATCH_ITEMS} entries")
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise BatchValidationError(f"items[{index}] must be an object")
+
+
+def _failed(request_id: str, tool: str, total: int, errors: dict[int, str]) -> dict:
+    """Build a failure response that says plainly nothing was written."""
+    items = []
+    for index in range(total):
+        if index in errors:
+            items.append({"index": index, "ok": False, "written": False,
+                          "error": errors[index]})
+        else:
+            items.append({"index": index, "ok": True, "written": False})
+    return {
+        "ok": False,
+        "applied": False,
+        "written": 0,
+        "request_id": request_id,
+        "tool": tool,
+        "error": "Batch validation failed; no records were written",
+        "items": items,
+    }
+
+
+def _stored_response(row, tool: str, fingerprint: str) -> dict:
+    if row["tool"] != tool:
+        return {"ok": False, "request_id": row["request_id"],
+                "error": "request_id was already used by a different tool"}
+    if row["request_fingerprint"] != fingerprint:
+        return {"ok": False, "request_id": row["request_id"],
+                "error": "request_id was already used with different items"}
+    response = json.loads(row["response_json"])
+    response["idempotent_replay"] = True
+    return response
+
+
+def _store(db, request_id: str, tool: str, fingerprint: str, response: dict) -> None:
+    db.execute("""INSERT INTO mcp_batch_operations
+        (request_id,tool,request_fingerprint,response_json,created_at_ms)
+        VALUES(?,?,?,?,?)""",
+        (request_id, tool, fingerprint,
+         json.dumps(response, ensure_ascii=False), int(time.time() * 1000)))
+
+
+def create_transactions(request_id: str, items: list[dict]) -> dict:
+    """Create up to 100 manual entries as one all-or-nothing batch."""
+    import app as core
+    tool = "create_transactions"
+    try:
+        _validate_envelope(request_id, items)
+    except BatchValidationError as exc:
+        return {"ok": False, "error": str(exc), "request_id": request_id, "tool": tool}
+
+    fingerprint = _fingerprint(tool, items)
+    with core.db_connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        stored = db.execute("SELECT * FROM mcp_batch_operations WHERE request_id=?",
+                            (request_id,)).fetchone()
+        # A replay must win over current-state validation: the first response is
+        # the contract even if the ledger changed since.
+        if stored is not None:
+            return _stored_response(stored, tool, fingerprint)
+
+        entries: list[tuple[int, NewEntry, str]] = []
+        errors: dict[int, str] = {}
+        for index, item in enumerate(items):
+            try:
+                entry = NewEntry.model_validate({
+                    **item, "idempotency_key": str(_item_uuid(request_id, index))})
+                check_new(entry)
+                entries.append((index, entry,
+                                "wallos:manual:" + str(_item_uuid(request_id, index))))
+            except (ValidationError, HTTPException) as exc:
+                errors[index] = _detail(exc)
+        if errors:
+            return _failed(request_id, tool, len(items), errors)
+
+        from sync_v2 import latest
+        for index, _entry, event_id in entries:
+            previous = latest(db, event_id)
+            if previous is not None and previous["action"] == "delete":
+                errors[index] = "This request refers to a deleted record"
+        if errors:
+            return _failed(request_id, tool, len(items), errors)
+
+        results = []
+        try:
+            for index, entry, event_id in entries:
+                outcome = add_manual_in(db, entry, event_id=event_id)
+                results.append({"index": index, "ok": True, "written": True,
+                                "id": outcome["id"], "created": outcome["created"]})
+        except (HTTPException, sqlite3.Error) as exc:
+            db.rollback()
+            errors = {index: _detail(exc)}
+            for later, _entry, _event_id in entries:
+                if later > index:
+                    errors.setdefault(later, "not applied because an earlier item failed")
+            return _failed(request_id, tool, len(items), errors)
+
+        response = {
+            "ok": True, "applied": True, "written": len(results),
+            "request_id": request_id, "tool": tool,
+            "items": results, "idempotent_replay": False,
+        }
+        _store(db, request_id, tool, fingerprint, response)
+        return response
+
+
+def update_transactions(request_id: str, items: list[dict]) -> dict:
+    """Update up to 100 ledger entries as one all-or-nothing batch."""
+    import app as core
+    tool = "update_transactions"
+    try:
+        _validate_envelope(request_id, items)
+    except BatchValidationError as exc:
+        return {"ok": False, "error": str(exc), "request_id": request_id, "tool": tool}
+
+    fingerprint = _fingerprint(tool, items)
+    with core.db_connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        stored = db.execute("SELECT * FROM mcp_batch_operations WHERE request_id=?",
+                            (request_id,)).fetchone()
+        # Replay first: the stored response is the contract even if a row has
+        # been edited or deleted since the original batch.
+        if stored is not None:
+            return _stored_response(stored, tool, fingerprint)
+
+        updates: list[tuple[int, int, Edit]] = []
+        errors: dict[int, str] = {}
+        for index, item in enumerate(items):
+            try:
+                payload = dict(item)
+                tx_id = payload.pop("id", None)
+                if not isinstance(tx_id, int) or isinstance(tx_id, bool) or tx_id <= 0:
+                    raise BatchValidationError(f"items[{index}].id must be a positive integer")
+                updates.append((index, tx_id, Edit.model_validate(payload)))
+            except (BatchValidationError, ValidationError) as exc:
+                errors[index] = _detail(exc)
+        if errors:
+            return _failed(request_id, tool, len(items), errors)
+
+        # Read-only pass: report every invalid item at once, before any write.
+        for index, tx_id, edit in updates:
+            try:
+                prepare_edit(db, tx_id, edit)
+            except HTTPException as exc:
+                errors[index] = _detail(exc)
+        if errors:
+            return _failed(request_id, tool, len(items), errors)
+
+        results = []
+        try:
+            for index, tx_id, edit in updates:
+                prepared = prepare_edit(db, tx_id, edit)
+                apply_edit(db, tx_id, prepared)
+                results.append({"index": index, "ok": True, "written": True,
+                                "id": tx_id,
+                                "changed_fields": list(prepared["changes"])})
+        except (HTTPException, sqlite3.Error) as exc:
+            db.rollback()
+            errors = {index: _detail(exc)}
+            for later, _tx_id, _edit in updates:
+                if later > index:
+                    errors.setdefault(later, "not applied because an earlier item failed")
+            return _failed(request_id, tool, len(items), errors)
+
+        response = {
+            "ok": True, "applied": True, "written": len(results),
+            "request_id": request_id, "tool": tool,
+            "items": results, "idempotent_replay": False,
+        }
+        _store(db, request_id, tool, fingerprint, response)
+        return response

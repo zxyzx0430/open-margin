@@ -1,9 +1,13 @@
 """Personal Finance Sync API. No raw SMS, card numbers or secrets in database."""
 from __future__ import annotations
+import hashlib
 import hmac
+import json
+import logging
 import os
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -141,6 +145,10 @@ def _initialize_database(db: sqlite3.Connection) -> None:
     v15_schema(db)
     from sync_v2 import schema as sync_schema
     sync_schema(db)
+    from mcp_batch import schema as mcp_batch_schema
+    mcp_batch_schema(db)
+    from mcp_audit import schema as mcp_audit_schema
+    mcp_audit_schema(db)
     db.commit()
 
 
@@ -398,7 +406,7 @@ from contextlib import asynccontextmanager
 from fastapi import Request
 from mcp_service import mcp
 from mcp_access import (
-    InvalidMCPCall, required_scope, include_read_details,
+    InvalidMCPCall, required_scope, include_read_details, current_scope,
 )
 from oauth_support import router as oauth_router, access_scopes
 from config import PUBLIC_HOST
@@ -434,8 +442,58 @@ async def record_device_sync(request: Request, call_next):
 _mcp_app = mcp.streamable_http_app()
 
 
+def _mcp_token_id(token: str, admin_ok: bool) -> str:
+    """Opaque, stable identifier for the audit trail; never the token itself."""
+    kind = "admin" if admin_ok else "oauth"
+    return kind + ":" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+
+
+def _mcp_call_succeeded(status: int, body: bytes) -> bool:
+    """Read the JSON-RPC envelope just far enough to classify one tool call."""
+    if status >= 400:
+        return False
+    try:
+        payload = json.loads(body)
+    except (ValueError, TypeError):
+        return True
+    if not isinstance(payload, dict):
+        return True
+    if payload.get("error"):
+        return False
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        return True
+    if result.get("isError"):
+        return False
+    content = result.get("content")
+    if isinstance(content, list) and content and isinstance(content[0], dict):
+        text = content[0].get("text")
+        if isinstance(text, str):
+            try:
+                tool_body = json.loads(text)
+            except ValueError:
+                tool_body = None
+            if isinstance(tool_body, dict) and tool_body.get("error"):
+                return False
+    return True
+
+
+def _audit_mcp_call(tool: str, request_scope: str, success: bool,
+                    duration_ms: int, token_id: str) -> None:
+    """Best-effort audit write; a failure here must not affect the tool call."""
+    import mcp_audit
+    try:
+        with db_connection() as db:
+            mcp_audit.record(db, tool=tool, scope=request_scope, success=success,
+                             duration_ms=duration_ms, token_id=token_id)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "MCP audit write failed; the tool call is unaffected", exc_info=True)
+
+
 async def mcp_authentication(scope, receive, send):
-    """Authorize every HTTP request that reaches the MCP mount."""
+    """Authorize and audit every HTTP request that reaches the MCP mount."""
+    started = time.monotonic()
     request = Request(scope, receive)
     hosts = request.headers.getlist("host")
     host, separator, port = (hosts[0].lower() if len(hosts) == 1 else "").partition(":")
@@ -455,15 +513,28 @@ async def mcp_authentication(scope, receive, send):
             headers={"WWW-Authenticate": f'Bearer resource_metadata="{PUBLIC_BASE}/.well-known/oauth-protected-resource"'},
         )(scope, receive, send)
 
+    # Tools such as get_bookkeeping_context report the scope this request was
+    # authorized under ("admin" for the local administrator token).
+    request_scope = "admin" if admin_ok else " ".join(sorted(scopes or ()))
+    token_id = _mcp_token_id(token, admin_ok)
+    tool_name = None
+
     if request.method == "POST":
         try:
             body = await read_bounded_body(request, 4 * 1024 * 1024)
         except HTTPException as exc:
             return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
+        try:
+            payload = json.loads(body)
+        except (ValueError, TypeError):
+            payload = None
+        if isinstance(payload, dict) and payload.get("method") == "tools/call":
+            params = payload.get("params")
+            if isinstance(params, dict) and isinstance(params.get("name"), str):
+                tool_name = params["name"]
         if not admin_ok:
-            import json
             try:
-                tool_scope = required_scope(json.loads(body))
+                tool_scope = required_scope(payload)
             except (ValueError, TypeError):
                 return await JSONResponse({"detail": "Invalid MCP request"}, status_code=400)(scope, receive, send)
             if tool_scope is not None and tool_scope not in scopes:
@@ -473,10 +544,28 @@ async def mcp_authentication(scope, receive, send):
         receive = replay_body(body, receive)
 
     context = include_read_details.set(admin_ok or bool(scopes and "finance:read" in scopes))
+    scope_context = current_scope.set(request_scope)
+    captured = bytearray()
+    status = {"code": 200}
+
+    async def capture(message):
+        if message["type"] == "http.response.start":
+            status["code"] = message["status"]
+        elif message["type"] == "http.response.body" and len(captured) < 262144:
+            captured.extend(message.get("body", b"")[:262144 - len(captured)])
+        await send(message)
+
+    success = False
     try:
-        await _mcp_app(scope, receive, send)
+        await _mcp_app(scope, receive, capture)
+        if tool_name is not None:
+            success = _mcp_call_succeeded(status["code"], bytes(captured))
     finally:
+        current_scope.reset(scope_context)
         include_read_details.reset(context)
+        if tool_name is not None:
+            _audit_mcp_call(tool_name, request_scope, success,
+                            int((time.monotonic() - started) * 1000), token_id)
 
 
 app.mount("/mcp", mcp_authentication)
