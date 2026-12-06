@@ -86,6 +86,7 @@ class EnglishUiTextTest {
             "一笔交易最多 20 个标签" to "A transaction can have up to 20 tags",
             "选择标签" to "Select tags",
             "标签筛选" to "Filter by tag",
+            "还没有标签" to "No tags yet.",
             "没有匹配的标签" to "No matching tags",
             "删除标签「%s」？" to "Delete tag “%s”?",
             "没有账目使用这个标签，删除不会影响现有流水。" to

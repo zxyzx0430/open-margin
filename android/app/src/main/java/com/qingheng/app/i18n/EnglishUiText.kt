@@ -154,7 +154,7 @@ internal object EnglishUiText {
         "可多选；选中多个标签时匹配其中任意一个。" to
             "Select any number. With several selected, a transaction matching any one of them is shown.",
         "搜索标签" to "Search tags",
-        "还没有标签，可在设置 → 标签管理 中新建" to "No tags yet. Create one in Settings → Manage tags.",
+        "还没有标签" to "No tags yet.",
         "没有匹配的标签" to "No matching tags",
         "最多选择 %d 个标签" to "Select up to %d tags",
         "清空标签" to "Clear tags",

@@ -44,8 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.qingheng.app.data.local.dao.TagUsageRow
-import com.qingheng.app.data.tag.TagNames
 import com.qingheng.app.i18n.tr
+import com.qingheng.app.ui.components.TagNameDialog
 import com.qingheng.app.ui.theme.QingOutline
 import com.qingheng.app.ui.theme.QingPrimary
 import com.qingheng.app.ui.theme.QingSurface
@@ -330,73 +330,4 @@ private fun TagManagerRow(
             }
         }
     }
-}
-
-/**
- * Small create/rename dialog. Repository errors are shown in place so the
- * dialog stays open with the user's text intact after a duplicate name.
- */
-@Composable
-private fun TagNameDialog(
-    title: String,
-    initialName: String,
-    confirmLabel: String,
-    onDismiss: () -> Unit,
-    onSubmit: suspend (String) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var draft by remember { mutableStateOf(initialName) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var saving by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = {
-                        draft = it
-                        error = null
-                    },
-                    singleLine = true,
-                    label = { Text(tr("标签名称（最多 24 字）")) },
-                    isError = error != null,
-                    supportingText = error?.let { message ->
-                        { Text(tr(message), color = MaterialTheme.colorScheme.error) }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !saving,
-                onClick = {
-                    saving = true
-                    scope.launch {
-                        try {
-                            TagNames.normalizeName(draft)
-                            onSubmit(draft)
-                            onDismiss()
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            error = e.message ?: "Failed to save tag"
-                        } finally {
-                            saving = false
-                        }
-                    }
-                },
-            ) {
-                Text(confirmLabel)
-            }
-        },
-        dismissButton = {
-            TextButton(enabled = !saving, onClick = onDismiss) {
-                Text(tr("取消"))
-            }
-        },
-    )
 }

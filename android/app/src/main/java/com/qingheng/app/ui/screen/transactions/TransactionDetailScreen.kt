@@ -26,10 +26,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -141,6 +143,7 @@ fun TransactionDetailScreen(
         onSaveMerchantRuleWithHistory = { merchant, category, update -> transactionViewModel.saveMerchantRule(merchant, category, update) },
         onSave = { current, fields, tags -> transactionViewModel.saveTransaction(current, fields, tags) },
         onSaveTags = { current, tags -> transactionViewModel.updateTags(current, tags) },
+        onCreateTag = { name -> transactionViewModel.createTag(name) },
         onToggleExclude = { current ->
             transactionViewModel.setReviewStatus(
                 current,
@@ -192,6 +195,7 @@ fun TransactionDetailScreenContent(
     initialTags: List<String> = emptyList(),
     availableTags: List<String> = emptyList(),
     onSaveTags: ((TransactionEntity, List<String>) -> Unit)? = null,
+    onCreateTag: (suspend (String) -> String)? = null,
 ) {
     // Room 的 Flow 首帧是 null。详情页现在是同一帧切过来（没有转场遮挡），
     // 直接渲染「这笔记录已不存在」会闪一下错误文案，所以先留一帧缓冲；
@@ -223,12 +227,17 @@ fun TransactionDetailScreenContent(
     if (editing && entry != null) {
         // 全屏编辑页替换详情页；保存/取消都回到这里，删除复用同一个二次确认。
         Box(
-            modifier = if (inBottomSheet) Modifier.fillMaxWidth().fillMaxHeight(0.92f) else Modifier.fillMaxSize(),
+            modifier = if (inBottomSheet) {
+                Modifier.fillMaxWidth().fillMaxHeight(DETAIL_SHEET_MAX_HEIGHT_FRACTION)
+            } else {
+                Modifier.fillMaxSize()
+            },
         ) {
             TransactionEditScreen(
                 initial = entry,
                 initialTags = initialTags,
                 availableTags = availableTags,
+                onCreateTag = onCreateTag,
                 onCancel = { editing = false },
                 onDelete = { confirmingDelete = true },
                 onSave = { fields, tags ->
@@ -238,76 +247,82 @@ fun TransactionDetailScreenContent(
             )
         }
     } else if (inBottomSheet) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
-        ) {
-            Row(
+        // 上限不是定高：BoxWithConstraints 拿到的可用高度乘 0.88 作为 max，
+        // 短账单仍按内容收缩，长内容在 DetailContent 的 verticalScroll 里滚动，
+        // 标题行与底部动作区保持固定。fillMaxHeight(0.88f) 会强制撑满，短账单
+        // 会变成大片空白，所以这里不能用它。
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .heightIn(max = maxHeight * DETAIL_SHEET_MAX_HEIGHT_FRACTION),
             ) {
-                val syncLabel = entry?.let(::transactionSyncLabel)
-                if (!syncLabel.isNullOrBlank()) {
-                    StatusChip(text = syncLabel, tone = StatusTone.NEUTRAL)
-                } else {
-                    Spacer(Modifier.width(1.dp))
-                }
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = tr("关闭"),
-                        tint = qingColors.textSecondary,
-                    )
-                }
-            }
-            if (entry == null) {
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 180.dp),
-                    contentAlignment = Alignment.Center,
+                        .padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    if (missingConfirmed) {
-                        Text(
-                            text = tr("这笔记录已不存在"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge,
+                    val syncLabel = entry?.let(::transactionSyncLabel)
+                    if (!syncLabel.isNullOrBlank()) {
+                        StatusChip(text = syncLabel, tone = StatusTone.NEUTRAL)
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = tr("关闭"),
+                            tint = qingColors.textSecondary,
                         )
                     }
                 }
-            } else {
-                DetailContent(
-                    entry = entry,
-                    animateReceipt = animateReceipt,
-                    tags = initialTags,
-                    onEditTags = onSaveTags?.let {
-                        {
-                            draftTags = initialTags
-                            editingTags = true
+                if (entry == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 180.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (missingConfirmed) {
+                            Text(
+                                text = tr("这笔记录已不存在"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
                         }
-                    },
-                    onEditTime = { editingTimeInline = true },
-                    onConfirmEventTime = { onConfirmEventTime(entry) },
-                    onPreviewEvidence = { path -> previewEvidencePath = path },
-                    onAvatarClick = if (onApplyMerchantIcon != null && entry.merchant.isNotBlank()) {
-                        { pickingIcon = true }
-                    } else null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                )
-                DetailActionBar(
-                    showExclude = entry.remoteReviewStatus != "refund",
-                    excluded = entry.remoteReviewStatus == "excluded",
-                    onToggleExclude = { onToggleExclude(entry) },
-                    onAddRule = { addingRule = true },
-                    onEdit = { editing = true },
-                    onDelete = { confirmingDelete = true },
-                )
+                    }
+                } else {
+                    DetailContent(
+                        entry = entry,
+                        animateReceipt = animateReceipt,
+                        tags = initialTags,
+                        onEditTags = onSaveTags?.let {
+                            {
+                                draftTags = initialTags
+                                editingTags = true
+                            }
+                        },
+                        onEditTime = { editingTimeInline = true },
+                        onConfirmEventTime = { onConfirmEventTime(entry) },
+                        onPreviewEvidence = { path -> previewEvidencePath = path },
+                        onAvatarClick = if (onApplyMerchantIcon != null && entry.merchant.isNotBlank()) {
+                            { pickingIcon = true }
+                        } else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                    )
+                    DetailActionBar(
+                        showExclude = entry.remoteReviewStatus != "refund",
+                        excluded = entry.remoteReviewStatus == "excluded",
+                        onToggleExclude = { onToggleExclude(entry) },
+                        onAddRule = { addingRule = true },
+                        onEdit = { editing = true },
+                        onDelete = { confirmingDelete = true },
+                    )
+                }
             }
         }
     } else {
@@ -393,6 +408,7 @@ fun TransactionDetailScreenContent(
                 onSaveTags(entry, draftTags)
                 editingTags = false
             },
+            onCreateTag = onCreateTag,
         )
     }
 
@@ -810,6 +826,7 @@ private fun FieldCard(
 }
 
 /** Tag strip on the detail page; the whole card is the edit affordance. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TagsCard(tags: List<String>, onEdit: (() -> Unit)?) {
     Surface(
@@ -855,11 +872,10 @@ private fun TagsCard(tags: List<String>, onEdit: (() -> Unit)?) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     tags.forEach { name ->
                         Surface(
@@ -871,6 +887,7 @@ private fun TagsCard(tags: List<String>, onEdit: (() -> Unit)?) {
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
@@ -1071,6 +1088,12 @@ private fun DetailActionBar(
 }
 
 private enum class ActionButtonStyle { TONAL, PRIMARY, DANGER_OUTLINED }
+
+/**
+ * 抽屉高度上限（可用高度的比例）。这是上限而不是定高：内容短时仍按内容收缩，
+ * 超过上限才在内容区滚动（见 inBottomSheet 分支的 BoxWithConstraints）。
+ */
+private const val DETAIL_SHEET_MAX_HEIGHT_FRACTION = 0.88f
 
 private val ACTION_BUTTON_HEIGHT = 48.dp
 private val ACTION_BUTTON_SHAPE = RoundedCornerShape(QingRadiusTokens.radiusControl)

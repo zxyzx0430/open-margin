@@ -687,6 +687,7 @@ fun RootNavigation(
                     onSaveTags = { current, tags -> transactionViewModel.updateTags(current, tags) },
                     initialTags = tagNamesByTransaction[detailId]?.toList().orEmpty(),
                     availableTags = availableTags,
+                    onCreateTag = transactionViewModel::createTag,
                     onToggleExclude = { current ->
                         transactionViewModel.setReviewStatus(
                             current,

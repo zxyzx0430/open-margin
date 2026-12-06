@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.util.Calendar
 import javax.inject.Inject
@@ -844,6 +845,14 @@ class TransactionViewModel @Inject constructor(
         viewModelScope.launch {
             tagRepository.setTags(entity.id, tags)
         }
+    }
+
+    /**
+     * Creates a tag from the picker through the same repository path as
+     * Settings → Manage tags; returns the canonical stored name.
+     */
+    suspend fun createTag(rawName: String): String = withContext(Dispatchers.IO) {
+        tagRepository.createTag(rawName).name
     }
 
     fun saveMerchantRule(merchant: String, category: TransactionCategory, updateHistory: Boolean = true) {

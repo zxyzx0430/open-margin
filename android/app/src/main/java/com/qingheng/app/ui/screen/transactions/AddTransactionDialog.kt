@@ -153,6 +153,7 @@ fun AddTransactionDialog(
     initial: TransactionEntity? = null,
     initialTags: List<String> = emptyList(),
     availableTags: List<String> = emptyList(),
+    onCreateTag: (suspend (String) -> String)? = null,
     onConfirm: suspend (
         amountCents: Long,
         type: TransactionType,
@@ -990,6 +991,7 @@ fun AddTransactionDialog(
             },
             onClear = { selectedTags = emptyList() },
             onDismiss = { showTagPicker = false },
+            onCreateTag = onCreateTag,
         )
     }
 

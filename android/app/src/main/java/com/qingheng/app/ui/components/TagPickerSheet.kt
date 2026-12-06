@@ -1,26 +1,30 @@
 package com.qingheng.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,17 +44,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import com.qingheng.app.data.tag.TagCreatePlan
+import com.qingheng.app.data.tag.TagCreatePolicy
 import com.qingheng.app.data.tag.TagNames
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.ui.theme.QingOutline
 import com.qingheng.app.ui.theme.QingPrimary
+import com.qingheng.app.ui.theme.QingPrimaryContainer
 import com.qingheng.app.ui.theme.QingSurface
+import com.qingheng.app.ui.theme.QingSurfaceVariant
 import com.qingheng.app.ui.theme.QingText
 import com.qingheng.app.ui.theme.QingTextSecondary
 
-/** Compact selected-tag strip used by the add/edit forms. */
+/** Compact selected-tag strip used by the add/edit forms; wraps like the picker chips. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TagSelectionField(
     selected: List<String>,
@@ -87,11 +94,10 @@ fun TagSelectionField(
                 color = QingTextSecondary,
             )
         } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 selected.forEach { name ->
                     Surface(
@@ -133,7 +139,13 @@ fun TagSelectionField(
 /**
  * Searchable multi-select tag picker. The caller owns the selection so the same
  * sheet works for a new entry, the full edit form, and the detail shortcut.
+ *
+ * Layout mirrors the category manager sheet: title block, full-width primary
+ * "new tag" button, fixed search field, wrapping chips as the only scrollable
+ * region, and the summary actions pinned at the bottom. When [onCreateTag] is
+ * null (for example the ledger tag filter) the create affordance is omitted.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TagPickerSheet(
     selected: Set<String>,
@@ -143,21 +155,25 @@ fun TagPickerSheet(
     onDismiss: () -> Unit,
     title: String = tr("选择标签"),
     maxSelection: Int = TagNames.MAX_TAGS_PER_TRANSACTION,
+    onCreateTag: (suspend (String) -> String)? = null,
 ) {
     var draftQuery by remember { mutableStateOf("") }
+    var showCreateDialog by remember { mutableStateOf(false) }
     val needle = draftQuery.trim()
     val matches = remember(needle, tags) {
         tags.filter { needle.isEmpty() || it.contains(needle, ignoreCase = true) }
     }
     val atLimit = selected.size >= maxSelection
+    val createTag = onCreateTag
 
     QingGestureSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -178,6 +194,27 @@ fun TagPickerSheet(
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Filled.Close, contentDescription = tr("关闭"))
+                }
+            }
+
+            if (createTag != null) {
+                Button(
+                    onClick = { showCreateDialog = true },
+                    enabled = !atLimit,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = QingPrimary),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr("新建标签"), fontWeight = FontWeight.SemiBold)
+                }
+                if (atLimit) {
+                    Text(
+                        text = tr("最多选择 %d 个标签").format(maxSelection),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
 
@@ -227,7 +264,7 @@ fun TagPickerSheet(
 
             if (tags.isEmpty()) {
                 Text(
-                    text = tr("还没有标签，可在设置 → 标签管理 中新建"),
+                    text = tr("还没有标签"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 16.dp),
@@ -240,31 +277,32 @@ fun TagPickerSheet(
                     modifier = Modifier.padding(vertical = 16.dp),
                 )
             } else {
-                LazyColumn(
+                // The chip block is the only scrollable region: it takes the
+                // space left by the fixed header/search/bottom bar (at most
+                // 340dp), so the IME shrinks the list instead of pushing the
+                // search field or the create button off screen.
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 340.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                        .weight(1f, fill = false)
+                        .heightIn(max = 340.dp)
+                        .verticalScroll(rememberScrollState()),
                 ) {
-                    items(matches, key = { it.lowercase() }) { name ->
-                        TagPickerRow(
-                            name = name,
-                            selected = selected.any { it.equals(name, ignoreCase = true) },
-                            // Below the limit every row can be tapped; at the limit
-                            // only selected rows stay tappable so they can be removed.
-                            enabled = !atLimit || selected.any { it.equals(name, ignoreCase = true) },
-                            onClick = { onToggle(name) },
-                        )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        matches.forEach { name ->
+                            val isSelected = selected.any { it.equals(name, ignoreCase = true) }
+                            TagPickerChip(
+                                name = name,
+                                selected = isSelected,
+                                enabled = !atLimit || isSelected,
+                                onClick = { onToggle(name) },
+                            )
+                        }
                     }
                 }
-            }
-
-            if (atLimit) {
-                Text(
-                    text = tr("最多选择 %d 个标签").format(maxSelection),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
             }
 
             Row(
@@ -283,44 +321,93 @@ fun TagPickerSheet(
                     style = MaterialTheme.typography.labelMedium,
                     color = QingTextSecondary,
                 )
-                Button(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
+                Button(onClick = onDismiss, shape = RoundedCornerShape(14.dp)) {
                     Text(tr("完成"))
                 }
             }
         }
     }
+
+    if (showCreateDialog && createTag != null) {
+        TagNameDialog(
+            title = tr("新建标签"),
+            initialName = "",
+            confirmLabel = tr("新建"),
+            onDismiss = { showCreateDialog = false },
+            onSubmit = { rawName ->
+                // Same repository path as Settings → Manage tags. Existing
+                // names are only selected; a new one is created and selected
+                // in place. The button is disabled at the cap, so the AtLimit
+                // branch is defensive only.
+                when (val plan = TagCreatePolicy.plan(rawName, tags, selected, maxSelection)) {
+                    is TagCreatePlan.Create -> {
+                        val created = createTag(plan.name)
+                        if (selected.none { it.equals(created, ignoreCase = true) }) onToggle(created)
+                    }
+                    is TagCreatePlan.Select -> onToggle(plan.name)
+                    TagCreatePlan.AlreadySelected -> Unit
+                    TagCreatePlan.AtLimit -> Unit
+                }
+                draftQuery = ""
+                showCreateDialog = false
+            },
+        )
+    }
 }
 
+/**
+ * Wrapping tag chip with the same selected/unselected interaction as the
+ * category subdivision chips in the add form.
+ */
 @Composable
-private fun TagPickerRow(
+private fun TagPickerChip(
     name: String,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    val container = when {
+        selected -> QingPrimaryContainer
+        enabled -> QingSurfaceVariant.copy(alpha = 0.45f)
+        else -> QingSurfaceVariant.copy(alpha = 0.22f)
+    }
+    val border = when {
+        selected -> BorderStroke(1.2.dp, QingPrimary)
+        enabled -> BorderStroke(1.dp, QingOutline.copy(alpha = 0.5f))
+        else -> BorderStroke(1.dp, QingOutline.copy(alpha = 0.3f))
+    }
+    val contentColor = when {
+        selected -> QingPrimary
+        enabled -> QingText
+        else -> QingTextSecondary.copy(alpha = 0.5f)
+    }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(50),
+        color = container,
+        border = border,
     ) {
-        Text(
-            text = "#$name",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (enabled || selected) QingText else QingTextSecondary.copy(alpha = 0.5f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (selected) {
-            Icon(
-                imageVector = Icons.Filled.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = QingPrimary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Text(
+                text = "#$name",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
