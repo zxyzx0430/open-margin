@@ -82,13 +82,26 @@ class ReviewEntry(BaseModel):
     event_id: str | None = Field(default=None, max_length=130)
 
 def check_new(t: NewEntry) -> None:
-    if t.currency not in CURRENCIES or t.direction not in {"EXPENSE","INCOME"} or t.category not in CATEGORIES:
-        raise HTTPException(status_code=422,detail="Invalid currency, direction, or category")
+    if t.currency not in CURRENCIES or t.direction not in {"EXPENSE","INCOME"}:
+        raise HTTPException(status_code=422,detail="Invalid currency or direction")
     try:
         if str(uuid.UUID(t.idempotency_key)) != t.idempotency_key.lower():
             raise ValueError()
     except ValueError:
         raise HTTPException(status_code=422,detail="Invalid request ID")
+
+def require_writable_category(db, raw: str) -> str:
+    """Resolve a category for a ledger write against ledger_catalog.
+
+    Custom categories (and their display names) are accepted exactly when the
+    ledger already knows them; unknown names are rejected instead of silently
+    creating a definition. Returns the stable key to store in the row.
+    """
+    from ledger_catalog import CatalogError, writable_category_key
+    try:
+        return writable_category_key(db, raw)
+    except CatalogError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
 
 @router.get("/month", dependencies=[Depends(require_wallos_token)])
 def month_view(
@@ -292,12 +305,21 @@ def add_manual_in(db, t: NewEntry, event_id: str | None = None) -> dict:
     previous = latest(db,event_id)
     if previous is not None and previous["action"] == "delete":
         raise HTTPException(409, "This request refers to a deleted record")
+    existing = db.execute(
+        "SELECT id,category FROM transactions WHERE event_id=?",(event_id,)).fetchone()
+    if existing is not None:
+        # A replay wins over current-state validation: the stored response is
+        # the contract even if the category was renamed or deleted since the
+        # first call. The response reports the category the row stores now.
+        return {"ok":True,"created":False,"id":existing["id"],
+                "category":existing["category"]}
+    category = require_writable_category(db, t.category)
     cur=db.execute("""INSERT OR IGNORE INTO transactions
         (event_id,timestamp_ms,amount_cents,currency,direction,source,category,merchant,review_status)
         VALUES (?,?,?,?,?,'MANUAL',?,?, 'unverified')""",
-        (event_id,t.timestamp_ms,t.amount_cents,t.currency,t.direction,t.category,t.merchant))
+        (event_id,t.timestamp_ms,t.amount_cents,t.currency,t.direction,category,t.merchant))
     row=db.execute("SELECT id FROM transactions WHERE event_id=?",(event_id,)).fetchone()
-    return {"ok":True,"created":cur.rowcount==1,"id":row["id"]}
+    return {"ok":True,"created":cur.rowcount==1,"id":row["id"],"category":category}
 
 @router.post("/manual", dependencies=[Depends(require_wallos_token)])
 def add_manual(t: NewEntry):

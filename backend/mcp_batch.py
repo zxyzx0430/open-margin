@@ -24,7 +24,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from integration import Edit, apply_edit, prepare_edit
-from wallos_ledger import NewEntry, add_manual_in, check_new
+from wallos_ledger import NewEntry, add_manual_in, check_new, require_writable_category
 
 MAX_BATCH_ITEMS = 100
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
@@ -143,6 +143,7 @@ def create_transactions(request_id: str, items: list[dict]) -> dict:
                 entry = NewEntry.model_validate({
                     **item, "idempotency_key": str(_item_uuid(request_id, index))})
                 check_new(entry)
+                require_writable_category(db, entry.category)
                 entries.append((index, entry,
                                 "wallos:manual:" + str(_item_uuid(request_id, index))))
             except (ValidationError, HTTPException) as exc:

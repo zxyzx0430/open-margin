@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-06T12:23:00+08:00",
+  "generated_at": "2026-12-06T14:41:37+08:00",
   "note": "Synthetic temporary SQLite; real ASGI app, finance:write OAuth token and MCP JSON-RPC. Amounts are integer cents. Counts are measured before and after each call.",
   "scenarios": {
     "create_normal": {
@@ -134,7 +134,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"ok\": false,\n  \"applied\": false,\n  \"written\": 0,\n  \"request_id\": \"ac5-create-invalid\",\n  \"tool\": \"create_transactions\",\n  \"error\": \"Batch validation failed; no records were written\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": false\n    },\n    {\n      \"index\": 1,\n      \"ok\": false,\n      \"written\": false,\n      \"error\": \"amount_cents: Input should be greater than 0\"\n    },\n    {\n      \"index\": 2,\n      \"ok\": false,\n      \"written\": false,\n      \"error\": \"Invalid currency, direction, or category\"\n    }\n  ]\n}"
+                "text": "{\n  \"ok\": false,\n  \"applied\": false,\n  \"written\": 0,\n  \"request_id\": \"ac5-create-invalid\",\n  \"tool\": \"create_transactions\",\n  \"error\": \"Batch validation failed; no records were written\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": false\n    },\n    {\n      \"index\": 1,\n      \"ok\": false,\n      \"written\": false,\n      \"error\": \"amount_cents: Input should be greater than 0\"\n    },\n    {\n      \"index\": 2,\n      \"ok\": false,\n      \"written\": false,\n      \"error\": \"unknown category: NOT_A_CATEGORY\"\n    }\n  ]\n}"
               }
             ],
             "isError": false
@@ -164,7 +164,7 @@
             "index": 2,
             "ok": false,
             "written": false,
-            "error": "Invalid currency, direction, or category"
+            "error": "unknown category: NOT_A_CATEGORY"
           }
         ]
       },

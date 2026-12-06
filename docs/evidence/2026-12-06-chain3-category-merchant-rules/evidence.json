@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-06T14:07:34+08:00",
-  "note": "Synthetic temporary SQLite; real ASGI app, OAuth middleware and FastMCP. Amounts are integer cents. The custom-category transaction is a synthetic historical row representing data synced from a device, because the manual write endpoints accept built-in categories only.",
+  "generated_at": "2026-12-06T14:41:50+08:00",
+  "note": "Synthetic temporary SQLite; real ASGI app, OAuth middleware and FastMCP. Amounts are integer cents. The custom-category transaction is a synthetic historical row representing data synced from a device.",
   "tool_policy": {
     "read": [
       "finance_duplicate_review",
@@ -456,7 +456,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"ok\": true,\n  \"created\": true,\n  \"id\": 1,\n  \"request_id\": \"22222222-2222-4222-8222-222222222222\"\n}"
+                "text": "{\n  \"ok\": true,\n  \"created\": true,\n  \"id\": 1,\n  \"category\": \"ENTERTAINMENT\",\n  \"request_id\": \"22222222-2222-4222-8222-222222222222\"\n}"
               }
             ],
             "isError": false
@@ -467,6 +467,7 @@
         "ok": true,
         "created": true,
         "id": 1,
+        "category": "ENTERTAINMENT",
         "request_id": "22222222-2222-4222-8222-222222222222"
       }
     },
@@ -942,7 +943,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"event_id\": \"wallos:manual:22222222-2222-4222-8222-222222222222\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"ENTERTAINMENT\",\n      \"merchant\": \"Synthetic Cinema\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"unverified\",\n      \"created_at\": \"2026-12-06 06:07:34\",\n      \"tag_revision\": 0\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"event_id\": \"wallos:manual:22222222-2222-4222-8222-222222222222\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"ENTERTAINMENT\",\n      \"merchant\": \"Synthetic Cinema\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"unverified\",\n      \"created_at\": \"2026-12-06 06:41:49\",\n      \"tag_revision\": 0\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
               }
             ],
             "isError": false
@@ -963,7 +964,7 @@
             "merchant": "Synthetic Cinema",
             "event_time_needs_confirmation": false,
             "review_status": "unverified",
-            "created_at": "2026-12-06 06:07:34",
+            "created_at": "2026-12-06 06:41:49",
             "tag_revision": 0
           }
         ],
@@ -1569,7 +1570,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"needle\": \"Synthetic Roastery\",\n      \"category\": \"FOOD\",\n      \"sub_id\": null,\n      \"created_at\": \"2026-12-06 06:07:34\"\n    }\n  ]\n}"
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"needle\": \"Synthetic Roastery\",\n      \"category\": \"FOOD\",\n      \"sub_id\": null,\n      \"created_at\": \"2026-12-06 06:41:50\"\n    }\n  ]\n}"
               }
             ],
             "isError": false
@@ -1583,7 +1584,7 @@
             "needle": "Synthetic Roastery",
             "category": "FOOD",
             "sub_id": null,
-            "created_at": "2026-12-06 06:07:34"
+            "created_at": "2026-12-06 06:41:50"
           }
         ]
       }
@@ -1619,7 +1620,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"updated\": true,\n  \"rule\": {\n    \"id\": 1,\n    \"needle\": \"Synthetic Roastery Two\",\n    \"category\": \"SHOPPING\",\n    \"sub_id\": null,\n    \"created_at\": \"2026-12-06 06:07:34\"\n  }\n}"
+                "text": "{\n  \"updated\": true,\n  \"rule\": {\n    \"id\": 1,\n    \"needle\": \"Synthetic Roastery Two\",\n    \"category\": \"SHOPPING\",\n    \"sub_id\": null,\n    \"created_at\": \"2026-12-06 06:41:50\"\n  }\n}"
               }
             ],
             "isError": false
@@ -1633,7 +1634,7 @@
           "needle": "Synthetic Roastery Two",
           "category": "SHOPPING",
           "sub_id": null,
-          "created_at": "2026-12-06 06:07:34"
+          "created_at": "2026-12-06 06:41:50"
         }
       }
     },
@@ -1666,7 +1667,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"deleted\": true,\n  \"rule\": {\n    \"id\": 1,\n    \"needle\": \"Synthetic Roastery Two\",\n    \"category\": \"SHOPPING\",\n    \"sub_id\": null,\n    \"created_at\": \"2026-12-06 06:07:34\"\n  }\n}"
+                "text": "{\n  \"deleted\": true,\n  \"rule\": {\n    \"id\": 1,\n    \"needle\": \"Synthetic Roastery Two\",\n    \"category\": \"SHOPPING\",\n    \"sub_id\": null,\n    \"created_at\": \"2026-12-06 06:41:50\"\n  }\n}"
               }
             ],
             "isError": false
@@ -1680,7 +1681,7 @@
           "needle": "Synthetic Roastery Two",
           "category": "SHOPPING",
           "sub_id": null,
-          "created_at": "2026-12-06 06:07:34"
+          "created_at": "2026-12-06 06:41:50"
         }
       }
     },
@@ -2541,7 +2542,7 @@
       "is_hidden": 0,
       "icon_key": null,
       "color_argb": null,
-      "updated_at_ms": 1796537254078,
+      "updated_at_ms": 1796539309772,
       "deleted_at_ms": null
     },
     "category_after_delete": {
@@ -2552,8 +2553,8 @@
       "is_hidden": 0,
       "icon_key": null,
       "color_argb": null,
-      "updated_at_ms": 1796537254429,
-      "deleted_at_ms": 1796537254429
+      "updated_at_ms": 1796539310166,
+      "deleted_at_ms": 1796539310166
     },
     "transaction_after_delete": {
       "id": 2,

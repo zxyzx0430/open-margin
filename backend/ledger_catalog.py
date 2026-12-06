@@ -225,6 +225,22 @@ def find_category(db: sqlite3.Connection, raw_identifier: str):
     return row
 
 
+def writable_category_key(db: sqlite3.Connection, raw_identifier: str) -> str:
+    """Resolve the stable key a new or edited ledger row may store.
+
+    Accepts built-in keys and labels as well as every existing custom category
+    (including children) by key or display name. Unlike ``ensure_category`` it
+    never creates a definition, so a typo cannot silently become a category;
+    unknown and tombstoned names are rejected. Hidden categories stay writable
+    because hiding only removes them from the default context list: an edit
+    that round-trips an existing row's category must keep working.
+    """
+    row = find_category(db, raw_identifier)
+    if row is None:
+        raise CatalogError(f"unknown category: {raw_identifier}")
+    return row["id"]
+
+
 def _category_payload(row) -> dict:
     return {
         "id": row["id"],

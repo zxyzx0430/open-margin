@@ -429,6 +429,121 @@ class MCPProtocolTest(unittest.TestCase):
             "delete_merchant_rule", rule_id=rule_id)))
         self.assertIn("not found", missing["error"].lower())
 
+    def test_custom_categories_are_writable_through_manual_and_batch_tools(self):
+        """Manual and batch writes accept categories already in the ledger."""
+        self.result(self.post(self.write, self.call("create_category", name="饮品")))
+        self.result(self.post(self.write, self.call(
+            "create_category", name="咖啡", parent_id="饮品")))
+        self.result(self.post(self.write, self.call(
+            "rename_category", category="咖啡", new_name="咖啡饮品")))
+
+        # The display name and a parent category are both accepted, and the
+        # stored value is always the stable key.
+        custom = self.result(self.post(self.write, self.call(
+            "add_record", request_id=str(uuid.uuid4()),
+            timestamp_ms=1791756000000, amount_cents=1800,
+            category="咖啡饮品", merchant="synthetic custom cafe")))
+        self.assertTrue(custom["created"])
+        parent = self.result(self.post(self.write, self.call(
+            "add_record", request_id=str(uuid.uuid4()),
+            timestamp_ms=1791756000000, amount_cents=500,
+            category="饮品", merchant="synthetic parent")))
+        self.assertTrue(parent["created"])
+        with core.db_connection() as db:
+            stored = {row["merchant"]: row["category"] for row in db.execute(
+                "SELECT merchant,category FROM transactions")}
+        self.assertEqual(stored["synthetic custom cafe"], "咖啡")
+        self.assertEqual(stored["synthetic parent"], "饮品")
+
+        edited = self.result(self.post(self.write, self.call(
+            "edit_record", tx_id=parent["id"], category="咖啡饮品")))
+        self.assertTrue(edited["ok"])
+        with core.db_connection() as db:
+            self.assertEqual(db.execute(
+                "SELECT category FROM transactions WHERE id=?",
+                (parent["id"],)).fetchone()[0], "咖啡")
+
+        created = self.result(self.post(self.write, self.call(
+            "create_transactions", request_id="custom-category-batch",
+            items=[{"timestamp_ms": 1791756000000, "amount_cents": 900,
+                    "category": "咖啡", "merchant": "batch custom"},
+                   {"timestamp_ms": 1791756000000, "amount_cents": 700,
+                    "category": "饮品", "merchant": "batch parent"}])))
+        self.assertTrue(created["applied"])
+        self.assertEqual(created["written"], 2)
+        updated = self.result(self.post(self.write, self.call(
+            "update_transactions", request_id="custom-category-update",
+            items=[{"id": created["items"][1]["id"], "category": "咖啡饮品"}])))
+        self.assertTrue(updated["applied"])
+        with core.db_connection() as db:
+            self.assertEqual(db.execute(
+                "SELECT category FROM transactions WHERE id=?",
+                (created["items"][1]["id"],)).fetchone()[0], "咖啡")
+            before_rejects = db.execute(
+                "SELECT COUNT(*) FROM transactions").fetchone()[0]
+
+        # An unknown name is still rejected: category writes never invent a
+        # definition, and a batch with one bad item writes nothing.
+        rejected = self.result(self.post(self.write, self.call(
+            "add_record", request_id=str(uuid.uuid4()),
+            timestamp_ms=1791756000000, amount_cents=100,
+            category="NO_SUCH_CATEGORY")))
+        self.assertIn("unknown category", rejected["error"])
+        rejected_batch = self.result(self.post(self.write, self.call(
+            "create_transactions", request_id="custom-category-bad-batch",
+            items=[{"timestamp_ms": 1791756000000, "amount_cents": 100,
+                    "category": "咖啡"},
+                   {"timestamp_ms": 1791756000000, "amount_cents": 100,
+                    "category": "NO_SUCH_CATEGORY"}])))
+        self.assertFalse(rejected_batch["applied"])
+        bad_item = {item["index"]: item for item in rejected_batch["items"]}[1]
+        self.assertIn("unknown category", bad_item["error"])
+        rejected_edit = self.post(self.write, self.call(
+            "edit_record", tx_id=parent["id"], category="NO_SUCH_CATEGORY"))
+        self.assertTrue(rejected_edit.json()["result"].get("isError"))
+        self.assertIn("unknown category",
+                      rejected_edit.json()["result"]["content"][0]["text"])
+        with core.db_connection() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM transactions").fetchone()[0],
+                before_rejects)
+        listed = self.result(self.post(self.read, self.call(
+            "list_transactions", category="咖啡")))
+        self.assertEqual(len(listed["items"]), 4)
+
+    def test_add_record_replay_survives_category_rename_and_delete(self):
+        """A same-request replay outranks category resolution."""
+        self.result(self.post(self.write, self.call("create_category", name="咖啡")))
+        self.result(self.post(self.write, self.call(
+            "rename_category", category="咖啡", new_name="咖啡饮品")))
+        request_id = str(uuid.uuid4())
+        payload = dict(request_id=request_id, timestamp_ms=1791756000000,
+                       amount_cents=1200, category="咖啡饮品",
+                       merchant="replay cafe")
+        first = self.result(self.post(self.write, self.call("add_record", **payload)))
+        self.assertTrue(first["created"])
+        self.assertEqual(first["category"], "咖啡")
+
+        # The display name used by the first call no longer exists; the retry
+        # must return the stored row instead of failing category validation.
+        self.result(self.post(self.write, self.call(
+            "rename_category", category="咖啡", new_name="咖啡特饮")))
+        replay = self.result(self.post(self.write, self.call("add_record", **payload)))
+        self.assertFalse(replay["created"])
+        self.assertTrue(replay["idempotent_replay"])
+        self.assertEqual((replay["id"], replay["category"]), (first["id"], "咖啡"))
+
+        # Deleting the category migrates the row to OTHER; the replay still
+        # wins and reports the category the row now stores.
+        self.result(self.post(self.write, self.call(
+            "delete_category", category="咖啡", reassign_to="OTHER", confirm=True)))
+        after_delete = self.result(self.post(
+            self.write, self.call("add_record", **payload)))
+        self.assertFalse(after_delete["created"])
+        self.assertTrue(after_delete["idempotent_replay"])
+        self.assertEqual((after_delete["id"], after_delete["category"]),
+                         (first["id"], "OTHER"))
+
     def test_all_write_tools_require_scope_and_work_on_synthetic_data(self):
         with core.db_connection() as db:
             expense = db.execute("""INSERT INTO transactions
@@ -580,7 +695,7 @@ class MCPProtocolTest(unittest.TestCase):
         bad = self.result(self.post(self.write, self.call(
             "add_record", request_id=request_id, timestamp_ms=1791756000000,
             amount_cents=100, category="INJECT_SQL")))
-        self.assertIn("Invalid currency", bad["error"])
+        self.assertIn("unknown category", bad["error"])
         with core.db_connection() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM transactions").fetchone()[0], 0)
         zero = self.result(self.post(self.write, self.call(

@@ -77,10 +77,21 @@
 两者都接受 `request_id` 与 1..100 条 `items`，需要 `finance:write`：
 
 - **整批原子**：任一条校验或写入失败，整批回滚，一条都不写；响应 `applied=false`、`written=0`，`items` 逐条给出 `ok` / `written` / `error`。
-- **复用既有校验**：创建走 `NewEntry` + `check_new` + `add_manual_in`（与 `POST /api/v1/wallos-ledger/manual` 同一函数）；更新走 `Edit` + `prepare_edit` / `apply_edit`（与 `PATCH /api/v1/wallos-ledger/integration/transaction/{id}` 同一函数），不另造分类或商户规则。
+- **复用既有校验**：创建走 `NewEntry` + `check_new` + `add_manual_in`（与 `POST /api/v1/wallos-ledger/manual` 同一函数）；更新走 `Edit` + `prepare_edit` / `apply_edit`（与 `PATCH /api/v1/wallos-ledger/integration/transaction/{id}` 同一函数），不另造分类或商户规则。分类字段按下一节的统一语义解析。
 - `create_transactions` 的 item 字段与 `add_record` 相同（不含 `request_id`）：`timestamp_ms`、`amount_cents`、`direction`、`currency`、`category`、`merchant`。每条记录的事件 ID 由 `request_id + 序号` 确定性生成。
 - `update_transactions` 的 item 必须含 `id`，其余字段与 `edit_record` 相同，可带 `event_id` 做乐观并发校验。
 - **按 request_id 幂等**：同一 `request_id` 重放返回首次存储的响应（`idempotent_replay=true`），不会产生第二份记录；同一 `request_id` 配不同 items 会被拒绝。`mcp_batch_operations` 只存请求指纹（SHA-256）与响应摘要（记录 id、字段名），不存金额或商户原文。
+
+### 分类写入语义 `add_record` / `edit_record` / `create_transactions` / `update_transactions`（2026-12）
+
+四个写工具共用 `ledger_catalog.writable_category_key`，与 App「分类选择器里有的就能记」对齐：
+
+- **接受**内置键（`FOOD`）与内置标签（`餐饮`）、`categories` 表中所有未删除的自定义分类，按稳定键或显示名均可；子分类名同样接受。落库统一写稳定键（改名后传入新显示名也会归到原键）。
+- **父分类**按 App 行为原样存父分类键，不改写到子分类、不做求和；父分类的汇总语义属于读取/展示层。
+- **隐藏分类**仍可写入：隐藏只把它从 `get_bookkeeping_context` 的默认可用清单移除，编辑已有行时回传原分类不应失败。
+- **拒绝**账本中不存在或已删除（墓碑）的分类名，错误为 422 `unknown category: <name>`；批量写入逐条报错且整批不写。写入**不会**像设备同步那样自动创建分类定义，拼错的名字不会被静默注册。
+- **幂等重放优先**：同一 `request_id` 的重放先返回已存记录，即使分类之后被改名或删除；响应中的 `category` 是当前存储值。批量写入的重放同样优先返回首次存储的响应。
+- 该语义同时适用于 HTTP `POST /api/v1/wallos-ledger/manual` 与 `PATCH /api/v1/wallos-ledger/integration/transaction/{id}`，因为 MCP 与 HTTP 共用同一校验函数。
 
 ### 分类工具 `create_category` / `rename_category` / `delete_category` / `hide_category` / `restore_category`（2026-12）
 
