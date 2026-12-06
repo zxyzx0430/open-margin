@@ -40,10 +40,9 @@
 
 ## 单测
 
-命令（Windows 本机，JDK 21，仅定向用例）：
+命令（Windows 本机，JDK 21，仅定向用例；在仓库的 `android/` 目录执行）：
 
 ```powershell
-cd E:\open-margin\ac3-ledger-filters\android
 .\gradlew.bat --no-daemon --max-workers=2 :app:testDebugUnitTest `
   --tests "com.qingheng.app.ui.screen.transactions.LedgerFilterTest" `
   --tests "com.qingheng.app.ui.screen.transactions.LedgerDateRangeTest" `
