@@ -103,6 +103,8 @@ Source: "{#RepoRoot}\backend\requirements.txt"; DestDir: "{app}\backend"; Flags:
 Source: "{#RepoRoot}\backend\app.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\app_csv_export.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\backup_snapshot.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\catalog_migration.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\catalog_sync.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\config.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\device_status.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\features.py"; DestDir: "{app}\backend"; Flags: ignoreversion

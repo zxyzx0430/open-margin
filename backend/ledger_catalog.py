@@ -23,10 +23,14 @@ names are their sync identity (matching the app's human-readable catalog).
 """
 from __future__ import annotations
 
+import logging
 import sqlite3
+import unicodedata
 from typing import Iterable
 
 from wallos_ledger import CATEGORIES
+
+_log = logging.getLogger(__name__)
 
 MAX_CATEGORY_KEY_LENGTH = 45
 MAX_TAG_NAME_LENGTH = 24
@@ -41,6 +45,14 @@ LOCKED_CATEGORY_KEYS = frozenset(("OTHER", "TRANSFER"))
 
 class CatalogError(ValueError):
     """A category or tag value the ledger refuses to store."""
+
+
+class DeletedTagError(CatalogError):
+    """An implicit tag write named a tombstoned tag.
+
+    Deletion is terminal for implicit writes: only an explicit create_tag may
+    revive the row, because the user must see that another device deleted it.
+    """
 
 
 def _now_ms(now_ms: int | None = None) -> int:
@@ -88,6 +100,33 @@ def normalize_category_key(raw: str) -> str:
     return key
 
 
+def catalog_name_fold(raw: str) -> str:
+    """Canonical comparison form for catalog names.
+
+    NFKC folds compatibility variants, casefold folds non-ASCII case (unlike
+    SQLite NOCASE, which only folds A-Z), and whitespace is collapsed. This is
+    used for new-write dedupe and the migration report only; historical rows
+    with duplicate folds are reported, never merged automatically.
+    """
+    if not isinstance(raw, str):
+        return ""
+    return " ".join(unicodedata.normalize("NFKC", raw).casefold().split())
+
+
+# A custom category may not reuse a built-in key or display label. Built-in
+# labels are what old clients send and what the built-in rows already show.
+RESERVED_CATEGORY_FOLDS = frozenset(
+    catalog_name_fold(name) for name in (*CATEGORIES.keys(), *CATEGORIES.values())
+)
+
+
+def _add_columns(db: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
+    existing = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+    for name, declaration in columns.items():
+        if name not in existing:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+
+
 def schema(db: sqlite3.Connection) -> None:
     """Create or upgrade the category/tag side of the ledger in place.
 
@@ -108,18 +147,33 @@ def schema(db: sqlite3.Connection) -> None:
              color_argb INTEGER,
              updated_at_ms INTEGER NOT NULL DEFAULT 0,
              deleted_at_ms INTEGER,
+             name_fold TEXT NOT NULL DEFAULT '',
+             created_by TEXT NOT NULL DEFAULT 'unknown',
+             revision INTEGER NOT NULL DEFAULT 1,
+             deleted_reassign_to TEXT,
              FOREIGN KEY(parent_id) REFERENCES categories(id)
            )"""
     )
+    # Additive upgrade for databases created before catalog sync. Every new
+    # column has a default, so an older server binary can keep opening and
+    # writing this table without naming them.
+    _add_columns(db, "categories", {
+        "name_fold": "TEXT NOT NULL DEFAULT ''",
+        "created_by": "TEXT NOT NULL DEFAULT 'unknown'",
+        "revision": "INTEGER NOT NULL DEFAULT 1",
+        "deleted_reassign_to": "TEXT",
+    })
     db.execute("CREATE INDEX IF NOT EXISTS categories_parent ON categories(parent_id)")
     # Built-in names stay authoritative only at creation time. A rename,
     # hide or delete made through the category API must survive a restart,
-    # so the seed never overwrites name/is_hidden/deleted_at_ms.
+    # so the seed never overwrites name/is_hidden/deleted_at_ms. DO NOTHING
+    # also avoids minting catalog revisions on every process start.
     for key, label in CATEGORIES.items():
         db.execute(
-            """INSERT INTO categories(id,name,is_builtin) VALUES(?,?,1)
-               ON CONFLICT(id) DO UPDATE SET is_builtin=1""",
-            (key, label),
+            """INSERT INTO categories(id,name,is_builtin,name_fold,created_by,revision)
+               VALUES(?,?,1,?,'builtin',1)
+               ON CONFLICT(id) DO NOTHING""",
+            (key, label, catalog_name_fold(label)),
         )
 
     db.execute(
@@ -129,8 +183,49 @@ def schema(db: sqlite3.Connection) -> None:
              color_argb INTEGER,
              created_at_ms INTEGER NOT NULL DEFAULT 0,
              updated_at_ms INTEGER NOT NULL DEFAULT 0,
-             deleted_at_ms INTEGER
+             deleted_at_ms INTEGER,
+             key TEXT NOT NULL DEFAULT '',
+             name_fold TEXT NOT NULL DEFAULT '',
+             revision INTEGER NOT NULL DEFAULT 1,
+             created_by TEXT NOT NULL DEFAULT 'unknown'
            )"""
+    )
+    _add_columns(db, "tags", {
+        "key": "TEXT NOT NULL DEFAULT ''",
+        "name_fold": "TEXT NOT NULL DEFAULT ''",
+        "revision": "INTEGER NOT NULL DEFAULT 1",
+        "created_by": "TEXT NOT NULL DEFAULT 'unknown'",
+    })
+    # Keys are the immutable sync identity. The partial index excludes the
+    # legacy default so an un-migrated row never blocks the upgrade.
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS tags_key ON tags(key) WHERE key<>''"
+    )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS tag_aliases(
+             name_fold TEXT PRIMARY KEY,
+             tag_id INTEGER NOT NULL REFERENCES tags(id),
+             old_name TEXT NOT NULL,
+             created_at_ms INTEGER NOT NULL
+           )"""
+    )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS catalog_mutations(
+             mutation_id TEXT PRIMARY KEY,
+             entity TEXT NOT NULL,
+             key TEXT NOT NULL,
+             revision INTEGER NOT NULL,
+             request_hash TEXT NOT NULL,
+             created_at_ms INTEGER NOT NULL
+           )"""
+    )
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS ledger_settings("
+        "key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+    )
+    db.execute(
+        """INSERT OR IGNORE INTO ledger_settings(key,value)
+           VALUES('catalog_revision','1')"""
     )
     db.execute(
         """CREATE TABLE IF NOT EXISTS transaction_tags(
@@ -210,6 +305,47 @@ def schema(db: sqlite3.Connection) -> None:
              UPDATE transactions SET tag_revision=tag_revision+1
              WHERE id=OLD.tx_id;
            END"""
+    )
+
+    # Per-row catalog revisions are maintained here as well as in the write
+    # paths, so Wallos/PHP or hand-written SQL cannot bypass them. The inner
+    # UPDATE names only `revision`, which is not in the OF list, so it cannot
+    # recurse into these triggers.
+    bump = ("""INSERT INTO ledger_settings(key,value) VALUES('catalog_revision','1')
+               ON CONFLICT(key) DO UPDATE SET
+                 value=CAST(CAST(value AS INTEGER)+1 AS TEXT);""")
+    db.execute(
+        f"""CREATE TRIGGER IF NOT EXISTS categories_catalog_revision_insert
+            AFTER INSERT ON categories
+            BEGIN {bump} END"""
+    )
+    db.execute(
+        f"""CREATE TRIGGER IF NOT EXISTS categories_catalog_revision_update
+            AFTER UPDATE OF name,parent_id,is_hidden,icon_key,color_argb,
+                            deleted_at_ms,deleted_reassign_to ON categories
+            BEGIN
+              UPDATE categories SET revision=CASE
+                WHEN NEW.revision IS OLD.revision THEN OLD.revision+1
+                ELSE NEW.revision END
+              WHERE id=OLD.id;
+              {bump}
+            END"""
+    )
+    db.execute(
+        f"""CREATE TRIGGER IF NOT EXISTS tags_catalog_revision_insert
+            AFTER INSERT ON tags
+            BEGIN {bump} END"""
+    )
+    db.execute(
+        f"""CREATE TRIGGER IF NOT EXISTS tags_catalog_revision_update
+            AFTER UPDATE OF name,color_argb,deleted_at_ms ON tags
+            BEGIN
+              UPDATE tags SET revision=CASE
+                WHEN NEW.revision IS OLD.revision THEN OLD.revision+1
+                ELSE NEW.revision END
+              WHERE id=OLD.id;
+              {bump}
+            END"""
     )
 
 
@@ -334,6 +470,7 @@ def create_category(
     parent_id: str | None = None,
     *,
     now_ms: int | None = None,
+    created_by: str = "catalog",
 ) -> dict:
     """Create a custom category, optionally as a second-level child.
 
@@ -342,7 +479,8 @@ def create_category(
     every historical transaction key keeps pointing at this row.
     """
     name = normalize_category_key(raw_name)
-    if name in BUILTIN_CATEGORY_KEYS:
+    fold = catalog_name_fold(name)
+    if name in BUILTIN_CATEGORY_KEYS or fold in RESERVED_CATEGORY_FOLDS:
         raise CatalogError("built-in category keys are reserved")
     parent_key = None
     if parent_id is not None:
@@ -355,8 +493,9 @@ def create_category(
         parent_key = parent["id"]
     duplicate = db.execute(
         """SELECT id FROM categories
-           WHERE deleted_at_ms IS NULL AND (id=? OR name=?) LIMIT 1""",
-        (name, name),
+           WHERE deleted_at_ms IS NULL
+             AND (id=? OR name=? OR name_fold=?) LIMIT 1""",
+        (name, name, fold),
     ).fetchone()
     if duplicate is not None:
         raise CatalogError("a category with this name already exists")
@@ -369,15 +508,17 @@ def create_category(
         # above. Re-creating a deleted custom category revives its row so the
         # ledger does not accumulate two definitions with the same key.
         db.execute(
-            """UPDATE categories SET name=?,parent_id=?,is_hidden=0,
-               deleted_at_ms=NULL,updated_at_ms=? WHERE id=?""",
-            (name, parent_key, stamp, name),
+            """UPDATE categories SET name=?,name_fold=?,parent_id=?,is_hidden=0,
+               deleted_at_ms=NULL,deleted_reassign_to=NULL,created_by=?,
+               updated_at_ms=? WHERE id=?""",
+            (name, fold, parent_key, created_by, stamp, name),
         )
     else:
         db.execute(
-            """INSERT INTO categories(id,name,parent_id,is_builtin,updated_at_ms)
-               VALUES(?,?,?,0,?)""",
-            (name, name, parent_key, stamp),
+            """INSERT INTO categories(id,name,parent_id,is_builtin,updated_at_ms,
+                 name_fold,created_by)
+               VALUES(?,?,?,0,?,?,?)""",
+            (name, name, parent_key, stamp, fold, created_by),
         )
     return {"created": True, "category": _category_payload(category_row(db, name))}
 
@@ -401,21 +542,23 @@ def rename_category(
     if row["is_builtin"]:
         raise CatalogError("built-in categories cannot be renamed")
     new_name = normalize_category_key(raw_new_name)
-    if new_name in BUILTIN_CATEGORY_KEYS:
+    new_fold = catalog_name_fold(new_name)
+    if new_name in BUILTIN_CATEGORY_KEYS or new_fold in RESERVED_CATEGORY_FOLDS:
         raise CatalogError("built-in category keys are reserved")
     if new_name == row["name"]:
         return {"renamed": False, "unchanged": True,
                 "category": _category_payload(row)}
     duplicate = db.execute(
         """SELECT id FROM categories
-           WHERE deleted_at_ms IS NULL AND id<>? AND (id=? OR name=?) LIMIT 1""",
-        (row["id"], new_name, new_name),
+           WHERE deleted_at_ms IS NULL AND id<>?
+             AND (id=? OR name=? OR name_fold=?) LIMIT 1""",
+        (row["id"], new_name, new_name, new_fold),
     ).fetchone()
     if duplicate is not None:
         raise CatalogError("a category with this name already exists")
     db.execute(
-        "UPDATE categories SET name=?,updated_at_ms=? WHERE id=?",
-        (new_name, _now_ms(now_ms), row["id"]),
+        "UPDATE categories SET name=?,name_fold=?,updated_at_ms=? WHERE id=?",
+        (new_name, new_fold, _now_ms(now_ms), row["id"]),
     )
     return {"renamed": True, "unchanged": False,
             "category": _category_payload(category_row(db, row["id"]))}
@@ -533,9 +676,10 @@ def delete_category(
     ).rowcount
     stamp = _now_ms(now_ms)
     db.execute(
-        """UPDATE categories SET deleted_at_ms=?,updated_at_ms=?,is_hidden=0
+        """UPDATE categories SET deleted_at_ms=?,updated_at_ms=?,is_hidden=0,
+             deleted_reassign_to=?
            WHERE id=?""",
-        (stamp, stamp, row["id"]),
+        (stamp, stamp, target["id"], row["id"]),
     )
     return {
         "deleted": True,
@@ -578,9 +722,11 @@ def ensure_category(
         # the parent as a top-level category; a later explicit update can only
         # keep it top-level.
         db.execute(
-            """INSERT INTO categories(id,name,parent_id,is_builtin)
-               VALUES(?,?,NULL,?)""",
-            (parent_key, parent_key, 1 if parent_key in CATEGORIES else 0),
+            """INSERT INTO categories(id,name,parent_id,is_builtin,name_fold,
+                 created_by,revision)
+               VALUES(?,?,NULL,?,?,'transaction',1)""",
+            (parent_key, parent_key, 1 if parent_key in CATEGORIES else 0,
+             catalog_name_fold(parent_key)),
         )
     if supplied and parent_key is not None:
         parent_row = category_row(db, parent_key)
@@ -591,9 +737,11 @@ def ensure_category(
 
     if row is None:
         db.execute(
-            """INSERT INTO categories(id,name,parent_id,is_builtin)
-               VALUES(?,?,?,?)""",
-            (key, key, parent_key, 1 if key in CATEGORIES else 0),
+            """INSERT INTO categories(id,name,parent_id,is_builtin,name_fold,
+                 created_by,revision)
+               VALUES(?,?,?,?,?,'transaction',1)""",
+            (key, key, parent_key, 1 if key in CATEGORIES else 0,
+             catalog_name_fold(key)),
         )
         if parent_key is not None:
             _bump_transactions_revision(db, key)
@@ -607,6 +755,29 @@ def ensure_category(
         )
         _bump_transactions_revision(db, key)
     return key
+
+
+def resolve_ledger_category(db: sqlite3.Connection, raw_key: str) -> str:
+    """Return the category string to store for an incoming ledger row.
+
+    This is the write-path counterpart of the catalog tombstone: an old client
+    may still send a key that another device deleted. Deletion wins, so the row
+    is remapped to the tombstone's reassign target (OTHER when it is gone or
+    unknown) instead of keeping a dead key. Every other value keeps the caller's
+    exact spelling, preserving pre-catalog client behaviour.
+    """
+    key = normalize_category_key(raw_key)
+    row = category_row(db, key)
+    if row is None:
+        return raw_key
+    if row["deleted_at_ms"] is None:
+        return row["id"]
+    target = row["deleted_reassign_to"]
+    if target:
+        target_row = find_category(db, target)
+        if target_row is not None:
+            return target_row["id"]
+    return "OTHER"
 
 
 def _bump_transactions_revision(db: sqlite3.Connection, category_key: str) -> None:
@@ -631,22 +802,38 @@ def ensure_tag(
     color_argb: int | None = None,
     now_ms: int | None = None,
 ) -> int:
+    """Resolve an implicit tag write by name, never reviving a tombstone.
+
+    Old clients tag by name. The lookup follows a rename through tag_aliases so
+    ``旅行`` still reaches a tag now displayed as ``出差``. If every candidate is
+    tombstoned the caller must drop the tag and warn; only an explicit
+    ``create_tag`` may revive it.
+    """
     name = normalize_tag_name(raw_name)
+    fold = catalog_name_fold(name)
     row = db.execute(
-        "SELECT id,deleted_at_ms FROM tags WHERE name=? COLLATE NOCASE", (name,)
+        """SELECT * FROM tags
+           WHERE name=? COLLATE NOCASE AND deleted_at_ms IS NULL LIMIT 1""",
+        (name,),
     ).fetchone()
+    if row is None:
+        row = db.execute(
+            """SELECT t.* FROM tag_aliases a JOIN tags t ON t.id=a.tag_id
+               WHERE a.name_fold=? LIMIT 1""",
+            (fold,),
+        ).fetchone()
+    if row is None:
+        row = db.execute("SELECT * FROM tags WHERE key=?", (name,)).fetchone()
     if row is not None:
         if row["deleted_at_ms"] is not None:
-            db.execute(
-                "UPDATE tags SET deleted_at_ms=NULL,updated_at_ms=? WHERE id=?",
-                (_now_ms(now_ms), row["id"]),
-            )
+            raise DeletedTagError("tag was deleted; create it explicitly")
         return int(row["id"])
     stamp = _now_ms(now_ms)
     cursor = db.execute(
-        """INSERT INTO tags(name,color_argb,created_at_ms,updated_at_ms)
-           VALUES(?,?,?,?)""",
-        (name, color_argb, stamp, stamp),
+        """INSERT INTO tags(name,key,name_fold,color_argb,created_at_ms,
+             updated_at_ms,created_by)
+           VALUES(?,?,?,?,?,?,'transaction')""",
+        (name, name, fold, color_argb, stamp, stamp),
     )
     return int(cursor.lastrowid)
 
@@ -723,35 +910,56 @@ def create_tag(
     color_argb: int | None = None,
     now_ms: int | None = None,
 ) -> dict:
-    """Create a tag, or revive the tombstone of a tag with the same name.
+    """Create a tag, or explicitly revive the tombstone of the same key.
 
-    The name is the sync identity, matching the Android catalog. A live
-    duplicate is rejected; a tombstoned row is reused so the ledger never keeps
-    two definitions with the same case-insensitive name (``ensure_tag`` uses
-    the same revival rule when a client sends the name again).
+    The key is the sync identity, matching the Android catalog; the display
+    name may change later through ``rename_tag``. A live duplicate is rejected.
+    A tombstoned key is reused on an explicit create because deletion is
+    terminal only for implicit tagging and old clients.
     """
     name = normalize_tag_name(raw_name)
+    fold = catalog_name_fold(name)
     color = _validate_tag_color(color_argb)
-    row = db.execute(
-        "SELECT * FROM tags WHERE name=? COLLATE NOCASE", (name,)
+    alias = db.execute(
+        """SELECT tag_id FROM tag_aliases
+           WHERE name_fold=? AND tag_id<>COALESCE(
+             (SELECT id FROM tags WHERE key=?),-1) LIMIT 1""",
+        (fold, name),
     ).fetchone()
-    stamp = _now_ms(now_ms)
-    if row is not None and row["deleted_at_ms"] is None:
+    if alias is not None:
+        raise CatalogError("this name is an alias of another tag")
+    duplicate = db.execute(
+        """SELECT id FROM tags
+           WHERE deleted_at_ms IS NULL
+             AND (key=? OR name=? COLLATE NOCASE OR name_fold=?) LIMIT 1""",
+        (name, name, fold),
+    ).fetchone()
+    if duplicate is not None:
         raise CatalogError("a tag with this name already exists")
+    row = db.execute("SELECT * FROM tags WHERE key=?", (name,)).fetchone()
+    if row is None:
+        row = db.execute(
+            """SELECT * FROM tags WHERE name=? COLLATE NOCASE AND key<>?""",
+            (name, name),
+        ).fetchone()
+    stamp = _now_ms(now_ms)
     if row is not None:
         db.execute(
-            """UPDATE tags SET name=?,color_argb=?,deleted_at_ms=NULL,
-               updated_at_ms=? WHERE id=?""",
-            (name, color if color is not None else row["color_argb"], stamp,
-             row["id"]),
+            """UPDATE tags SET name=?,name_fold=?,color_argb=?,deleted_at_ms=NULL,
+               created_by='catalog',updated_at_ms=?,key=CASE WHEN key='' THEN ?
+                 ELSE key END
+               WHERE id=?""",
+            (name, fold, color if color is not None else row["color_argb"],
+             stamp, name, row["id"]),
         )
         return {"created": True, "revived": True,
                 "tag": _tag_payload(db.execute(
                     "SELECT * FROM tags WHERE id=?", (row["id"],)).fetchone())}
     cursor = db.execute(
-        """INSERT INTO tags(name,color_argb,created_at_ms,updated_at_ms)
-           VALUES(?,?,?,?)""",
-        (name, color, stamp, stamp),
+        """INSERT INTO tags(name,key,name_fold,color_argb,created_at_ms,
+             updated_at_ms,created_by)
+           VALUES(?,?,?,?,?,?,'catalog')""",
+        (name, name, fold, color, stamp, stamp),
     )
     return {"created": True, "revived": False,
             "tag": _tag_payload(db.execute(
@@ -775,19 +983,39 @@ def rename_tag(
     if row is None:
         raise CatalogError("tag not found")
     new_name = normalize_tag_name(raw_new_name)
+    new_fold = catalog_name_fold(new_name)
     if new_name == row["name"]:
         return {"renamed": False, "unchanged": True,
                 "tag": _tag_payload(row), "transactions_updated": 0}
     duplicate = db.execute(
         """SELECT id FROM tags
-           WHERE deleted_at_ms IS NULL AND name=? COLLATE NOCASE AND id<>?""",
-        (new_name, row["id"]),
+           WHERE deleted_at_ms IS NULL AND id<>?
+             AND (key=? OR name=? COLLATE NOCASE OR name_fold=?)
+           LIMIT 1""",
+        (row["id"], new_name, new_name, new_fold),
     ).fetchone()
     if duplicate is not None:
         raise CatalogError("a tag with this name already exists")
+    alias = db.execute(
+        "SELECT tag_id FROM tag_aliases WHERE name_fold=? AND tag_id<>? LIMIT 1",
+        (new_fold, row["id"]),
+    ).fetchone()
+    if alias is not None:
+        raise CatalogError("this name is an alias of another tag")
+    stamp = _now_ms(now_ms)
     db.execute(
-        "UPDATE tags SET name=?,updated_at_ms=? WHERE id=?",
-        (new_name, _now_ms(now_ms), row["id"]),
+        "UPDATE tags SET name=?,name_fold=?,updated_at_ms=? WHERE id=?",
+        (new_name, new_fold, stamp, row["id"]),
+    )
+    # Old clients tag by name only. Remember the previous name so their next
+    # write still reaches this tag instead of creating a second one.
+    db.execute(
+        """INSERT INTO tag_aliases(name_fold,tag_id,old_name,created_at_ms)
+           VALUES(?,?,?,?)
+           ON CONFLICT(name_fold) DO UPDATE SET
+             tag_id=excluded.tag_id,old_name=excluded.old_name,
+             created_at_ms=excluded.created_at_ms""",
+        (catalog_name_fold(row["name"]), row["id"], row["name"], stamp),
     )
     bumped = _bump_tag_revision(db, row["id"])
     return {"renamed": True, "unchanged": False,
@@ -960,7 +1188,18 @@ def set_transaction_tags(
             raise CatalogError(
                 f"a transaction is limited to {MAX_TAGS_PER_TRANSACTION} tags"
             )
-    wanted = {ensure_tag(db, name, now_ms=now_ms) for name in names}
+    wanted: set[int] = set()
+    for name in names:
+        try:
+            wanted.add(ensure_tag(db, name, now_ms=now_ms))
+        except DeletedTagError:
+            # Deletion wins for implicit writes. The transaction itself still
+            # saves with its other tags; an explicit create_tag is the only
+            # path that may revive the tombstone.
+            _log.warning(
+                "dropped implicit tag %r: it was deleted on the server",
+                name,
+            )
     existing = {
         int(row["tag_id"])
         for row in db.execute(

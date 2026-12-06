@@ -85,6 +85,24 @@ def _initialize_database(db: sqlite3.Connection) -> None:
         mode = db.execute("PRAGMA journal_mode").fetchone()
         if not mode or str(mode[0]).lower() != "wal":
             raise
+    # Catalog revision triggers update the row they fired on. With recursive
+    # triggers off (the SQLite default, stated explicitly for older callers)
+    # that inner UPDATE cannot re-enter the trigger.
+    db.execute("PRAGMA recursive_triggers=OFF")
+    import catalog_migration
+    migration_backup = None
+    if catalog_migration.migration_pending(db):
+        try:
+            migration_backup = catalog_migration.make_pre_migration_backup(db)
+        except Exception as exc:
+            raise RuntimeError(
+                "Catalog identity migration is pending but the pre-migration "
+                "snapshot failed; refusing to change the ledger"
+            ) from exc
+        logging.getLogger("catalog_migration").info(
+            "catalog identity migration pending; pre-migration snapshot: %s",
+            migration_backup,
+        )
     db.execute("BEGIN IMMEDIATE")
     transaction_schema = """(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -154,6 +172,20 @@ def _initialize_database(db: sqlite3.Connection) -> None:
     catalog_schema(db)
     from sync_v2 import schema as sync_schema
     sync_schema(db)
+    # Normalization must run after the journal triggers exist so devices pull
+    # the rewritten category on their next sync. The whole initializer is one
+    # transaction; a migration failure rolls everything back.
+    try:
+        catalog_migration.migrate(db)
+    except Exception as exc:
+        logging.getLogger("catalog_migration").error(
+            "catalog identity migration failed; rolled back. Pre-migration snapshot: %s",
+            migration_backup,
+        )
+        raise RuntimeError(
+            "Catalog identity migration failed; no changes were committed. "
+            "Pre-migration snapshot: %s" % (migration_backup,)
+        ) from exc
     from mcp_batch import schema as mcp_batch_schema
     mcp_batch_schema(db)
     from mcp_audit import schema as mcp_audit_schema
@@ -173,6 +205,7 @@ def db_connection():
     try:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=10000")
+        db.execute("PRAGMA recursive_triggers=OFF")
         # WAL switching needs an exclusive lock and must not run on every
         # request: concurrent connections would race and return SQLITE_BUSY.
         if key not in _DB_INITIALIZED:
@@ -377,6 +410,15 @@ sync_router.add_api_route("/push",sync_push,methods=["POST"],dependencies=[Depen
 sync_router.add_api_route("/subscriptions",sync_subscriptions_pull,methods=["GET"],dependencies=[Depends(device_auth)])
 sync_router.add_api_route("/subscriptions/push",sync_subscriptions_push,methods=["POST"],dependencies=[Depends(device_auth)])
 app.include_router(sync_router)
+
+from catalog_sync import (
+    router as catalog_router,
+    catalog_pull,
+    catalog_push,
+)
+catalog_router.add_api_route("/catalog", catalog_pull, methods=["GET"], dependencies=[Depends(device_auth)])
+catalog_router.add_api_route("/catalog/push", catalog_push, methods=["POST"], dependencies=[Depends(device_auth)])
+app.include_router(catalog_router)
 
 @app.get("/api/v1/transactions", dependencies=[Depends(admin_auth)])
 def transactions(date_from: str | None = None, date_to: str | None = None,

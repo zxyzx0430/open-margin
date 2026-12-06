@@ -234,13 +234,27 @@ class LedgerMigrationTests(unittest.TestCase):
 
         self.assertEqual(before, ledger_digest(self.path))
         with core.db_connection() as db:
+            # Built-ins plus the custom key first seen on an old transaction
+            # row ("咖啡"), which the catalog migration adopts.
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM categories").fetchone()[0],
-                len(ledger_catalog.CATEGORIES),
+                len(ledger_catalog.CATEGORIES) + 1,
             )
             self.assertEqual(
                 db.execute("SELECT name FROM categories WHERE id='FOOD'").fetchone()[0],
                 "餐饮",
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT created_by FROM categories WHERE id='咖啡'"
+                ).fetchone()[0],
+                "migration",
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT value FROM ledger_settings WHERE key='catalog_identity_v1'"
+                ).fetchone()[0],
+                "1",
             )
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM transaction_tags").fetchone()[0], 0
@@ -308,7 +322,7 @@ class LedgerMigrationTests(unittest.TestCase):
         with core.db_connection() as db:
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM categories").fetchone()[0],
-                len(ledger_catalog.CATEGORIES),
+                len(ledger_catalog.CATEGORIES) + 1,
             )
 
     def test_direct_migration_is_atomic_outside_the_initializer(self):
