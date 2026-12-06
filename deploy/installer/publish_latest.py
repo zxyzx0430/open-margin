@@ -386,11 +386,16 @@ def verify_published(manifest: dict, base_url: str, download: bool) -> list:
     return problems
 
 
-def purge_cloudflare(urls: list) -> None:
+def cloudflare_credentials() -> tuple:
     token = os.environ.get("CLOUDFLARE_API_TOKEN")
     zone = os.environ.get("CLOUDFLARE_ZONE_ID")
     if not token or not zone:
         raise PublishError("--purge needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID in the environment")
+    return token, zone
+
+
+def purge_cloudflare(urls: list) -> None:
+    token, zone = cloudflare_credentials()
     body = json.dumps({"files": urls}).encode("utf-8")
     request = urllib.request.Request(
         f"https://api.cloudflare.com/client/v4/zones/{zone}/purge_cache",
@@ -466,8 +471,10 @@ def publish(args) -> int:
                 f"(new: {args.version_code}); pass --allow-downgrade to replace it"
             )
 
-    # The gate runs before anything is written: a refused publish must leave
-    # the installer directory exactly as it was.
+    # The gate and the purge credentials are checked before anything is
+    # written: a refused publish must leave the installer directory as it was.
+    if args.purge:
+        cloudflare_credentials()
     gate_tag = args.github_tag or f"v{args.version_name}"
     if args.skip_github_gate:
         print("github_release=SKIPPED (offline run; not valid for a release)")

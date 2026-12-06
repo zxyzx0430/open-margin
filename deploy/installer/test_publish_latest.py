@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import tempfile
 import unittest
 import urllib.error
@@ -250,6 +251,19 @@ class PublishLatestTest(unittest.TestCase):
             ])
         self.assertEqual(0, code, output)
         fetch.assert_not_called()
+
+    def test_purge_without_cloudflare_credentials_writes_nothing(self):
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ZONE_ID")
+        }
+        with mock.patch.dict(os.environ, environment, clear=True):
+            code, output = self.publish(self.make_apk(), extra=["--purge"])
+        self.assertEqual(1, code)
+        self.assertIn("CLOUDFLARE_API_TOKEN", output)
+        self.assertFalse((self.installer / "latest.json").exists())
+        self.assertEqual([], list(self.installer.glob("*.apk")))
 
     # -- verify-only ------------------------------------------------------ #
 

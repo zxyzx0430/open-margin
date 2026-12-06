@@ -49,7 +49,7 @@ python -m unittest discover -s backend -p 'test_packaging_manifest.py' -v
 # 期望：Ran 11 tests ... OK
 
 python -m unittest discover -s deploy/installer -p 'test_*.py' -v
-# 期望：Ran 47 tests ... OK（含 17 个 GitHub Release 闸用例）
+# 期望：Ran 48 tests ... OK（含 18 个 GitHub Release 闸用例）
 ```
 
 `check_backend_packaging.py` 失败时会直接点名缺哪个文件、该加到 `OpenMargin.iss` 还是 `backend/Dockerfile`。不要用通配符或跳过检查来「修」它：清单是有意写死的，新增模块必须显式入清单。
@@ -394,7 +394,7 @@ purged=3 urls
 verify=OK (manifest, HEAD size, downloaded sha256)
 ```
 
-`--purge` 会用 Cloudflare 清掉 manifest、版本化 APK、`open-margin-latest.apk` 三个 URL；缺少 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ZONE_ID` 时脚本直接失败，不会留下「本地已写、公网还是旧版」的状态。不要用 `--skip-verify` 发正式版。
+`--purge` 会用 Cloudflare 清掉 manifest、版本化 APK、`open-margin-latest.apk` 三个 URL；缺少 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ZONE_ID` 时脚本在写文件前直接失败，不会留下「本地已写、公网还是旧版」的状态。不要用 `--skip-verify` 发正式版。
 
 ### 7.3 发布后独立复核
 
@@ -438,12 +438,13 @@ curl -fsSL https://zxyzx.me/open-margin/installer/open-margin-latest.apk | sha25
 - `grep` 确认 `android/app/build.gradle.kts` 是 `versionCode = 74`、`versionName = "1.49.4"`。
 - `python scripts/check_backend_packaging.py` → `packaging=OK runtime=31 installer=31 dockerfile=30`。
 - `python -m unittest discover -s backend -p 'test_packaging_manifest.py' -v` → 11 tests OK。
-- `python -m unittest discover -s deploy/installer -p 'test_*.py' -v` → 47 tests OK（含 17 个 GitHub Release 闸用例）。
+- `python -m unittest discover -s deploy/installer -p 'test_*.py' -v` → 48 tests OK（含 18 个 GitHub Release 闸用例）。
 - GitHub Release 闸用注入的 Release 状态测过：
   - pre-release → `publish_latest.py` 退出 1，输出 `pre-release`，`latest.json` 和 APK 都没有落盘；
   - Release 不存在 / draft / 未标 Latest / 资产缺失 / 资产大小不符 / 资产 sha256 不符 / API 读不到 → 全部拒绝；
   - stable + Latest + 资产名/大小一致 → 放行并写出 manifest；
   - `--skip-github-gate` 只影响测试路径，正式命令不带。
+- `--purge` 缺少 Cloudflare 凭据时在写文件前退出 1，installer 目录零写入。
 - `verify_release_apk.py` 用本机 Android build-tools 35.0.0 对一个**历史已签名 APK**（v1.48.1，证书同为 `0029505d…`）实跑：`verify=OK`，zipalign、证书解析、版本解析都走的是真实 `aapt`/`apksigner`/`zipalign`。换成 1.49.4 的期望值时，它会正确报出 package/versionCode/versionName 三项不符。
   - 这证明的是工具调用与解析链路；**不是** 1.49.4 的签名包。
 
