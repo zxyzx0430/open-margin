@@ -1,6 +1,5 @@
 package com.qingheng.app.ui.screen.settings
 
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.merchant.MerchantRules
 
 /**
@@ -12,7 +11,8 @@ import com.qingheng.app.data.merchant.MerchantRules
  */
 data class MerchantRuleEntry(
     val merchant: String,
-    val category: TransactionCategory,
+    /** Category key: a built-in enum name or a custom catalog id. */
+    val category: String,
     val learningPaused: Boolean,
 )
 
@@ -30,7 +30,7 @@ enum class MerchantRuleIssue {
 }
 
 fun merchantRuleEntries(
-    rules: Map<String, TransactionCategory>,
+    rules: Map<String, String>,
     learningPaused: Set<String>,
 ): List<MerchantRuleEntry> {
     val pausedKeys = learningPaused.mapTo(mutableSetOf(), MerchantRules::normalize)
@@ -61,13 +61,13 @@ fun filterMerchantRules(
  */
 fun merchantRuleIssue(
     merchant: String,
-    category: TransactionCategory?,
+    category: String?,
     existingMerchants: Set<String>,
     originalMerchant: String? = null,
 ): MerchantRuleIssue? {
     val key = MerchantRules.normalize(merchant)
     if (key.isEmpty()) return MerchantRuleIssue.EMPTY_NAME
-    if (category == null) return MerchantRuleIssue.NO_CATEGORY
+    if (category.isNullOrBlank()) return MerchantRuleIssue.NO_CATEGORY
     val existingKeys = existingMerchants.mapTo(mutableSetOf(), MerchantRules::normalize)
     val originalKey = originalMerchant?.let(MerchantRules::normalize)
     if (key in existingKeys && key != originalKey) return MerchantRuleIssue.DUPLICATE

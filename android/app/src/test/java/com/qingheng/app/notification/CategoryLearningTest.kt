@@ -29,7 +29,7 @@ class CategoryLearningTest {
     fun twoConsistentCorrectionsBecomeLearned() {
         CategoryLearning.record("示例奶茶店", TransactionCategory.FOOD)
         CategoryLearning.record("示例奶茶店", TransactionCategory.FOOD)
-        assertEquals(TransactionCategory.FOOD, CategoryLearning.bestCategory("示例奶茶店"))
+        assertEquals(TransactionCategory.FOOD.name, CategoryLearning.bestCategory("示例奶茶店"))
     }
 
     @Test
@@ -43,7 +43,7 @@ class CategoryLearningTest {
     fun strictMajorityWinsAndDisabledMerchantIsSkipped() {
         repeat(2) { CategoryLearning.record("示例商户", TransactionCategory.FOOD) }
         CategoryLearning.record("示例商户", TransactionCategory.SHOPPING)
-        assertEquals(TransactionCategory.FOOD, CategoryLearning.bestCategory("示例商户"))
+        assertEquals(TransactionCategory.FOOD.name, CategoryLearning.bestCategory("示例商户"))
 
         CategoryLearning.disable("示例商户")
         assertNull(CategoryLearning.bestCategory("示例商户"))

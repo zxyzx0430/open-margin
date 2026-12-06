@@ -575,11 +575,10 @@ class ScreenshotImportActivity : ComponentActivity() {
         categoryKey: String,
     ) {
         store.mark(candidate, CaptureCandidate.STATUS_APPROVED)
-        // 自定义分类没有对应的枚举值，只有内置分类才参与商户学习。
-        val learnedCategory = runCatching { TransactionCategory.valueOf(categoryKey) }.getOrNull()
-        if (merchant.isNotBlank() && learnedCategory != null) {
+        // 学习数据按分类 key 保存，自定义分类也参与商户学习。
+        if (merchant.isNotBlank() && categoryKey.isNotBlank()) {
             try {
-                settings.recordCategoryLearning(merchant, learnedCategory)
+                settings.recordCategoryLearning(merchant, categoryKey)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -609,9 +608,11 @@ class ScreenshotImportActivity : ComponentActivity() {
         scope.launch {
             try {
                 repo.update(TransactionEditRules.applyTo(original, fields), TransactionDiagnosticInput())
-                val category = runCatching { TransactionCategory.valueOf(fields.category) }.getOrNull()
-                if (category != null && original.category != fields.category && fields.merchant.isNotBlank()) {
-                    runCatching { settings.recordCategoryLearning(fields.merchant, category) }
+                if (original.category != fields.category &&
+                    fields.merchant.isNotBlank() &&
+                    fields.category.isNotBlank()
+                ) {
+                    runCatching { settings.recordCategoryLearning(fields.merchant, fields.category) }
                 }
                 onResult(true)
             } catch (cancelled: CancellationException) {
@@ -646,11 +647,11 @@ class ScreenshotImportActivity : ComponentActivity() {
         }
     }
 
-    private fun saveMerchantRule(merchant: String, category: TransactionCategory) {
+    private fun saveMerchantRule(merchant: String, categoryKey: String) {
         if (com.qingheng.app.data.merchant.isCleanupSingletonMerchant(merchant)) return
         scope.launch {
             try {
-                settings.rememberMerchantCategory(merchant, category)
+                settings.rememberMerchantCategory(merchant, categoryKey)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

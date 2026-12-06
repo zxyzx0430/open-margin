@@ -10,7 +10,6 @@ import com.qingheng.app.data.local.dao.SubscriptionDao
 import com.qingheng.app.data.local.dao.TagDao
 import com.qingheng.app.data.local.dao.TransactionDao
 import com.qingheng.app.data.local.entity.SubscriptionEntity
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.merchant.MerchantRules
 import com.qingheng.app.data.repository.TransactionRepository
@@ -150,14 +149,10 @@ class AndroidBackupStorage @Inject constructor(
 
     override suspend fun readMerchantRules(): MerchantRulesBackup {
         val explicit = settingsPreferences.merchantRulesBlocking()
-            .mapValues { (_, cat) -> cat.name }
         val (counts, disabled) = settingsPreferences.categoryLearningBlocking()
-        val encodedCounts = counts.mapValues { (_, catMap) ->
-            catMap.mapKeys { (cat, _) -> cat.name }
-        }
         return MerchantRulesBackup(
             rules = explicit,
-            learningCounts = encodedCounts,
+            learningCounts = counts,
             learningDisabled = disabled.sorted(),
         )
     }
@@ -176,9 +171,8 @@ class AndroidBackupStorage @Inject constructor(
         var skipped = 0
         data.rules.forEach { (rawMerchant, rawCategory) ->
             val key = MerchantRules.normalize(rawMerchant)
-            val category = runCatching { TransactionCategory.valueOf(rawCategory) }.getOrNull()
-                ?: return@forEach
-            if (key.isBlank()) return@forEach
+            val category = rawCategory.trim()
+            if (key.isBlank() || category.isEmpty()) return@forEach
             if (!overwrite && existingExplicit.containsKey(key)) {
                 skipped++
             } else {
@@ -186,7 +180,7 @@ class AndroidBackupStorage @Inject constructor(
                 settingsPreferences.saveMerchantRule(
                     previousMerchant = null,
                     merchant = key,
-                    category = category,
+                    categoryKey = category,
                     learningPaused = paused,
                 )
                 restored++
@@ -198,8 +192,8 @@ class AndroidBackupStorage @Inject constructor(
             if (key.isBlank()) return@forEach
             if (overwrite || !existingCounts.containsKey(key)) {
                 catCounts.forEach { (rawCategory, count) ->
-                    val category = runCatching { TransactionCategory.valueOf(rawCategory) }.getOrNull()
-                        ?: return@forEach
+                    val category = rawCategory.trim()
+                    if (category.isEmpty()) return@forEach
                     repeat(count.coerceIn(0, MAX_LEARNING_COUNT_REPLAY)) {
                         settingsPreferences.recordCategoryLearning(key, category)
                     }

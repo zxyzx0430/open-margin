@@ -15,6 +15,7 @@ import com.qingheng.app.data.local.entity.TransactionCategory
 internal val CATEGORY_PALETTE: Map<TransactionCategory, Color> = mapOf(
     TransactionCategory.FOOD          to Color(0xFFE8590C), // 橙 - 餐饮
     TransactionCategory.EDUCATION     to Color(0xFF74B816), // 黄绿 - 教育
+    TransactionCategory.SUBSCRIPTION  to Color(0xFF862E9C), // 深紫 - 会员订阅
     TransactionCategory.BONUS         to Color(0xFFFAB005), // 琥珀 - 奖金
     TransactionCategory.SALARY        to Color(0xFF2F9E44), // 绿 - 工资
     TransactionCategory.UTILITIES     to Color(0xFF0CA678), // 青绿 - 水电

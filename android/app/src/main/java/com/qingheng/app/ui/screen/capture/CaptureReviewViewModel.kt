@@ -8,7 +8,6 @@ import com.qingheng.app.capture.screenshot.CandidateStorageIntakeKind
 import com.qingheng.app.capture.screenshot.CandidateStorageWarningQueue
 import com.qingheng.app.capture.screenshot.ScreenshotIntakeFailureNotice
 import com.qingheng.app.capture.screenshot.ScreenshotIntakeFailureNoticeQueue
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.repository.ApprovedCandidateResult
@@ -216,10 +215,9 @@ class CaptureReviewViewModel @Inject constructor(
                 publish(message = AppLanguage.tr(context, "记入失败，请稍后重试"))
                 return@launch
             }
-            // 商户记忆仍是内置枚举模型；自定义分类键不参与学习，也不被回落覆盖。
-            val learned = runCatching { TransactionCategory.valueOf(categoryKey) }.getOrNull()
-            if (merchant.isNotBlank() && learned != null) {
-                settings.recordCategoryLearning(merchant, learned)
+            // 学习数据按分类 key 保存，自定义分类也参与商户学习。
+            if (merchant.isNotBlank() && categoryKey.isNotBlank()) {
+                settings.recordCategoryLearning(merchant, categoryKey)
             }
             val markResult = runCatching {
                 withContext(Dispatchers.IO) { store.mark(resolved, booking.candidateStatus) }

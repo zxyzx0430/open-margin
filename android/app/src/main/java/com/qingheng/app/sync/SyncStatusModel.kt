@@ -137,7 +137,8 @@ internal fun formatConflictAmount(amountCents: Long?, currency: String?): String
 
 internal fun formatConflictCategory(raw: String?): String {
     val value = raw?.takeIf { it.isNotBlank() } ?: return "—"
-    val display = runCatching { TransactionCategory.valueOf(value).displayName }.getOrNull() ?: value
+    // Custom category keys are already human-readable; only built-in keys translate.
+    val display = TransactionCategory.fromKeyOrNull(value)?.displayName ?: value
     return tr(display)
 }
 

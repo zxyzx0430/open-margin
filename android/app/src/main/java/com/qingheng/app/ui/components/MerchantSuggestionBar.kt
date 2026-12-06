@@ -33,7 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.merchant.MerchantCategorySuggestion
 import com.qingheng.app.data.merchant.MerchantHistoryItem
 import com.qingheng.app.data.merchant.MerchantHistorySuggest
@@ -138,7 +137,7 @@ fun MerchantHistorySuggestionBar(
 fun MerchantHistorySuggestions(
     query: String,
     onPick: (MergedSuggestion) -> Unit,
-    onCategorySuggested: (TransactionCategory) -> Unit,
+    onCategorySuggested: (categoryKey: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current

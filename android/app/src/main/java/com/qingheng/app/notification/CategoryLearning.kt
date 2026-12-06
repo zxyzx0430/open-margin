@@ -15,12 +15,12 @@ object CategoryLearning {
     private val WEAK_MERCHANTS = setOf(
         "微信支付", "支付宝", "微信", "云闪付", "未知商户", "其他", "账单", "页面",
     )
-    private val counts = ConcurrentHashMap<String, MutableMap<TransactionCategory, Int>>()
+    private val counts = ConcurrentHashMap<String, MutableMap<String, Int>>()
     private val disabled = ConcurrentHashMap.newKeySet<String>()
     private val loaded = AtomicBoolean(false)
 
     fun replace(
-        values: Map<String, Map<TransactionCategory, Int>>,
+        values: Map<String, Map<String, Int>>,
         disabledKeys: Set<String> = emptySet(),
     ) {
         counts.clear()
@@ -33,14 +33,19 @@ object CategoryLearning {
         loaded.set(true)
     }
 
-    fun record(merchant: String, category: TransactionCategory) {
+    fun record(merchant: String, categoryKey: String) {
         val key = MerchantRules.normalize(merchant)
-        if (key.isBlank() || key in WEAK_MERCHANTS) return
+        val category = categoryKey.trim()
+        if (key.isBlank() || category.isEmpty() || key in WEAK_MERCHANTS) return
         counts.computeIfAbsent(key) { ConcurrentHashMap() }
             .merge(category, 1, Int::plus)
     }
 
-    fun bestCategory(merchant: String): TransactionCategory? {
+    /** Convenience for callers that still hold a built-in enum value. */
+    fun record(merchant: String, category: TransactionCategory) =
+        record(merchant, category.name)
+
+    fun bestCategory(merchant: String): String? {
         val key = MerchantRules.normalize(merchant)
         if (key.isBlank() || key in disabled) return null
         val categories = counts[key] ?: return null
@@ -54,10 +59,10 @@ object CategoryLearning {
         return first.key
     }
 
-    fun snapshot(): Map<String, TransactionCategory> =
+    fun snapshot(): Map<String, String> =
         counts.keys.mapNotNull { merchant -> bestCategory(merchant)?.let { merchant to it } }.toMap()
 
-    fun countsSnapshot(): Map<String, Map<TransactionCategory, Int>> =
+    fun countsSnapshot(): Map<String, Map<String, Int>> =
         counts.mapValues { (_, value) -> value.toMap() }
 
     fun disabledSnapshot(): Set<String> = disabled.toSet()
