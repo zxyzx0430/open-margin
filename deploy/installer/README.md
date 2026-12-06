@@ -53,6 +53,21 @@ What it does, in order:
 Any mismatch exits non-zero. `--skip-verify` exists for offline runs and the
 tests; a real release must not use it.
 
+## Verify the signed APK before publishing
+
+`publish_latest.py` proves the manifest matches the bytes it serves; it does not
+know whether those bytes are the right package, version or signer. Run the APK
+check first:
+
+```bash
+python3 deploy/installer/verify_release_apk.py --apk open-margin-1.49.4-<sha8>.apk
+```
+
+Expected package/version come from `android/app/build.gradle.kts`; the signing
+certificate must be the permanent release certificate
+(`0029505dc7dde6eff220b37e9db8cbe467235dfc9d3a948519f3f5b722c354ad`). The script
+rejects a debuggable APK, more than one signer and a failed zipalign check.
+
 ## Check a published release
 
 ```bash
