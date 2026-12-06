@@ -24,7 +24,8 @@ function finance_categories():array {
     return ['FOOD'=>'餐饮','TRANSPORT'=>'交通','SHOPPING'=>'购物',
       'ENTERTAINMENT'=>'娱乐','HOUSING'=>'住房','UTILITIES'=>'水电通信',
       'HEALTH'=>'医疗','EDUCATION'=>'教育','SUBSCRIPTION'=>'订阅',
-      'OTHER'=>'其他','SALARY'=>'工资','TRANSFER'=>'转账'];
+      'OTHER'=>'其他','SALARY'=>'工资','TRANSFER'=>'转账',
+      'BONUS'=>'奖金','INVESTMENT'=>'理财','INSURANCE'=>'保险','GIFT'=>'红包'];
 }
 /**
  * Wallos stores the amount of currency received for one base-CNY unit.
