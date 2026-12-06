@@ -29,7 +29,9 @@ class CaptureHealthWorker(
         val settings = SettingsPreferences(context)
         if (runBlocking { settings.keepAliveEnabledBlocking() }) {
             if (!KeepAliveService.isRunning) {
-                runCatching { KeepAliveService.start(context) }
+                // 失败由 start() 写入 CaptureHealth / 诊断日志，不再只吞在
+                // runCatching 里。
+                KeepAliveService.start(context)
             }
             NotificationListenerHelper.requestRebind(context)
         }

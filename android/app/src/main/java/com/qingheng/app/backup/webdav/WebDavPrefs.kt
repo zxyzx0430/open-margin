@@ -40,6 +40,12 @@ data class WebDavSettingsSnapshot(
     val lastBackupMs: Long = 0L,
     val lastBackupStatus: String = "",
     val lastBackupWatermark: String = "",
+    /**
+     * 最近一次自动备份失败（含从未成功过的首次失败）。与 [lastBackupMs] 分开记：
+     * 失败不能推进「上次成功时间」，但也不能因为还没有成功过就完全不显示。
+     */
+    val lastBackupFailed: Boolean = false,
+    val lastBackupFailureMs: Long = 0L,
     /** 本地存有密文但解密失败（如换机恢复、系统重置、Keystore 密钥失效）。 */
     val passwordDecryptFailed: Boolean = false,
 ) {
@@ -82,6 +88,8 @@ class WebDavPrefs internal constructor(
             lastBackupMs = prefs.getLong(KEY_LAST_BACKUP_MS, 0L),
             lastBackupStatus = prefs.getString(KEY_LAST_STATUS, "").orEmpty(),
             lastBackupWatermark = prefs.getString(KEY_LAST_WATERMARK, "").orEmpty(),
+            lastBackupFailed = prefs.getBoolean(KEY_LAST_BACKUP_FAILED, false),
+            lastBackupFailureMs = prefs.getLong(KEY_LAST_BACKUP_FAILURE_MS, 0L),
             passwordDecryptFailed = decryptFailed,
         )
     }
@@ -120,9 +128,23 @@ class WebDavPrefs internal constructor(
         }.apply()
     }
 
+    /**
+     * 记录一次备份尝试的结果。
+     *
+     * [timeMs] > 0 表示成功：推进上次成功时间并清掉失败标记；[timeMs] <= 0 表示
+     * 失败：保留上次成功时间不动，但单独记下失败时间，让「从未成功过」的首次失败
+     * 也能在界面显示。
+     */
     fun recordBackupOutcome(timeMs: Long, status: String, watermark: String? = null) {
         prefs.edit().apply {
-            if (timeMs > 0L) putLong(KEY_LAST_BACKUP_MS, timeMs)
+            if (timeMs > 0L) {
+                putLong(KEY_LAST_BACKUP_MS, timeMs)
+                putBoolean(KEY_LAST_BACKUP_FAILED, false)
+                remove(KEY_LAST_BACKUP_FAILURE_MS)
+            } else {
+                putBoolean(KEY_LAST_BACKUP_FAILED, true)
+                putLong(KEY_LAST_BACKUP_FAILURE_MS, System.currentTimeMillis())
+            }
             putString(KEY_LAST_STATUS, status)
             if (watermark != null) putString(KEY_LAST_WATERMARK, watermark)
         }.apply()
@@ -140,5 +162,7 @@ class WebDavPrefs internal constructor(
         private const val KEY_LAST_BACKUP_MS = "last_backup_ms"
         private const val KEY_LAST_STATUS = "last_backup_status"
         private const val KEY_LAST_WATERMARK = "last_backup_watermark"
+        private const val KEY_LAST_BACKUP_FAILED = "last_backup_failed"
+        private const val KEY_LAST_BACKUP_FAILURE_MS = "last_backup_failure_ms"
     }
 }

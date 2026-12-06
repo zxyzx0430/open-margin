@@ -5,8 +5,12 @@ import android.content.SharedPreferences
 /**
  * JVM 单测用 SharedPreferences。行为对齐 Android 的内存/提交语义：
  * commit 成功才把 pending 写入；remove 与 put 按最后写入顺序生效。
+ *
+ * [failCommit] 让 commit() 返回 false 且不写入任何字段，用来模拟落盘失败。
  */
-class InMemorySharedPreferences : SharedPreferences {
+class InMemorySharedPreferences(
+    var failCommit: Boolean = false,
+) : SharedPreferences {
     private val data = linkedMapOf<String, Any?>()
 
     override fun getAll(): MutableMap<String, *> = data.toMutableMap()
@@ -44,6 +48,7 @@ class InMemorySharedPreferences : SharedPreferences {
         override fun remove(key: String?) = apply { if (key != null) pending[key] = REMOVE }
         override fun clear() = apply { clearAll = true }
         override fun commit(): Boolean {
+            if (failCommit) return false
             apply()
             return true
         }

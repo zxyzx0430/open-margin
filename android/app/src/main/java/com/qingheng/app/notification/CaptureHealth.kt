@@ -1,6 +1,7 @@
 package com.qingheng.app.notification
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.SystemClock
 
 enum class CaptureConnectionState {
@@ -71,6 +72,9 @@ data class CaptureHealthSnapshot(
     val failureStage: String,
     val failureKind: String,
     val failureCount: Int,
+    /** 最近一次前台服务启动被系统拒绝的时间；0 表示当前没有已知的启动失败。 */
+    val keepAliveStartFailureAtMs: Long,
+    val keepAliveStartFailureKind: String,
     val state: CaptureConnectionState,
 )
 
@@ -93,6 +97,7 @@ object CaptureHealth {
         val authorized = NotificationListenerHelper.isEnabled(context)
         val disconnectedAt = prefs.getLong(KEY_DISCONNECTED_AT, 0L)
         val withinGrace = CaptureHealthPolicy.withinStartupGrace(serviceStartedAtMs, nowMs)
+        val (keepAliveFailureAt, keepAliveFailureKind) = keepAliveStartFailure(prefs)
         return CaptureHealthSnapshot(
             authorized = authorized,
             connected = connectedInProcess,
@@ -106,6 +111,8 @@ object CaptureHealth {
             failureStage = prefs.getString(KEY_FAILURE_STAGE, "").orEmpty(),
             failureKind = prefs.getString(KEY_FAILURE_KIND, "").orEmpty(),
             failureCount = prefs.getInt(KEY_FAILURE_COUNT, 0),
+            keepAliveStartFailureAtMs = keepAliveFailureAt,
+            keepAliveStartFailureKind = keepAliveFailureKind,
             state = CaptureHealthPolicy.resolve(
                 authorized = authorized,
                 connected = connectedInProcess,
@@ -180,6 +187,42 @@ object CaptureHealth {
             .commit()
     }
 
+    /** The foreground service could not be started (system restriction/security). */
+    fun onKeepAliveStartFailed(context: Context, failure: Throwable) {
+        recordKeepAliveStartFailure(
+            prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE),
+            failure = failure,
+            nowMs = System.currentTimeMillis(),
+        )
+    }
+
+    /** A successful start makes the previous failure stale. */
+    fun onKeepAliveStarted(context: Context) {
+        clearKeepAliveStartFailure(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
+    }
+
+    internal fun recordKeepAliveStartFailure(
+        prefs: SharedPreferences,
+        failure: Throwable,
+        nowMs: Long,
+    ) {
+        prefs.edit()
+            .putLong(KEY_KEEP_ALIVE_FAILURE_AT, nowMs)
+            .putString(KEY_KEEP_ALIVE_FAILURE_KIND, failure.javaClass.simpleName.take(80))
+            .apply()
+    }
+
+    internal fun clearKeepAliveStartFailure(prefs: SharedPreferences) {
+        prefs.edit()
+            .remove(KEY_KEEP_ALIVE_FAILURE_AT)
+            .remove(KEY_KEEP_ALIVE_FAILURE_KIND)
+            .apply()
+    }
+
+    internal fun keepAliveStartFailure(prefs: SharedPreferences): Pair<Long, String> =
+        prefs.getLong(KEY_KEEP_ALIVE_FAILURE_AT, 0L) to
+            prefs.getString(KEY_KEEP_ALIVE_FAILURE_KIND, "").orEmpty()
+
     private const val KEY_CONNECTED_AT = "connected_at"
     private const val KEY_CONNECTED_ELAPSED = "connected_elapsed"
     private const val KEY_LAST_SEEN_AT = "last_seen_at"
@@ -192,4 +235,6 @@ object CaptureHealth {
     private const val KEY_FAILURE_STAGE = "failure_stage"
     private const val KEY_FAILURE_KIND = "failure_kind"
     private const val KEY_FAILURE_COUNT = "failure_count"
+    private const val KEY_KEEP_ALIVE_FAILURE_AT = "keep_alive_failure_at"
+    private const val KEY_KEEP_ALIVE_FAILURE_KIND = "keep_alive_failure_kind"
 }

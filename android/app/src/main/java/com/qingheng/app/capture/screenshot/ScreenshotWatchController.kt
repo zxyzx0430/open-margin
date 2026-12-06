@@ -30,34 +30,47 @@ import kotlinx.coroutines.launch
  */
 object ScreenshotWatchController {
 
-    enum class State { UNSUPPORTED, OFF, PERMISSION_MISSING, PERMISSION_PARTIAL, ACTIVE }
+    enum class State { UNSUPPORTED, OFF, PERMISSION_MISSING, PERMISSION_PARTIAL, REGISTRATION_FAILED, ACTIVE }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var observer: ContentObserver? = null
+
+    /**
+     * Set when MediaStore refused the content-observer registration. Reporting
+     * ACTIVE in that case promises automatic capture that never happens; the
+     * fallback scan still runs while the app is in use.
+     */
+    @Volatile private var registrationFailed = false
 
     /** Only one fallback scan at a time; the next trigger calls it again. */
     private val catchingUp = AtomicBoolean(false)
     private val catchUpAgain = AtomicBoolean(false)
 
-    fun state(context: Context): State {
-        val state = ScreenshotWatchPermissionPolicy.state(
+    fun state(context: Context): State =
+        resolveWatchState(permissionState(context), registrationFailed)
+
+    private fun permissionState(context: Context): ScreenshotWatchPermissionPolicy.State =
+        ScreenshotWatchPermissionPolicy.state(
             available = ScreenshotWatchSettings.isAvailable(),
             enabled = ScreenshotWatchSettings.isEnabled(context),
             access = permission(context),
         )
-        return State.valueOf(state.name)
-    }
 
     /** Idempotent: safe to call on every app start and after the user toggles it. */
     fun start(context: Context) {
         val appContext = context.applicationContext
-        if (state(appContext) != State.ACTIVE ||
+        // Deliberately checks the permission state, not state(): a previous
+        // registration failure must not block the retry path.
+        if (permissionState(appContext) != ScreenshotWatchPermissionPolicy.State.ACTIVE ||
             !ScreenshotWatchPermissionPolicy.mayWatch(permission(appContext))
         ) {
             stop(appContext)
             return
         }
-        if (observer != null) return
+        if (observer != null) {
+            registrationFailed = false
+            return
+        }
         val handler = Handler(Looper.getMainLooper())
         val contentObserver = object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
@@ -66,19 +79,32 @@ object ScreenshotWatchController {
                 catchUp(appContext)
             }
         }
-        runCatching {
+        val registration = runCatching {
             appContext.contentResolver.registerContentObserver(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 true,
                 contentObserver,
             )
+        }
+        registration.exceptionOrNull()?.let { failure ->
+            registrationFailed = true
+            ServiceHealthLog.record(
+                context = appContext,
+                channel = ServiceHealthLog.CHANNEL_SCREENSHOT,
+                event = ServiceHealthLog.EVENT_ERROR,
+                summary = "相册监听注册失败：${failure.javaClass.simpleName}",
+            )
+        }
+        if (registration.isSuccess) {
             observer = contentObserver
+            registrationFailed = false
         }
     }
 
     fun stop(context: Context) {
         observer?.let { runCatching { context.contentResolver.unregisterContentObserver(it) } }
         observer = null
+        registrationFailed = false
     }
 
     /**
@@ -104,7 +130,9 @@ object ScreenshotWatchController {
      */
     fun catchUp(context: Context) {
         val appContext = context.applicationContext
-        if (state(appContext) != State.ACTIVE) return
+        // Permission, not observer health: when registration failed, the
+        // fallback scan is the only capture path left and must keep working.
+        if (permissionState(appContext) != ScreenshotWatchPermissionPolicy.State.ACTIVE) return
         if (!catchingUp.compareAndSet(false, true)) {
             catchUpAgain.set(true)
             return
@@ -379,6 +407,20 @@ internal fun isOwnAppScreenshot(name: String?, packageName: String): Boolean {
     if (haystack.contains(OWN_PACKAGE_PREFIX)) return true
     val own = packageName.trim().lowercase()
     return own.isNotEmpty() && haystack.contains(own)
+}
+
+/**
+ * Permission state decides everything except one case: a full-permission
+ * watcher whose observer registration failed must not read as ACTIVE.
+ */
+internal fun resolveWatchState(
+    permissionState: ScreenshotWatchPermissionPolicy.State,
+    registrationFailed: Boolean,
+): ScreenshotWatchController.State = when {
+    permissionState != ScreenshotWatchPermissionPolicy.State.ACTIVE ->
+        ScreenshotWatchController.State.valueOf(permissionState.name)
+    registrationFailed -> ScreenshotWatchController.State.REGISTRATION_FAILED
+    else -> ScreenshotWatchController.State.ACTIVE
 }
 
 /**

@@ -17,6 +17,7 @@ import com.qingheng.app.MainActivity
 import com.qingheng.app.R
 import com.qingheng.app.data.local.BookkeepingDatabase
 import com.qingheng.app.data.local.entity.SubscriptionEntity
+import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.data.subscription.SubscriptionProjection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -63,6 +64,12 @@ class SubscriptionReminderWorker(
         }
 
         if (!NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()) {
+            // 通知被关闭时提醒无法送达。返回 success 是对的（重试也不会成功），
+            // 但必须留下可查的状态，不能像旧代码一样静默成功。
+            subscriptionReminderStatus(
+                notificationsEnabled = false,
+                failed = 0,
+            )?.let { recordReminderStatus(applicationContext, it) }
             return@withContext Result.success()
         }
         ensureChannel(applicationContext)
@@ -83,6 +90,7 @@ class SubscriptionReminderWorker(
         )
 
         val currentActive = dao.getActiveNonDeleted()
+        var failed = 0
         for (sub in currentActive) {
             if (!sub.notifyEnabled) continue
             val daysUntilDue = SubscriptionProjection.daysUntilDue(sub.nextDueMs, nowMs, timeZone)
@@ -106,13 +114,21 @@ class SubscriptionReminderWorker(
                 .build()
 
             val notificationId = BASE_NOTIFICATION_ID + (sub.syncUuid.hashCode() and 0x7FFF)
-            val posted = runCatching {
+            val post = runCatching {
                 NotificationManagerCompat.from(applicationContext).notify(notificationId, notification)
-            }.isSuccess
-            if (posted) {
+            }
+            if (post.isSuccess) {
                 reminderPrefs.edit().putBoolean(dedupKey, true).apply()
+            } else {
+                failed++
             }
         }
+
+        // 权限关闭或 notify 失败都留下可查状态；没有到期提醒时不写噪声。
+        subscriptionReminderStatus(
+            notificationsEnabled = true,
+            failed = failed,
+        )?.let { recordReminderStatus(applicationContext, it) }
 
         Result.success()
         } finally {
@@ -193,4 +209,39 @@ class SubscriptionReminderWorker(
             }
         }
     }
+}
+
+/** A reminder run that did not fully reach the shade. */
+internal data class SubscriptionReminderStatus(
+    val event: String,
+    val summary: String,
+)
+
+/**
+ * Null means "nothing worth reporting". A disabled notification switch and a
+ * failed notify() are both failures of delivery and must leave a status entry;
+ * neither is allowed to read as a normal successful run.
+ */
+internal fun subscriptionReminderStatus(
+    notificationsEnabled: Boolean,
+    failed: Int,
+): SubscriptionReminderStatus? = when {
+    !notificationsEnabled -> SubscriptionReminderStatus(
+        event = ServiceHealthLog.EVENT_SKIPPED,
+        summary = "订阅到期提醒未发出：通知权限已关闭",
+    )
+    failed > 0 -> SubscriptionReminderStatus(
+        event = ServiceHealthLog.EVENT_ERROR,
+        summary = "订阅到期提醒有 $failed 条未能发出",
+    )
+    else -> null
+}
+
+private fun recordReminderStatus(context: Context, status: SubscriptionReminderStatus) {
+    ServiceHealthLog.record(
+        context = context,
+        channel = ServiceHealthLog.CHANNEL_NOTIFICATION,
+        event = status.event,
+        summary = status.summary,
+    )
 }

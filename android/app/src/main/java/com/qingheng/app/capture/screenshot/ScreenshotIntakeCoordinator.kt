@@ -12,6 +12,7 @@ import com.qingheng.app.data.diagnostics.DiagnosticRawText
 import com.qingheng.app.data.diagnostics.DiagnosticStep
 import com.qingheng.app.data.diagnostics.DiagnosticSummary
 import com.qingheng.app.data.diagnostics.RawLine
+import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.local.entity.TransactionEntity
@@ -692,7 +693,20 @@ class ScreenshotIntakeCoordinator private constructor(
             if (store.mark(settled, CaptureCandidate.STATUS_LINKED)) superseded++
         }
         if (pending > 0 && source == IntakeSource.MEDIASTORE) {
-            context?.let { runCatching { ScreenshotReviewNotifier.notifyPending(it, store.pending()) } }
+            context?.let { ctx ->
+                // The notifier records "permission off" and "post failed"; an
+                // unexpected throw here (channel/notification setup) must not
+                // disappear into runCatching either.
+                runCatching { ScreenshotReviewNotifier.notifyPending(ctx, store.pending()) }
+                    .onFailure { failure ->
+                        ServiceHealthLog.record(
+                            context = ctx,
+                            channel = ServiceHealthLog.CHANNEL_SCREENSHOT,
+                            event = ServiceHealthLog.EVENT_ERROR,
+                            summary = "待确认通知发送异常：${failure.javaClass.simpleName}",
+                        )
+                    }
+            }
         }
         recordStep(
             attemptId = attemptId,

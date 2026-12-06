@@ -108,6 +108,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.qingheng.app.billexport.BillExport
 import com.qingheng.app.ui.components.rememberUpdateInstallController
 import com.qingheng.app.backup.webdav.WebDavPrefs
+import com.qingheng.app.backup.webdav.WebDavSettingsSnapshot
 import com.qingheng.app.ui.screen.billimport.BillImportExportSheet
 import com.qingheng.app.ui.screen.billimport.WebDavBackupSheet
 import com.qingheng.app.ui.screen.billimport.BillImportViewModel
@@ -177,6 +178,21 @@ import com.qingheng.app.ui.theme.QingPrimary
 import com.qingheng.app.ui.theme.QingTextSecondary
 import com.qingheng.app.ui.theme.QingWarning
 
+/**
+ * WebDAV 行的副标题。失败优先于「上次备份时间」和「已配置」：自动备份第一次
+ * 就失败时 lastBackupMs 仍是 0，旧代码因此只显示「已配置」，看起来一切正常。
+ */
+internal fun webDavBackupSubtitle(
+    snapshot: WebDavSettingsSnapshot,
+    formatLastBackupTime: (Long) -> String,
+): String = when {
+    snapshot.passwordDecryptFailed -> tr("已保存的密码无法读取，点击重新填写")
+    snapshot.lastBackupFailed -> tr("上次自动备份失败：%s").format(snapshot.lastBackupStatus)
+    snapshot.lastBackupMs > 0L -> tr("上次备份：%s").format(formatLastBackupTime(snapshot.lastBackupMs))
+    snapshot.isConfigured -> tr("已配置 · 点击管理备份与恢复")
+    else -> tr("支持坚果云、群晖 NAS、Alist 自动防丢")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -196,6 +212,7 @@ fun SettingsScreen(
     val keepAlive by viewModel.keepAliveEnabled.collectAsState()
     val successNotifications by viewModel.successNotificationsEnabled.collectAsState()
     val merchantRules by viewModel.merchantRules.collectAsState()
+    val merchantRulesCorrupt by viewModel.merchantRulesCorrupt.collectAsState()
     val tags by viewModel.tags.collectAsState()
     val context = LocalContext.current
     val importViewModel: BillImportViewModel = hiltViewModel()
@@ -519,10 +536,10 @@ fun SettingsScreen(
                     SettingsActionRow(
                         icon = Icons.Filled.Store,
                         title = tr("商户分类记忆"),
-                        subtitle = if (merchantRules.isEmpty()) {
-                            tr("修改分类即记住")
-                        } else {
-                            merchantRules.size.toString() + " " + tr("个商户")
+                        subtitle = when {
+                            merchantRulesCorrupt -> tr("分类规则读取失败，请重新设置")
+                            merchantRules.isEmpty() -> tr("修改分类即记住")
+                            else -> merchantRules.size.toString() + " " + tr("个商户")
                         },
                         onClick = onOpenMerchantRules,
                     )
@@ -548,14 +565,9 @@ fun SettingsScreen(
                     SettingsActionRow(
                         icon = Icons.Filled.Cloud,
                         title = tr("WebDAV 网盘自动备份"),
-                        subtitle = when {
-                            webDavSnap.passwordDecryptFailed -> tr("已保存的密码无法读取，点击重新填写")
-                            webDavSnap.lastBackupMs > 0L -> tr("上次备份：%s").format(
-                                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-                                    .format(Date(webDavSnap.lastBackupMs)),
-                            )
-                            webDavSnap.isConfigured -> tr("已配置 · 点击管理备份与恢复")
-                            else -> tr("支持坚果云、群晖 NAS、Alist 自动防丢")
+                        subtitle = webDavBackupSubtitle(webDavSnap) { ms ->
+                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                                .format(Date(ms))
                         },
                         onClick = { showWebDavBackup = true },
                     )

@@ -49,6 +49,8 @@ import com.qingheng.app.ui.components.StatusTone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
@@ -124,6 +126,14 @@ internal fun KeepAlivePanel(
             showPermissionHint = tone == StatusTone.ERROR,
             onOpenNotificationSettings = onOpenNotificationSettings,
         )
+        val startFailureAt = snapshot?.keepAliveStartFailureAtMs ?: 0L
+        if (startFailureAt > 0L) {
+            StartFailureBlock(
+                failureTime = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                    .format(Date(startFailureAt)),
+                onRetry = { KeepAliveService.start(context) },
+            )
+        }
         Text(
             text = tr("关闭后通知栏不再显示采集状态，采集本身不受影响。"),
             style = MaterialTheme.typography.bodySmall,
@@ -222,6 +232,46 @@ private fun ConnectionStatusBlock(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+            }
+        }
+    }
+}
+
+/** 启动被系统拒绝时的常驻错误卡片：时间 + 可重试入口。 */
+@Composable
+private fun StartFailureBlock(
+    failureTime: String,
+    onRetry: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = tr("上次启动常驻通知失败（%s）").format(failureTime),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Text(
+                text = tr("系统限制了后台启动通知，可重试或检查通知权限。"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            TextButton(
+                onClick = onRetry,
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                Text(
+                    text = tr("重试启动"),
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
     }

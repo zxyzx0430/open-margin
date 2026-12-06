@@ -48,6 +48,9 @@ class WebDavBackupViewModel @Inject constructor(
         val wifiOnly: Boolean = false,
         val lastBackupMs: Long = 0L,
         val lastBackupStatus: String = "",
+        /** 最近一次自动备份失败（含从未成功过的首次失败）。 */
+        val lastBackupFailed: Boolean = false,
+        val lastBackupFailureMs: Long = 0L,
         val testing: Boolean = false,
         val backingUp: Boolean = false,
         val loadingRemote: Boolean = false,
@@ -83,6 +86,8 @@ class WebDavBackupViewModel @Inject constructor(
             wifiOnly = snap.wifiOnly,
             lastBackupMs = snap.lastBackupMs,
             lastBackupStatus = snap.lastBackupStatus,
+            lastBackupFailed = snap.lastBackupFailed,
+            lastBackupFailureMs = snap.lastBackupFailureMs,
             passwordDecryptFailed = snap.passwordDecryptFailed,
         )
     }
@@ -93,6 +98,8 @@ class WebDavBackupViewModel @Inject constructor(
             it.copy(
                 lastBackupMs = snap.lastBackupMs,
                 lastBackupStatus = snap.lastBackupStatus,
+                lastBackupFailed = snap.lastBackupFailed,
+                lastBackupFailureMs = snap.lastBackupFailureMs,
             )
         }
     }
@@ -232,6 +239,8 @@ class WebDavBackupViewModel @Inject constructor(
                             backingUp = false,
                             lastBackupMs = snap.lastBackupMs,
                             lastBackupStatus = snap.lastBackupStatus,
+                            lastBackupFailed = snap.lastBackupFailed,
+                            lastBackupFailureMs = snap.lastBackupFailureMs,
                             feedback = "备份成功（${manifest.transactionCount} 笔账单 · 自动保留最近 10 份）",
                         )
                     }
@@ -345,7 +354,9 @@ class WebDavBackupViewModel @Inject constructor(
                 },
                 onFailure = { err ->
                     _state.update {
-                        it.copy(restoring = false, error = err.message ?: "恢复失败")
+                        // 兜底快照失败会在这里中止覆盖：错误必须留在预览弹窗里可见，
+                        // 而不是只写进日志。
+                        it.copy(restoring = false, error = tr(err.message ?: "恢复失败"))
                     }
                 },
             )

@@ -210,6 +210,31 @@ class WebDavPrefsTest {
         assertNull(prefs.getString("password_enc", null))
     }
 
+    @Test
+    fun autoBackupFailureBeforeFirstSuccessIsRecordedAndVisible() {
+        val prefs = InMemorySharedPreferences()
+        val webDavPrefs = WebDavPrefs(prefs, FakeCipher())
+
+        webDavPrefs.recordBackupOutcome(timeMs = 0L, status = "自动备份失败：连接超时")
+
+        val failed = webDavPrefs.read()
+        assertEquals("失败不能推进上次成功时间", 0L, failed.lastBackupMs)
+        assertTrue("首次成功前的失败必须留下失败标记", failed.lastBackupFailed)
+        assertTrue("失败时间用于界面显示", failed.lastBackupFailureMs > 0L)
+        assertEquals("自动备份失败：连接超时", failed.lastBackupStatus)
+
+        webDavPrefs.recordBackupOutcome(
+            timeMs = 1_700_000_000_000L,
+            status = "备份成功（3 笔账单）",
+            watermark = "3:1",
+        )
+
+        val recovered = webDavPrefs.read()
+        assertFalse(recovered.lastBackupFailed)
+        assertEquals(0L, recovered.lastBackupFailureMs)
+        assertEquals(1_700_000_000_000L, recovered.lastBackupMs)
+    }
+
     private class FakeCipher(
         private val failEncrypt: Boolean = false,
         private val failDecrypt: Boolean = false,

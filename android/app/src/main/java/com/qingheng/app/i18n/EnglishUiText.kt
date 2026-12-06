@@ -2464,6 +2464,25 @@ internal object EnglishUiText {
         "同步凭据需要重新认证，请重新配对服务器" to
             "The sync credential needs reauthentication. Pair the server again.",
 
+        // C5: failures that used to be silent must be visible in the UI.
+        "上次自动备份失败：%s · %s" to "Last automatic backup failed: %s · %s",
+        "上次自动备份失败：%s" to "Last automatic backup failed: %s",
+        "本地兜底备份失败，已取消覆盖，原有设置未改动" to
+            "Could not create the local safety backup. Overwriting was cancelled and your settings are unchanged.",
+        "恢复失败" to "Restore failed",
+        "上次启动常驻通知失败（%s）" to "Last attempt to start the persistent notification failed (%s)",
+        "系统限制了后台启动通知，可重试或检查通知权限。" to
+            "The system blocked the background start. Retry, or check notification permission.",
+        "重试启动" to "Retry start",
+        "监听注册失败，打开应用时会补扫" to
+            "Watcher could not start; screenshots are scanned when the app opens",
+        "注册失败" to "Watcher failed",
+        "重试识别" to "Retry watcher",
+        "分类规则读取失败，请重新设置" to
+            "Category rules could not be read. Set them up again.",
+        "同步标识保存失败，将自动重试" to
+            "Could not save this device's sync ID; retrying later",
+
     )
 
     private val diagnosticDetailTranslationKeys: Map<String, String> = mapOf(
