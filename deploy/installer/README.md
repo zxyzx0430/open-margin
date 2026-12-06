@@ -19,17 +19,21 @@ APK that is actually copied into the directory.
 | `publish_latest.py` | write `latest.json`, copy the APK, repoint `open-margin-latest.apk`, purge Cloudflare, read the result back |
 | `test_publish_latest.py` | stdlib `unittest`, no third-party packages |
 
-## Publish a release (on the VPS, after the APK is signed)
+## Publish a release (on the VPS, after the APK is signed and the release is set as Latest)
 
 ```bash
 python3 deploy/installer/publish_latest.py \
-    --apk /root/open-margin-release/open-margin-1.49.3-<sha8>.apk \
+    --apk /root/open-margin-release/open-margin-1.49.3-<commit8>.apk \
+    --apk-name open-margin-1.49.3-<commit8>.apk \
     --installer-dir /var/www/open-margin/installer \
     --version-name 1.49.3 --version-code 73 \
     --notes-file notes.json \
     --base-url https://zxyzx.me/open-margin/installer \
     --purge
 ```
+
+`--apk-name` must be the name of the APK asset on the GitHub Release; the
+gate refuses a name that is not attached to the release.
 
 `notes.json` is `{"notes": ["…", …], "notesEn": ["…", …]}`; the client shows at
 most five lines.
@@ -38,20 +42,35 @@ What it does, in order:
 
 1. hashes the APK and derives `open-margin-<versionName>-<sha8>.apk`;
 2. refuses to publish if the manifest already in place has the same or a newer
-   `versionCode` (pass `--allow-downgrade` only for a deliberate rollback);
-3. copies the APK, repoints the `open-margin-latest.apk` alias in one rename;
-4. backs up the old `latest.json` as `latest.json.bak-<timestamp>` and writes
+   `versionCode`. `--allow-downgrade` only lifts that local check: the GitHub
+   gate still requires the release to be marked Latest, so a rollback is done
+   by restoring the `latest.json.bak-*` backup, not by republishing an older
+   release;
+3. refuses to publish unless the GitHub Release `v<versionName>` is published,
+   not a pre-release, marked Latest, and carries the exact APK being published
+   (asset name, size, and digest when GitHub reports one). Nothing is written
+   when this gate refuses;
+4. copies the APK, repoints the `open-margin-latest.apk` alias in one rename;
+5. backs up the old `latest.json` as `latest.json.bak-<timestamp>` and writes
    the new one atomically;
-5. `--purge` clears the three public URLs through Cloudflare. It reads
+6. `--purge` clears the three public URLs through Cloudflare. It reads
    `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` from the environment and
    fails without them — a stale cached manifest is the failure this guards
    against, so skipping the purge silently is not an option;
-6. reads back what the public sees: the served `latest.json` against the local
+7. reads back what the public sees: the served `latest.json` against the local
    one, `HEAD` `Content-Length` against `size`, and a full download hashed
    against `sha256`.
 
+The gate exists because the release is published in two phases. Phase 1
+publishes the GitHub Release as a **pre-release** so the owner can install it
+by direct link while every installed app still sees no update. Phase 2, only
+after the owner approves, sets the release as Latest and then runs this
+script. Publishing `latest.json` while the release is still a pre-release is
+exactly the accident the gate makes impossible.
+
 Any mismatch exits non-zero. `--skip-verify` exists for offline runs and the
-tests; a real release must not use it.
+tests; a real release must not use it. `--skip-github-gate` is the same kind of
+offline switch for the release gate; a real release must not use it either.
 
 ## Verify the signed APK before publishing
 
