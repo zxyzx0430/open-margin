@@ -7,7 +7,9 @@ import com.qingheng.app.billimport.BillImportRow
 import com.qingheng.app.billimport.BillPreviewKind
 import com.qingheng.app.billimport.BillSource
 import com.qingheng.app.billimport.BillStatus
+import com.qingheng.app.billimport.CsvReviewStatus
 import com.qingheng.app.billimport.LedgerRowMatcher
+import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
@@ -361,7 +363,10 @@ object BillImportMapping {
         return result
     }
 
-    fun toTransactionEntity(row: BillImportRow): TransactionEntity? {
+    fun toTransactionEntity(
+        row: BillImportRow,
+        categories: List<CategoryDefinition> = emptyList(),
+    ): TransactionEntity? {
         if (row.amountCents <= 0L) return null
         if (row.status !in setOf(BillStatus.SUCCESS, BillStatus.REFUND)) return null
         if (row.isOpenMarginExport) {
@@ -374,12 +379,12 @@ object BillImportMapping {
                 BillSource.ALIPAY -> TransactionSource.ALIPAY
                 BillSource.QIANJI, BillSource.YIMU, BillSource.SHARK, BillSource.UNKNOWN -> TransactionSource.OTHER
             }
-            val category = parseLedgerCategory(row.sourceCategory)
-                ?: classificationFor(row).category
+            val categoryKey = resolveCategory(row, categories)?.categoryKey
+                ?: classificationFor(row).category.name
             return TransactionEntity(
                 amountCents = row.amountCents,
                 type = type.name,
-                category = category.name,
+                category = categoryKey,
                 merchant = row.merchant,
                 note = row.note.orEmpty(),
                 source = source.name,
@@ -387,7 +392,12 @@ object BillImportMapping {
                 timestamp = row.occurredAtMs,
                 currency = row.currency,
                 merchantIconKey = MerchantIconCatalog.forMerchant(row.merchant)?.key,
-                remoteReviewStatus = if (category == TransactionCategory.TRANSFER) ReviewStatus.TRANSFER else ReviewStatus.UNVERIFIED,
+                remoteReviewStatus = CsvReviewStatus.toRemote(row.reviewStatusRaw)
+                    ?: if (categoryKey == TransactionCategory.TRANSFER.name) {
+                        ReviewStatus.TRANSFER
+                    } else {
+                        ReviewStatus.UNVERIFIED
+                    },
                 sourceTransactionId = row.orderId?.trim()?.takeIf { it.isNotEmpty() },
             )
         }
@@ -459,7 +469,7 @@ object BillImportMapping {
             timestamp = row.occurredAtMs,
             currency = row.currency,
             merchantIconKey = MerchantIconCatalog.forMerchant(row.merchant)?.key,
-            remoteReviewStatus = when {
+            remoteReviewStatus = CsvReviewStatus.toRemote(row.reviewStatusRaw) ?: when {
                 refund -> ReviewStatus.REFUND
                 redPacketIncome -> ReviewStatus.UNVERIFIED
                 transfer -> ReviewStatus.TRANSFER
@@ -516,6 +526,104 @@ object BillImportMapping {
             category.displayName == text || category.name.equals(text, ignoreCase = true)
         }
     }
+
+    data class CategoryResolution(
+        /** Category key stored on the transaction: enum name or custom category id. */
+        val categoryKey: String,
+        /** Non-fatal note when the parent/child pair did not match exactly. */
+        val warning: String? = null,
+    )
+
+    /**
+     * Resolve the CSV `分类` / `父分类` pair against the live catalog.
+     *
+     * Order (plan 2.4): child under the listed parent, then the parent itself,
+     * then a top-level match, then any same-named category, and finally the
+     * legacy built-in enum match. An unresolved value returns null so the
+     * caller keeps the existing auto-classification fallback.
+     */
+    fun resolveCategory(
+        row: BillImportRow,
+        categories: List<CategoryDefinition> = emptyList(),
+    ): CategoryResolution? {
+        val raw = row.sourceCategory?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val active = categories.filter { !it.isDeleted }
+        if (active.isEmpty()) return parseLedgerCategory(raw)?.let { CategoryResolution(it.name) }
+
+        val parentRaw = row.parentCategory?.trim().orEmpty()
+        if (parentRaw.isNotEmpty()) {
+            val parentMatches = active.filter { matchesCategory(it, parentRaw) }
+            val parent = parentMatches.firstOrNull { it.parentId == null } ?: parentMatches.firstOrNull()
+            if (parent == null) {
+                val global = active.firstOrNull { matchesCategory(it, raw) }
+                    ?: return parseLedgerCategory(raw)?.let { CategoryResolution(it.name) }
+                return CategoryResolution(
+                    categoryKey = global.id,
+                    warning = "父分类“$parentRaw”不存在，已按“${global.name}”导入",
+                )
+            }
+            val child = active.firstOrNull { it.parentId == parent.id && matchesCategory(it, raw) }
+            if (child != null) return CategoryResolution(child.id)
+            if (matchesCategory(parent, raw)) return CategoryResolution(parent.id)
+            val topLevel = active.firstOrNull { it.parentId == null && matchesCategory(it, raw) }
+            if (topLevel != null) {
+                return CategoryResolution(
+                    categoryKey = topLevel.id,
+                    warning = "“$raw”不在父分类“${parent.name}”下，已按顶级分类导入",
+                )
+            }
+            val global = active.firstOrNull { matchesCategory(it, raw) }
+            if (global != null) {
+                return CategoryResolution(
+                    categoryKey = global.id,
+                    warning = "“$raw”不在父分类“${parent.name}”下，已按“${global.name}”导入",
+                )
+            }
+            return parseLedgerCategory(raw)?.let { CategoryResolution(it.name) }
+        }
+
+        val topLevelMatches = active.filter { it.parentId == null && matchesCategory(it, raw) }
+        if (topLevelMatches.size == 1) return CategoryResolution(topLevelMatches.first().id)
+        if (topLevelMatches.size > 1) {
+            return CategoryResolution(
+                categoryKey = topLevelMatches.first().id,
+                warning = "分类“$raw”存在多个同名项，已按“${topLevelMatches.first().name}”导入",
+            )
+        }
+        val allMatches = active.filter { matchesCategory(it, raw) }
+        return when {
+            allMatches.isEmpty() -> parseLedgerCategory(raw)?.let { CategoryResolution(it.name) }
+            allMatches.size == 1 -> CategoryResolution(allMatches.first().id)
+            else -> CategoryResolution(
+                categoryKey = allMatches.first().id,
+                warning = "分类“$raw”存在多个同名项，已按“${allMatches.first().name}”导入",
+            )
+        }
+    }
+
+    private fun matchesCategory(definition: CategoryDefinition, raw: String): Boolean =
+        definition.id.equals(raw, ignoreCase = true) ||
+            definition.name.equals(raw, ignoreCase = true)
+
+    /**
+     * Attaches the resolved category to Open Margin preview rows so the UI can
+     * show both the raw CSV cell and the category that will actually be stored.
+     */
+    fun annotateCategories(
+        preview: BillImportPreview,
+        categories: List<CategoryDefinition>,
+    ): BillImportPreview = preview.copy(
+        rows = preview.rows.map { row ->
+            val parsed = row.parsed
+            if (parsed == null || !parsed.isOpenMarginExport) return@map row
+            val resolution = resolveCategory(parsed, categories)
+            row.copy(
+                resolvedCategoryKey = resolution?.categoryKey,
+                categoryWarning = resolution?.warning,
+            )
+        },
+    )
 
     private fun mapBookkeepingCategory(
         sourceCategory: String?,

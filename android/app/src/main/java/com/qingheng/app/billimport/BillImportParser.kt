@@ -1,5 +1,6 @@
 package com.qingheng.app.billimport
 
+import com.qingheng.app.data.tag.TagNames
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.nio.ByteBuffer
@@ -78,7 +79,31 @@ object BillImportParser {
             "备注",
             "note",
         ),
+        // Optional v2 columns. Exact header matching is what keeps old parsers
+        // from mistaking these for `状态` / `分类`.
+        "tags" to setOf(
+            "标签",
+            "tags",
+        ),
+        "parentCategory" to setOf(
+            "父分类",
+            "parentcategory",
+        ),
+        "reviewStatus" to setOf(
+            "审核状态",
+            "reviewstatus",
+        ),
+        "currency" to setOf(
+            "币种",
+            "currency",
+        ),
     )
+
+    private val KNOWN_HEADERS: Set<String> = buildSet {
+        HEADER_ALIASES.values.forEach(::addAll)
+        add("类型")
+        add("type")
+    }
 
     fun parse(
         bytes: ByteArray,
@@ -147,6 +172,16 @@ object BillImportParser {
         val headerRow = rows[header.rowIndex]
         val source = detectSource(fileName, headerRow, rows.take(header.rowIndex))
         val columns = header.columns
+        val duplicateHeaders = duplicateHeaderNames(headerRow)
+        if (duplicateHeaders.isNotEmpty()) {
+            return errorPreview(
+                source = source,
+                format = format,
+                message = "表头重复：${duplicateHeaders.joinToString("、")}",
+            )
+        }
+        val optionalColumns = optionalColumnsPresent(columns)
+        val ignoredColumns = ignoredHeaders(headerRow)
         val openMarginExport = isOpenMarginExport(headerRow, columns)
         val previewRows = mutableListOf<BillPreviewRow>()
         val seen = mutableMapOf<String, Int>()
@@ -185,6 +220,28 @@ object BillImportParser {
             val account = account1 ?: account2
             val explicitLedgerSource = value(raw, columns.source).takeIf { it.isNotBlank() }
             val note = cleanOptionalField(value(raw, columns.note), isBookkeepingApp)
+            val tagsRaw = value(raw, columns.tags)
+            val tags = parseTagsCell(tagsRaw)
+            val tagSegmentCount = splitTagSegments(tagsRaw).count { it.isNotBlank() }
+            val parentCategory = cleanOptionalField(
+                value(raw, columns.parentCategory),
+                isBookkeepingApp,
+            )
+            val reviewStatusRaw = cleanOptionalField(
+                value(raw, columns.reviewStatus),
+                stripPlaceholder = false,
+            )
+            val currencyRaw = value(raw, columns.currency)
+            val parsedCurrency = if (currencyRaw.isBlank()) null else parseCurrency(currencyRaw)
+            val currency = parsedCurrency ?: "CNY"
+            val warnings = buildList {
+                if (tagSegmentCount > tags.size) add("部分标签无效或重复，已跳过")
+                when {
+                    reviewStatusRaw == "重复" -> add("“重复”已按疑似重复导入")
+                    reviewStatusRaw != null && CsvReviewStatus.toRemote(reviewStatusRaw) == null ->
+                        add("未知审核状态：$reviewStatusRaw，按原有规则推断")
+                }
+            }
 
             val occurredAt = parseTime(timeRaw, options.timeZoneId)
             val amount = parseAmount(amountRaw)
@@ -242,6 +299,11 @@ object BillImportParser {
                     ledgerSource = ledgerSource,
                     account = account,
                     note = note,
+                    tags = tags,
+                    parentCategory = parentCategory,
+                    reviewStatusRaw = reviewStatusRaw,
+                    currency = currency,
+                    warnings = warnings,
                 )
             } else {
                 null
@@ -253,6 +315,8 @@ object BillImportParser {
                 amountRaw.isBlank() -> "金额为空"
                 amount == null -> "无法解析金额：$amountRaw"
                 merchant.isBlank() && !openMarginExport && !isBookkeepingApp -> "商户为空，需人工确认"
+                columns.currency >= 0 && currencyRaw.isNotBlank() && parsedCurrency == null ->
+                    "币种无法识别：$currencyRaw"
                 else -> null
             }
             if (parseError != null) {
@@ -327,7 +391,13 @@ object BillImportParser {
                 message = "没有可导入的数据行",
             )
         }
-        return BillImportPreview(source, format, previewRows)
+        return BillImportPreview(
+            source = source,
+            format = format,
+            rows = previewRows,
+            optionalColumns = optionalColumns,
+            ignoredColumns = ignoredColumns,
+        )
     }
 
     private data class ColumnMap(
@@ -345,6 +415,10 @@ object BillImportParser {
         val account2: Int,
         val source: Int,
         val note: Int,
+        val tags: Int,
+        val parentCategory: Int,
+        val reviewStatus: Int,
+        val currency: Int,
     )
 
     private data class HeaderMatch(val rowIndex: Int, val columns: ColumnMap, val score: Int)
@@ -370,6 +444,10 @@ object BillImportParser {
                 account2 = findColumn(row, HEADER_ALIASES.getValue("account2")),
                 source = findColumn(row, HEADER_ALIASES.getValue("source")),
                 note = findColumn(row, HEADER_ALIASES.getValue("note")),
+                tags = findColumn(row, HEADER_ALIASES.getValue("tags")),
+                parentCategory = findColumn(row, HEADER_ALIASES.getValue("parentCategory")),
+                reviewStatus = findColumn(row, HEADER_ALIASES.getValue("reviewStatus")),
+                currency = findColumn(row, HEADER_ALIASES.getValue("currency")),
             )
             if (columns.time < 0 || columns.amount < 0) continue
             val score = listOf(columns.time, columns.merchant, columns.amount, columns.direction, columns.status)
@@ -413,6 +491,76 @@ object BillImportParser {
         if (trimmed.isEmpty()) return null
         if (stripPlaceholder && (trimmed == "/" || trimmed == "-")) return null
         return trimmed
+    }
+
+    /** A duplicate understood header would make [findColumn] silently pick one. */
+    private fun duplicateHeaderNames(headerRow: List<String>): List<String> {
+        val seen = mutableSetOf<String>()
+        val duplicates = linkedSetOf<String>()
+        for (cell in headerRow) {
+            val normalized = normalizeHeader(cell)
+            if (normalized.isEmpty()) continue
+            if (!seen.add(normalized)) duplicates += cell.trim().removePrefix(UTF8_BOM)
+        }
+        return duplicates.toList()
+    }
+
+    private fun optionalColumnsPresent(columns: ColumnMap): List<String> = buildList {
+        if (columns.tags >= 0) add("标签")
+        if (columns.parentCategory >= 0) add("父分类")
+        if (columns.reviewStatus >= 0) add("审核状态")
+        if (columns.currency >= 0) add("币种")
+    }
+
+    private fun ignoredHeaders(headerRow: List<String>): List<String> {
+        val seen = mutableSetOf<String>()
+        val ignored = mutableListOf<String>()
+        for (cell in headerRow) {
+            val normalized = normalizeHeader(cell)
+            if (normalized.isEmpty() || normalized in KNOWN_HEADERS) continue
+            if (seen.add(normalized)) ignored += cell.trim().removePrefix(UTF8_BOM)
+        }
+        return ignored
+    }
+
+    /**
+     * `|`-joined tags with backslash escapes, mirroring [BillExport.encodeTags].
+     * Invalid names are skipped rather than failing the whole import.
+     */
+    private fun parseTagsCell(raw: String): List<String> =
+        TagNames.normalize(splitTagSegments(raw), strict = false)
+
+    /** Split on unescaped `|`, resolving `\\` and `\|`; a trailing `\` is literal. */
+    private fun splitTagSegments(raw: String): List<String> {
+        val text = raw.trim()
+        if (text.isEmpty()) return emptyList()
+        val parts = mutableListOf<String>()
+        val current = StringBuilder()
+        var escaped = false
+        for (char in text) {
+            when {
+                escaped -> {
+                    current.append(char)
+                    escaped = false
+                }
+                char == '\\' -> escaped = true
+                char == '|' -> {
+                    parts += current.toString()
+                    current.clear()
+                }
+                else -> current.append(char)
+            }
+        }
+        if (escaped) current.append('\\')
+        parts += current.toString()
+        return parts
+    }
+
+    /** Blank cells mean CNY; anything else must be a three-letter ISO code. */
+    private fun parseCurrency(raw: String): String? {
+        val code = raw.trim().uppercase(Locale.ROOT)
+        if (code.isEmpty()) return null
+        return code.takeIf { candidate -> candidate.length == 3 && candidate.all { it in 'A'..'Z' } }
     }
 
     private fun resolveBookkeepingMerchant(

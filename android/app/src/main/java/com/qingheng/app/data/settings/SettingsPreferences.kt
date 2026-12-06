@@ -49,6 +49,20 @@ class SettingsPreferences @Inject constructor(
         context.settingsDataStore.data.first()[KEY_SUCCESS_NOTIFICATIONS] ?: true
 
     /**
+     * User-facing CSV export keeps the four optional columns by default.
+     * Turning it off must reproduce the frozen v1 eight-column bytes.
+     */
+    fun observeCsvIncludeOptionalColumns(): Flow<Boolean> =
+        context.settingsDataStore.data.map { it[KEY_CSV_OPTIONAL_COLUMNS] ?: true }
+
+    suspend fun setCsvIncludeOptionalColumns(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_CSV_OPTIONAL_COLUMNS] = enabled }
+    }
+
+    suspend fun csvIncludeOptionalColumnsNow(): Boolean =
+        context.settingsDataStore.data.first()[KEY_CSV_OPTIONAL_COLUMNS] ?: true
+
+    /**
      * 采集自动合并的一次性纠正标记。只写 prefs，不动数据库结构；版本号变化
      * （例如以后规则再收紧）会重新跑一遍纠正。
      */
@@ -291,6 +305,8 @@ class SettingsPreferences @Inject constructor(
         private val KEY_KEEP_ALIVE = booleanPreferencesKey("keep_alive_enabled")
         private val KEY_SUCCESS_NOTIFICATIONS =
             booleanPreferencesKey("success_notifications_enabled")
+        private val KEY_CSV_OPTIONAL_COLUMNS =
+            booleanPreferencesKey("csv_include_optional_columns")
         private val KEY_MERCHANT_RULES = stringPreferencesKey("merchant_category_rules")
         private val KEY_CATEGORY_LEARNING = stringPreferencesKey("category_learning")
         private val KEY_CAPTURE_DUPLICATE_REPAIR =

@@ -105,6 +105,57 @@ class BillImportParserTest {
     }
 
     @Test
+    fun parsesOptionalV2ColumnsWithoutChangingTheFrozenOnes() {
+        val csv = """
+            时间,类型,金额（元）,分类,商户,账户,来源,备注,标签,父分类,审核状态,币种,自定义列
+            2026-12-01 12:00:00,支出,12.34,咖啡,咖啡馆,微信,支付宝,, 出差 | a\|b ,餐饮,已确认,usd,xyz
+        """.trimIndent() + "\n"
+        val preview = BillImportParser.parse(csv.toByteArray(), "清衡账单-20261201.csv")
+
+        assertEquals(listOf("标签", "父分类", "审核状态", "币种"), preview.optionalColumns)
+        assertEquals(listOf("自定义列"), preview.ignoredColumns)
+        val row = preview.validRows.single()
+        assertTrue(row.isOpenMarginExport)
+        assertEquals(listOf("出差", "a|b"), row.tags)
+        assertEquals("餐饮", row.parentCategory)
+        assertEquals("已确认", row.reviewStatusRaw)
+        assertEquals("USD", row.currency)
+    }
+
+    @Test
+    fun invalidCurrencySkipsTheRowWithAReadableReason() {
+        val csv = """
+            时间,类型,金额（元）,分类,商户,账户,来源,备注,标签,父分类,审核状态,币种
+            2026-12-01 12:00:00,支出,12.34,餐饮,咖啡馆,微信,支付宝,,, ,未审核,美元
+            2026-12-01 13:00:00,支出,5.00,餐饮,咖啡馆,微信,支付宝,,, ,未审核,CNY
+        """.trimIndent() + "\n"
+        val preview = BillImportParser.parse(csv.toByteArray(), "清衡账单-20261201.csv")
+
+        assertEquals(1, preview.validRows.size)
+        assertEquals(1, preview.errorRows.size)
+        assertTrue(preview.errorRows.single().message.orEmpty().contains("币种无法识别"))
+    }
+
+    @Test
+    fun duplicateHeadersAreRejectedInsteadOfPickingOne() {
+        val csv = """
+            时间,类型,金额（元）,分类,商户,账户,来源,备注,备注
+            2026-12-01 12:00:00,支出,12.34,餐饮,咖啡馆,微信,支付宝,,
+        """.trimIndent() + "\n"
+        val preview = BillImportParser.parse(csv.toByteArray(), "清衡账单-20261201.csv")
+
+        assertEquals(0, preview.validRows.size)
+        assertTrue(preview.errorRows.single().message.orEmpty().contains("表头重复"))
+    }
+
+    @Test
+    fun v1FilesReportNoOptionalColumnsAndKeepWorking() {
+        val preview = BillImportParser.parse(wechatCsv.toByteArray(), "wechat.csv")
+        assertTrue(preview.optionalColumns.isEmpty())
+        assertTrue(preview.validRows.all { it.tags.isEmpty() && it.currency == "CNY" })
+    }
+
+    @Test
     fun flagsRowsAlreadyPresentInTheLedger() {
         val first = BillImportParser.parse(wechatCsv.toByteArray(), "wechat.csv")
         val key = BillImportParser.duplicateKey(first.validRows.first())

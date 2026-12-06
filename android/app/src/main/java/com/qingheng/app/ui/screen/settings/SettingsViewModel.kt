@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qingheng.app.billexport.BillExport
+import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.local.dao.TransactionDao
 import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.data.local.entity.TransactionCategory
@@ -45,6 +46,15 @@ class SettingsViewModel @Inject constructor(
     val successNotificationsEnabled: StateFlow<Boolean> =
         prefs.observeSuccessNotificationsEnabled()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    /** CSV export keeps the four optional columns unless the user turns them off. */
+    val csvIncludeOptionalColumns: StateFlow<Boolean> =
+        prefs.observeCsvIncludeOptionalColumns()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    fun setCsvIncludeOptionalColumns(enabled: Boolean) {
+        viewModelScope.launch { prefs.setCsvIncludeOptionalColumns(enabled) }
+    }
 
     val merchantRules: StateFlow<Map<String, TransactionCategory>> =
         prefs.observeMerchantRules()
@@ -162,7 +172,13 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val message = try {
                 withContext(Dispatchers.IO) {
+                    val includeOptional = prefs.csvIncludeOptionalColumnsNow()
+                    val tagsByTransaction = tagRepository.observeLinks().first()
+                        .groupBy({ it.transactionId }, { it.name })
+                    val categories = CategoryCatalog.get(appContext).activeCategories()
+                    val categoryById = categories.associateBy { it.id }
                     val records = transactionDao.observeAll().first().map { transaction ->
+                        val definition = categoryById[transaction.category]
                         BillExport.Record(
                             timestampMs = transaction.timestamp,
                             type = transaction.type,
@@ -172,11 +188,19 @@ class SettingsViewModel @Inject constructor(
                             account = transaction.account,
                             source = transaction.source,
                             note = transaction.note,
+                            tags = tagsByTransaction[transaction.id].orEmpty(),
+                            parentCategory = definition?.parentId
+                                ?.let(categoryById::get)
+                                ?.name,
+                            reviewStatus = transaction.remoteReviewStatus,
+                            currency = transaction.currency,
                         )
                     }
                     val output = appContext.contentResolver.openOutputStream(uri, "wt")
                         ?: error("Unable to open document output stream")
-                    output.use { it.write(BillExport.csvBytes(records)) }
+                    output.use {
+                        it.write(BillExport.csvBytes(records, includeOptional = includeOptional))
+                    }
                 }
                 AppLanguage.tr(appContext, "账单已导出")
             } catch (cancelled: CancellationException) {

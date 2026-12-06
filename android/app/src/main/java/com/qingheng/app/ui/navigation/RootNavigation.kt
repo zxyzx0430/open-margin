@@ -261,6 +261,7 @@ fun RootNavigation(
     var showBillImportSheet by remember { mutableStateOf(false) }
     val billImportViewModel: BillImportViewModel = hiltViewModel()
     val billSettingsViewModel: SettingsViewModel = hiltViewModel()
+    val csvIncludeOptionalColumns by billSettingsViewModel.csvIncludeOptionalColumns.collectAsState()
     var billExportFeedback by remember { mutableStateOf<String?>(null) }
     var billExportInProgress by remember { mutableStateOf(false) }
     val billExportLauncher = rememberLauncherForActivityResult(
@@ -645,6 +646,8 @@ fun RootNavigation(
                     onExportBills = { billExportLauncher.launch(BillExport.defaultFileName()) },
                     exportFeedback = billExportFeedback,
                     exportInProgress = billExportInProgress,
+                    includeOptionalColumns = csvIncludeOptionalColumns,
+                    onIncludeOptionalColumnsChanged = billSettingsViewModel::setCsvIncludeOptionalColumns,
                     viewModel = billImportViewModel,
                 )
             }

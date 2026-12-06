@@ -211,6 +211,7 @@ fun SettingsScreen(
 ) {
     val keepAlive by viewModel.keepAliveEnabled.collectAsState()
     val successNotifications by viewModel.successNotificationsEnabled.collectAsState()
+    val csvIncludeOptionalColumns by viewModel.csvIncludeOptionalColumns.collectAsState()
     val merchantRules by viewModel.merchantRules.collectAsState()
     val merchantRulesCorrupt by viewModel.merchantRulesCorrupt.collectAsState()
     val tags by viewModel.tags.collectAsState()
@@ -730,6 +731,8 @@ fun SettingsScreen(
                     },
                     exportFeedback = exportFeedback,
                     exportInProgress = exportInProgress,
+                    includeOptionalColumns = csvIncludeOptionalColumns,
+                    onIncludeOptionalColumnsChanged = viewModel::setCsvIncludeOptionalColumns,
                     viewModel = importViewModel,
                 )
             }

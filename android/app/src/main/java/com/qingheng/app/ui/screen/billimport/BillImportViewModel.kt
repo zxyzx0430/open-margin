@@ -10,6 +10,7 @@ import com.qingheng.app.billimport.BillImportFileTooLargeException
 import com.qingheng.app.billimport.BillImportParser
 import com.qingheng.app.billimport.BillImportPreview
 import com.qingheng.app.billimport.BillParserOptions
+import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.repository.TransactionRepository
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
@@ -73,13 +74,14 @@ class BillImportViewModel @Inject constructor(
                     } ?: error(AppLanguage.tr(context, "无法读取文件"))
                     val transactions = repository.observeAll().first()
                     val existingKeys = BillImportMapping.existingRowKeys(transactions)
+                    val categories = CategoryCatalog.get(context).activeCategories()
                     val parsed = BillImportParser.parse(
                         bytes = bytes,
                         fileName = metadata.displayName,
                         options = BillParserOptions(existingDuplicateKeys = existingKeys),
                     )
                     BillImportMapping.markExistingRows(
-                        preview = parsed,
+                        preview = BillImportMapping.annotateCategories(parsed, categories),
                         transactions = transactions,
                         duplicateMessage = AppLanguage.tr(context, "账本已有相同记录"),
                     )
@@ -134,12 +136,14 @@ class BillImportViewModel @Inject constructor(
                         .filterNot { (_, row) ->
                             BillImportMapping.isAlreadyPresent(row, latest, existingKeys)
                         }
+                    val categories = CategoryCatalog.get(context).activeCategories()
                     val entities = validRows.mapNotNull { (_, row) ->
-                        BillImportMapping.toTransactionEntity(row)
+                        BillImportMapping.toTransactionEntity(row, categories)
                     }
                     require(entities.size == validRows.size) {
                         AppLanguage.tr(context, "部分有效行无法映射，未写入任何记录")
                     }
+                    val insertTags = validRows.map { (_, row) -> row.tags }
                     val insertInputs = validRows.map { TransactionDiagnosticInput() }
                     val latestById = latest.associateBy { it.id }
                     val updateRows = preview.rows
@@ -164,6 +168,7 @@ class BillImportViewModel @Inject constructor(
                         updates = updates,
                         insertDiagnostics = insertInputs,
                         updateDiagnostics = updateInputs,
+                        insertTags = insertTags,
                     )
                 }
             }

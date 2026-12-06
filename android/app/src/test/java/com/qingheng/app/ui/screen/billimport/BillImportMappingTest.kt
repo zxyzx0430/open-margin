@@ -9,6 +9,8 @@ import com.qingheng.app.billimport.BillPreviewKind
 import com.qingheng.app.billimport.BillPreviewRow
 import com.qingheng.app.billimport.BillSource
 import com.qingheng.app.billimport.BillStatus
+import com.qingheng.app.billimport.CsvReviewStatus
+import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
@@ -657,5 +659,91 @@ class BillImportMappingTest {
         assertEquals(0, marked.validRows.size)
         assertEquals(4, marked.duplicateRows.size)
         assertEquals(0, marked.enrichableRows.size)
+    }
+
+    // C4-01: the CSV `分类` cell resolves against the live catalog, including
+    // custom top-level categories and children, instead of only 15 enums.
+
+    private val catalog = listOf(
+        CategoryDefinition("FOOD", "餐饮", "restaurant", 0L, isBuiltIn = true),
+        CategoryDefinition("咖啡", "咖啡", "cafe", 0L, isBuiltIn = false, parentId = "FOOD"),
+        CategoryDefinition("宠物", "宠物", "pets", 0L, isBuiltIn = false),
+        CategoryDefinition("猫粮", "猫粮", "pets", 0L, isBuiltIn = false, parentId = "宠物"),
+    )
+
+    private fun csvRow(
+        category: String?,
+        parent: String? = null,
+        reviewStatus: String? = null,
+        currency: String = "CNY",
+    ) = BillImportRow(
+        source = BillSource.UNKNOWN,
+        rowNumber = 1,
+        occurredAtMs = 1_700_000_000_000L,
+        merchant = "示例商户",
+        amountCents = 1_234L,
+        direction = BillDirection.EXPENSE,
+        status = BillStatus.SUCCESS,
+        sourceCategory = category,
+        parentCategory = parent,
+        reviewStatusRaw = reviewStatus,
+        currency = currency,
+        isOpenMarginExport = true,
+    )
+
+    @Test
+    fun customChildResolvesUnderItsParent() {
+        val resolution = BillImportMapping.resolveCategory(csvRow("咖啡", "餐饮"), catalog)
+        assertEquals("咖啡", resolution?.categoryKey)
+        assertNull(resolution?.warning)
+    }
+
+    @Test
+    fun customTopLevelCategoryRoundTripsWhenParentIsBlank() {
+        val resolution = BillImportMapping.resolveCategory(csvRow("宠物"), catalog)
+        assertEquals("宠物", resolution?.categoryKey)
+    }
+
+    @Test
+    fun mismatchedParentFallsBackToTheTopLevelCategoryWithAWarning() {
+        val resolution = BillImportMapping.resolveCategory(csvRow("宠物", "餐饮"), catalog)
+        assertEquals("宠物", resolution?.categoryKey)
+        assertTrue(resolution?.warning.orEmpty().contains("不在父分类"))
+    }
+
+    @Test
+    fun unknownCategoryReturnsNullSoTheClassifierFallbackStillRuns() {
+        assertNull(BillImportMapping.resolveCategory(csvRow("不存在"), catalog))
+        val entity = BillImportMapping.toTransactionEntity(csvRow("不存在"), catalog)
+        assertEquals(
+            BillImportMapping.classificationFor(csvRow("不存在")).category.name,
+            entity?.category,
+        )
+    }
+
+    @Test
+    fun builtInDisplayNamesStillMapToTheirEnumKeys() {
+        val resolution = BillImportMapping.resolveCategory(csvRow("餐饮"), catalog)
+        assertEquals(TransactionCategory.FOOD.name, resolution?.categoryKey)
+    }
+
+    @Test
+    fun reviewStatusAndCurrencySurviveTheMapping() {
+        val entity = BillImportMapping.toTransactionEntity(
+            csvRow("咖啡", "餐饮", reviewStatus = "已确认", currency = "USD"),
+            catalog,
+        )
+        assertEquals("confirmed", entity?.remoteReviewStatus)
+        assertEquals("USD", entity?.currency)
+        assertEquals("咖啡", entity?.category)
+    }
+
+    @Test
+    fun duplicateAndUnverifiedStatusMapWithoutInventingNewValues() {
+        assertEquals("possible_duplicate", CsvReviewStatus.toRemote("疑似重复"))
+        assertEquals("possible_duplicate", CsvReviewStatus.toRemote("重复"))
+        assertEquals("unverified", CsvReviewStatus.toRemote("未审核"))
+        assertNull(CsvReviewStatus.toRemote("随便写的"))
+        assertNull(CsvReviewStatus.toRemote(null))
     }
 }

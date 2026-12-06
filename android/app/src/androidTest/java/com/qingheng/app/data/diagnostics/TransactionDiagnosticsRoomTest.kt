@@ -177,6 +177,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = database.processedNoticeDao(),
+                tagDao = database.tagDao(),
                 database = database,
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(diagnosticDao),
@@ -261,6 +262,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = database.processedNoticeDao(),
+                tagDao = database.tagDao(),
                 database = database,
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(diagnosticDao),
@@ -314,6 +316,7 @@ class TransactionDiagnosticsRoomTest {
             fun repository() = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = database.processedNoticeDao(),
+                tagDao = database.tagDao(),
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(database.transactionDiagnosticDao()),
                 context = context,
@@ -372,6 +375,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = database.processedNoticeDao(),
+                tagDao = database.tagDao(),
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(database.transactionDiagnosticDao()),
                 context = context,
@@ -429,6 +433,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = noticeDao,
+                tagDao = database.tagDao(),
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(database.transactionDiagnosticDao()),
                 context = context,
@@ -488,6 +493,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = database.processedNoticeDao(),
+                tagDao = database.tagDao(),
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(database.transactionDiagnosticDao()),
                 context = context,
@@ -579,6 +585,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = noticeDao,
+                tagDao = database.tagDao(),
                 database = database,
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(database.transactionDiagnosticDao()),
@@ -652,6 +659,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = database.processedNoticeDao(),
+                tagDao = database.tagDao(),
                 database = database,
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(database.transactionDiagnosticDao()),
@@ -750,6 +758,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = noticeDao,
+                tagDao = database.tagDao(),
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(database.transactionDiagnosticDao()),
                 context = context,
@@ -809,6 +818,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = noticeDao,
+                tagDao = database.tagDao(),
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(database.transactionDiagnosticDao()),
                 context = context,
@@ -865,6 +875,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = noticeDao,
+                tagDao = database.tagDao(),
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(database.transactionDiagnosticDao()),
                 context = context,
@@ -902,6 +913,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = noticeDao,
+                tagDao = database.tagDao(),
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(database.transactionDiagnosticDao()),
                 context = context,
@@ -958,6 +970,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = gatedDao,
                 processedNoticeDao = database.processedNoticeDao(),
+                tagDao = database.tagDao(),
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(database.transactionDiagnosticDao()),
                 context = context,
@@ -1030,6 +1043,7 @@ class TransactionDiagnosticsRoomTest {
             val repository = TransactionRepository(
                 dao = transactionDao,
                 processedNoticeDao = database.processedNoticeDao(),
+                tagDao = database.tagDao(),
                 settings = SettingsPreferences(context),
                 diagnostics = TransactionDiagnostics(database.transactionDiagnosticDao()),
                 context = context,

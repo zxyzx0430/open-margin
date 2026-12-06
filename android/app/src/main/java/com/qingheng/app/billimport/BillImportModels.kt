@@ -1,5 +1,7 @@
 package com.qingheng.app.billimport
 
+import com.qingheng.app.data.local.entity.ReviewStatus
+
 /** Source inferred from the file name or the export headers. */
 enum class BillSource { WECHAT, ALIPAY, QIANJI, YIMU, SHARK, UNKNOWN }
 
@@ -39,6 +41,14 @@ data class BillImportRow(
     val account: String? = null,
     /** Explicit note column from an Open Margin export. */
     val note: String? = null,
+    /** Tags from the optional v2 `标签` column, already normalized. */
+    val tags: List<String> = emptyList(),
+    /** Parent display name from the optional v2 `父分类` column. */
+    val parentCategory: String? = null,
+    /** Raw optional v2 `审核状态` value; null means the column was absent/empty. */
+    val reviewStatusRaw: String? = null,
+    /** Non-fatal parse warnings shown on the preview row. */
+    val warnings: List<String> = emptyList(),
 )
 
 data class BillPreviewRow(
@@ -51,12 +61,20 @@ data class BillPreviewRow(
     /** A duplicate that can fill missing fields on the existing ledger row. */
     val enrichable: Boolean = false,
     val matchedTransactionId: Long? = null,
+    /** Resolved catalog category key for an Open Margin row; null = classifier. */
+    val resolvedCategoryKey: String? = null,
+    /** Non-fatal note when `父分类` / `分类` did not match exactly. */
+    val categoryWarning: String? = null,
 )
 
 data class BillImportPreview(
     val source: BillSource,
     val format: BillFormat,
     val rows: List<BillPreviewRow>,
+    /** Optional v2 columns actually present in this file, in contract order. */
+    val optionalColumns: List<String> = emptyList(),
+    /** Header cells this parser does not understand; they are ignored, not errors. */
+    val ignoredColumns: List<String> = emptyList(),
 ) {
     val validRows: List<BillImportRow>
         get() = rows.mapNotNull { if (it.kind == BillPreviewKind.VALID) it.parsed else null }
@@ -97,3 +115,20 @@ data class BillParserOptions(
     val timeZoneId: String = "Asia/Shanghai",
     val maxRows: Int = 50_000,
 )
+
+/**
+ * Optional v2 `审核状态` column mapped onto [ReviewStatus].
+ * `重复` is lossy: CSV carries no `duplicateOfId`, so it imports as
+ * `possible_duplicate` and the user reviews it.
+ */
+object CsvReviewStatus {
+    fun toRemote(raw: String?): String? = when (raw?.trim()) {
+        "未审核" -> ReviewStatus.UNVERIFIED
+        "已确认" -> ReviewStatus.CONFIRMED
+        "已排除" -> ReviewStatus.EXCLUDED
+        "转账" -> ReviewStatus.TRANSFER
+        "退款" -> ReviewStatus.REFUND
+        "疑似重复", "重复" -> ReviewStatus.POSSIBLE_DUPLICATE
+        else -> null
+    }
+}

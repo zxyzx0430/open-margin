@@ -364,6 +364,95 @@ class FullBackupManagerTest {
         assertTrue(target.transactions.any { it.merchant == "旧备份咖啡" })
         assertEquals(400_000L, target.budgets["2026-11"]?.monthlyTotalCents)
         assertEquals(true, target.settings[FullBackupManager.SETTING_KEEP_ALIVE])
+        // A missing categories.json is an ordinary old-backup case.
+        assertEquals(0, result.restoredCategories)
+        assertEquals(0, result.restoredChildCategories)
+    }
+
+    private fun categoryZip(): ByteArray {
+        val records = """
+            [{"timestampMs":1732420000000,"amountCents":700,"currency":"CNY",
+              "type":"EXPENSE","category":"猫粮","merchant":"宠物店","note":"",
+              "source":"MANUAL","account":null,"reviewStatus":"unverified",
+              "sourceTransactionId":null,"merchantIconKey":null,
+              "eventTimeNeedsConfirmation":false,"evidenceImageName":null}]
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val categories = """
+            {"custom":[
+              {"id":"宠物","name":"宠物","iconKey":"pets","colorArgb":1},
+              {"id":"猫粮","name":"猫粮","iconKey":"pets","colorArgb":2,"parentId":"宠物"}
+            ],"deletedBuiltIns":[]}
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val manifest = """
+            {"schemaVersion":2,"appVersion":"1.49.5","counts":{"transactions":1},
+             "checksums":{"transactions.json":"${sha256(records)}",
+                          "categories.json":"${sha256(categories)}"}}
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        return buildRawZip(
+            mapOf(
+                FullBackupManager.ENTRY_MANIFEST to manifest,
+                FullBackupManager.ENTRY_TRANSACTIONS to (
+                    "时间,类型,金额（元）,分类,商户,账户,来源,备注\n" +
+                        "2026-11-24 09:00:00,支出,7.00,猫粮,宠物店,,手动,\n"
+                    ).toByteArray(),
+                FullBackupManager.ENTRY_TRANSACTION_RECORDS to records,
+                FullBackupManager.ENTRY_CATEGORIES to categories,
+            ),
+        )
+    }
+
+    @Test
+    fun categoriesFollowTransactionsAndSurviveUncheckedPreferences() = runBlocking {
+        val zip = categoryZip()
+        val preview = FullBackupManager(
+            FakeBackupStorage(evidenceDir = tempFolder.newFolder("category_preview")),
+            "1.49.5",
+            tz,
+        ).inspectZip(ByteArrayInputStream(zip))
+        assertEquals(2, preview.categoryCount)
+        assertEquals(1, preview.childCategoryCount)
+        assertEquals(0, preview.tagCount)
+
+        var importedJson: String? = null
+        val target = FakeBackupStorage(evidenceDir = tempFolder.newFolder("category_target"))
+        val result = FullBackupManager(
+            target,
+            "1.49.5",
+            tz,
+            importCategories = { raw, _ ->
+                importedJson = raw
+                2
+            },
+        ).restoreFromZip(
+            ByteArrayInputStream(zip),
+            BackupRestoreOptions(restoreTransactions = true, restoreSettings = false),
+        )
+
+        assertEquals(1, result.insertedTransactions)
+        assertEquals(2, result.restoredCategories)
+        assertEquals(1, result.restoredChildCategories)
+        assertTrue(importedJson.orEmpty().contains("猫粮"))
+        assertEquals("猫粮", target.transactions.single().category)
+    }
+
+    @Test
+    fun categoriesDoNotRestoreWhenTransactionsAreUnchecked() = runBlocking {
+        var imported = false
+        val result = FullBackupManager(
+            FakeBackupStorage(evidenceDir = tempFolder.newFolder("category_skip")),
+            "1.49.5",
+            tz,
+            importCategories = { _, _ ->
+                imported = true
+                2
+            },
+        ).restoreFromZip(
+            ByteArrayInputStream(categoryZip()),
+            BackupRestoreOptions(restoreTransactions = false, restoreSettings = true),
+        )
+
+        assertEquals(0, result.restoredCategories)
+        assertFalse(imported)
     }
 
     @Test

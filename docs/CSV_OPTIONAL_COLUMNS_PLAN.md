@@ -11,7 +11,7 @@
 2. **标签用单列 `|` 分隔 + 反斜杠转义**（`\` → `\\`，`|` → `\|`），不拆成多行。拆行会破坏“一行一笔账单”、导入去重和金额合计；JSON 数组对人类和第三方脚本都不友好。
 3. **`父分类` 是新增列，不复用 `二级分类`**。现有解析器已经把 `二级分类` 当作“子分类”别名（`BillImportParser.kt:57-60`），语义冲突；而把 `分类` 改成父级又违反“不改原 8 列语义”。`父分类` 只补层级，不改变 `分类` 仍是叶子分类。
 4. **版本用表头识别，不写注释行、不改文件名**：8 列 = v1，出现任一可选列 = v2。注释行会让旧解析器把注释当表头；改文件名会让按 `清衡账单-*.csv` 匹配的脚本失效。机器接口（MCP 响应、整包备份 manifest）额外返回 `csv_contract_version`。
-5. **默认关闭、按需开启**：App 导出设置新增“包含可选列”，首版默认关，保证默认导出与今天逐字节一致；MCP 导出新增 `include_optional_columns` 参数，默认 false。这样旧 App、旧脚本、严格断言 8 列的消费者在默认路径上完全不受影响。
+5. **默认开启、可手动关闭（PM 定稿）**：App 导出设置新增“包含可选列”，默认**开**，四列一起导出（标签、父分类、审核状态、币种）；关闭后导出与 v1 逐字节一致。MCP 导出新增 `include_optional_columns` 参数，默认 **true**，显式传 `false` 得到 v1 的 8 列。旧 App 读新文件仍正常：未知列按表头精确匹配自动忽略。
 6. **导入方向**：新 App 读旧文件必须正常（可选列缺失走原有推断）；旧 App 读新文件必须正常（未知列按表头精确匹配，自动忽略）；新 App 遇到未知列不报错，只在预览里列出“已忽略的列”。`审核状态 = 重复/疑似重复` 是**有损**的：CSV 不携带 `duplicateOfId`，导入时降级为 `possible_duplicate` 并提示。
 
 ## 1. 现状
@@ -149,7 +149,7 @@ else:
 | 通道 | 标记方式 |
 | --- | --- |
 | App 导出的裸 CSV | **表头识别**：恰好 8 列 = v1；出现任一可选列 = v2。没有注释行、没有额外文件、文件名不变 |
-| MCP 导出响应 | `columns` 数组 + 新增 `csv_contract_version: 2`；默认仍返回 8 列、版本 1 |
+| MCP 导出响应 | `columns` 数组 + 新增 `csv_contract_version: 2`；默认返回 12 列、版本 2，传 `include_optional_columns=false` 得到 8 列、版本 1 |
 | 整包备份 ZIP | manifest 增加 `csv_contract_version`；ZIP 内的 CSV 本方案**仍用 v1**（原因见 3.5） |
 | 文档 | `IMPORT_EXPORT_SHEET.md` 增加 v2 表；v1 段落保持原文 |
 
@@ -189,13 +189,13 @@ else:
 | --- | --- |
 | `BillExport.kt:11` | `headers` 保留为 v1；新增 `optionalHeaders = listOf("标签","父分类","审核状态","币种")` 与 `headersV2` |
 | `BillExport.kt:13-22` | `Record` 增加带默认值的字段：`tags: List<String> = emptyList()`、`parentCategory: String? = null`、`reviewStatus: String? = null`、`currency: String = "CNY"`；现有调用方不改也能编译 |
-| `BillExport.kt:50-77` | `rows(records, includeOptional = false)`；`csv(..., includeOptional = false)`；第一行仍是一个 BOM + 表头 |
+| `BillExport.kt:50-77` | `rows(records, includeOptional = true)`；`csv(..., includeOptional = true)`；关闭时走原 8 列路径；第一行仍是一个 BOM + 表头 |
 | `BillExport.kt:82-85` | 标签单元格先做竖线转义，再交给现有 `escapeCsv` 做 RFC 4180 引号；不要手写第二套 CSV 转义 |
 | `SettingsViewModel.kt:156-184` | 导出时按 `includeOptional` 批量取标签（一次查询 `transaction_tags` + `tags`，不要 N+1）与目录（`CategoryCatalog.get(appContext).categories`）；`parentCategory` 用 `CategoryHierarchy` 反查父级 |
-| 设置页导出入口 | 新增“包含可选列（标签/父分类/审核状态/币种）”开关，默认关；副文案说明“旧版本 App 会忽略这些列” |
-| `app_csv_export.py:52-84` | 新增 `include_optional_columns=False`；为 true 时选 `id,currency,review_status`，批量查标签与 `categories.parent_id`；`account`/`note` 仍为空；返回 `csv_contract_version` |
+| 设置页导出入口 | 新增“包含可选列（标签/父分类/审核状态/币种）”开关，默认开；副文案说明“关闭后导出冻结的 8 列，旧版本 App 会忽略这些列” |
+| `app_csv_export.py:52-84` | 新增 `include_optional_columns=True`；为 true 时选 `id,currency,review_status`，批量查标签与 `categories.parent_id`；`account`/`note` 仍为空；返回 `csv_contract_version` |
 | `app_csv_export.py:23` | `HEADERS` 保留为 v1；新增 `OPTIONAL_HEADERS` / `HEADERS_V2` |
-| `backend/test_mcp_import_export.py:231-236` | 默认 8 列的断言保持；新增 v2 opt-in 的 12 列断言与标签/父级/状态/币种断言 |
+| `backend/test_mcp_import_export.py:231-236` | v1 断言改为显式传 `include_optional_columns=False`；新增默认 v2 的 12 列断言与标签/父级/状态/币种断言 |
 
 导出侧还要注意：
 
@@ -251,7 +251,7 @@ else:
 6. **父分类**：顶层为空；子分类输出父显示名；自定义父子分类正确；已删除父分类留空。
 7. **审核状态**：7 种值都能输出；`duplicate` 输出 `重复`。
 8. **币种**：CNY/USD/HKD 正确；空币种输出 `CNY`。
-9. **默认关闭**：设置开关默认关；关闭时 MCP 默认导出仍为 8 列。
+9. **默认开启**：设置开关默认开；关闭后 App 与 MCP（`include_optional_columns=false`）都输出与 v1 逐字节一致的 8 列。
 
 ### 7.2 导入
 
@@ -271,8 +271,8 @@ else:
 
 ### 7.3 后端 / MCP
 
-23. **默认 8 列**：现有 `test_mcp_import_export.py:231-236` 的断言保持通过。
-24. **v2 opt-in**：12 列表头、`csv_contract_version: 2`；标签来自 `transaction_tags`/`tags`；父分类来自 `categories.parent_id`；状态/币种来自 `transactions`；`账户`/`备注` 仍为空。
+23. **v1 显式关闭**：`include_optional_columns=false` 时现有 8 列断言保持通过。
+24. **默认 v2**：12 列表头、`csv_contract_version: 2`；标签来自 `transaction_tags`/`tags`；父分类来自 `categories.parent_id`；状态/币种来自 `transactions`；`账户`/`备注` 仍为空。
 25. **无标签/无父级**：空字段而不是 `null` 字面量。
 26. **行数/哈希**：`row_count`、`sha256`、`size_bytes` 按实际字节计算，v1/v2 各自正确。
 
@@ -280,8 +280,8 @@ else:
 
 ### 8.1 会影响什么
 
-- **用户可见**：设置页多一个“包含可选列”开关（默认关）；开启后导出文件多 4 列；导入预览多出标签/父分类/状态/币种/忽略列的提示。默认导出与今天完全一致。
-- **兼容性**：默认路径不改任何字节；只有用户主动开启或 MCP 显式传参才会产生 v2。严格断言“必须 8 列”的第三方工具在 v2 下会失败——这是选择开启的人主动承担的变化，文档和开关副文案要写清楚。
+- **用户可见**：设置页多一个“包含可选列”开关（默认开）；默认导出文件多 4 列；关闭后与 v1 逐字节一致；导入预览多出标签/父分类/状态/币种/忽略列的提示。
+- **兼容性**：默认路径产生 v2；需要 v1 的用户可关闭开关或让 MCP 传 `include_optional_columns=false`。旧 App/旧脚本读 v2 不报错、忽略未知列；严格断言“必须 8 列”的第三方工具需要显式关闭，文档和开关副文案要写清楚。
 - **导入行为**：自定义分类不再必然丢失；外币不再必然变 CNY；已排除/已确认状态可以往返；`重复` 变成 `疑似重复`（有损）。
 - **后端**：`app_csv_export.py` 的 `columns` 返回值新增版本字段；默认列不变。MCP 客户端如果严格比较 `columns` 长度，需要只在开启 v2 时才会遇到变化。
 - **文档**：`docs/IMPORT_EXPORT_SHEET.md` 需要新增 v2 表与兼容说明；MCP 工具说明需要写 `include_optional_columns`。
@@ -304,7 +304,7 @@ else:
 **后端（pytest，待实现后运行）**
 
 - 现有 8 列/BOM 断言保持。
-- 新增 v2 opt-in 的 12 列、标签、父级、状态、币种、哈希断言。
+- 新增默认 v2 的 12 列、标签、父级、状态、币种、哈希断言。
 - 用同一 SQLite fixture 对比 App v2 与 MCP v2 的列语义（账户/备注除外）。
 
 **手工/真机**
@@ -316,10 +316,10 @@ else:
 
 **验收断言（可勾选）**
 
-- [ ] 默认导出（开关关）与当前版本逐字节一致。
+- [ ] 开关关闭时导出与当前版本逐字节一致。
 - [ ] v2 前 8 列的 header 与 value 语义完全不变。
 - [ ] v2 → 导入 → 再导出，标签/父分类/状态/币种自洽；`重复` 有损提示可见。
 - [ ] 旧 App 解析 v2 不崩溃、不报错、忽略新列。
 - [ ] 新 App 解析 v1 与今天行为一致。
 - [ ] 未知列忽略并列出；必填列缺失仍报错。
-- [ ] MCP 默认仍为 8 列；v2 只在显式参数下出现。
+- [ ] MCP 默认返回 12 列（版本 2）；`include_optional_columns=false` 得到 8 列（版本 1）。

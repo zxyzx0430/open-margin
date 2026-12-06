@@ -15,17 +15,21 @@ import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.local.BookkeepingDatabase
 import com.qingheng.app.data.local.dao.ProcessedNoticeDao
 import com.qingheng.app.data.local.dao.MerchantUsageRow
+import com.qingheng.app.data.local.dao.TagDao
 import com.qingheng.app.data.local.dao.TransactionDao
 import com.qingheng.app.data.local.entity.ProcessedNoticeEntity
 import com.qingheng.app.data.local.entity.ReviewStatus
+import com.qingheng.app.data.local.entity.TagEntity
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
+import com.qingheng.app.data.local.entity.TransactionTagEntity
 import com.qingheng.app.data.merchant.MerchantRules
 import com.qingheng.app.data.merchant.isCleanupSingletonMerchant
 import com.qingheng.app.data.merchant.matchesOtherMerchant
 import com.qingheng.app.data.merchant.markCategorized
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.settings.SettingsPreferences
+import com.qingheng.app.data.tag.TagNames
 import com.qingheng.app.notification.CaptureHealth
 import com.qingheng.app.notification.CaptureNotifier
 import com.qingheng.app.notification.KeepAliveService
@@ -143,6 +147,7 @@ internal fun LedgerInsertResult.toLegacyTransactionId(): Long? = when (this) {
 class TransactionRepository @Inject constructor(
     private val dao: TransactionDao,
     private val processedNoticeDao: ProcessedNoticeDao,
+    private val tagDao: TagDao,
     private val database: BookkeepingDatabase,
     private val settings: SettingsPreferences,
     private val diagnostics: TransactionDiagnostics,
@@ -1486,6 +1491,8 @@ class TransactionRepository @Inject constructor(
         updates: List<TransactionEntity> = emptyList(),
         insertDiagnostics: List<TransactionDiagnosticInput> = emptyList(),
         updateDiagnostics: Map<Long, TransactionDiagnosticInput> = emptyMap(),
+        /** Tag names aligned with [inserts]; they ride in the same transaction. */
+        insertTags: List<List<String>> = emptyList(),
     ): Pair<Int, Int> {
         if (inserts.isEmpty() && updates.isEmpty()) return 0 to 0
         val insertInputs = inserts.mapIndexed { index, _ ->
@@ -1502,7 +1509,13 @@ class TransactionRepository @Inject constructor(
                 syncMutationId = UUID.randomUUID().toString(),
             )
         }
-        val ids = dao.importBatch(inserts, markedUpdates)
+        val ids = database.withTransaction {
+            val insertedIds = dao.importBatch(inserts, markedUpdates)
+            if (insertTags.isNotEmpty()) {
+                attachImportedTags(insertedIds, insertTags)
+            }
+            insertedIds
+        }
         val saved = mutableListOf<Pair<TransactionDiagnosticInput, TransactionEntity>>()
         inserts.forEachIndexed { index, transaction ->
             val id = ids.getOrNull(index) ?: 0L
@@ -1544,6 +1557,46 @@ class TransactionRepository @Inject constructor(
         }
         requestSyncForTransactions(saved)
         return ids.count { it > 0L } to markedUpdates.size
+    }
+
+    /**
+     * Creates/reuses tags and links them to freshly imported rows inside the
+     * same Room transaction as the inserts. Tag identity is the normalized
+     * name; a tombstoned tag is revived instead of duplicated.
+     *
+     * Imported rows themselves are not marked syncDirty here, matching the
+     * existing import path: the tag links ride along with whatever the sync
+     * layer later sends for those rows.
+     */
+    private suspend fun attachImportedTags(
+        ids: List<Long>,
+        insertTags: List<List<String>>,
+    ) {
+        val now = System.currentTimeMillis()
+        val pending = mutableListOf<Pair<Long, String>>()
+        ids.forEachIndexed { index, id ->
+            if (id <= 0L) return@forEachIndexed
+            TagNames.normalize(insertTags.getOrNull(index).orEmpty(), strict = false)
+                .forEach { name -> pending += id to name }
+        }
+        if (pending.isEmpty()) return
+
+        val tagIds = mutableMapOf<String, Long>()
+        for ((transactionId, name) in pending) {
+            val key = name.lowercase()
+            var tagId = tagIds[key]
+            if (tagId == null) {
+                val existing = tagDao.findByName(name)
+                tagId = if (existing != null) {
+                    if (existing.deletedAtMs != null) tagDao.restore(existing.id, now)
+                    existing.id
+                } else {
+                    tagDao.insert(TagEntity(name = name, createdAtMs = now, updatedAtMs = now))
+                }
+                tagIds[key] = tagId
+            }
+            tagDao.link(TransactionTagEntity(transactionId = transactionId, tagId = tagId))
+        }
     }
 
     suspend fun insertImportedBatch(transactions: List<TransactionEntity>): Int =
