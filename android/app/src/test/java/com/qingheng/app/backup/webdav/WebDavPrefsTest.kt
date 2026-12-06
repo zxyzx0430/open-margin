@@ -66,6 +66,28 @@ class WebDavPrefsTest {
     }
 
     @Test
+    fun blankCiphertextFromCipherIsTreatedAsFailureAndNotPersisted() {
+        val prefs = InMemorySharedPreferences()
+        val webDavPrefs = WebDavPrefs(prefs, FakeCipher(blankEncrypt = true))
+
+        try {
+            webDavPrefs.saveConfig(
+                preset = WebDavPreset.JIANGUOYUN,
+                serverUrl = "https://dav.example.com/backup/",
+                username = "user",
+                password = "secret",
+                autoEnabled = false,
+                wifiOnly = false,
+            )
+            fail("a blank ciphertext must never be accepted as a saved password")
+        } catch (_: WebDavSecretException) {
+            // expected
+        }
+
+        assertTrue(prefs.getAll().isEmpty())
+    }
+
+    @Test
     fun successfulSaveEncryptsPasswordAndReadsItBack() {
         val prefs = InMemorySharedPreferences()
         val cipher = FakeCipher()
@@ -191,9 +213,11 @@ class WebDavPrefsTest {
     private class FakeCipher(
         private val failEncrypt: Boolean = false,
         private val failDecrypt: Boolean = false,
+        private val blankEncrypt: Boolean = false,
     ) : WebDavPasswordCipher {
         override fun encrypt(plain: String): String {
             if (failEncrypt) throw WebDavSecretException("boom")
+            if (blankEncrypt) return ""
             return "enc:" + plain.reversed()
         }
 

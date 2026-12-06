@@ -101,7 +101,14 @@ class WebDavPrefs internal constructor(
     ) {
         // 先加密再写：失败时 edit() 尚未提交，配置保持原状，绝不落空串。
         val encrypted = password?.let { plain ->
-            if (plain.isEmpty()) "" else cipher.encrypt(plain)
+            if (plain.isEmpty()) {
+                ""
+            } else {
+                // 即使 cipher 实现违约返回空串，也不允许把空串当成「已保存的密码」。
+                val encoded = cipher.encrypt(plain)
+                if (encoded.isEmpty()) throw WebDavSecretException(ENCRYPT_FAILED_MESSAGE)
+                encoded
+            }
         }
         prefs.edit().apply {
             putString(KEY_PRESET, preset.name)
@@ -123,6 +130,7 @@ class WebDavPrefs internal constructor(
 
     companion object {
         private const val PREFS_NAME = "webdav_backup_prefs"
+        private const val ENCRYPT_FAILED_MESSAGE = "应用密码加密失败，配置未保存，请重试"
         private const val KEY_PRESET = "preset"
         private const val KEY_URL = "server_url"
         private const val KEY_USERNAME = "username"
