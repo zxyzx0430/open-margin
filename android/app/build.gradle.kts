@@ -45,6 +45,12 @@ android {
         ndk {
             abiFilters.clear()
             abiFilters += "arm64-v8a"
+            // QA-only opt-in. The dispatch-only QA job asks for x86_64 alongside
+            // arm64; every other build (push CI, release, Play) leaves the
+            // property unset and keeps the arm64-v8a-only payload.
+            if (providers.gradleProperty("openMarginQaDebugX86_64").orNull == "true") {
+                abiFilters += "x86_64"
+            }
         }
     }
 
