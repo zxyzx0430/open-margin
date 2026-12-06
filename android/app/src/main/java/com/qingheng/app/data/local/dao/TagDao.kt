@@ -75,7 +75,10 @@ interface TagDao {
     @Query("UPDATE tags SET deletedAtMs = NULL, updatedAtMs = :nowMs WHERE id = :id")
     suspend fun restore(id: Long, nowMs: Long)
 
-    @Query("UPDATE tags SET name = :name, updatedAtMs = :nowMs WHERE id = :id")
+    // `key` follows the name: it is the unique catalog-sync identity, so a
+    // stale key would let a later create of the old name collide on
+    // index_tags_key. User-visible behavior is unchanged.
+    @Query("UPDATE tags SET name = :name, key = :name, updatedAtMs = :nowMs WHERE id = :id")
     suspend fun rename(id: Long, name: String, nowMs: Long)
 
     @Query("UPDATE tags SET deletedAtMs = :nowMs, updatedAtMs = :nowMs WHERE id = :id")

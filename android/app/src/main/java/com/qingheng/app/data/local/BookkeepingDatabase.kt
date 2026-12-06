@@ -30,7 +30,7 @@ import com.qingheng.app.data.local.entity.TransactionTagEntity
         TagEntity::class,
         TransactionTagEntity::class,
     ],
-    version = 17,
+    version = 18,
     exportSchema = false  // 不导出 schema 文件；正式上线建议开
 )
 abstract class BookkeepingDatabase : RoomDatabase() {
@@ -78,6 +78,7 @@ abstract class BookkeepingDatabase : RoomDatabase() {
                     MIGRATION_14_15,
                     MIGRATION_15_16,
                     MIGRATION_16_17,
+                    MIGRATION_17_18,
                 )
                 .build()
 
@@ -100,6 +101,41 @@ abstract class BookkeepingDatabase : RoomDatabase() {
             } catch (failure: Exception) {
                 runCatching { database.close() }
                 throw DatabaseOpenGuard.readable(failure)
+            }
+        }
+
+        /**
+         * v18: catalog-sync columns on `tags`.
+         *
+         * Additive only: `transactions` is untouched, and existing tag rows keep
+         * their id, name, color, timestamps and tombstone. `key` starts as the
+         * tag's name (§7.3), which is safe to make unique because `name` was
+         * already unique under NOCASE collation. `pendingSync` marks a local
+         * catalog edit that has not reached the server yet; `createdBy` records
+         * whether the row came from this device or from migration/another
+         * device. Statements are data so JVM tests run the exact same SQL.
+         */
+        val MIGRATION_17_18_STATEMENTS = listOf(
+            "ALTER TABLE `tags` ADD COLUMN `key` TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE `tags` ADD COLUMN `serverRevision` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `tags` ADD COLUMN `pendingSync` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `tags` ADD COLUMN `createdBy` TEXT NOT NULL DEFAULT 'local'",
+            "UPDATE `tags` SET `key` = `name`",
+            "CREATE UNIQUE INDEX `index_tags_key` ON `tags` (`key`)",
+        )
+
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // One explicit transaction so a failed index build rolls the
+                // new columns and the key backfill back together; the v17 file
+                // stays readable by the installed app.
+                db.beginTransaction()
+                try {
+                    MIGRATION_17_18_STATEMENTS.forEach { db.execSQL(it) }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
             }
         }
 
