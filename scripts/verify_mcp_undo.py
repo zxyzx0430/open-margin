@@ -30,6 +30,7 @@ os.environ.setdefault("FINANCE_BACKUP_DIR", str(REPO_ROOT / ".tmp-ac13-backups")
 from fastapi.testclient import TestClient  # noqa: E402
 
 import app as core  # noqa: E402
+import ledger_catalog  # noqa: E402
 import mcp_access  # noqa: E402
 import oauth_support as oauth  # noqa: E402
 
@@ -276,15 +277,22 @@ def main() -> int:
                     db.execute("""INSERT INTO transaction_splits
                         (transaction_id,category,amount_cents) VALUES(?,?,?)""",
                         (deleted_id, "FOOD", 4321))
+                    ledger_catalog.set_transaction_tags(db, deleted_id, ["ac13-delete"])
                 with core.db_connection() as db:
                     delete_before = dict(db.execute(
                         "SELECT * FROM transactions WHERE id=?", (deleted_id,)).fetchone())
+                    tags_before = ledger_catalog.tag_names(db, deleted_id)
                 status, deleted = _tool(client, token_a, "delete_record", {
                     "tx_id": deleted_id, "confirm": True})
                 delete_tombstone = {
                     "revision": deleted.get("tombstone_revision"),
                     "action": deleted.get("tombstone_action")}
                 pull_after_delete = _pull(client, since=max(0, delete_tombstone["revision"] - 1))
+                with core.db_connection() as db:
+                    tags_after_delete = ledger_catalog.tag_names(db, deleted_id)
+                    tag_rows_after_delete = db.execute(
+                        """SELECT COUNT(*) FROM transaction_tags WHERE tx_id=?""",
+                        (deleted_id,)).fetchone()[0]
                 status, undone_delete = _tool(client, token_a, "undo_operation", {
                     "operation_id": deleted.get("operation_id")})
                 with core.db_connection() as db:
@@ -292,6 +300,10 @@ def main() -> int:
                         "SELECT * FROM transactions WHERE id=?", (deleted_id,)).fetchone())
                     splits_restored = db.execute(
                         """SELECT COUNT(*) FROM transaction_splits WHERE transaction_id=?""",
+                        (deleted_id,)).fetchone()[0]
+                    tags_after_undo = ledger_catalog.tag_names(db, deleted_id)
+                    tag_rows_after_undo = db.execute(
+                        """SELECT COUNT(*) FROM transaction_tags WHERE tx_id=?""",
                         (deleted_id,)).fetchone()[0]
                 pull_after_undo = _pull(client, since=max(0, delete_tombstone["revision"] - 1))
                 delete_compare_fields = ("id", "event_id", "timestamp_ms", "amount_cents",
@@ -318,6 +330,11 @@ def main() -> int:
                     "undo": undone_delete,
                     "after_undo": delete_restored,
                     "splits_restored": splits_restored,
+                    "tags_before": tags_before,
+                    "tags_after_delete": tags_after_delete,
+                    "tag_rows_after_delete": tag_rows_after_delete,
+                    "tags_after_undo": tags_after_undo,
+                    "tag_rows_after_undo": tag_rows_after_undo,
                     "journal_after_delete": pull_after_delete["items"],
                     "journal_after_undo": pull_after_undo["items"],
                     "client_replay": client_rows,
@@ -342,6 +359,12 @@ def main() -> int:
                     and restored_upsert[-1]["revision"] > delete_tombstone["revision"])
                 checks["old_client_converges_to_restored_record"] = bool(
                     client_rows.get("test:ac13:delete", {}).get("syncDeleted") is False)
+                checks["delete_undo_restores_tags"] = (
+                    tags_before == ["ac13-delete"]
+                    and tags_after_delete == []
+                    and tag_rows_after_delete == 0
+                    and tags_after_undo == ["ac13-delete"]
+                    and tag_rows_after_undo == 1)
 
                 # --- ownership -----------------------------------------
                 owned = _tool(client, token_a, "create_transactions", {

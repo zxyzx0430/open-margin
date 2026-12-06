@@ -239,6 +239,10 @@ class MCPUndoTest(unittest.TestCase):
         self.assertTrue(deleted["deleted"], deleted)
         self.assertTrue(deleted["operation_id"].startswith("del_"))
         self.assertIsNone(self.row(tx_id))
+        with core.db_connection() as db:
+            self.assertEqual(db.execute(
+                """SELECT COUNT(*) FROM transaction_tags WHERE tx_id=?""",
+                (tx_id,)).fetchone()[0], 0)
         tombstone = self.journal("test:undo:delete")[-1]
         self.assertEqual(tombstone["action"], "delete")
 

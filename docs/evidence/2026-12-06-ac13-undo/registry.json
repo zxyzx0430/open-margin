@@ -1,7 +1,7 @@
 {
-  "tool_count": 39,
-  "read_count": 16,
-  "write_count": 23,
+  "tool_count": 46,
+  "read_count": 18,
+  "write_count": 28,
   "undo_operation": {
     "registered": true,
     "scope": "finance:write",

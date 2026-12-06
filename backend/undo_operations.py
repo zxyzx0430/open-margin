@@ -347,15 +347,13 @@ def _undo_delete(db: sqlite3.Connection, record: dict) -> dict:
                     link.get("linked_by", "user"), link.get("created_at")))
     restored_tags, skipped_tags = [], []
     for name in state.get("tags", []):
-        tag = db.execute("""SELECT id FROM tags
-                            WHERE name=? COLLATE NOCASE AND deleted_at_ms IS NULL""",
-                         (name,)).fetchone()
+        tag = ledger_catalog.find_tag(db, name)
         if tag is None:
             skipped_tags.append(name)
         else:
             db.execute("INSERT OR IGNORE INTO transaction_tags(tx_id,tag_id) VALUES(?,?)",
-                       (tx["id"], tag[0]))
-            restored_tags.append(name)
+                       (tx["id"], tag["id"]))
+            restored_tags.append(tag["name"])
     latest = db.execute("""SELECT revision,action FROM sync_journal
                            WHERE event_id=? ORDER BY revision DESC LIMIT 1""",
                         (event_id,)).fetchone()

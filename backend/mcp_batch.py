@@ -153,7 +153,10 @@ def _stored_response(row, tool: str, fingerprint: str) -> dict:
 
 
 def _store(db, request_id: str, tool: str, fingerprint: str, response: dict,
-           *, operation_id: str) -> None:
+           *, operation_id: str | None = None) -> None:
+    # Tools that are not undoable (tag_transactions) still get a stable batch
+    # identity so the column stays unique and a replay can echo it.
+    operation_id = operation_id or operation_id_for(tool, request_id)
     db.execute("""INSERT INTO mcp_batch_operations
         (request_id,tool,request_fingerprint,response_json,created_at_ms,
          operation_id)

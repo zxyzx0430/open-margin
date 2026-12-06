@@ -842,6 +842,9 @@ def delete_record(tx_id:int,confirm:bool=False) -> dict:
                                      principal=token_identity.get(), state=snapshot)
             links=db.execute("DELETE FROM tx_subscription_links WHERE tx_id=?",(tx_id,)).rowcount
             splits=db.execute("DELETE FROM transaction_splits WHERE transaction_id=?",(tx_id,)).rowcount
+            # A deleted row must stop counting in tag totals; undo re-links the
+            # tag names captured in the snapshot above.
+            db.execute("DELETE FROM transaction_tags WHERE tx_id=?",(tx_id,))
             db.execute("DELETE FROM transactions WHERE id=?",(tx_id,))
             tombstone=latest(db,event_id)
             if tombstone is None or tombstone["action"]!="delete":
