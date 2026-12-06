@@ -199,6 +199,65 @@ class DuplicateReviewGroupTest {
     }
 
     @Test
+    fun bridgeWithoutOrderIdCannotAttachADistinctPaymentToTheGroupRoot() {
+        // A 有订单号；B 没有订单号，1 分钟后并到 A；C 六分钟后带另一个订单号。
+        // C 不能经由 B 挂到 A 上：A 和 C 是两笔已能证明身份不同的支付，合并会
+        // 把 C 那笔钱从统计里静默吞掉。
+        val a = capture(1, t0, "未知商户", orderId = "order-A")
+        val b = capture(
+            2,
+            t0 + 60_000L,
+            "回首页",
+            duplicateOfId = 1L,
+            reviewStatus = CaptureMergePolicy.STATUS_POSSIBLE_DUPLICATE,
+        )
+        val c = capture(0, t0 + 6 * 60_000L, "未知商户", orderId = "order-B")
+
+        assertNull(DuplicateReviewPolicy.findReviewAnchor(listOf(a, b), c))
+    }
+
+    @Test
+    fun knownOrderInsideTheGroupAlsoBlocksADistinctPayment() {
+        // 组根没有订单号，但组内成员有；新记录带另一个订单号时同样不能进组，
+        // 否则逐条合并会把两个订单号并成一条。
+        val root = capture(1, t0, "未知商户")
+        val member = capture(
+            2,
+            t0 + 60_000L,
+            "回首页",
+            orderId = "order-A",
+            duplicateOfId = 1L,
+            reviewStatus = CaptureMergePolicy.STATUS_POSSIBLE_DUPLICATE,
+        )
+        val incoming = capture(0, t0 + 6 * 60_000L, "未知商户", orderId = "order-B")
+
+        assertNull(DuplicateReviewPolicy.findReviewAnchor(listOf(root, member), incoming))
+    }
+
+    @Test
+    fun theSameOrderIdCanStillJoinAcrossTheWideWindow() {
+        val earlier = capture(1, t0, "未知商户", orderId = "order-A")
+        val later = capture(0, t0 + 6 * 60_000L, "回首页", orderId = "order-A")
+
+        assertEquals(
+            1L,
+            DuplicateReviewPolicy.findReviewAnchor(listOf(earlier), later)?.id,
+        )
+    }
+
+    @Test
+    fun captureWithoutOrderIdCanStillJoinAGroupWithOneKnownOrder() {
+        // 只有一侧有订单号不构成冲突：新记录可能就是那笔支付，仍交用户确认。
+        val earlier = capture(1, t0, "未知商户", orderId = "order-A")
+        val later = capture(0, t0 + 6 * 60_000L, "回首页")
+
+        assertEquals(
+            1L,
+            DuplicateReviewPolicy.findReviewAnchor(listOf(earlier), later)?.id,
+        )
+    }
+
+    @Test
     fun rowsAlreadyMergedAwayAreNotUsedAsGroupRoots() {
         val mergedAway = capture(
             1,

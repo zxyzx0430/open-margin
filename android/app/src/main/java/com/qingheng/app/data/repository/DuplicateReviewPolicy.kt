@@ -62,6 +62,11 @@ object DuplicateReviewPolicy {
      * 消费链无限延长。返回的组根必须仍可接收合并（未删除、未排除、非转账退款），
      * 并且能沿着 `duplicateOfId` 链在本次取得的快照里找到——找不到就不猜。
      *
+     * 订单号冲突按**整组**检查，而不是只比对中转行：一条没有订单号的记录可以把
+     * 新记录接到组根上，但组根（或组内任何一条）如果已经写明了另一个订单号，
+     * 这就是两笔能证明不同的支付，不能进同一个复核组。新记录没有订单号时，
+     * 组内已有两个不同的同平台订单号同样拒绝——这个组本身已经不该再接收新记录。
+     *
      * 返回值只会被写成 `duplicateOfId`，不会抑制写入，也不允许自动合并；账本仍然
      * 保留新行，等用户在复核页确认。
      */
@@ -70,19 +75,54 @@ object DuplicateReviewPolicy {
         candidate: TransactionEntity,
     ): TransactionEntity? {
         val byId = existing.associateBy { it.id }
-        val roots = existing.asSequence()
-            .filter { it.id > 0L && it.id != candidate.id }
-            .filter { it.amountCents == candidate.amountCents }
-            .filter { it.type == candidate.type }
-            .filter { it.currency.equals(candidate.currency, ignoreCase = true) }
-            .filter { CaptureMergePolicy.canReceiveMerge(it) }
-            .filter { row -> canJoinReviewGroup(row, candidate) }
-            .mapNotNull { row -> rootOf(row, byId) }
-            .filter { it.id != candidate.id }
+        val groups = LinkedHashMap<Long, ReviewGroup>()
+        for (row in existing) {
+            if (row.id <= 0L || row.id == candidate.id) continue
+            if (row.amountCents != candidate.amountCents) continue
+            if (row.type != candidate.type) continue
+            if (!row.currency.equals(candidate.currency, ignoreCase = true)) continue
+            val root = rootOf(row, byId) ?: continue
+            if (root.id == candidate.id) continue
             // 组的跨度按「组根到新记录」计算，而不是按相邻两条计算。
-            .filter { root -> abs(root.timestamp - candidate.timestamp) <= GROUP_WINDOW_MS }
-            .toList()
-        return roots.minWithOrNull(compareBy({ it.timestamp }, { it.id }))
+            if (abs(root.timestamp - candidate.timestamp) > GROUP_WINDOW_MS) continue
+            val group = groups.getOrPut(root.id) { ReviewGroup(root) }
+            group.members += row
+            if (CaptureMergePolicy.canReceiveMerge(row) && canJoinReviewGroup(row, candidate)) {
+                group.reachable = true
+            }
+        }
+        return groups.values.asSequence()
+            .filter { it.reachable }
+            .filterNot { hasOrderIdConflict(it.members, candidate) }
+            .map { it.root }
+            .minWithOrNull(compareBy({ it.timestamp }, { it.id }))
+    }
+
+    /** 解析到同一个组根的记录集合；[reachable] 表示其中至少一条能与新记录归组。 */
+    private class ReviewGroup(val root: TransactionEntity) {
+        val members = mutableListOf(root)
+        var reachable = false
+    }
+
+    /**
+     * 组内订单号一致性。`canJoinReviewGroup` 只比较「某一条已有记录 vs 新记录」，
+     * 发现不了「中转行没有订单号、组根却有另一个订单号」的组合，因此冲突检查
+     * 必须放在解析出组根之后、对整组做。
+     */
+    private fun hasOrderIdConflict(
+        members: List<TransactionEntity>,
+        candidate: TransactionEntity,
+    ): Boolean {
+        if (members.any { samePlatformDistinctOrders(it, candidate) }) return true
+        if (!candidate.sourceTransactionId.isNullOrBlank()) return false
+        val distinctOrders = members.asSequence()
+            .filter { it.source == candidate.source }
+            .mapNotNull { it.sourceTransactionId?.trim()?.takeIf(String::isNotEmpty) }
+            .map { it.lowercase() }
+            .distinct()
+            .take(2)
+            .count()
+        return distinctOrders > 1
     }
 
     private fun canJoinReviewGroup(existing: TransactionEntity, candidate: TransactionEntity): Boolean {
