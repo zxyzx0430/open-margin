@@ -53,6 +53,7 @@ import com.qingheng.app.ui.components.QingChromeSurface
 import com.qingheng.app.ui.theme.qingColors
 
 import androidx.compose.runtime.CompositionLocalProvider
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionEntity
 
 import androidx.activity.compose.BackHandler
@@ -691,7 +692,11 @@ fun RootNavigation(
                     onToggleExclude = { current ->
                         transactionViewModel.setReviewStatus(
                             current,
-                            if (current.remoteReviewStatus == "excluded") "unverified" else "excluded",
+                            if (current.remoteReviewStatus == ReviewStatus.EXCLUDED) {
+                                ReviewStatus.UNVERIFIED
+                            } else {
+                                ReviewStatus.EXCLUDED
+                            },
                         )
                     },
                     onSaveMerchantRule = { merchant, category ->

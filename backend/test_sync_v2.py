@@ -132,11 +132,37 @@ class SyncV2Tests(unittest.TestCase):
         self.assertEqual(second["status"],"applied")
         self.assertEqual(self.pull(first["revision"])["items"][-1]["record"]["review_status"],
                          "unverified")
-        # A free-floating refund flag without a verified server refund link is invalid.
-        invalid=self.client.post(self.path+"/push",headers=self.headers,json={"operations":[{
-            "mutation_id":"review-invalid-refund-003","event_id":self.event["event_id"],
-            "base_revision":second["revision"],"action":"upsert",
-            "record":{**self.event,"review_status":"refund"}
+        # A captured refund is a first-class phone decision: it must be stored
+        # as 'refund', not rejected, dropped or rewritten to 'excluded'.
+        refund=self.push("review-refund-003",revision=second["revision"],
+                         event={**self.event,"review_status":"refund"})
+        self.assertEqual(refund["status"],"applied")
+        with core.db_connection() as db:
+            self.assertEqual(db.execute("SELECT review_status FROM transactions").fetchone()[0],
+                             "refund")
+        pulled=self.pull(second["revision"])["items"][-1]
+        self.assertEqual(pulled["record"]["review_status"],"refund")
+
+    def test_every_shared_review_status_round_trips_and_unknown_is_rejected(self):
+        from review_status import ALL
+        statuses=sorted(ALL)
+        for index,status in enumerate(statuses):
+            event={**self.event,"event_id":f"android:fake-device:{300+index}",
+                   "review_status":status}
+            result=self.push(f"review-vocabulary-{index:03d}",event=event)
+            self.assertEqual(result["status"],"applied",status)
+        pulled={
+            item["event_id"]:item["record"]["review_status"]
+            for item in self.pull()["items"]
+        }
+        for index,status in enumerate(statuses):
+            self.assertEqual(pulled[f"android:fake-device:{300+index}"],status)
+        # Unknown values must fail visibly instead of being mapped to another state.
+        invalid=self.client.post(f"{self.path}/push",headers=self.headers,json={"operations":[{
+            "mutation_id":"review-unknown-001","event_id":"android:fake-device:399",
+            "base_revision":0,"action":"upsert",
+            "record":{**{k:v for k,v in self.event.items() if k!="event_id"},
+                      "review_status":"future_status"},
         }]})
         self.assertEqual(invalid.status_code,422)
 

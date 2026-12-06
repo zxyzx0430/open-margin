@@ -1,5 +1,6 @@
 package com.qingheng.app.ui.screen.capture
 
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
@@ -216,9 +217,9 @@ object CaptureReviewMapping {
             merchantIconKey = MerchantIconCatalog.forMerchant(name)?.key,
             account = candidate.transactionAccount,
             remoteReviewStatus = when {
-                refund -> "refund"
-                transferLike -> "transfer"
-                else -> "unverified"
+                refund -> ReviewStatus.REFUND
+                transferLike -> ReviewStatus.TRANSFER
+                else -> ReviewStatus.UNVERIFIED
             },
             sourceTransactionId = candidate.orderId,
             captureConfidence = candidate.confidence,

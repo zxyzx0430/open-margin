@@ -1,5 +1,6 @@
 package com.qingheng.app.sync
 
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionEntity
 
 /** The exact fields the server accepts for a legacy v1 upload. */
@@ -12,6 +13,11 @@ data class UploadEventFields(
     val source: String,
     val category: String,
     val merchant: String,
+    /**
+     * Omitted for the default value so an old server keeps its own
+     * possible-duplicate detection; every explicit decision is sent verbatim.
+     */
+    val reviewStatus: String?,
     val eventTimeNeedsConfirmation: Boolean,
 )
 
@@ -28,16 +34,13 @@ data class SyncRecordFields(
     val source: String,
     val category: String,
     val merchant: String,
-    val reviewStatus: String?,
+    val reviewStatus: String,
     val eventTimeNeedsConfirmation: Boolean,
 )
 
 object UploadPayload {
     val SOURCES = setOf("WECHAT", "ALIPAY", "BANK_SMS", "MANUAL", "OTHER")
     val DIRECTIONS = setOf("EXPENSE", "INCOME")
-    val REVIEW_STATUSES = setOf(
-        "unverified", "confirmed", "excluded", "transfer", "possible_duplicate",
-    )
 
     fun isUploadable(entity: TransactionEntity): Boolean =
         entity.amountCents > 0L &&
@@ -54,6 +57,11 @@ object UploadPayload {
             source = entity.source.uppercase(),
             category = entity.category,
             merchant = entity.merchant.take(140),
+            // Keep the server-side possible-duplicate detection for the default
+            // value, but never drop an explicit refund/transfer/duplicate or an
+            // unknown token on the floor.
+            reviewStatus = entity.remoteReviewStatus
+                .takeIf { it != ReviewStatus.UNVERIFIED },
             eventTimeNeedsConfirmation = entity.eventTimeNeedsConfirmation,
         )
 
@@ -66,10 +74,11 @@ object UploadPayload {
             source = entity.source.uppercase(),
             category = entity.category,
             merchant = entity.merchant.take(140),
-            reviewStatus = when {
-                entity.remoteEventId == null && entity.remoteReviewStatus in setOf("refund", "duplicate") -> "excluded"
-                else -> entity.remoteReviewStatus.takeIf { it in REVIEW_STATUSES }
-            },
+            // Never rewrite or drop the review decision here. Unknown values
+            // are sent verbatim so the server rejects them with a visible sync
+            // error instead of the phone silently turning them into another
+            // state. ReviewStatus is the single vocabulary both sides share.
+            reviewStatus = entity.remoteReviewStatus,
             eventTimeNeedsConfirmation = entity.eventTimeNeedsConfirmation,
         )
 }

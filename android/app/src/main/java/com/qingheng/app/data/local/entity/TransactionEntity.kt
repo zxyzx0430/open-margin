@@ -59,8 +59,10 @@ data class TransactionEntity(
     val syncDeleted: Boolean = false,
     @ColumnInfo(defaultValue = "0")
     val syncModifiedMs: Long = 0,
+    // Single vocabulary: see ReviewStatus. The column default stays
+    // 'unverified' for databases created by older app versions.
     @ColumnInfo(defaultValue = "'unverified'")
-    val remoteReviewStatus: String = "unverified",
+    val remoteReviewStatus: String = ReviewStatus.UNVERIFIED,
     val syncMutationId: String? = null,
 
     // Local-only link to a suspected duplicate. Never uploaded. Cleared when

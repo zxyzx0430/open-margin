@@ -3,6 +3,7 @@ package com.qingheng.app.sync
 import android.content.SharedPreferences
 import androidx.room.withTransaction
 import com.qingheng.app.data.local.BookkeepingDatabase
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.subscription.SubscriptionFxRatesCalculator
@@ -173,7 +174,7 @@ internal class BidirectionalSyncClient(
         val direction=payload.optString("direction","EXPENSE").takeIf{
             it=="EXPENSE" || it=="INCOME"
         } ?: "EXPENSE"
-        val reviewStatus=payload.optString("review_status","unverified")
+        val reviewStatus=payload.optString("review_status",ReviewStatus.UNVERIFIED)
         val eventTimeNeedsConfirmation = EventTimeConfirmationPolicy.mergeRemote(
             if (payload.has("event_time_needs_confirmation") &&
                 !payload.isNull("event_time_needs_confirmation")
@@ -199,7 +200,7 @@ internal class BidirectionalSyncClient(
             remoteReviewStatus=reviewStatus,
             syncMutationId=null,
             // A resolution made on another device clears the local review marker.
-            duplicateOfId=if (reviewStatus in setOf("confirmed","excluded","transfer","refund")) null
+            duplicateOfId=if (reviewStatus in ReviewStatus.CLEARS_LOCAL_DUPLICATE_MARKER) null
                           else row?.duplicateOfId,
             // Order IDs are local import evidence; keep them across server pulls.
             sourceTransactionId=row?.sourceTransactionId,
@@ -313,7 +314,7 @@ internal class BidirectionalSyncClient(
             put("source",record.source)
             put("category",record.category)
             put("merchant",record.merchant)
-            record.reviewStatus?.let { put("review_status",it) }
+            put("review_status",record.reviewStatus)
             put("event_time_needs_confirmation",record.eventTimeNeedsConfirmation)
             // Always send the current set, including an empty one: removing
             // the last tag must be an explicit clear, not an omitted field.

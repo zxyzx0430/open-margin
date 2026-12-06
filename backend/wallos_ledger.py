@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from config import LOCAL_TIMEZONE
+from review_status import ReviewStatusValue
 
 router = APIRouter(prefix="/api/v1/wallos-ledger")
 LOCAL = ZoneInfo(LOCAL_TIMEZONE)
@@ -78,7 +79,7 @@ class NewEntry(BaseModel):
     merchant: str = Field(default="",max_length=140)
 
 class ReviewEntry(BaseModel):
-    status: str
+    status: ReviewStatusValue
     event_id: str | None = Field(default=None, max_length=130)
 
 def check_new(t: NewEntry) -> None:
@@ -331,8 +332,6 @@ def add_manual(t: NewEntry):
 @router.patch("/review/{entry_id}", dependencies=[Depends(require_wallos_token)])
 def review(entry_id:int,t:ReviewEntry):
     import app as core
-    if t.status not in {"confirmed","unverified","excluded","transfer","refund","possible_duplicate"}:
-        raise HTTPException(status_code=422,detail="Invalid review status")
     with core.db_connection() as db:
         db.execute("BEGIN IMMEDIATE")
         if t.event_id is not None:

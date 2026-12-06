@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.qingheng.app.capture.screenshot.ReceiptEvidenceStore
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
@@ -147,7 +148,7 @@ fun TransactionDetailScreen(
         onToggleExclude = { current ->
             transactionViewModel.setReviewStatus(
                 current,
-                if (current.remoteReviewStatus == "excluded") "unverified" else "excluded",
+                if (current.remoteReviewStatus == ReviewStatus.EXCLUDED) ReviewStatus.UNVERIFIED else ReviewStatus.EXCLUDED,
             )
         },
         onSaveMerchantRule = { merchant, category ->
@@ -315,8 +316,8 @@ fun TransactionDetailScreenContent(
                             .weight(1f, fill = false),
                     )
                     DetailActionBar(
-                        showExclude = entry.remoteReviewStatus != "refund",
-                        excluded = entry.remoteReviewStatus == "excluded",
+                        showExclude = entry.remoteReviewStatus != ReviewStatus.REFUND,
+                        excluded = entry.remoteReviewStatus == ReviewStatus.EXCLUDED,
                         onToggleExclude = { onToggleExclude(entry) },
                         onAddRule = { addingRule = true },
                         onEdit = { editing = true },
@@ -338,8 +339,8 @@ fun TransactionDetailScreenContent(
             bottomBar = {
                 if (entry != null) {
                     DetailActionBar(
-                        showExclude = entry.remoteReviewStatus != "refund",
-                        excluded = entry.remoteReviewStatus == "excluded",
+                        showExclude = entry.remoteReviewStatus != ReviewStatus.REFUND,
+                        excluded = entry.remoteReviewStatus == ReviewStatus.EXCLUDED,
                         onToggleExclude = { onToggleExclude(entry) },
                         onAddRule = { addingRule = true },
                         onEdit = { editing = true },
@@ -1207,13 +1208,16 @@ private fun transactionSourceLabel(source: String): String = when (source) {
  * 审核状态 chip；默认状态（unverified / 空）返回 null，界面里不再出现「未核实」。
  */
 private fun transactionReviewChip(transaction: TransactionEntity): Pair<String, StatusTone>? = when {
-    transaction.duplicateOfId != null || transaction.remoteReviewStatus == "possible_duplicate" ->
+    transaction.duplicateOfId != null || transaction.remoteReviewStatus == ReviewStatus.POSSIBLE_DUPLICATE ->
         tr("待确认重复") to StatusTone.WARNING
-    transaction.remoteReviewStatus == "confirmed" -> tr("已确认") to StatusTone.POSITIVE
-    transaction.remoteReviewStatus == "duplicate" -> tr("已确认") to StatusTone.POSITIVE
-    transaction.remoteReviewStatus == "refund" -> tr("退款") to StatusTone.WARNING
-    transaction.remoteReviewStatus == "transfer" -> tr("转账") to StatusTone.NEUTRAL
-    transaction.remoteReviewStatus == "excluded" -> tr("不计入") to StatusTone.NEUTRAL
+    transaction.remoteReviewStatus == ReviewStatus.CONFIRMED -> tr("已确认") to StatusTone.POSITIVE
+    transaction.remoteReviewStatus == ReviewStatus.DUPLICATE -> tr("已确认重复") to StatusTone.NEUTRAL
+    transaction.remoteReviewStatus == ReviewStatus.REFUND -> tr("退款") to StatusTone.WARNING
+    transaction.remoteReviewStatus == ReviewStatus.TRANSFER -> tr("转账") to StatusTone.NEUTRAL
+    transaction.remoteReviewStatus == ReviewStatus.EXCLUDED -> tr("不计入") to StatusTone.NEUTRAL
+    // Unknown values stay visible instead of disappearing or being labelled
+    // as another state; the raw token tells the user something is off.
+    transaction.remoteReviewStatus.isNotBlank() -> transaction.remoteReviewStatus to StatusTone.NEUTRAL
     else -> null
 }
 

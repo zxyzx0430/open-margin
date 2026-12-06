@@ -1,6 +1,7 @@
 package com.qingheng.app.backup
 
 import com.qingheng.app.billimport.LedgerRowMatcher
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
 import com.qingheng.app.data.local.entity.TransactionType
@@ -60,7 +61,7 @@ internal object BackupTransactionRecords {
                 source = source.name,
                 account = record.optionalString("account"),
                 remoteReviewStatus = reviewStatus,
-                syncDirty = reviewStatus != "unverified",
+                syncDirty = reviewStatus != ReviewStatus.UNVERIFIED,
                 sourceTransactionId = record.optionalString("sourceTransactionId"),
                 merchantIconKey = record.optionalString("merchantIconKey"),
                 eventTimeNeedsConfirmation = record.getBoolean("eventTimeNeedsConfirmation"),
@@ -87,5 +88,5 @@ internal object BackupTransactionRecords {
     private fun JSONObject.optionalString(key: String): String? = if (isNull(key)) null else getString(key)
 
     private val currencyCode = Regex("[A-Z]{3}")
-    private val REVIEW_STATUSES = setOf("unverified", "confirmed", "excluded", "transfer", "refund", "possible_duplicate", "duplicate")
+    private val REVIEW_STATUSES = ReviewStatus.STORED
 }

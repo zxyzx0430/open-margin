@@ -1,5 +1,6 @@
 package com.qingheng.app.data.subscription
 
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.SubscriptionCadence
 import com.qingheng.app.data.local.entity.SubscriptionEntity
 import com.qingheng.app.data.local.entity.TransactionEntity
@@ -225,7 +226,7 @@ object SubscriptionProjection {
         if (!subscription.active || subscription.deletedAtMs != null) return false
         if (transaction.syncDeleted || transaction.duplicateOfId != null) return false
         if (transaction.type != "EXPENSE" || transaction.category == "TRANSFER") return false
-        if (transaction.remoteReviewStatus in setOf("excluded", "transfer", "refund", "possible_duplicate")) {
+        if (transaction.remoteReviewStatus in ReviewStatus.NOT_COUNTED_IN_BUDGET) {
             return false
         }
 

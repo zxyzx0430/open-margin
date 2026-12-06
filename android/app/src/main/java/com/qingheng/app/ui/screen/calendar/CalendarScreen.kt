@@ -105,6 +105,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.qingheng.app.data.budget.BudgetMonth
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.SubscriptionEntity
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
@@ -2044,10 +2045,11 @@ private fun CalendarTransactionRow(transaction: TransactionEntity, onClick: () -
         null
     } else {
         when {
-            transaction.remoteReviewStatus == "refund" -> tr("退款") to StatusTone.WARNING
-            transaction.remoteReviewStatus == "possible_duplicate" ||
+            transaction.remoteReviewStatus == ReviewStatus.REFUND -> tr("退款") to StatusTone.WARNING
+            transaction.remoteReviewStatus == ReviewStatus.POSSIBLE_DUPLICATE ||
                 transaction.duplicateOfId != null -> tr("待确认重复") to StatusTone.WARNING
-            transaction.remoteReviewStatus == "transfer" ||
+            transaction.remoteReviewStatus == ReviewStatus.DUPLICATE -> tr("已确认重复") to StatusTone.NEUTRAL
+            transaction.remoteReviewStatus == ReviewStatus.TRANSFER ||
                 (expense && transaction.category == "TRANSFER") -> tr("转账") to StatusTone.NEUTRAL
             else -> tr("不计入") to StatusTone.NEUTRAL
         }

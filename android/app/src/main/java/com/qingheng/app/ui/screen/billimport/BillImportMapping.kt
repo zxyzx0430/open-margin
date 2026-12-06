@@ -8,6 +8,7 @@ import com.qingheng.app.billimport.BillPreviewKind
 import com.qingheng.app.billimport.BillSource
 import com.qingheng.app.billimport.BillStatus
 import com.qingheng.app.billimport.LedgerRowMatcher
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
@@ -386,7 +387,7 @@ object BillImportMapping {
                 timestamp = row.occurredAtMs,
                 currency = row.currency,
                 merchantIconKey = MerchantIconCatalog.forMerchant(row.merchant)?.key,
-                remoteReviewStatus = if (category == TransactionCategory.TRANSFER) "transfer" else "unverified",
+                remoteReviewStatus = if (category == TransactionCategory.TRANSFER) ReviewStatus.TRANSFER else ReviewStatus.UNVERIFIED,
                 sourceTransactionId = row.orderId?.trim()?.takeIf { it.isNotEmpty() },
             )
         }
@@ -459,10 +460,10 @@ object BillImportMapping {
             currency = row.currency,
             merchantIconKey = MerchantIconCatalog.forMerchant(row.merchant)?.key,
             remoteReviewStatus = when {
-                refund -> "refund"
-                redPacketIncome -> "unverified"
-                transfer -> "transfer"
-                else -> "unverified"
+                refund -> ReviewStatus.REFUND
+                redPacketIncome -> ReviewStatus.UNVERIFIED
+                transfer -> ReviewStatus.TRANSFER
+                else -> ReviewStatus.UNVERIFIED
             },
             sourceTransactionId = row.orderId?.trim()?.takeIf { it.isNotEmpty() },
         )

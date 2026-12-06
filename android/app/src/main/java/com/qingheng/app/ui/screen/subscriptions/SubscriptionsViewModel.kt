@@ -3,6 +3,7 @@ package com.qingheng.app.ui.screen.subscriptions
 import com.qingheng.app.i18n.tr
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.SubscriptionCadence
 import com.qingheng.app.data.local.entity.SubscriptionEntity
 import com.qingheng.app.data.local.entity.TransactionEntity
@@ -219,7 +220,7 @@ class SubscriptionsViewModel @Inject constructor(
 
 private const val ONE_YEAR_MS = 365L * 86_400_000L
 private const val ONE_WEEK_MS = 7L * 86_400_000L
-private val EXCLUDED_REVIEW_STATUSES = setOf("excluded", "transfer", "refund", "possible_duplicate")
+private val EXCLUDED_REVIEW_STATUSES = ReviewStatus.NOT_COUNTED_IN_BUDGET
 
 fun computeSubscriptionHistoryStats(
     subscription: SubscriptionEntity,
