@@ -16,7 +16,7 @@
   - [CaptureReviewMapping.kt](../android/app/src/main/java/com/bookkeeping/app/ui/screen/capture/CaptureReviewMapping.kt)
   - [MerchantIconCatalog.kt](../android/app/src/main/java/com/bookkeeping/app/data/merchant/MerchantIconCatalog.kt)
   - [TransactionEntity.kt](../android/app/src/main/java/com/bookkeeping/app/data/local/entity/TransactionEntity.kt)
-- 关联文档：[产品迭代路线图](PRODUCT_ITERATION_ROADMAP.md) · [Android UI 重构与微信账单导入](ANDROID_UI_REFRESH_AND_WECHAT_IMPORT_PLAN.md)
+- 关联文档：[产品 PRD（唯一活文档，含迭代主线）](PRD.md) · [Android UI 重构与微信账单导入](ANDROID_UI_REFRESH_AND_WECHAT_IMPORT_PLAN.md)
 
 ## 0. 结论先行
 
