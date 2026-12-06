@@ -218,7 +218,7 @@ class ScreenshotImportActivity : ComponentActivity() {
                         },
                         onBack = { selectedTransactionId.value = null },
                         onDeleted = { selectedTransactionId.value = null },
-                        onSave = { current, fields, onResult ->
+                        onSave = { current, fields, _, onResult ->
                             saveEditedTransaction(current, fields, onResult)
                         },
                         onToggleExclude = { current -> toggleExcludeTransaction(current) },
@@ -572,12 +572,14 @@ class ScreenshotImportActivity : ComponentActivity() {
     private suspend fun finalizeSavedCandidate(
         candidate: CaptureCandidate,
         merchant: String,
-        category: TransactionCategory,
+        categoryKey: String,
     ) {
         store.mark(candidate, CaptureCandidate.STATUS_APPROVED)
-        if (merchant.isNotBlank()) {
+        // 自定义分类没有对应的枚举值，只有内置分类才参与商户学习。
+        val learnedCategory = runCatching { TransactionCategory.valueOf(categoryKey) }.getOrNull()
+        if (merchant.isNotBlank() && learnedCategory != null) {
             try {
-                settings.recordCategoryLearning(merchant, category)
+                settings.recordCategoryLearning(merchant, learnedCategory)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -810,7 +812,7 @@ private fun ScreenshotImportScreen(
     onClose: () -> Unit,
     onPickImages: () -> Unit,
     onOpenTransaction: (Long) -> Unit,
-    onConfirm: (CaptureCandidate, String, TransactionCategory, String?) -> Unit,
+    onConfirm: (CaptureCandidate, String, String, String?) -> Unit,
     onIgnore: (CaptureCandidate) -> Unit,
 ) {
     val drafts = remember { mutableStateMapOf<String, ImportDraft>() }
