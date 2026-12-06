@@ -335,10 +335,13 @@ class TagRepositoryTest {
         repo.renameTag(tag.id, "差旅")
 
         // `出差` is the immutable key, so the alias resolves to the renamed
-        // row instead of inserting a colliding duplicate.
+        // row instead of inserting a colliding duplicate. setTags returns the
+        // names the caller asked for; the stored link points at the row whose
+        // current display name is `差旅`.
         val stored = repo.setTags(transactionId = 7L, rawNames = listOf("出差"))
 
-        assertEquals(listOf("差旅"), stored)
+        assertEquals(listOf("出差"), stored)
+        assertEquals(listOf("差旅"), dao.tagsFor(7L).map { it.name })
         assertEquals(setOf(7L to tag.id), dao.links)
         assertEquals(1, dao.tags.size)
     }
@@ -414,7 +417,8 @@ class TagRepositoryTest {
             ),
         )
 
-        assertEquals(listOf("工作", "咖啡"), names.sorted())
+        // Resolved in ref order: the existing row first, then the implicit one.
+        assertEquals(listOf("咖啡", "工作"), names)
         assertTrue(dao.links.contains(7L to tag.id))
         assertEquals("the key finds the same row; the catalog owns renames", "咖啡", dao.tags.getValue(tag.id).name)
         val implicit = dao.tags.values.first { it.name == "工作" }

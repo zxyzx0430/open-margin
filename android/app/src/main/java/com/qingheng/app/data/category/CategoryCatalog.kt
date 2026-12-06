@@ -34,9 +34,9 @@ data class CategoryDefinition(
     val pending: CategoryPendingChange? = null,
     /**
      * A catalog row this device learned from the server but does not know as a
-     * built-in/enum (for example a newer server's `SUBSCRIPTION`). It is
-     * usable for bookkeeping but must not be renamed or deleted from the
-     * category manager.
+     * built-in/enum (for example a built-in a newer server adds). It is usable
+     * for bookkeeping but must not be renamed or deleted from the category
+     * manager.
      */
     val isPlaceholder: Boolean = false,
     /** Where a confirmed tombstone's transactions were reassigned. */
@@ -903,9 +903,9 @@ class CategoryCatalogStore(
 
                 val index = custom.indexOfFirst { it.id == key }
                 if (row.builtin) {
-                    // A built-in this build does not know (SUBSCRIPTION on a
-                    // newer server). Keep it as a read-only placeholder; never
-                    // let the manager rename it into a custom category.
+                    // A built-in this build does not know (a newer server may
+                    // add one). Keep it as a read-only placeholder; never let
+                    // the manager rename it into a custom category.
                     if (index < 0) {
                         if (row.deletedAtMs == null) {
                             custom += placeholderFromRow(row, builtin = true)
@@ -1836,8 +1836,7 @@ class CategoryCatalogStore(
         /**
          * Plan §7.4: only exact, proven built-in display labels are
          * normalized, and only when no active custom category already owns
-         * that name. SUBSCRIPTION is intentionally absent until the enum
-         * exists on Android (phase 4).
+         * that name. SUBSCRIPTION is a built-in key on both sides (16 total).
          */
         val BUILTIN_LABEL_TARGETS: Map<String, String> = mapOf(
             "餐饮" to "FOOD",
@@ -1850,6 +1849,7 @@ class CategoryCatalogStore(
             "医疗" to "HEALTH",
             "教育" to "EDUCATION",
             "学习" to "EDUCATION",
+            "会员订阅" to "SUBSCRIPTION",
             "工资" to "SALARY",
             "奖金" to "BONUS",
             "理财" to "INVESTMENT",

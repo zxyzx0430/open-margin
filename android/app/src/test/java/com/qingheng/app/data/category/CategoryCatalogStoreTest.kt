@@ -303,6 +303,8 @@ class CategoryCatalogStoreTest {
 
     @Test
     fun unknownServerBuiltinStaysAReadOnlyPlaceholder() {
+        // SUBSCRIPTION is a known built-in on both sides now (16 keys); use a
+        // key only a future server would know.
         val store = Fixture().store
         store.applyCatalogSnapshot(
             CategoryCatalogSnapshot(
@@ -310,18 +312,18 @@ class CategoryCatalogStoreTest {
                 headRevision = 2,
                 rows = listOf(
                     CategoryCatalogRow(
-                        key = "SUBSCRIPTION",
-                        name = "订阅",
+                        key = "FUTURE_BUILTIN",
+                        name = "未来分类",
                         builtin = true,
                         revision = 2,
                     ),
                 ),
             ),
         )
-        val placeholder = store.find("SUBSCRIPTION")!!
+        val placeholder = store.find("FUTURE_BUILTIN")!!
         assertTrue(placeholder.isPlaceholder)
-        assertTrue(store.updateCustomCategory("SUBSCRIPTION", "改名", "more", 1L).isFailure)
-        assertTrue(store.deleteCategory("SUBSCRIPTION").isFailure)
+        assertTrue(store.updateCustomCategory("FUTURE_BUILTIN", "改名", "more", 1L).isFailure)
+        assertTrue(store.deleteCategory("FUTURE_BUILTIN").isFailure)
     }
 
     @Test
@@ -350,11 +352,11 @@ class CategoryCatalogStoreTest {
         val store = fixture.store
 
         val plan = store.planReconcile(
-            transactionCategories = listOf("宠物", "餐饮", "咖啡"),
+            transactionCategories = listOf("宠物", "餐饮", "会员订阅", "咖啡"),
             version = 1,
         )
-        assertEquals(mapOf("餐饮" to "FOOD"), plan.renames)
-        assertEquals(1, plan.normalized)
+        assertEquals(mapOf("餐饮" to "FOOD", "会员订阅" to "SUBSCRIPTION"), plan.renames)
+        assertEquals(2, plan.normalized)
         assertEquals(2, plan.adopted)
         assertTrue(store.commitReconcile(plan, reportJson = """{"version":1}"""))
         assertNotNull(store.find("宠物"))
@@ -362,6 +364,10 @@ class CategoryCatalogStoreTest {
         assertTrue(
             "the builtin label is rewritten in Room, not adopted as a custom category",
             store.activeCategories().none { it.id == "餐饮" },
+        )
+        assertTrue(
+            "the SUBSCRIPTION label is a built-in key, not a custom category",
+            store.activeCategories().none { it.id == "会员订阅" },
         )
         assertEquals(1, store.meta().reconcilerVersion)
         assertEquals("""{"version":1}""", store.meta().lastReportJson)
