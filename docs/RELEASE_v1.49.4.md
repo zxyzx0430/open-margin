@@ -230,12 +230,13 @@ BT="${ANDROID_HOME}/build-tools/35.0.0"
 ```bash
 TAG=v1.49.4
 REPO=zxyzx0430/open-margin
+RELEASE_DIR=/root/open-margin-release
 APK_NAME="open-margin-1.49.4-$(git rev-parse --short=8 "${TAG}^{commit}").apk"
-test -f "${APK_NAME}" || { echo "missing ${APK_NAME}"; exit 1; }
+test -f "${RELEASE_DIR}/${APK_NAME}" || { echo "missing ${RELEASE_DIR}/${APK_NAME}"; exit 1; }
 
 # 1) 上传已签名 APK 到 tag 的 draft release（CI 已创建，含 5 个安装器资产）
-sha256sum "${APK_NAME}"
-gh release upload "${TAG}" "${APK_NAME}" --clobber
+sha256sum "${RELEASE_DIR}/${APK_NAME}"
+gh release upload "${TAG}" "${RELEASE_DIR}/${APK_NAME}" --clobber
 
 gh release view "${TAG}" --json isDraft,isPrerelease,assets \
   --jq '{isDraft, isPrerelease, assets: [.assets[] | {name, size, digest}]}'
