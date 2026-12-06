@@ -138,8 +138,7 @@ internal object CatalogSyncProtocol {
             blockedBy = blockedBy,
             reassignedTransactions = result.optJSONObject("reassigned")
                 ?.optInt("transactions", 0)
-                ?.coerceAtLeast(0)
-                ?: 0,
+                ?.coerceAtLeast(0) ?: 0,
         )
     }
 
