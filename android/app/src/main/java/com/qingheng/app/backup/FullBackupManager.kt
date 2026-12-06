@@ -16,6 +16,9 @@ import com.qingheng.app.data.local.entity.SubscriptionEntity
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.merchant.MerchantRules
+import com.qingheng.app.data.tag.TagBackupEntry
+import com.qingheng.app.data.tag.TagRestoreResult
+import com.qingheng.app.data.tag.TransactionTagBackupEntry
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -69,6 +72,16 @@ class FullBackupManager(
             .sortedBy { it.month }
         val merchantRules = storage.readMerchantRules()
         val settings = sanitizeExportSettings(storage.readNonSensitiveSettings())
+
+        // Tags travel beside the transaction records. Only links whose archive
+        // ends up in this backup are written, so a tombstoned ledger row or a
+        // deleted tag cannot leak a dangling association.
+        val exportedTransactionIds = transactions.mapTo(HashSet()) { it.id }
+        val tags = storage.readTags().filter { it.id > 0L && it.name.isNotBlank() }
+        val exportedTagIds = tags.mapTo(HashSet()) { it.id }
+        val transactionTags = storage.readTransactionTags().filter {
+            it.transactionId in exportedTransactionIds && it.tagId in exportedTagIds
+        }
 
         val txCsvBytes = BillExport.csvBytes(
             records = transactions.map { tx ->
@@ -126,6 +139,9 @@ class FullBackupManager(
             put(ENTRY_BUDGETS, budgetsBytes)
             put(ENTRY_MERCHANT_RULES, merchantRulesBytes)
             put(ENTRY_SETTINGS, settingsBytes)
+            if (tags.isNotEmpty()) {
+                put(ENTRY_TAGS, BackupTagRecords.encode(tags, transactionTags))
+            }
             CategoryCatalog.peek()?.exportJson()?.let { json ->
                 put(ENTRY_CATEGORIES, json.toByteArray(Charsets.UTF_8))
             }
@@ -144,6 +160,8 @@ class FullBackupManager(
             merchantRuleCount = merchantRules.rules.size,
             settingsCount = settings.size,
             evidenceCount = evidenceEntries.size,
+            tagCount = tags.size,
+            transactionTagCount = transactionTags.size,
             checksums = checksums,
             evidenceLinks = evidenceLinks,
         )
@@ -209,6 +227,7 @@ class FullBackupManager(
         val merchantRules = archive.entries[ENTRY_MERCHANT_RULES]?.let(::parseMerchantRules)
             ?: MerchantRulesBackup()
         val settings = archive.entries[ENTRY_SETTINGS]?.let(::parseSettings).orEmpty()
+        val (tags, transactionTags) = readTagRecords(archive)
 
         val evidenceDir = storage.evidenceTargetDir()
         var newEvidence = 0
@@ -233,6 +252,8 @@ class FullBackupManager(
             settingsCount = settings.size,
             evidenceFileCount = archive.evidenceEntries.size,
             newEvidenceFileCount = newEvidence,
+            tagCount = tags.size,
+            transactionTagCount = transactionTags.size,
             rejectedUnsafeEntries = archive.rejectedUnsafeEntries,
             warnings = warnings,
         )
@@ -272,24 +293,41 @@ class FullBackupManager(
 
         var insertedTx = 0
         var skippedDupTx = 0
+        // Archive transaction id -> local row id. Links are stored by id, so
+        // this map keeps them attached when an id was already taken locally.
+        val restoredTransactionIds = mutableMapOf<Long, Long>()
         if (options.restoreTransactions) {
             val csvBytes = archive.entries[ENTRY_TRANSACTIONS]
             if (records != null) {
                 val matches = BackupTransactionRecords.match(records, storage.readTransactions())
                 val inserts = mutableListOf<TransactionEntity>()
+                val backupIds = mutableListOf<Long>()
                 val evidenceUpdates = mutableListOf<TransactionEntity>()
                 for ((restored, existing) in matches) {
                     val evidence = restored.evidenceImageName?.takeIf { it in availableEvidenceNames }
                     if (existing == null) {
                         inserts += restored.copy(evidenceImageName = evidence)
+                        backupIds += restored.id
                     } else {
                         skippedDupTx++
+                        if (restored.id > 0L && existing.id > 0L) {
+                            restoredTransactionIds[restored.id] = existing.id
+                        }
                         if (evidence != null && existing.evidenceImageName.isNullOrBlank()) {
                             evidenceUpdates += existing.copy(evidenceImageName = evidence)
                         }
                     }
                 }
-                if (inserts.isNotEmpty()) insertedTx = storage.insertTransactions(inserts)
+                if (inserts.isNotEmpty()) {
+                    val insertedIds = storage.insertTransactions(inserts)
+                    insertedTx = insertedIds.size
+                    backupIds.forEachIndexed { index, backupId ->
+                        val localId = insertedIds.getOrNull(index) ?: return@forEachIndexed
+                        if (backupId > 0L && localId > 0L) {
+                            restoredTransactionIds[backupId] = localId
+                        }
+                    }
+                }
                 if (evidenceUpdates.isNotEmpty()) storage.updateTransactions(evidenceUpdates)
             } else if (csvBytes != null) {
                 val existingTransactions = storage.readTransactions()
@@ -341,12 +379,23 @@ class FullBackupManager(
                     }
 
                     if (toInsert.isNotEmpty()) {
-                        insertedTx = storage.insertTransactions(toInsert)
+                        insertedTx = storage.insertTransactions(toInsert).size
                     }
                     if (toUpdateEvidence.isNotEmpty()) {
                         storage.updateTransactions(toUpdateEvidence.distinctBy { it.id })
                     }
                 }
+            }
+        }
+
+        // Tags are restored only together with the ledger rows they belong to.
+        // An archive written before tags existed carries no entry, so this is
+        // a no-op and the local catalog is left untouched.
+        var tagResult = TagRestoreResult()
+        if (options.restoreTransactions) {
+            val (tags, transactionTags) = readTagRecords(archive)
+            if (tags.isNotEmpty() || transactionTags.isNotEmpty()) {
+                tagResult = storage.restoreTags(tags, transactionTags, restoredTransactionIds)
             }
         }
 
@@ -448,6 +497,9 @@ class FullBackupManager(
             skippedSettingsCount = skippedSettings,
             restoredEvidenceCount = restoredEvidence,
             skippedEvidenceCount = skippedEvidence,
+            restoredTags = tagResult.restoredTags,
+            restoredTagLinks = tagResult.restoredLinks,
+            skippedTagLinks = tagResult.skippedLinks,
             rejectedUnsafeEntries = archive.rejectedUnsafeEntries,
         )
     }
@@ -478,6 +530,18 @@ class FullBackupManager(
         require(ENTRY_TRANSACTION_RECORDS in manifest.checksums) { "备份缺少交易文件校验值" }
         val bytes = requireNotNull(archive.entries[ENTRY_TRANSACTION_RECORDS]) { "备份缺少交易文件" }
         return BackupTransactionRecords.decode(bytes, manifest.transactionCount)
+    }
+
+    /**
+     * Reads the optional tag payload. A missing entry is the old-backup case
+     * and must stay a no-op rather than an error.
+     */
+    private fun readTagRecords(
+        archive: ZipArchiveContents,
+    ): Pair<List<TagBackupEntry>, List<TransactionTagBackupEntry>> {
+        val bytes = archive.entries[ENTRY_TAGS]
+            ?: return emptyList<TagBackupEntry>() to emptyList<TransactionTagBackupEntry>()
+        return BackupTagRecords.decode(bytes)
     }
 
     private fun isEmptyHeaderOnlyPreview(preview: BillImportPreview): Boolean =
@@ -618,6 +682,8 @@ class FullBackupManager(
             merchantRuleCount = countsJson.optInt("merchantRules", 0),
             settingsCount = countsJson.optInt("settings", 0),
             evidenceCount = countsJson.optInt("evidence", 0),
+            tagCount = countsJson.optInt("tags", 0),
+            transactionTagCount = countsJson.optInt("transactionTags", 0),
             checksums = checksums,
             evidenceLinks = links,
         )
@@ -641,6 +707,8 @@ class FullBackupManager(
             put("merchantRules", manifest.merchantRuleCount)
             put("settings", manifest.settingsCount)
             put("evidence", manifest.evidenceCount)
+            put("tags", manifest.tagCount)
+            put("transactionTags", manifest.transactionTagCount)
         }
         val checksums = JSONObject().apply {
             manifest.checksums.forEach { (k, v) -> put(k, v) }
@@ -888,6 +956,7 @@ class FullBackupManager(
         const val ENTRY_MERCHANT_RULES = "merchant_rules.json"
         const val ENTRY_SETTINGS = "settings.json"
         const val ENTRY_CATEGORIES = "categories.json"
+        const val ENTRY_TAGS = "tags.json"
         const val EVIDENCE_DIR_PREFIX = "evidence/"
 
         const val SETTING_LANGUAGE = "language"

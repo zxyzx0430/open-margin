@@ -14,6 +14,7 @@ internal object BackupTransactionRecords {
             val evidence = FullBackupManager.sanitizeEvidenceFileName(record.evidenceImageName)
                 ?.takeIf(hasEvidence)
             array.put(JSONObject().apply {
+                put("id", record.id)
                 put("timestampMs", record.timestamp)
                 put("amountCents", record.amountCents)
                 put("currency", record.currency)
@@ -45,6 +46,10 @@ internal object BackupTransactionRecords {
             val reviewStatus = record.getString("reviewStatus")
             require(reviewStatus in REVIEW_STATUSES) { "备份交易的核对状态无效" }
             TransactionEntity(
+                // Backups written before tags existed have no id; 0 means
+                // "insert with a fresh id". A tag link can only reference a
+                // non-zero id, so old archives keep restoring exactly as before.
+                id = record.optLong("id", 0L),
                 timestamp = record.getLong("timestampMs"),
                 amountCents = record.getLong("amountCents"),
                 currency = currency,

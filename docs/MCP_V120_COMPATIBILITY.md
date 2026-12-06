@@ -191,7 +191,7 @@
 - 写库前完成全部校验：zip 路径/大小、manifest 格式、每个库 SHA-256、SQLite `integrity_check`、`transactions` 必需列、目标库表集合；任一不满足直接拒绝。
 - 校验通过后先在 `FINANCE_BACKUP_DIR` 写一份 `pre-restore-*.zip` 安全备份，再在**单个 `BEGIN IMMEDIATE` 事务**里逐表删除/回灌；触发器临时移除后原样恢复，`foreign_key_check` 失败即 `ROLLBACK`。任何失败都回到操作前状态，不会出现半恢复。`FINANCE_BACKUP_DIR` 未设置时默认是账本同目录下的 `backups/`（Docker 为 `/data/finance/backups`），因此 finance-api 容器无需额外挂载即可写安全备份。
 - 只恢复 Finance 账本；归档里的 Wallos / OAuth 库只校验、不落盘。恢复后写入 `restore_requires_new_sync_id` 标记，**重启后端**后轮换同步身份，客户端需要重新同步。
-- 恢复不是“合并”：归档中存在的表会被整体替换；归档中不存在的表保持原样。
+- 恢复不是“合并”：归档中存在的表会被整体替换；归档中不存在的表保持原样。标签表 `tags` / `transaction_tags` 随 `transactions.sqlite3` 一起备份与恢复（逐 id 原样回灌）；恢复**旧版无标签表**的归档时，只删除指向已随恢复消失的账目的标签关联（响应里的 `pruned_tag_links` 为删除条数），标签目录和仍有效链接保留，不会因外键检查而拒绝整次恢复。
 
 ### WebDAV 备份 `webdav_list_backups` / `webdav_upload_backup` / `webdav_download_backup`（2026-12）
 

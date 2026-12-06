@@ -12,6 +12,9 @@ import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryCatalogStore
 import com.qingheng.app.data.local.entity.SubscriptionEntity
 import com.qingheng.app.data.local.entity.TransactionEntity
+import com.qingheng.app.data.tag.TagBackupEntry
+import com.qingheng.app.data.tag.TagRestoreResult
+import com.qingheng.app.data.tag.TransactionTagBackupEntry
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -24,10 +27,24 @@ private class LocalStorage(private val evidence: File, initial: List<Transaction
     val rows = initial.toMutableList()
 
     override suspend fun readTransactions() = rows.toList()
-    override suspend fun insertTransactions(inserts: List<TransactionEntity>): Int {
-        rows.addAll(inserts)
-        return inserts.size
-    }
+    override suspend fun insertTransactions(inserts: List<TransactionEntity>): List<Long> =
+        inserts.map { transaction ->
+            val id = if (transaction.id > 0L && rows.none { it.id == transaction.id }) {
+                transaction.id
+            } else {
+                (rows.maxOfOrNull { it.id } ?: 0L) + 1L
+            }
+            rows += transaction.copy(id = id)
+            id
+        }
+
+    override suspend fun readTags() = emptyList<TagBackupEntry>()
+    override suspend fun readTransactionTags() = emptyList<TransactionTagBackupEntry>()
+    override suspend fun restoreTags(
+        tags: List<TagBackupEntry>,
+        links: List<TransactionTagBackupEntry>,
+        transactionIds: Map<Long, Long>,
+    ) = TagRestoreResult()
 
     override suspend fun updateTransactions(updates: List<TransactionEntity>): Int {
         for (update in updates) rows[rows.indexOfFirst { it.id == update.id }] = update

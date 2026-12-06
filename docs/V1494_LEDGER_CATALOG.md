@@ -84,6 +84,9 @@ Android（JVM，CI 执行）：
 | 迁移只含 4 条 additive 语句，无 DROP/DELETE/UPDATE/ALTER/RENAME | 同上 `migration statements are additive...` |
 | v17 注册、`MIGRATION_16_17` 在迁移链中、无 destructive fallback | `DiagnosticMigrationTest.kt` |
 | 标签名归一化/上限/大小写去重 | `TagNamesTest.kt` |
+| JSON 备份包含标签目录与逐笔关联；空库往返恢复后 id、目录、链接逐条一致 | `FullBackupManagerTest.kt::newBackupRoundTripsTagCatalogAndEveryTransactionTag` |
+| 旧版无标签备份照常恢复，且不清空既有标签/链接与其他本地数据 | `FullBackupManagerTest.kt::restoringAnOldBackupWithoutTagsSucceedsAndKeepsExistingTags` |
+| 账目 id 被占用时标签链接跟随新 id，不误挂到冲突行；同名标签复用本地 id | `FullBackupManagerTest.kt::tagLinksFollowRemappedIdsWhenABackupTransactionIdIsAlreadyTaken`、`TagRepositoryTest.kt` 的备份恢复用例 |
 | 可选字段「缺失=保留、空=清空」 | `SyncPayloadPolicyTest.kt` |
 | 两级分类增删改、旧 JSON、导入压平、本地层级编辑入队且同步下发不入队 | `CategoryHierarchyTest.kt` |
 | 可读迁移错误与不删库守卫 | `DatabaseOpenGuardTest.kt` |
@@ -93,6 +96,6 @@ Android（JVM，CI 执行）：
 
 - 本机没有 Android SDK 与 ASR 资产，`testDebugUnitTest` / `assembleDebug` 未在本地执行；Android JVM 测试与编译由 GitHub Actions `android-build.yml` 实际运行，结果以 PR 检查为准。
 - `LedgerCatalogRoomMigrationTest` 是 instrumentation 测试，只在带设备的 emulator workflow 运行；本 PR 的常规 CI 不执行 `connectedAndroidTest`，属于补充证据。
-- JSON 备份/恢复（`FullBackupManager`）尚未包含标签与分类层级；本链范围不含备份，恢复后标签链接不会随 JSON 恢复。整库文件级备份不受影响。
+- JSON 备份/恢复（`FullBackupManager`）已包含标签：归档新增可选 `tags.json`（标签目录 + 账目-标签关联），恢复按 id 关联，原 id 被占用时把链接重映射到新行；旧版无标签备份照常恢复且不清空现有标签。分类层级仍通过 `categories.json` 合并。整库文件级备份（`export_backup` / WebDAV / `deploy/backup.py`）本来就是完整 SQLite 快照，标签表随库一起备份和恢复；无标签表的老归档恢复时会剪掉指向已消失账目的关联，其余标签目录与有效链接保留。
 - MCP 的标签增删/按标签汇总由后续链实现；分类 CRUD 与 `parent_id` 入参已由链 3（`AC-20261206-6`）在 `ledger_catalog.py` + `mcp_service.py` 实现，见 `docs/MCP_V120_COMPATIBILITY.md` 与 `docs/evidence/2026-12-06-chain3-category-merchant-rules/`。
 - `versionName` / `versionCode` 未改动，按分工由出包链统一改为 1.49.4 / 74。

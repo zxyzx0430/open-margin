@@ -1188,7 +1188,9 @@ def restore_backup(archive_base64:str, confirm:bool=False,
                     "backup_created_at": manifest.get("created_at"),
                     "backup_ledger": entry.get("ledger"),
                     "before": result["before"], "after": result["after"],
-                    "tables": result["tables"], "safety_archive": str(safety),
+                    "tables": result["tables"],
+                    "pruned_tag_links": result.get("pruned_tag_links", 0),
+                    "safety_archive": str(safety),
                     "warning": "Restart the backend to rotate the sync identity; "
                                "clients must resync after a restore."}
         if record_error:

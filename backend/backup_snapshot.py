@@ -250,6 +250,9 @@ def restore_finance(live_path: Path, snapshot_bytes: bytes) -> dict:
 
     The snapshot must contain the current ``transactions`` columns. Tables that
     exist in the live database but not in the snapshot are left untouched.
+    The one exception is a pre-tag snapshot: tag links are kept only for rows
+    that still exist afterwards, because a link to a removed row would make
+    the foreign-key check reject an otherwise valid old backup.
     Returns pre/post digests and per-table row counts.
     """
     with tempfile.TemporaryDirectory(prefix="openmargin-restore-") as tmp_name:
@@ -301,6 +304,8 @@ def restore_finance(live_path: Path, snapshot_bytes: bytes) -> dict:
                         counts[name] = db.execute(
                             f'SELECT COUNT(*) FROM main."{_ident(name)}"').fetchone()[0]
                     _restore_sequences(db, backup_tables)
+                    pruned_tag_links = _prune_stale_tag_links(
+                        db, backup_tables, live_tables)
                     for _name, sql in triggers:
                         db.execute(sql)
                     violations = db.execute("PRAGMA main.foreign_key_check").fetchall()
@@ -315,7 +320,28 @@ def restore_finance(live_path: Path, snapshot_bytes: bytes) -> dict:
             finally:
                 db.execute("DETACH DATABASE backup")
                 db.execute("PRAGMA foreign_keys=ON")
-    return {"before": before, "after": after, "tables": counts}
+    return {"before": before, "after": after, "tables": counts,
+            "pruned_tag_links": pruned_tag_links}
+
+
+def _prune_stale_tag_links(db: sqlite3.Connection, backup_tables: list[str],
+                           live_tables: list[str]) -> int:
+    """Drop tag links whose ledger row is gone after restoring a pre-tag backup.
+
+    A snapshot written before tags existed carries no ``transaction_tags``
+    table, so live links are otherwise left untouched (the documented rule for
+    tables absent from a snapshot). Links to transactions the snapshot removed
+    cannot survive: ``foreign_key_check`` would reject the whole restore.
+    Links whose transaction still exists are preserved.
+    """
+    if "transaction_tags" not in live_tables or "transaction_tags" in backup_tables:
+        return 0
+    if "transactions" not in backup_tables:
+        return 0
+    return db.execute(
+        """DELETE FROM main.transaction_tags
+           WHERE tx_id NOT IN (SELECT id FROM main.transactions)"""
+    ).rowcount
 
 
 def _lock_source(path: Path, name: str) -> sqlite3.Connection | None:

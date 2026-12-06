@@ -1,6 +1,7 @@
 package com.qingheng.app.data.tag
 
 import com.qingheng.app.data.local.dao.TagDao
+import com.qingheng.app.data.local.dao.TagLinkIdRow
 import com.qingheng.app.data.local.dao.TagLinkRow
 import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.data.local.entity.TagEntity
@@ -52,7 +53,8 @@ class TagRepositoryTest {
             tags.values.firstOrNull { it.name.equals(name, ignoreCase = true) }
 
         override suspend fun insert(tag: TagEntity): Long {
-            val id = nextId++
+            val id = if (tag.id > 0L && tags[tag.id] == null) tag.id else nextId++
+            nextId = maxOf(nextId, id + 1)
             tags[id] = tag.copy(id = id)
             return id
         }
@@ -85,6 +87,13 @@ class TagRepositoryTest {
                 }
             },
         )
+
+        override suspend fun activeIdLinks(): List<TagLinkIdRow> =
+            links.mapNotNull { (transactionId, tagId) ->
+                tags[tagId]?.takeIf { it.deletedAtMs == null }?.let {
+                    TagLinkIdRow(transactionId = transactionId, tagId = tagId)
+                }
+            }
 
         override suspend fun usageCount(tagId: Long): Int =
             links.count { it.second == tagId }.let { if (it == 0) 0 else it }
@@ -191,5 +200,68 @@ class TagRepositoryTest {
 
         assertEquals(old.id, created.id)
         assertEquals(null, dao.tags.getValue(old.id).deletedAtMs)
+    }
+
+    @Test
+    fun backupRestoreKeepsFreeIdsAndRemapsLinksToTheRestoredRows() = runBlocking {
+        val dao = FakeTagDao()
+        val repo = repository(dao)
+
+        val result = repo.restoreFromBackup(
+            entries = listOf(
+                TagBackupEntry(
+                    id = 5L,
+                    name = "咖啡",
+                    colorArgb = 0xFF123456L,
+                    createdAtMs = 100L,
+                    updatedAtMs = 200L,
+                ),
+                TagBackupEntry(id = 6L, name = "工作", createdAtMs = 300L, updatedAtMs = 400L),
+            ),
+            links = listOf(
+                TransactionTagBackupEntry(transactionId = 11L, tagId = 5L),
+                TransactionTagBackupEntry(transactionId = 11L, tagId = 6L),
+                TransactionTagBackupEntry(transactionId = 12L, tagId = 5L),
+            ),
+            transactionIdMap = mapOf(11L to 101L, 12L to 102L),
+        )
+
+        assertEquals(2, result.restoredTags)
+        assertEquals(3, result.restoredLinks)
+        assertEquals(0, result.skippedLinks)
+        assertEquals(setOf(5L, 6L), dao.tags.keys)
+        assertEquals(0xFF123456L, dao.tags.getValue(5L).colorArgb)
+        assertEquals(100L, dao.tags.getValue(5L).createdAtMs)
+        assertEquals(
+            setOf(101L to 5L, 101L to 6L, 102L to 5L),
+            dao.links,
+        )
+        // Restored links are local edits from the sync layer's point of view:
+        // they must ride the push that the restored transactions already queued.
+        assertEquals(listOf(101L, 102L), dao.dirtyTransactions.distinct().sorted())
+    }
+
+    @Test
+    fun backupRestoreReusesAnExistingNameAndSkipsUnmappedLinks() = runBlocking {
+        val dao = FakeTagDao()
+        val existing = dao.addTag("咖啡", deletedAtMs = 1_000L)
+        val repo = repository(dao)
+
+        val result = repo.restoreFromBackup(
+            entries = listOf(TagBackupEntry(id = 5L, name = "咖啡")),
+            links = listOf(
+                TransactionTagBackupEntry(transactionId = 7L, tagId = 5L),
+                TransactionTagBackupEntry(transactionId = 99L, tagId = 5L),
+            ),
+            transactionIdMap = mapOf(7L to 7L),
+        )
+
+        assertEquals(1, result.restoredTags)
+        assertEquals(1, result.restoredLinks)
+        assertEquals(1, result.skippedLinks)
+        assertEquals(listOf(existing.id), dao.tags.keys.toList())
+        assertEquals(null, dao.tags.getValue(existing.id).deletedAtMs)
+        assertEquals(setOf(7L to existing.id), dao.links)
+        assertEquals(listOf(7L), dao.dirtyTransactions.distinct())
     }
 }
