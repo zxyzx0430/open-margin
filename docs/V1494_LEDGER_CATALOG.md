@@ -94,5 +94,5 @@ Android（JVM，CI 执行）：
 - 本机没有 Android SDK 与 ASR 资产，`testDebugUnitTest` / `assembleDebug` 未在本地执行；Android JVM 测试与编译由 GitHub Actions `android-build.yml` 实际运行，结果以 PR 检查为准。
 - `LedgerCatalogRoomMigrationTest` 是 instrumentation 测试，只在带设备的 emulator workflow 运行；本 PR 的常规 CI 不执行 `connectedAndroidTest`，属于补充证据。
 - JSON 备份/恢复（`FullBackupManager`）尚未包含标签与分类层级；本链范围不含备份，恢复后标签链接不会随 JSON 恢复。整库文件级备份不受影响。
-- MCP 的标签增删/按标签汇总、分类 CRUD 与 `parent_id` 入参由后续链实现；本链只提供表、DAO、同步载荷和兼容语义。
+- MCP 的标签增删/按标签汇总由后续链实现；分类 CRUD 与 `parent_id` 入参已由链 3（`AC-20261206-6`）在 `ledger_catalog.py` + `mcp_service.py` 实现，见 `docs/MCP_V120_COMPATIBILITY.md` 与 `docs/evidence/2026-12-06-chain3-category-merchant-rules/`。
 - `versionName` / `versionCode` 未改动，按分工由出包链统一改为 1.49.4 / 74。

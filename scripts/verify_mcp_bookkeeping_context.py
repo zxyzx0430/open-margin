@@ -3,7 +3,8 @@
 Runs the real ASGI app (host check, OAuth token check, scope gate, FastMCP)
 against a temporary synthetic SQLite database, then records the full JSON-RPC
 response body. The database contains a category table with one custom hidden
-category, so the response demonstrates hidden-status reporting.
+category, so the response demonstrates both the default available list (hidden
+excluded) and the include_hidden=true management view (hidden flagged).
 
 Usage (from the repository root):
 
@@ -32,11 +33,13 @@ import wallos_ledger  # noqa: E402
 
 
 def seed(db, now):
-    db.execute("""CREATE TABLE categories(id TEXT PRIMARY KEY,name TEXT,parent_id TEXT,
+    # The v1.49.4 migration now owns this table; keep the fixture compatible
+    # with a database where ledger_catalog already created and seeded it.
+    db.execute("""CREATE TABLE IF NOT EXISTS categories(id TEXT PRIMARY KEY,name TEXT,parent_id TEXT,
         is_builtin INTEGER,is_hidden INTEGER,icon_key TEXT,color_argb TEXT,
         updated_at_ms INTEGER,deleted_at_ms INTEGER)""")
-    db.execute("INSERT INTO categories VALUES('FOOD','Food',NULL,1,0,NULL,NULL,0,NULL)")
-    db.execute("INSERT INTO categories VALUES('CUSTOM_PET','Pets',NULL,0,1,NULL,NULL,0,NULL)")
+    db.execute("INSERT OR REPLACE INTO categories VALUES('FOOD','Food',NULL,1,0,NULL,NULL,0,NULL)")
+    db.execute("INSERT OR REPLACE INTO categories VALUES('CUSTOM_PET','Pets',NULL,0,1,NULL,NULL,0,NULL)")
     in_month = int(datetime(now.year, now.month, 3, 12, tzinfo=wallos_ledger.LOCAL).timestamp() * 1000)
     previous = int((datetime(now.year, now.month, 1, tzinfo=wallos_ledger.LOCAL)
                     - timedelta(days=2)).timestamp() * 1000)
@@ -76,7 +79,8 @@ def main() -> int:
                 with core.db_connection() as db:
                     seed(db, now)
                 payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                           "params": {"name": "get_bookkeeping_context", "arguments": {}}}
+                           "params": {"name": "get_bookkeeping_context",
+                                      "arguments": {"include_hidden": True}}}
                 response = client.post("/mcp/", headers={
                     "Authorization": "Bearer " + READ_TOKEN,
                     "Accept": "application/json, text/event-stream",
@@ -87,14 +91,32 @@ def main() -> int:
                 result = body["result"]
                 context = json.loads(result["content"][0]["text"])
 
+                # Since chain 3 the default available list excludes hidden
+                # categories; request the same context without the opt-in so
+                # both semantics stay evidenced.
+                default_payload = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                   "params": {"name": "get_bookkeeping_context",
+                                              "arguments": {}}}
+                default_response = client.post("/mcp/", headers={
+                    "Authorization": "Bearer " + READ_TOKEN,
+                    "Accept": "application/json, text/event-stream",
+                    "Content-Type": "application/json",
+                    "MCP-Protocol-Version": "2025-06-18",
+                }, json=default_payload)
+                default_body = default_response.json()
+                default_context = json.loads(
+                    default_body["result"]["content"][0]["text"])
+
         hidden = [item["id"] for item in context["categories"] if item["hidden"]]
+        default_ids = {item["id"] for item in default_context["categories"]}
         totals = {(item["currency"], item["direction"]): item["total_cents"]
                   for item in context["month_summary"]["by_currency"]}
         checks = {
             "http_status_200": response.status_code == 200,
             "tool_call_not_error": result.get("isError") in (False, None),
             "scope_is_finance_read": context["scope"] == "finance:read",
-            "hidden_category_marked": hidden == ["CUSTOM_PET"],
+            "hidden_category_marked_when_requested": hidden == ["CUSTOM_PET"],
+            "hidden_category_excluded_by_default": "CUSTOM_PET" not in default_ids,
             "all_tools_are_read_tools": set(context["tools"]) == set(mcp_access.READ_TOOLS),
             "cny_expense_total_is_1200": totals.get(("CNY", "EXPENSE")) == 1200,
             "usd_expense_total_is_900": totals.get(("USD", "EXPENSE")) == 900,
@@ -112,6 +134,17 @@ def main() -> int:
                 "body": payload,
             },
             "response": {"status": response.status_code, "body": body},
+            "default_request": {
+                "method": "POST",
+                "path": "/mcp/",
+                "headers": {"Authorization": "Bearer <finance:read token>",
+                            "Content-Type": "application/json"},
+                "body": default_payload,
+            },
+            "default_response": {
+                "status": default_response.status_code,
+                "body": default_body,
+            },
             "checks": checks,
         }
         output = Path(args.output)

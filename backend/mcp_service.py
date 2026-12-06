@@ -80,8 +80,13 @@ def list_recent_transactions(limit:int=30) -> dict:
     with core.db_connection() as db:
         return {"items":execute_transaction_query(db,TransactionQuery(limit=limit))["items"]}
 
-def _category_catalog(db) -> list[dict]:
+def _category_catalog(db, include_hidden: bool = False) -> list[dict]:
     """Merge the optional category table with built-ins and observed custom names.
+
+    Hidden built-ins are omitted by default: they are not selectable for new
+    bookkeeping, while historical transactions still carry their key and keep
+    rendering with the built-in label. Pass include_hidden=True for management
+    (restore) views.
 
     The category table belongs to the category-model migration. It may not
     exist yet on an older database; built-ins and category strings already
@@ -90,35 +95,51 @@ def _category_catalog(db) -> list[dict]:
     import sqlite3
     from wallos_ledger import CATEGORIES
     entries: dict[str, dict] = {}
+    known: set[str] = set()
     try:
         rows = db.execute("""SELECT id,name,parent_id,is_builtin,is_hidden,deleted_at_ms
-                             FROM categories WHERE deleted_at_ms IS NULL""").fetchall()
+                             FROM categories""").fetchall()
     except sqlite3.OperationalError:
         rows = []
     for row in rows:
+        # Tombstoned rows stay known so the fallbacks below cannot resurrect
+        # a deleted category from an old transaction string.
+        known.add(row["id"])
+        if row["deleted_at_ms"] is not None:
+            continue
+        if row["is_hidden"] and not include_hidden:
+            continue
         entries[row["id"]] = {
             "id": row["id"], "name": row["name"], "parent_id": row["parent_id"],
             "builtin": bool(row["is_builtin"]), "hidden": bool(row["is_hidden"]),
         }
     for key, label in CATEGORIES.items():
+        if key in known:
+            # A hidden built-in is still known; do not resurrect it through
+            # the fallback path.
+            continue
         entries.setdefault(key, {"id": key, "name": label, "parent_id": None,
                                  "builtin": True, "hidden": False})
     for row in db.execute("SELECT DISTINCT category FROM transactions WHERE category<>''"):
         key = row[0]
+        if key in known:
+            continue
         entries.setdefault(key, {"id": key, "name": key, "parent_id": None,
                                  "builtin": False, "hidden": False})
     return sorted(entries.values(), key=lambda item: (item["hidden"], not item["builtin"], item["id"]))
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_bookkeeping_context() -> dict:
+def get_bookkeeping_context(include_hidden: bool = False) -> dict:
     """Return the read context needed before bookkeeping work.
 
-    Includes every category (built-in, custom and hidden, with a hidden flag),
-    currencies seen in the ledger plus the supported set, this token's scope,
-    the current month's income/expense totals by currency, and the tool names
-    this token may call. Currencies are never combined and no FX rate is
-    assumed; month totals use the same exclusion rules as /api/v1/summary.
+    Includes the categories available for new records (built-in and custom,
+    with parent_id), currencies seen in the ledger plus the supported set,
+    this token's scope, the current month's income/expense totals by currency,
+    and the tool names this token may call. Hidden built-in categories are
+    omitted unless include_hidden=true; historical transactions keep their
+    category key and label either way. Currencies are never combined and no FX
+    rate is assumed; month totals use the same exclusion rules as /api/v1/summary.
     """
     import app as core
     from mcp_access import available_tool_names, current_scope, granted_scopes
@@ -131,7 +152,7 @@ def get_bookkeeping_context() -> dict:
     start_ms, end_ms = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
     with core.db_connection() as db:
         db.execute("BEGIN")  # One WAL snapshot for categories, currencies and totals.
-        categories = _category_catalog(db)
+        categories = _category_catalog(db, include_hidden=include_hidden)
         currencies = [row[0] for row in db.execute(
             "SELECT DISTINCT currency FROM transactions ORDER BY currency")]
         totals = db.execute(f"""SELECT currency,direction,COUNT(*) AS count,
@@ -155,6 +176,101 @@ def get_bookkeeping_context() -> dict:
         },
         "tools": available_tool_names(scope),
     }
+
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def create_category(name:str, parent_id:str|None=None) -> dict:
+    """Create a custom category; parent_id makes it a second-level child.
+
+    The name becomes the category key. Duplicate names, built-in keys and
+    third-level hierarchies are rejected. parent_id must name an existing,
+    visible top-level category.
+    """
+    import sqlite3
+    import app as core
+    from ledger_catalog import CatalogError, create_category as _create_category
+    try:
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return _create_category(db, name, parent_id)
+    except (CatalogError, sqlite3.IntegrityError) as exc:
+        return {"error": _error_detail(exc)}
+
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def rename_category(category:str, new_name:str) -> dict:
+    """Rename a custom category's display name; its stable key is unchanged.
+
+    Historical transactions keep their category key and pick up the new label
+    on the next read. Built-in categories cannot be renamed; hide them instead.
+    """
+    import sqlite3
+    import app as core
+    from ledger_catalog import CatalogError, rename_category as _rename_category
+    try:
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return _rename_category(db, category, new_name)
+    except (CatalogError, sqlite3.IntegrityError) as exc:
+        return {"error": _error_detail(exc)}
+
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def delete_category(category:str, reassign_to:str="OTHER", confirm:bool=False) -> dict:
+    """Permanently delete a custom category after moving its ledger rows.
+
+    Requires confirm=true. Existing transactions, split breakdowns and merchant
+    rules that reference the category are reassigned to reassign_to (default
+    OTHER), matching the Android delete dialog. A category with children must
+    have them moved or deleted first. Built-in categories cannot be deleted;
+    hide them instead.
+    """
+    import sqlite3
+    import app as core
+    from ledger_catalog import CatalogError, delete_category as _delete_category
+    if confirm is not True:
+        return {"error":"confirm=true is required for category deletion"}
+    try:
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return _delete_category(db, category, reassign_to)
+    except (CatalogError, sqlite3.IntegrityError) as exc:
+        return {"error": _error_detail(exc)}
+
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def hide_category(category:str) -> dict:
+    """Hide a category from new bookkeeping without deleting history.
+
+    Hidden categories disappear from get_bookkeeping_context's available list,
+    while transactions already recorded with that category keep their key and
+    label. Built-in categories cannot be deleted, so this is their removal
+    path. A category with children must have them moved or deleted first.
+    OTHER and TRANSFER cannot be hidden.
+    """
+    import sqlite3
+    import app as core
+    from ledger_catalog import CatalogError, hide_category as _hide_category
+    try:
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return _hide_category(db, category)
+    except (CatalogError, sqlite3.IntegrityError) as exc:
+        return {"error": _error_detail(exc)}
+
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def restore_category(category:str) -> dict:
+    """Restore a hidden category to the available bookkeeping list."""
+    import sqlite3
+    import app as core
+    from ledger_catalog import CatalogError, restore_category as _restore_category
+    try:
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return _restore_category(db, category)
+    except (CatalogError, sqlite3.IntegrityError) as exc:
+        return {"error": _error_detail(exc)}
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -531,6 +647,51 @@ def delete_record(tx_id:int,confirm:bool=False) -> dict:
                 "verified":tombstone["action"]=="delete"}
     except (HTTPException,ValueError) as exc:
         return {"error":_error_detail(exc)}
+
+@mcp.tool(annotations=READ_ONLY)
+def list_merchant_rules() -> dict:
+    """List the owner's merchant-to-category rules, newest first.
+
+    Each item has id, needle, category, sub_id and created_at. Rules only
+    classify future transactions recorded as OTHER; they never rewrite
+    existing ledger rows.
+    """
+    import app as core
+    from integration import list_rules
+    with core.db_connection() as db:
+        return list_rules(db)
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def update_merchant_rule(rule_id:int, needle:str|None=None, category:str|None=None) -> dict:
+    """Change an existing merchant rule's needle and/or category.
+
+    Only supplied fields change. needle is the case-insensitive merchant
+    substring; category must be a built-in category name. Duplicate needles and
+    unknown categories are rejected. Existing transactions are not rewritten.
+    """
+    import sqlite3
+    import app as core
+    from fastapi import HTTPException
+    from integration import update_rule
+    try:
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return update_rule(db, rule_id, needle=needle, category=category)
+    except (HTTPException, sqlite3.IntegrityError) as exc:
+        return {"error": _error_detail(exc)}
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def delete_merchant_rule(rule_id:int) -> dict:
+    """Delete one merchant rule by ID. Existing transactions are not changed."""
+    import app as core
+    from fastapi import HTTPException
+    from integration import remove_rule
+    try:
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return remove_rule(db, rule_id)
+    except HTTPException as exc:
+        return {"error": _error_detail(exc)}
 
 @mcp.tool(annotations=MUTATES_LEDGER)
 def register_merchant_rule(needle:str,category:str) -> dict:

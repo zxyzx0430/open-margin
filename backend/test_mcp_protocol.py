@@ -69,9 +69,9 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         tool_names = {tool["name"] for tool in r.json()["result"]["tools"]}
         self.assertEqual(tool_names, set(mcp_access.TOOL_SCOPES))
-        self.assertEqual(len(tool_names), 22)
-        self.assertEqual(len(mcp_access.READ_TOOLS), 10)
-        self.assertEqual(len(mcp_access.WRITE_TOOLS), 12)
+        self.assertEqual(len(tool_names), 30)
+        self.assertEqual(len(mcp_access.READ_TOOLS), 11)
+        self.assertEqual(len(mcp_access.WRITE_TOOLS), 19)
 
     def test_tool_annotations_match_read_write_scopes(self):
         """ChatGPT must not classify pure queries as write actions."""
@@ -217,6 +217,7 @@ class MCPProtocolTest(unittest.TestCase):
             self.call("finance_reconciliation_queue"),
             self.call("finance_duplicate_review", limit=1),
             self.call("get_monthly_budget", month="2026-11"),
+            self.call("list_merchant_rules"),
         ]
         with patch("wallos_api.get_all", return_value=[]):
             for call in calls:
@@ -255,8 +256,8 @@ class MCPProtocolTest(unittest.TestCase):
                     (event_id, stamp, amount, "CNY", direction, "MANUAL",
                      category, "synthetic context", status))
 
-        def context(token):
-            response = self.post(token, self.call("get_bookkeeping_context"))
+        def context(token, **arguments):
+            response = self.post(token, self.call("get_bookkeeping_context", **arguments))
             self.assertEqual(response.status_code, 200, response.text)
             result = response.json()["result"]
             self.assertFalse(result.get("isError"), response.text)
@@ -270,8 +271,11 @@ class MCPProtocolTest(unittest.TestCase):
         categories = {item["id"]: item for item in body["categories"]}
         self.assertTrue(categories["FOOD"]["builtin"])
         self.assertFalse(categories["FOOD"]["hidden"])
-        self.assertTrue(categories["CUSTOM_PET"]["hidden"])
-        self.assertFalse(categories["CUSTOM_PET"]["builtin"])
+        # AC-20261206-6: a hidden category is not offered for new bookkeeping.
+        self.assertNotIn("CUSTOM_PET", categories)
+        hidden_categories = {item["id"]: item for item in
+                             context(self.read, include_hidden=True)["categories"]}
+        self.assertTrue(hidden_categories["CUSTOM_PET"]["hidden"])
         self.assertIn("CNY", body["currencies"])
         totals = {(item["currency"], item["direction"]): item
                   for item in body["month_summary"]["by_currency"]}
@@ -282,6 +286,137 @@ class MCPProtocolTest(unittest.TestCase):
         admin = context("isolated-test-admin-key")
         self.assertEqual(admin["scope"], "admin")
         self.assertEqual(set(admin["tools"]), set(mcp_access.TOOL_SCOPES))
+
+    def category_context(self, **arguments):
+        response = self.post(self.read, self.call("get_bookkeeping_context", **arguments))
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()["result"]
+        self.assertFalse(result.get("isError"), response.text)
+        return json.loads(result["content"][0]["text"])
+
+    def test_category_crud_hierarchy_hide_restore_and_delete(self):
+        """AC-20261206-6: create/rename/delete/hide/restore through MCP."""
+        denied = self.post(self.read, self.call("create_category", name="饮品"))
+        self.assertEqual(denied.status_code, 403)
+        parent = self.result(self.post(self.write, self.call("create_category", name="饮品")))
+        self.assertTrue(parent["created"])
+        self.assertFalse(parent["category"]["builtin"])
+        child = self.result(self.post(self.write, self.call(
+            "create_category", name="咖啡", parent_id="饮品")))
+        self.assertEqual(child["category"]["parent_id"], "饮品")
+        grandchild = self.result(self.post(self.write, self.call(
+            "create_category", name="拿铁", parent_id="咖啡")))
+        self.assertIn("two levels", grandchild["error"])
+        duplicate = self.result(self.post(self.write, self.call(
+            "create_category", name="咖啡")))
+        self.assertIn("already exists", duplicate["error"])
+        reserved = self.result(self.post(self.write, self.call(
+            "create_category", name="FOOD")))
+        self.assertIn("reserved", reserved["error"])
+
+        available = {item["id"]: item for item in self.category_context()["categories"]}
+        self.assertEqual(available["咖啡"]["parent_id"], "饮品")
+        self.assertFalse(available["饮品"]["builtin"])
+
+        renamed = self.result(self.post(self.write, self.call(
+            "rename_category", category="咖啡", new_name="咖啡饮品")))
+        self.assertTrue(renamed["renamed"])
+        self.assertEqual(renamed["category"]["id"], "咖啡")
+        self.assertEqual(renamed["category"]["name"], "咖啡饮品")
+        available = {item["id"]: item for item in self.category_context()["categories"]}
+        self.assertEqual(available["咖啡"]["name"], "咖啡饮品")
+        builtin_rename = self.result(self.post(self.write, self.call(
+            "rename_category", category="FOOD", new_name="Food")))
+        self.assertIn("built-in", builtin_rename["error"])
+
+        hidden = self.result(self.post(self.write, self.call(
+            "hide_category", category="ENTERTAINMENT")))
+        self.assertTrue(hidden["hidden"])
+        available = {item["id"] for item in self.category_context()["categories"]}
+        self.assertNotIn("ENTERTAINMENT", available)
+        hidden_ids = {item["id"] for item in
+                      self.category_context(include_hidden=True)["categories"]}
+        self.assertIn("ENTERTAINMENT", hidden_ids)
+        locked = self.result(self.post(self.write, self.call(
+            "hide_category", category="OTHER")))
+        self.assertIn("reserved", locked["error"])
+        restored = self.result(self.post(self.write, self.call(
+            "restore_category", category="ENTERTAINMENT")))
+        self.assertTrue(restored["restored"])
+        available = {item["id"] for item in self.category_context()["categories"]}
+        self.assertIn("ENTERTAINMENT", available)
+
+        blocked = self.result(self.post(self.write, self.call(
+            "delete_category", category="饮品", reassign_to="OTHER", confirm=True)))
+        self.assertIn("child", blocked["error"])
+        with core.db_connection() as db:
+            tx_id = db.execute("""INSERT INTO transactions
+                (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                 category,merchant,review_status)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("test:mcp:category-delete", 1791756000000, 1000, "CNY",
+                 "EXPENSE", "MANUAL", "咖啡", "synthetic coffee", "confirmed")
+            ).lastrowid
+            db.execute("""INSERT INTO transaction_splits
+                (transaction_id,category,amount_cents) VALUES(?,?,?)""",
+                (tx_id, "咖啡", 400))
+            db.execute("INSERT INTO merchant_rules(needle,category) VALUES(?,?)",
+                       ("synthetic coffee", "咖啡"))
+        unconfirmed = self.result(self.post(self.write, self.call(
+            "delete_category", category="咖啡")))
+        self.assertIn("confirm=true", unconfirmed["error"])
+        deleted = self.result(self.post(self.write, self.call(
+            "delete_category", category="咖啡", reassign_to="OTHER", confirm=True)))
+        self.assertTrue(deleted["deleted"])
+        self.assertEqual(deleted["reassigned_to"], "OTHER")
+        self.assertEqual(deleted["reassigned_transactions"], 1)
+        self.assertEqual(deleted["reassigned_splits"], 1)
+        self.assertEqual(deleted["reassigned_merchant_rules"], 1)
+        with core.db_connection() as db:
+            self.assertEqual(db.execute(
+                "SELECT category FROM transactions WHERE id=?", (tx_id,)).fetchone()[0],
+                "OTHER")
+            self.assertIsNotNone(db.execute(
+                "SELECT deleted_at_ms FROM categories WHERE id='咖啡'").fetchone()[0])
+        self.assertNotIn("咖啡", {item["id"] for item in
+                                  self.category_context()["categories"]})
+        builtin_delete = self.result(self.post(self.write, self.call(
+            "delete_category", category="FOOD", confirm=True)))
+        self.assertIn("built-in", builtin_delete["error"])
+
+    def test_merchant_rules_list_update_delete(self):
+        """AC-20261206-7: add -> list -> update -> delete -> list."""
+        self.assertEqual(self.post(self.read, self.call(
+            "register_merchant_rule", needle="Synthetic Roastery",
+            category="FOOD")).status_code, 403)
+        self.result(self.post(self.write, self.call(
+            "register_merchant_rule", needle="Synthetic Roastery", category="FOOD")))
+        self.assertEqual(self.post(self.write, self.call(
+            "list_merchant_rules")).status_code, 403)
+        listed = self.result(self.post(self.read, self.call("list_merchant_rules")))
+        self.assertEqual(len(listed["items"]), 1)
+        rule = listed["items"][0]
+        self.assertEqual((rule["needle"], rule["category"]),
+                         ("Synthetic Roastery", "FOOD"))
+        rule_id = rule["id"]
+        updated = self.result(self.post(self.write, self.call(
+            "update_merchant_rule", rule_id=rule_id,
+            needle="Synthetic Roastery Two", category="SHOPPING")))
+        self.assertTrue(updated["updated"])
+        self.assertEqual(updated["rule"]["needle"], "Synthetic Roastery Two")
+        self.assertEqual(updated["rule"]["category"], "SHOPPING")
+        invalid = self.result(self.post(self.write, self.call(
+            "update_merchant_rule", rule_id=rule_id, category="CUSTOM_NOPE")))
+        self.assertIn("Unknown category", invalid["error"])
+        deleted = self.result(self.post(self.write, self.call(
+            "delete_merchant_rule", rule_id=rule_id)))
+        self.assertTrue(deleted["deleted"])
+        self.assertEqual(deleted["rule"]["id"], rule_id)
+        self.assertEqual(self.result(self.post(self.read, self.call(
+            "list_merchant_rules")))["items"], [])
+        missing = self.result(self.post(self.write, self.call(
+            "delete_merchant_rule", rule_id=rule_id)))
+        self.assertIn("not found", missing["error"].lower())
 
     def test_all_write_tools_require_scope_and_work_on_synthetic_data(self):
         with core.db_connection() as db:

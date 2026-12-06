@@ -293,20 +293,62 @@ class Rule(BaseModel):
     category:str
     subscription_id:int|None=None
 
+GENERIC_MERCHANT_NAMES=frozenset(("微信支付","支付宝","付款成功","unknown","paid"))
+
+def _clean_rule_fields(needle:str,category:str) -> str:
+    """Shared validation for adding and updating a merchant rule."""
+    if not isinstance(needle,str) or not isinstance(category,str):
+        raise HTTPException(422,"Merchant rule fields must be text")
+    if category not in CATEGORIES:raise HTTPException(422,"Unknown category")
+    cleaned=needle.strip()
+    if len(cleaned)<3 or cleaned.casefold() in GENERIC_MERCHANT_NAMES:
+        raise HTTPException(422,"Merchant name too generic")
+    if len(cleaned)>90:raise HTTPException(422,"Merchant name is limited to 90 characters")
+    return cleaned
+
+def list_rules(db):
+    schema(db)
+    return {"items":[dict(x) for x in db.execute("SELECT * FROM merchant_rules ORDER BY id DESC")]}
+
+def update_rule(db, rule_id:int, needle:str|None=None, category:str|None=None):
+    """Update one rule in place; omitted fields keep their current value."""
+    schema(db)
+    if not isinstance(rule_id,int) or rule_id<1:raise HTTPException(422,"Invalid rule ID")
+    row=db.execute("SELECT * FROM merchant_rules WHERE id=?",(rule_id,)).fetchone()
+    if row is None:raise HTTPException(404,"Rule not found")
+    changes={}
+    if needle is not None:changes["needle"]=needle
+    if category is not None:changes["category"]=category
+    if not changes:raise HTTPException(422,"No changes supplied")
+    new_needle=_clean_rule_fields(changes.get("needle",row["needle"]),
+                                  changes.get("category",row["category"]))
+    new_category=changes.get("category",row["category"])
+    try:
+        db.execute("UPDATE merchant_rules SET needle=?,category=? WHERE id=?",
+                   (new_needle,new_category,rule_id))
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409,"A rule for this merchant already exists") from exc
+    return {"updated":True,
+            "rule":dict(db.execute("SELECT * FROM merchant_rules WHERE id=?",(rule_id,)).fetchone())}
+
+def remove_rule(db, rule_id:int):
+    schema(db)
+    if not isinstance(rule_id,int) or rule_id<1:raise HTTPException(422,"Invalid rule ID")
+    row=db.execute("SELECT * FROM merchant_rules WHERE id=?",(rule_id,)).fetchone()
+    if row is None:raise HTTPException(404,"Rule not found")
+    db.execute("DELETE FROM merchant_rules WHERE id=?",(rule_id,))
+    return {"deleted":True,"rule":dict(row)}
+
 @router.get("/integration/rules")
 def rules():
     import app as core
     with core.db_connection() as db:
-        schema(db)
-        return {"items":[dict(x) for x in db.execute("SELECT * FROM merchant_rules ORDER BY id DESC")]}
+        return list_rules(db)
 
 @router.post("/integration/rules")
 def rule_add(t:Rule):
     import app as core
-    if t.category not in CATEGORIES:raise HTTPException(422,"Unknown category")
-    needle=t.needle.strip()
-    if len(needle)<3 or needle.casefold() in ("微信支付","支付宝","付款成功","unknown","paid"):
-        raise HTTPException(422,"Merchant name too generic")
+    needle=_clean_rule_fields(t.needle,t.category)
     if t.subscription_id is not None:
         try:
             if not any(s["id"]==t.subscription_id for s in get_all()):
@@ -323,9 +365,8 @@ def rule_add(t:Rule):
 def rule_remove(rule_id:int):
     import app as core
     with core.db_connection() as db:
-        schema(db)
-        n=db.execute("DELETE FROM merchant_rules WHERE id=?",(rule_id,)).rowcount
-    if not n:raise HTTPException(404,"Rule not found")
+        db.execute("BEGIN IMMEDIATE")
+        remove_rule(db,rule_id)
     return {"ok":True}
 
 class Edit(BaseModel):

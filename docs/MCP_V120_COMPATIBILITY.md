@@ -1,6 +1,6 @@
 # 清衡 v1.2.0 · MCP 兼容性和权限验收
 
-适用范围：已有 MCP 连接、22 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
+适用范围：已有 MCP 连接、30 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
 
 ## 当前 MCP 接口
 
@@ -11,7 +11,7 @@
 - 旧的、已经签发的令牌不因本次变更被自动提权、降权或重新签发。令牌到期后的权限随原授权范围续期。
 - 管理员令牌的原有授权方式保持兼容（仅用于可信后端客户端）。
 
-### 22 个工具（10 只读 / 12 写入；原有 18 个名称和参数不变，新增查询工具 `list_transactions`、上下文工具 `get_bookkeeping_context` 与批量写入工具 `create_transactions` / `update_transactions`）
+### 30 个工具（11 只读 / 19 写入；原有 18 个名称和参数不变，新增查询工具 `list_transactions`、上下文工具 `get_bookkeeping_context`、批量写入工具 `create_transactions` / `update_transactions`，以及分类与商户规则工具）
 
 | finance:read | finance:write |
 | --- | --- |
@@ -19,14 +19,21 @@
 | list_transactions | edit_subscription |
 | list_recent_transactions | edit_record |
 | spending_summary | register_merchant_rule |
-| get_subscription_list | link_refund |
-| get_recurring_expense_candidates | add_record |
-| personal_finance_long_term_trends | exclude_record |
-| finance_reconciliation_queue | delete_record |
-| finance_duplicate_review | delete_subscription |
-| get_monthly_budget | set_monthly_budget |
+| get_subscription_list | update_merchant_rule |
+| get_recurring_expense_candidates | delete_merchant_rule |
+| personal_finance_long_term_trends | link_refund |
+| finance_reconciliation_queue | add_record |
+| finance_duplicate_review | exclude_record |
+| get_monthly_budget | delete_record |
+| list_merchant_rules | delete_subscription |
+| | set_monthly_budget |
 | | create_transactions |
 | | update_transactions |
+| | create_category |
+| | rename_category |
+| | delete_category |
+| | hide_category |
+| | restore_category |
 
 `edit_subscription` 早已在源码中注册并属于 `finance:write`；此前文档写成 11 个工具（漏列该工具）是文档口径错误，不是服务端未暴露。若 ChatGPT 仍只看到旧工具，先确认部署的是当前 commit，再重新连接/重新授权以刷新客户端缓存的 `tools/list`。
 
@@ -56,7 +63,7 @@
 
 只读，`finance:read`。一次调用返回记账前需要的上下文：
 
-- `categories`：每项含 `id`、`name`、`parent_id`、`builtin`、`hidden`。存在分类表时读取分类表（含隐藏分类）；旧库回退到内置分类 + 交易中已出现的分类，此时 `hidden` 均为 `false`。
+- `categories`：可用分类清单，每项含 `id`、`name`、`parent_id`、`builtin`、`hidden`。默认排除隐藏分类（隐藏的内置分类不提供给新记账，但历史交易仍保留其分类键与名称）；传 `include_hidden=true` 时包含隐藏分类并标注 `hidden=true`，用于管理/恢复。存在分类表时读取分类表；旧库回退到内置分类 + 交易中已出现的分类，此时 `hidden` 均为 `false`。
 - `currencies`：账本中出现过的币种；`supported_currencies`：可写入的币种集合。
 - `scope` / `granted_scopes`：本次请求 token 的授权范围（管理员令牌为 `admin`）。
 - `month` / `month_summary`：本月的 `by_currency` 按币种 + 收支方向分别汇总（`count`、`total_cents`），与 `/api/v1/wallos-ledger/month` 使用同一 `ACTUAL_LEDGER_ROW` 排除规则（excluded、转账、退款、疑似重复不计入），不做汇率换算、不跨币种相加。
@@ -71,6 +78,26 @@
 - `create_transactions` 的 item 字段与 `add_record` 相同（不含 `request_id`）：`timestamp_ms`、`amount_cents`、`direction`、`currency`、`category`、`merchant`。每条记录的事件 ID 由 `request_id + 序号` 确定性生成。
 - `update_transactions` 的 item 必须含 `id`，其余字段与 `edit_record` 相同，可带 `event_id` 做乐观并发校验。
 - **按 request_id 幂等**：同一 `request_id` 重放返回首次存储的响应（`idempotent_replay=true`），不会产生第二份记录；同一 `request_id` 配不同 items 会被拒绝。`mcp_batch_operations` 只存请求指纹（SHA-256）与响应摘要（记录 id、字段名），不存金额或商户原文。
+
+### 分类工具 `create_category` / `rename_category` / `delete_category` / `hide_category` / `restore_category`（2026-12）
+
+五个工具都需要 `finance:write`，直接复用 `backend/ledger_catalog.py` 的两级分类校验与 `categories` 表，不另建存储：
+
+- `create_category(name, parent_id=None)`：创建自定义分类；`parent_id` 指向现有的、未隐藏的一级分类，否则按两级约束拒绝。分类名同时是稳定键，不能与现有分类的键或名称重复，也不能占用内置键。
+- `rename_category(category, new_name)`：只改自定义分类的显示名，**稳定键不变**（历史交易的 `transactions.category`、商户规则和同步日志都存键）；内置分类不能改名。
+- `delete_category(category, reassign_to="OTHER", confirm=false)`：仅自定义分类；必须显式传 `confirm=true`。有子分类时拒绝，需先移动或删除子分类。该分类引用的交易、拆分明细和商户规则先迁移到 `reassign_to`（默认「其他」），再把分类行写 `deleted_at_ms` 墓碑，与 App 删除分类时的「转移并删除」一致；内置分类不能删除，改用隐藏。
+- `hide_category(category)`：写 `is_hidden=1`，从可用清单移除但保留全部历史；内置分类不能删除，隐藏是它们的主要移除路径，自定义分类也可临时隐藏。有子分类时要求先移动或删除子分类。`OTHER` / `TRANSFER` 是保底分类，不能隐藏。隐藏后不出现在 `get_bookkeeping_context` 的默认可用清单里，历史交易仍保留分类键并按名称显示。
+- `restore_category(category)`：清除 `is_hidden`，把隐藏分类恢复到可用清单；重复调用返回 `already_available=true`。
+
+### 商户规则工具 `register_merchant_rule` / `list_merchant_rules` / `update_merchant_rule` / `delete_merchant_rule`（2026-12）
+
+`register_merchant_rule` 保持不变；新增列表、修改、删除。`list_merchant_rules` 属于 `finance:read`，其余为 `finance:write`：
+
+- 复用 `merchant_rules` 表与 `backend/integration.py` 的现有校验（needle 至少 3 个字符、拒绝「微信支付/支付宝/付款成功」等泛化词、category 必须是内置分类、可选的 Wallos 订阅校验）。
+- `list_merchant_rules()` 按 id 倒序返回 `items`，字段与原 HTTP `GET /api/v1/wallos-ledger/integration/rules` 完全一致。
+- `update_merchant_rule(rule_id, needle=None, category=None)`：只修改提供的字段；新 needle 与其他规则大小写不敏感重复时拒绝（409），未知分类拒绝（422）。
+- `delete_merchant_rule(rule_id)`：删除规则本身，不改写任何历史交易。
+- 规则只在写入 `OTHER` 交易时参与自动分类（`resolve_category`），不会回改已有账目。`merchant_aliases` 是对账用的商户别名表（无分类列），与这里的商户分类规则不是同一张表。
 
 ### 调用审计 `mcp_audit`（2026-12）
 
@@ -88,9 +115,9 @@ python -m unittest test_mcp_protocol test_oauth -v
 python -m unittest discover -p 'test_*.py' -v
 ```
 
-`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 22 个工具，包括十二个写工具。它验证：
+`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 30 个工具，包括十九个写工具。它验证：
 
-1. 22 个工具全部在权限表中。
+1. 30 个工具全部在权限表中。
 2. 匿名请求及错误令牌返回 401，读令牌调用写工具和写令牌调用读工具返回 403。
 3. 未知工具、异常参数、无效 JSON 与批量请求 fail-closed。
 4. 读写工具可按现有 JSON-RPC 接口执行，返回值可用，模拟账本状态正确。

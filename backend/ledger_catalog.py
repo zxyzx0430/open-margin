@@ -32,6 +32,12 @@ MAX_CATEGORY_KEY_LENGTH = 45
 MAX_TAG_NAME_LENGTH = 24
 MAX_TAGS_PER_TRANSACTION = 20
 
+# Built-in keys are the enum-style names already stored in transactions.category.
+# Renaming them would split the label from the key historical rows carry, and
+# OTHER/TRANSFER are the fallbacks every delete/review path relies on.
+BUILTIN_CATEGORY_KEYS = frozenset(CATEGORIES)
+LOCKED_CATEGORY_KEYS = frozenset(("OTHER", "TRANSFER"))
+
 
 class CatalogError(ValueError):
     """A category or tag value the ledger refuses to store."""
@@ -198,6 +204,260 @@ def category_row(db: sqlite3.Connection, key: str):
     return db.execute("SELECT * FROM categories WHERE id=?", (key,)).fetchone()
 
 
+def find_category(db: sqlite3.Connection, raw_identifier: str):
+    """Resolve a category by stable key first, then by display name.
+
+    Deleted rows are invisible: a tombstoned custom category is gone from the
+    catalog even though its row remains for sync/audit purposes.
+    """
+    identifier = normalize_category_key(raw_identifier)
+    row = db.execute(
+        "SELECT * FROM categories WHERE id=? AND deleted_at_ms IS NULL",
+        (identifier,),
+    ).fetchone()
+    if row is None:
+        row = db.execute(
+            """SELECT * FROM categories
+               WHERE name=? AND deleted_at_ms IS NULL
+               ORDER BY is_builtin DESC, id LIMIT 1""",
+            (identifier,),
+        ).fetchone()
+    return row
+
+
+def _category_payload(row) -> dict:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "parent_id": row["parent_id"],
+        "builtin": bool(row["is_builtin"]),
+        "hidden": bool(row["is_hidden"]),
+    }
+
+
+def _assert_parent_is_top_level(db: sqlite3.Connection, parent_key: str) -> None:
+    parent_row = category_row(db, parent_key)
+    if parent_row is not None and parent_row["parent_id"] is not None:
+        raise CatalogError("category hierarchy supports at most two levels")
+
+
+def _has_active_children(db: sqlite3.Connection, key: str) -> bool:
+    return db.execute(
+        """SELECT 1 FROM categories
+           WHERE parent_id=? AND deleted_at_ms IS NULL LIMIT 1""",
+        (key,),
+    ).fetchone() is not None
+
+
+def _assert_no_active_children(db: sqlite3.Connection, key: str) -> None:
+    if _has_active_children(db, key):
+        raise CatalogError("a category with children cannot become a child")
+
+
+def create_category(
+    db: sqlite3.Connection,
+    raw_name: str,
+    parent_id: str | None = None,
+    *,
+    now_ms: int | None = None,
+) -> dict:
+    """Create a custom category, optionally as a second-level child.
+
+    The name doubles as the stable key on first creation, exactly like the
+    Android CategoryCatalog. A later rename only changes the display name, so
+    every historical transaction key keeps pointing at this row.
+    """
+    name = normalize_category_key(raw_name)
+    if name in BUILTIN_CATEGORY_KEYS:
+        raise CatalogError("built-in category keys are reserved")
+    parent_key = None
+    if parent_id is not None:
+        parent = find_category(db, parent_id)
+        if parent is None:
+            raise CatalogError("parent category not found")
+        _assert_parent_is_top_level(db, parent["id"])
+        if parent["is_hidden"]:
+            raise CatalogError("a hidden category cannot be a parent")
+        parent_key = parent["id"]
+    duplicate = db.execute(
+        """SELECT id FROM categories
+           WHERE deleted_at_ms IS NULL AND (id=? OR name=?) LIMIT 1""",
+        (name, name),
+    ).fetchone()
+    if duplicate is not None:
+        raise CatalogError("a category with this name already exists")
+    existing = category_row(db, name)
+    if existing is not None and existing["is_builtin"]:
+        raise CatalogError("built-in category keys are reserved")
+    stamp = _now_ms(now_ms)
+    if existing is not None:
+        # Only a tombstone can reach this branch: active rows were rejected
+        # above. Re-creating a deleted custom category revives its row so the
+        # ledger does not accumulate two definitions with the same key.
+        db.execute(
+            """UPDATE categories SET name=?,parent_id=?,is_hidden=0,
+               deleted_at_ms=NULL,updated_at_ms=? WHERE id=?""",
+            (name, parent_key, stamp, name),
+        )
+    else:
+        db.execute(
+            """INSERT INTO categories(id,name,parent_id,is_builtin,updated_at_ms)
+               VALUES(?,?,?,0,?)""",
+            (name, name, parent_key, stamp),
+        )
+    return {"created": True, "category": _category_payload(category_row(db, name))}
+
+
+def rename_category(
+    db: sqlite3.Connection,
+    raw_identifier: str,
+    raw_new_name: str,
+    *,
+    now_ms: int | None = None,
+) -> dict:
+    """Change a custom category's display name without changing its key.
+
+    The key stays stable because transactions, merchant rules and the sync
+    journal all store it; the Android rename path reassigns rows locally while
+    the server keeps the same identity and only relabels it.
+    """
+    row = find_category(db, raw_identifier)
+    if row is None:
+        raise CatalogError("category not found")
+    if row["is_builtin"]:
+        raise CatalogError("built-in categories cannot be renamed")
+    new_name = normalize_category_key(raw_new_name)
+    if new_name in BUILTIN_CATEGORY_KEYS:
+        raise CatalogError("built-in category keys are reserved")
+    if new_name == row["name"]:
+        return {"renamed": False, "unchanged": True,
+                "category": _category_payload(row)}
+    duplicate = db.execute(
+        """SELECT id FROM categories
+           WHERE deleted_at_ms IS NULL AND id<>? AND (id=? OR name=?) LIMIT 1""",
+        (row["id"], new_name, new_name),
+    ).fetchone()
+    if duplicate is not None:
+        raise CatalogError("a category with this name already exists")
+    db.execute(
+        "UPDATE categories SET name=?,updated_at_ms=? WHERE id=?",
+        (new_name, _now_ms(now_ms), row["id"]),
+    )
+    return {"renamed": True, "unchanged": False,
+            "category": _category_payload(category_row(db, row["id"]))}
+
+
+def hide_category(
+    db: sqlite3.Connection,
+    raw_identifier: str,
+    *,
+    now_ms: int | None = None,
+) -> dict:
+    """Remove a category from pickers while keeping all of its history.
+
+    Built-in categories can never be deleted, so hiding is their removal path;
+    custom categories may be hidden temporarily as well. Hiding never touches
+    transactions, so rows recorded before the hide still carry the key and
+    render with its label.
+    """
+    row = find_category(db, raw_identifier)
+    if row is None:
+        raise CatalogError("category not found")
+    if row["id"] in LOCKED_CATEGORY_KEYS:
+        raise CatalogError("OTHER and TRANSFER are reserved and cannot be hidden")
+    if _has_active_children(db, row["id"]):
+        raise CatalogError("move or delete child categories first")
+    if row["is_hidden"]:
+        return {"hidden": True, "already_hidden": True,
+                "category": _category_payload(row)}
+    db.execute(
+        "UPDATE categories SET is_hidden=1,updated_at_ms=? WHERE id=?",
+        (_now_ms(now_ms), row["id"]),
+    )
+    return {"hidden": True, "already_hidden": False,
+            "category": _category_payload(category_row(db, row["id"]))}
+
+
+def restore_category(
+    db: sqlite3.Connection,
+    raw_identifier: str,
+    *,
+    now_ms: int | None = None,
+) -> dict:
+    """Bring a hidden category back into the available list."""
+    row = find_category(db, raw_identifier)
+    if row is None:
+        raise CatalogError("category not found")
+    if not row["is_hidden"]:
+        return {"restored": False, "already_available": True,
+                "category": _category_payload(row)}
+    db.execute(
+        "UPDATE categories SET is_hidden=0,updated_at_ms=? WHERE id=?",
+        (_now_ms(now_ms), row["id"]),
+    )
+    return {"restored": True, "already_available": False,
+            "category": _category_payload(category_row(db, row["id"]))}
+
+
+def delete_category(
+    db: sqlite3.Connection,
+    raw_identifier: str,
+    reassign_to: str = "OTHER",
+    *,
+    now_ms: int | None = None,
+) -> dict:
+    """Delete a custom category after moving its references to a live category.
+
+    This is the server-side counterpart of the Android delete dialog: the user
+    picks where existing rows go (default OTHER), then the definition is
+    tombstoned. Built-in categories cannot be deleted; hide them instead.
+    """
+    row = find_category(db, raw_identifier)
+    if row is None:
+        raise CatalogError("category not found")
+    if row["is_builtin"]:
+        raise CatalogError(
+            "built-in categories cannot be deleted; hide the category instead"
+        )
+    if row["id"] in LOCKED_CATEGORY_KEYS:
+        raise CatalogError("OTHER and TRANSFER are reserved and cannot be deleted")
+    if _has_active_children(db, row["id"]):
+        raise CatalogError("move or delete child categories first")
+    target = find_category(db, reassign_to) if reassign_to is not None else None
+    if target is None:
+        raise CatalogError("reassignment target category not found")
+    if target["id"] == row["id"]:
+        raise CatalogError("cannot reassign to the category being deleted")
+    if target["is_hidden"]:
+        raise CatalogError("reassignment target category is hidden")
+    transactions = db.execute(
+        "UPDATE transactions SET category=? WHERE category=?",
+        (target["id"], row["id"]),
+    ).rowcount
+    splits = db.execute(
+        "UPDATE transaction_splits SET category=? WHERE category=?",
+        (target["id"], row["id"]),
+    ).rowcount
+    rules = db.execute(
+        "UPDATE merchant_rules SET category=? WHERE category=?",
+        (target["id"], row["id"]),
+    ).rowcount
+    stamp = _now_ms(now_ms)
+    db.execute(
+        """UPDATE categories SET deleted_at_ms=?,updated_at_ms=?,is_hidden=0
+           WHERE id=?""",
+        (stamp, stamp, row["id"]),
+    )
+    return {
+        "deleted": True,
+        "category": row["id"],
+        "reassigned_to": target["id"],
+        "reassigned_transactions": transactions,
+        "reassigned_splits": splits,
+        "reassigned_merchant_rules": rules,
+    }
+
+
 def ensure_category(
     db: sqlite3.Connection,
     raw_key: str,
@@ -235,15 +495,10 @@ def ensure_category(
         )
     if supplied and parent_key is not None:
         parent_row = category_row(db, parent_key)
-        if parent_row is not None and parent_row["parent_id"] is not None:
-            raise CatalogError("category hierarchy supports at most two levels")
-        child_count = db.execute(
-            """SELECT 1 FROM categories
-               WHERE parent_id=? AND deleted_at_ms IS NULL LIMIT 1""",
-            (key,),
-        ).fetchone()
-        if child_count is not None:
-            raise CatalogError("a category with children cannot become a child")
+        if parent_row is not None and parent_row["is_hidden"]:
+            raise CatalogError("a hidden category cannot be a parent")
+        _assert_parent_is_top_level(db, parent_key)
+        _assert_no_active_children(db, key)
 
     if row is None:
         db.execute(
