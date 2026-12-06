@@ -1,0 +1,641 @@
+"""v1.49.4 category hierarchy, tags, and migration compatibility.
+
+The fixture is a v1.49.3 ledger: the same `transactions` schema that shipped in
+the Android/server pair plus a real journal row. The migration must leave every
+ledger field untouched, survive a failed statement without changing the file,
+and be a no-op on a second run.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+import app as core
+import ledger_catalog
+import sync_v2
+
+
+LEDGER_COLUMNS = (
+    "id,event_id,timestamp_ms,amount_cents,currency,direction,source,category,"
+    "merchant,review_status,event_time_needs_confirmation"
+)
+
+V1493_TRANSACTIONS_SCHEMA = """(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL UNIQUE,
+    timestamp_ms INTEGER NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    source TEXT NOT NULL,
+    category TEXT NOT NULL,
+    merchant TEXT NOT NULL,
+    event_time_needs_confirmation INTEGER NOT NULL DEFAULT 0
+      CHECK(event_time_needs_confirmation IN (0,1)),
+    review_status TEXT NOT NULL DEFAULT 'unverified',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"""
+
+
+def create_v1493_database(path: Path) -> None:
+    """Create the ledger tables and rows a v1.49.3 server leaves on disk."""
+    connection = sqlite3.connect(path)
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("CREATE TABLE transactions " + V1493_TRANSACTIONS_SCHEMA)
+        connection.execute("CREATE INDEX tx_timestamp ON transactions(timestamp_ms)")
+        connection.execute(
+            """CREATE INDEX tx_dedup_lookup
+               ON transactions(amount_cents,currency,direction,timestamp_ms)"""
+        )
+        connection.execute(
+            "CREATE TABLE ledger_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        connection.execute(
+            """CREATE TABLE sync_journal(
+                 revision INTEGER PRIMARY KEY AUTOINCREMENT,
+                 event_id TEXT NOT NULL,
+                 action TEXT NOT NULL CHECK(action IN ('upsert','delete')),
+                 payload TEXT,
+                 changed_at_ms INTEGER NOT NULL)"""
+        )
+        connection.execute(
+            "CREATE INDEX sync_event_latest ON sync_journal(event_id,revision DESC)"
+        )
+        connection.execute(
+            """CREATE TABLE sync_mutations(
+                 mutation_id TEXT PRIMARY KEY,
+                 event_id TEXT NOT NULL,
+                 revision INTEGER NOT NULL,
+                 request_hash TEXT)"""
+        )
+        connection.execute(
+            """CREATE TABLE subscription_sync_meta(
+                 sync_uuid TEXT PRIMARY KEY,
+                 wallos_id INTEGER UNIQUE,
+                 payment_channel TEXT NOT NULL DEFAULT '',
+                 pending_cancel INTEGER NOT NULL DEFAULT 0,
+                 note TEXT NOT NULL DEFAULT '',
+                 updated_at_ms INTEGER NOT NULL,
+                 deleted_at_ms INTEGER,
+                 last_wallos_hash TEXT NOT NULL DEFAULT '')"""
+        )
+        rows = [
+            (
+                1,
+                "android:old-phone:1",
+                1791791400000,
+                1230,
+                "CNY",
+                "EXPENSE",
+                "WECHAT",
+                "FOOD",
+                "Old cafe",
+                "unverified",
+                0,
+            ),
+            (
+                2,
+                "android:old-phone:2",
+                1791791500000,
+                8800,
+                "CNY",
+                "EXPENSE",
+                "ALIPAY",
+                "咖啡",
+                "Old roastery",
+                "confirmed",
+                1,
+            ),
+            (
+                3,
+                "android:old-phone:3",
+                1791791600000,
+                500000,
+                "CNY",
+                "INCOME",
+                "MANUAL",
+                "SALARY",
+                "Old employer",
+                "unverified",
+                0,
+            ),
+        ]
+        connection.executemany(
+            f"INSERT INTO transactions({LEDGER_COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+        payload = {
+            "event_id": "android:old-phone:1",
+            "timestamp_ms": 1791791400000,
+            "amount_cents": 1230,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "WECHAT",
+            "category": "FOOD",
+            "merchant": "Old cafe",
+            "review_status": "unverified",
+        }
+        connection.execute(
+            """INSERT INTO sync_journal(event_id,action,payload,changed_at_ms)
+               VALUES(?,'upsert',?,0)""",
+            (payload["event_id"], json.dumps(payload, ensure_ascii=False)),
+        )
+        connection.execute(
+            "INSERT INTO ledger_settings(key,value) VALUES('sync_v2_seeded','1')"
+        )
+        connection.execute(
+            "INSERT INTO ledger_settings(key,value) VALUES('sync_v2_server_id','v1493fixture')"
+        )
+        connection.commit()
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        connection.close()
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(str(path) + suffix)
+        if sidecar.exists():
+            sidecar.unlink()
+
+
+def ledger_digest(path: Path) -> str:
+    connection = sqlite3.connect(path)
+    try:
+        connection.row_factory = sqlite3.Row
+        rows = [
+            dict(row)
+            for row in connection.execute(
+                f"SELECT {LEDGER_COLUMNS} FROM transactions ORDER BY id"
+            )
+        ]
+    finally:
+        connection.close()
+    canonical = json.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def file_sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def catalog_snapshot(path: Path) -> str:
+    connection = sqlite3.connect(path)
+    try:
+        connection.row_factory = sqlite3.Row
+        tables = [
+            row["name"]
+            for row in connection.execute(
+                """SELECT name FROM sqlite_master
+                   WHERE type='table' AND name IN
+                     ('categories','tags','transaction_tags')
+                   ORDER BY name"""
+            )
+        ]
+        data = {}
+        for table in tables:
+            data[table] = [
+                dict(row) for row in connection.execute(f"SELECT * FROM {table} ORDER BY 1")
+            ]
+    finally:
+        connection.close()
+    canonical = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+class LedgerMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory(prefix="pfs-v1494-migration-")
+        self.path = Path(self.folder.name) / "finance.sqlite3"
+        self.old_db = core.DB
+        self.old_token = core.DEVICE_TOKEN
+        core.DB = self.path
+        core.DEVICE_TOKEN = "synthetic-device-token"
+        # The production initializer caches completed paths; this fixture must
+        # always go through the real migration.
+        core._DB_INITIALIZED.discard(str(self.path.resolve()))
+
+    def tearDown(self):
+        core._DB_INITIALIZED.discard(str(self.path.resolve()))
+        core.DB = self.old_db
+        core.DEVICE_TOKEN = self.old_token
+        self.folder.cleanup()
+
+    def test_v1493_ledger_survives_migration_and_second_run_is_idempotent(self):
+        create_v1493_database(self.path)
+        before = ledger_digest(self.path)
+
+        with core.db_connection():
+            pass
+
+        self.assertEqual(before, ledger_digest(self.path))
+        with core.db_connection() as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM categories").fetchone()[0],
+                len(ledger_catalog.CATEGORIES),
+            )
+            self.assertEqual(
+                db.execute("SELECT name FROM categories WHERE id='FOOD'").fetchone()[0],
+                "餐饮",
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM transaction_tags").fetchone()[0], 0
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM tags").fetchone()[0], 0
+            )
+
+        first_snapshot = catalog_snapshot(self.path)
+        with core.db_connection() as db:
+            ledger_catalog.schema(db)
+        self.assertEqual(first_snapshot, catalog_snapshot(self.path))
+        self.assertEqual(before, ledger_digest(self.path))
+
+    def test_failed_migration_rolls_back_earlier_tables_and_keeps_file_bytes(self):
+        create_v1493_database(self.path)
+        # A view with the target name makes CREATE TABLE IF NOT EXISTS a no-op
+        # and the following index fail after categories/tags were created.
+        connection = sqlite3.connect(self.path)
+        try:
+            connection.execute(
+                "CREATE VIEW transaction_tags AS SELECT 1 AS tx_id"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        before_digest = ledger_digest(self.path)
+        before_sha = file_sha(self.path)
+
+        with self.assertRaises(sqlite3.OperationalError):
+            with core.db_connection():
+                pass
+
+        self.assertEqual(before_sha, file_sha(self.path))
+        self.assertEqual(before_digest, ledger_digest(self.path))
+        connection = sqlite3.connect(self.path)
+        try:
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='categories' AND type='table'"
+                ).fetchone()
+            )
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='tags' AND type='table'"
+                ).fetchone()
+            )
+            self.assertIsNotNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='transaction_tags' AND type='view'"
+                ).fetchone()
+            )
+        finally:
+            connection.close()
+
+        connection = sqlite3.connect(self.path)
+        try:
+            connection.execute("DROP VIEW transaction_tags")
+            connection.commit()
+        finally:
+            connection.close()
+        with core.db_connection():
+            pass
+        self.assertEqual(before_digest, ledger_digest(self.path))
+        with core.db_connection() as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM categories").fetchone()[0],
+                len(ledger_catalog.CATEGORIES),
+            )
+
+    def test_direct_migration_is_atomic_outside_the_initializer(self):
+        """The schema function itself is safe on a v1.49.3 file + injected view."""
+        create_v1493_database(self.path)
+        connection = sqlite3.connect(self.path)
+        try:
+            connection.execute(
+                "CREATE VIEW transaction_tags AS SELECT 1 AS tx_id"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        before_sha = file_sha(self.path)
+        connection = sqlite3.connect(self.path, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(sqlite3.OperationalError):
+                ledger_catalog.schema(connection)
+            connection.execute("ROLLBACK")
+        finally:
+            connection.close()
+        self.assertEqual(before_sha, file_sha(self.path))
+
+
+class SyncCatalogCompatibilityTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory(prefix="pfs-v1494-sync-")
+        self.old_db = core.DB
+        self.old_token = core.DEVICE_TOKEN
+        self.path = Path(self.folder.name) / "finance.sqlite3"
+        core.DB = self.path
+        core.DEVICE_TOKEN = "synthetic-device-token"
+        core._DB_INITIALIZED.discard(str(self.path.resolve()))
+        self.client = TestClient(core.app)
+        self.headers = {"X-Device-Token": "synthetic-device-token"}
+        self.event = {
+            "event_id": "android:new-phone:1",
+            "timestamp_ms": 1791791400000,
+            "amount_cents": 1230,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "WECHAT",
+            "category": "FOOD",
+            "merchant": "Demo cafe",
+        }
+
+    def tearDown(self):
+        self.client.close()
+        core._DB_INITIALIZED.discard(str(self.path.resolve()))
+        core.DB = self.old_db
+        core.DEVICE_TOKEN = self.old_token
+        self.folder.cleanup()
+
+    def record(self, **overrides):
+        record = {key: value for key, value in self.event.items() if key != "event_id"}
+        record.update(overrides)
+        return record
+
+    def push(self, mutation_id, record=None, revision=0, event_id=None):
+        operation = {
+            "mutation_id": mutation_id,
+            "event_id": event_id or self.event["event_id"],
+            "base_revision": revision,
+            "action": "upsert",
+            "record": record if record is not None else self.record(),
+        }
+        response = self.client.post(
+            f"/api/v2/sync/push",
+            json={"operations": [operation]},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["results"][0]
+
+    def changes(self, since=0):
+        response = self.client.get(
+            "/api/v2/sync/changes",
+            params={"since": since, "limit": 100},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def latest_record(self):
+        items = self.changes()["items"]
+        return items[-1]["record"]
+
+    def test_old_client_payload_reads_back_with_optional_fields(self):
+        applied = self.push("legacy-record-0001")
+        self.assertEqual(applied["status"], "applied")
+        record = self.latest_record()
+        self.assertEqual(record["category"], "FOOD")
+        self.assertEqual(record["tags"], [])
+        self.assertIsNone(record["category_parent_id"])
+
+    def test_unknown_category_parent_is_omitted_until_this_ledger_knows_it(self):
+        """A custom category that predates the catalog must not send null.
+
+        Null would mean "explicitly top level" to a new client and could erase
+        a hierarchy the phone set locally before its first push.
+        """
+        with core.db_connection() as db:
+            db.execute(
+                """INSERT INTO transactions(
+                     event_id,timestamp_ms,amount_cents,currency,direction,source,
+                     category,merchant)
+                   VALUES('android:old-phone:9',1791791700000,990,'CNY','EXPENSE',
+                          'MANUAL','旧自定义','Old shop')"""
+            )
+        items = self.changes()["items"]
+        record = items[-1]["record"]
+        self.assertEqual(record["category"], "旧自定义")
+        self.assertEqual(record["tags"], [])
+        self.assertNotIn("category_parent_id", record)
+
+        child = self.push(
+            "unknown-category-parent-02",
+            self.record(category="旧自定义", category_parent_id="FOOD"),
+            revision=items[-1]["revision"],
+            event_id="android:old-phone:9",
+        )
+        self.assertEqual(child["status"], "applied")
+        self.assertEqual(self.latest_record()["category_parent_id"], "FOOD")
+
+        promoted = self.push(
+            "unknown-category-parent-03",
+            self.record(category="旧自定义", category_parent_id=None),
+            revision=child["revision"],
+            event_id="android:old-phone:9",
+        )
+        self.assertEqual(promoted["status"], "applied")
+        self.assertIn("category_parent_id", self.latest_record())
+        self.assertIsNone(self.latest_record()["category_parent_id"])
+
+    def test_tags_round_trip_and_old_client_update_preserves_them(self):
+        applied = self.push(
+            "tag-record-create-01",
+            self.record(tags=["旅行", "出差"]),
+        )
+        revision = applied["revision"]
+        record = self.latest_record()
+        self.assertEqual(sorted(record["tags"]), ["出差", "旅行"])
+        with core.db_connection() as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM transaction_tags").fetchone()[0], 2
+            )
+
+        # A v1.49.3 client omits both new fields. Its update must not clear tags.
+        legacy_update = self.push(
+            "legacy-record-update-02",
+            self.record(merchant="Renamed cafe"),
+            revision=revision,
+        )
+        self.assertEqual(legacy_update["status"], "applied")
+        self.assertEqual(sorted(self.latest_record()["tags"]), ["出差", "旅行"])
+
+        one_tag = self.push(
+            "tag-record-update-03",
+            self.record(tags=["旅行"]),
+            revision=legacy_update["revision"],
+        )
+        self.assertEqual(one_tag["status"], "applied")
+        self.assertEqual(self.latest_record()["tags"], ["旅行"])
+
+        cleared = self.push(
+            "tag-record-update-04",
+            self.record(tags=[]),
+            revision=one_tag["revision"],
+        )
+        self.assertEqual(cleared["status"], "applied")
+        self.assertEqual(self.latest_record()["tags"], [])
+
+    def test_tags_do_not_change_category_totals(self):
+        self.push("tag-total-create-01", self.record(tags=["旅行"]))
+        with core.db_connection() as db:
+            before_rows = [
+                dict(row)
+                for row in db.execute(
+                    """SELECT currency,direction,category,COUNT(*) AS tx_count,
+                              SUM(amount_cents) AS total_cents
+                       FROM transactions
+                       GROUP BY currency,direction,category
+                       ORDER BY currency,direction,category"""
+                )
+            ]
+        self.push(
+            "tag-total-update-02",
+            self.record(tags=["旅行", "装修"]),
+            revision=self.latest_record_revision(),
+        )
+        with core.db_connection() as db:
+            after_rows = [
+                dict(row)
+                for row in db.execute(
+                    """SELECT currency,direction,category,COUNT(*) AS tx_count,
+                              SUM(amount_cents) AS total_cents
+                       FROM transactions
+                       GROUP BY currency,direction,category
+                       ORDER BY currency,direction,category"""
+                )
+            ]
+        self.assertEqual(before_rows, after_rows)
+
+    def latest_record_revision(self):
+        items = self.changes()["items"]
+        return items[-1]["revision"]
+
+    def test_two_level_category_parent_round_trip_and_grandchild_rejected(self):
+        child = self.push(
+            "category-child-01",
+            self.record(category="咖啡", category_parent_id="FOOD"),
+        )
+        self.assertEqual(child["status"], "applied")
+        record = self.latest_record()
+        self.assertEqual(record["category"], "咖啡")
+        self.assertEqual(record["category_parent_id"], "FOOD")
+        with core.db_connection() as db:
+            self.assertEqual(
+                db.execute("SELECT parent_id FROM categories WHERE id='咖啡'").fetchone()[0],
+                "FOOD",
+            )
+
+        with core.db_connection() as db:
+            count_before = db.execute("SELECT COUNT(*) FROM transactions").fetchone()[0]
+        grandchild = self.client.post(
+            "/api/v2/sync/push",
+            json={
+                "operations": [
+                    {
+                        "mutation_id": "category-grandchild-02",
+                        "event_id": "android:new-phone:2",
+                        "base_revision": 0,
+                        "action": "upsert",
+                        "record": self.record(
+                            category="拿铁", category_parent_id="咖啡"
+                        ),
+                    }
+                ]
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(grandchild.status_code, 422, grandchild.text)
+        with core.db_connection() as db:
+            self.assertEqual(
+                count_before, db.execute("SELECT COUNT(*) FROM transactions").fetchone()[0]
+            )
+
+        builtin_child = self.client.post(
+            "/api/v2/sync/push",
+            json={
+                "operations": [
+                    {
+                        "mutation_id": "category-builtin-child-03",
+                        "event_id": "android:new-phone:3",
+                        "base_revision": 0,
+                        "action": "upsert",
+                        "record": self.record(
+                            category="FOOD", category_parent_id="咖啡"
+                        ),
+                    }
+                ]
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(builtin_child.status_code, 422, builtin_child.text)
+
+    def test_v1_upload_and_tombstone_keep_tag_links_consistent(self):
+        applied = self.push(
+            "tag-lifecycle-create-01", self.record(tags=["旅行"])
+        )
+        response = self.client.post(
+            "/api/v1/transactions/batch",
+            json={"events": [self.event]},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        with core.db_connection() as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM transaction_tags").fetchone()[0], 1
+            )
+        deletion = self.client.post(
+            "/api/v2/sync/push",
+            json={
+                "operations": [
+                    {
+                        "mutation_id": "tag-lifecycle-delete-02",
+                        "event_id": self.event["event_id"],
+                        "base_revision": applied["revision"],
+                        "action": "delete",
+                    }
+                ]
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(deletion.status_code, 200, deletion.text)
+        with core.db_connection() as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM transaction_tags").fetchone()[0], 0
+            )
+            # Deleting a link is not deleting the tag itself.
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM tags").fetchone()[0], 1)
+
+    def test_old_mutation_hash_formula_is_unchanged(self):
+        legacy_record = {**self.record(), "review_status": None}
+        operation = {
+            "mutation_id": "legacy-hash-0001",
+            "event_id": self.event["event_id"],
+            "base_revision": 0,
+            "action": "upsert",
+            "record": legacy_record,
+        }
+        parsed = sync_v2.Mutation(**operation)
+        canonical = json.dumps(
+            operation, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        self.assertEqual(
+            sync_v2.mutation_hash(parsed),
+            hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        )
+        # Explicit new fields are part of the request identity.
+        with_tags = sync_v2.Mutation(
+            **{**operation, "record": {**legacy_record, "tags": ["旅行"]}}
+        )
+        self.assertNotEqual(sync_v2.mutation_hash(parsed), sync_v2.mutation_hash(with_tags))
+
+
+if __name__ == "__main__":
+    unittest.main()
