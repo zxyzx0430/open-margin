@@ -1,0 +1,314 @@
+{
+  "token_scope": "finance:read",
+  "denied_detail": "finance:write scope required",
+  "tool_count": 22,
+  "calls": [
+    {
+      "tool": "create_transactions",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "request_id": "28b57904-fefc-4a1e-a6c5-dadba6ebd3fd",
+        "items": [
+          {
+            "timestamp_ms": 1791756003000,
+            "amount_cents": 700,
+            "direction": "EXPENSE",
+            "currency": "CNY",
+            "category": "OTHER",
+            "merchant": "scope batch"
+          }
+        ]
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "update_transactions",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "request_id": "80db91ab-955d-4d21-b31b-a175a60a1d09",
+        "items": [
+          {
+            "id": 1,
+            "amount_cents": 1200
+          }
+        ]
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "add_record",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "request_id": "a52a425e-958d-48e1-9c8c-788cc36a9fa6",
+        "timestamp_ms": 1791756004000,
+        "amount_cents": 800,
+        "direction": "EXPENSE",
+        "currency": "CNY",
+        "category": "OTHER",
+        "merchant": "scope add"
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "edit_record",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "tx_id": 1,
+        "amount_cents": 1300
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "exclude_record",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "tx_id": 1
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "delete_record",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "tx_id": 1,
+        "confirm": true
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "link_refund",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "original_tx_id": 1,
+        "refund_tx_id": 2,
+        "amount_cents": 500
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "register_merchant_rule",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "needle": "scope rule",
+        "category": "FOOD"
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "update_merchant_rule",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "rule_id": 1,
+        "category": "SHOPPING"
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "delete_merchant_rule",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "rule_id": 1
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "add_subscription",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "name": "scope sub",
+        "amount_cents": 300,
+        "currency": "CNY",
+        "cadence": "monthly",
+        "next_due_ms": 1791842400000
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "edit_subscription",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "subscription_id": 1,
+        "amount_cents": 400
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "delete_subscription",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "subscription_id": 1,
+        "confirm": true
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "set_monthly_budget",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "month": "2026-12",
+        "amount_cents": 50000
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "create_category",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "name": "矩阵越权"
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "rename_category",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "category": "矩阵分类",
+        "new_name": "矩阵改名"
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "delete_category",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "category": "矩阵删除",
+        "reassign_to": "OTHER",
+        "confirm": true
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "hide_category",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "category": "矩阵隐藏"
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "restore_category",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "category": "矩阵隐藏"
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "execute_import",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "content_base64": "<base64 payload>",
+        "filename": "scope.csv"
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "restore_backup",
+      "scope_required": "finance:write",
+      "request_arguments": {
+        "archive_base64": "<base64 payload>",
+        "confirm": true,
+        "archive_sha256": "799b04c50a9b2a6fb35dfc9d86f27d99a104425332f87289c72e56125e300a21"
+      },
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    },
+    {
+      "tool": "webdav_upload_backup",
+      "scope_required": "finance:write",
+      "request_arguments": {},
+      "status": 403,
+      "body": {
+        "detail": "finance:write scope required"
+      },
+      "denied": true
+    }
+  ],
+  "checks": {
+    "all_write_tools_denied": true,
+    "matches_registry": true
+  }
+}

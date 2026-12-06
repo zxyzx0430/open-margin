@@ -1,0 +1,19 @@
+{
+  "generated_at": "2026-12-06",
+  "scope_under_test": "finance:read",
+  "write_tools_checked": 22,
+  "checks": {
+    "control_write_token_works": true,
+    "preview_import_allowed_and_dry_run": true,
+    "read_tools_still_allowed": true,
+    "at_least_three_read_tools": true,
+    "no_audit_rows_for_denied_calls": true,
+    "all_write_tools_denied": true,
+    "matrix_matches_registry": true,
+    "database_counts_unchanged": true,
+    "registry_complete": true,
+    "no_misregistered_tools": true,
+    "all_checks_pass": true
+  },
+  "ok": true
+}

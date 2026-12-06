@@ -1,0 +1,39 @@
+{
+  "tables": [
+    "transactions",
+    "categories",
+    "merchant_rules",
+    "refund_links",
+    "expense_budgets",
+    "import_operations",
+    "import_operation_records",
+    "transaction_splits",
+    "sync_journal",
+    "mcp_audit"
+  ],
+  "before_matrix": {
+    "transactions": 2,
+    "categories": 19,
+    "merchant_rules": 1,
+    "refund_links": 0,
+    "expense_budgets": 0,
+    "import_operations": 0,
+    "import_operation_records": 0,
+    "transaction_splits": 0,
+    "sync_journal": 2,
+    "mcp_audit": 11
+  },
+  "after_matrix": {
+    "transactions": 2,
+    "categories": 19,
+    "merchant_rules": 1,
+    "refund_links": 0,
+    "expense_budgets": 0,
+    "import_operations": 0,
+    "import_operation_records": 0,
+    "transaction_splits": 0,
+    "sync_journal": 2,
+    "mcp_audit": 11
+  },
+  "equal": true
+}
