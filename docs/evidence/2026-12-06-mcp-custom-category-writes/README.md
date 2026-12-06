@@ -39,6 +39,7 @@ python scripts/verify_mcp_custom_category_writes.py \
 | 子分类名 | 同上，按该子分类的稳定键存 |
 | 父分类名 `饮品` | 存 `饮品`，与 App 选择父分类时的行为一致；不做「改写到子分类」或求和 |
 | 隐藏分类 | 允许写入：隐藏只影响 `get_bookkeeping_context` 默认清单，编辑已有行时回传原分类不应失败 |
+| 同一 `request_id` 重放 | 先返回已存记录；分类之后改名或删除也不会让重放失败（响应里的 `category` 是当前存储值） |
 | 未删除但不存在的名字 | 422 `unknown category: <name>`；批量逐条报错、整批回滚 |
 | 已删除（墓碑）的自定义分类 | 同上，视为不存在 |
 
@@ -58,7 +59,7 @@ python scripts/verify_mcp_custom_category_writes.py \
 ```sh
 cd backend
 python -m unittest discover -p 'test_*.py'
-Ran 194 tests in 58.732s
+Ran 195 tests in 69.901s
 OK
 ```
 
@@ -68,13 +69,13 @@ OK
 |---|---|
 | 解析器单元测试：键 / 标签 / 显示名 / 父分类 / 隐藏 / 墓碑 / 未知 | `backend/test_ledger_catalog.py::CatalogCrudTests::test_writable_category_key_resolves_only_existing_definitions` |
 | 四个写工具的端到端用例：自定义分类成功、未知分类拒绝、批量原子回滚 | `backend/test_mcp_protocol.py::MCPProtocolTest::test_custom_categories_are_writable_through_manual_and_batch_tools` |
+| 分类再次改名或删除后，同一 `request_id` 重放仍返回已存记录 | `backend/test_mcp_protocol.py::MCPProtocolTest::test_add_record_replay_survives_category_rename_and_delete` |
 | 批量错误文本同步为 `unknown category: ...` | `backend/test_mcp_batch.py::test_one_invalid_item_means_nothing_is_written` |
 
 ## 未做 / 风险
 
 - 分类定义仍没有独立的同步协议：App 新建但尚未记过账的分类不会出现在后端 `categories` 表，此时 MCP 无法使用；App 第一次用该分类记账（或编辑一笔到该分类）后即可用。链 1 之前只在旧交易字符串里出现、之后从未再同步过的分类同理，需要设备再推一次才会注册。这是同步协议层的边界，不在本补口范围。
 - 写入接受「隐藏分类」是有意为之（编辑已有行回传原分类不应失败）；`get_bookkeeping_context` 默认清单仍不提供隐藏分类。
-- 分类被删除（墓碑）后，用旧分类名重放同一 `add_record` 会返回 `unknown category`，而不是幂等回放：该分类已不存在，且链 3 的删除会把引用行迁移到目标分类，原记录本身已改变。批量写入的重放仍优先返回首次存储的响应。
 - 父分类写入按 App 行为原样存键，不做子分类求和或改写；父分类的汇总语义由读取/展示层负责。
 - 商户规则的 `category` 仍只接受内置分类（`rule_add` 校验），本补口未改。
 - 未在真实生产库或真实 ChatGPT/Claude 客户端上验证。

@@ -500,6 +500,39 @@ class MCPProtocolTest(unittest.TestCase):
             "list_transactions", category="咖啡")))
         self.assertEqual(len(listed["items"]), 4)
 
+    def test_add_record_replay_survives_category_rename_and_delete(self):
+        """A same-request replay outranks category resolution."""
+        self.result(self.post(self.write, self.call("create_category", name="咖啡")))
+        self.result(self.post(self.write, self.call(
+            "rename_category", category="咖啡", new_name="咖啡饮品")))
+        request_id = str(uuid.uuid4())
+        payload = dict(request_id=request_id, timestamp_ms=1791756000000,
+                       amount_cents=1200, category="咖啡饮品",
+                       merchant="replay cafe")
+        first = self.result(self.post(self.write, self.call("add_record", **payload)))
+        self.assertTrue(first["created"])
+        self.assertEqual(first["category"], "咖啡")
+
+        # The display name used by the first call no longer exists; the retry
+        # must return the stored row instead of failing category validation.
+        self.result(self.post(self.write, self.call(
+            "rename_category", category="咖啡", new_name="咖啡特饮")))
+        replay = self.result(self.post(self.write, self.call("add_record", **payload)))
+        self.assertFalse(replay["created"])
+        self.assertTrue(replay["idempotent_replay"])
+        self.assertEqual((replay["id"], replay["category"]), (first["id"], "咖啡"))
+
+        # Deleting the category migrates the row to OTHER; the replay still
+        # wins and reports the category the row now stores.
+        self.result(self.post(self.write, self.call(
+            "delete_category", category="咖啡", reassign_to="OTHER", confirm=True)))
+        after_delete = self.result(self.post(
+            self.write, self.call("add_record", **payload)))
+        self.assertFalse(after_delete["created"])
+        self.assertTrue(after_delete["idempotent_replay"])
+        self.assertEqual((after_delete["id"], after_delete["category"]),
+                         (first["id"], "OTHER"))
+
     def test_all_write_tools_require_scope_and_work_on_synthetic_data(self):
         with core.db_connection() as db:
             expense = db.execute("""INSERT INTO transactions

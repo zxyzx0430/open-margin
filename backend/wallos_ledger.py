@@ -300,12 +300,20 @@ def add_manual_in(db, t: NewEntry, event_id: str | None = None) -> dict:
     the transaction boundary.
     """
     check_new(t)
-    category = require_writable_category(db, t.category)
     event_id = event_id or "wallos:manual:"+t.idempotency_key.lower()
     from sync_v2 import latest
     previous = latest(db,event_id)
     if previous is not None and previous["action"] == "delete":
         raise HTTPException(409, "This request refers to a deleted record")
+    existing = db.execute(
+        "SELECT id,category FROM transactions WHERE event_id=?",(event_id,)).fetchone()
+    if existing is not None:
+        # A replay wins over current-state validation: the stored response is
+        # the contract even if the category was renamed or deleted since the
+        # first call. The response reports the category the row stores now.
+        return {"ok":True,"created":False,"id":existing["id"],
+                "category":existing["category"]}
+    category = require_writable_category(db, t.category)
     cur=db.execute("""INSERT OR IGNORE INTO transactions
         (event_id,timestamp_ms,amount_cents,currency,direction,source,category,merchant,review_status)
         VALUES (?,?,?,?,?,'MANUAL',?,?, 'unverified')""",

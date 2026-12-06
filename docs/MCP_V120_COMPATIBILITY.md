@@ -87,6 +87,7 @@
 - **父分类**按 App 行为原样存父分类键，不改写到子分类、不做求和；父分类的汇总语义属于读取/展示层。
 - **隐藏分类**仍可写入：隐藏只把它从 `get_bookkeeping_context` 的默认可用清单移除，编辑已有行时回传原分类不应失败。
 - **拒绝**账本中不存在或已删除（墓碑）的分类名，错误为 422 `unknown category: <name>`；批量写入逐条报错且整批不写。写入**不会**像设备同步那样自动创建分类定义，拼错的名字不会被静默注册。
+- **幂等重放优先**：同一 `request_id` 的重放先返回已存记录，即使分类之后被改名或删除；响应中的 `category` 是当前存储值。批量写入的重放同样优先返回首次存储的响应。
 - 该语义同时适用于 HTTP `POST /api/v1/wallos-ledger/manual` 与 `PATCH /api/v1/wallos-ledger/integration/transaction/{id}`，因为 MCP 与 HTTP 共用同一校验函数。
 
 ### 分类工具 `create_category` / `rename_category` / `delete_category` / `hide_category` / `restore_category`（2026-12）
