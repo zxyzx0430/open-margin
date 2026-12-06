@@ -24,6 +24,7 @@ READ_TOOLS = frozenset({
     "finance_reconciliation_queue",
     "finance_duplicate_review",
     "get_monthly_budget",
+    "list_merchant_rules",
 })
 WRITE_TOOLS = frozenset({
     "create_transactions",
@@ -32,12 +33,19 @@ WRITE_TOOLS = frozenset({
     "edit_subscription",
     "edit_record",
     "register_merchant_rule",
+    "update_merchant_rule",
+    "delete_merchant_rule",
     "link_refund",
     "delete_subscription",
     "add_record",
     "exclude_record",
     "delete_record",
     "set_monthly_budget",
+    "create_category",
+    "rename_category",
+    "delete_category",
+    "hide_category",
+    "restore_category",
 })
 TOOL_SCOPES = {
     **{name: "finance:read" for name in READ_TOOLS},

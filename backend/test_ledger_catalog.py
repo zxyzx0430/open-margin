@@ -681,5 +681,181 @@ class SyncCatalogCompatibilityTests(unittest.TestCase):
         self.assertNotEqual(sync_v2.mutation_hash(parsed), sync_v2.mutation_hash(with_tags))
 
 
+class CatalogCrudTests(unittest.TestCase):
+    """MCP-facing category CRUD reuses the chain-1 hierarchy rules."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory(prefix="pfs-catalog-crud-")
+        self.old_db = core.DB
+        self.path = Path(self.folder.name) / "finance.sqlite3"
+        core.DB = self.path
+        core._DB_INITIALIZED.discard(str(self.path.resolve()))
+
+    def tearDown(self):
+        core._DB_INITIALIZED.discard(str(self.path.resolve()))
+        core.DB = self.old_db
+        self.folder.cleanup()
+
+    def test_create_rename_hide_restore_delete_moves_references(self):
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            created = ledger_catalog.create_category(db, "饮品")
+            self.assertTrue(created["category"]["builtin"] is False)
+            child = ledger_catalog.create_category(db, "咖啡", parent_id="饮品")
+            self.assertEqual(child["category"]["parent_id"], "饮品")
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "two levels"):
+                ledger_catalog.create_category(db, "拿铁", parent_id="咖啡")
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "already exists"):
+                ledger_catalog.create_category(db, "咖啡")
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "reserved"):
+                ledger_catalog.create_category(db, "FOOD")
+
+            # Renaming a parent keeps its key, so children still resolve.
+            parent_renamed = ledger_catalog.rename_category(db, "饮品", "饮品酒水")
+            self.assertEqual(parent_renamed["category"]["id"], "饮品")
+            self.assertEqual(ledger_catalog.category_parent_id(db, "咖啡"), "饮品")
+            self.assertEqual(ledger_catalog.find_category(db, "饮品酒水")["id"], "饮品")
+
+            # Built-ins may be parents; hiding one with an active child would
+            # leave that child pointing at an invisible parent, so it is
+            # refused just like deleting a parent with children.
+            ledger_catalog.create_category(db, "外卖", parent_id="FOOD")
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "child"):
+                ledger_catalog.hide_category(db, "FOOD")
+
+            renamed = ledger_catalog.rename_category(db, "咖啡", "咖啡饮品")
+            self.assertTrue(renamed["renamed"])
+            # The key is stable; only the display name changes, so existing
+            # transaction category strings keep resolving to this row.
+            self.assertEqual(renamed["category"]["id"], "咖啡")
+            self.assertEqual(renamed["category"]["name"], "咖啡饮品")
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "built-in"):
+                ledger_catalog.rename_category(db, "FOOD", "Food")
+
+            # Custom categories can be hidden temporarily too; the key and
+            # historical rows stay untouched.
+            custom_hidden = ledger_catalog.hide_category(db, "咖啡")
+            self.assertTrue(custom_hidden["hidden"])
+            self.assertTrue(custom_hidden["category"]["hidden"])
+            self.assertTrue(ledger_catalog.restore_category(db, "咖啡")["restored"])
+
+            hidden = ledger_catalog.hide_category(db, "ENTERTAINMENT")
+            self.assertTrue(hidden["hidden"])
+            again = ledger_catalog.hide_category(db, "ENTERTAINMENT")
+            self.assertTrue(again["already_hidden"])
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "reserved"):
+                ledger_catalog.hide_category(db, "OTHER")
+            restored = ledger_catalog.restore_category(db, "ENTERTAINMENT")
+            self.assertTrue(restored["restored"])
+
+            tx_id = db.execute(
+                """INSERT INTO transactions
+                   (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                    category,merchant,review_status)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("test:catalog-crud", 1791756000000, 1000, "CNY", "EXPENSE",
+                 "MANUAL", "咖啡", "synthetic cafe", "confirmed"),
+            ).lastrowid
+            db.execute(
+                """INSERT INTO transaction_splits
+                   (transaction_id,category,amount_cents) VALUES(?,?,?)""",
+                (tx_id, "咖啡", 400),
+            )
+            db.execute(
+                "INSERT INTO merchant_rules(needle,category) VALUES(?,?)",
+                ("synthetic cafe", "咖啡"),
+            )
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "child"):
+                ledger_catalog.delete_category(db, "饮品", "OTHER")
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "built-in"):
+                ledger_catalog.delete_category(db, "FOOD", "OTHER")
+            deleted = ledger_catalog.delete_category(db, "咖啡", "OTHER")
+            self.assertEqual(deleted["reassigned_transactions"], 1)
+            self.assertEqual(deleted["reassigned_splits"], 1)
+            self.assertEqual(deleted["reassigned_merchant_rules"], 1)
+            self.assertEqual(
+                db.execute(
+                    "SELECT category FROM transactions WHERE id=?", (tx_id,)
+                ).fetchone()[0],
+                "OTHER",
+            )
+            self.assertIsNotNone(
+                db.execute(
+                    "SELECT deleted_at_ms FROM categories WHERE id='咖啡'"
+                ).fetchone()[0]
+            )
+            self.assertIsNone(ledger_catalog.find_category(db, "咖啡"))
+
+            # Re-creating a deleted custom category revives its row instead of
+            # leaving two definitions with the same key.
+            revived = ledger_catalog.create_category(db, "咖啡")
+            self.assertTrue(revived["created"])
+            self.assertIsNotNone(ledger_catalog.find_category(db, "咖啡"))
+            count = db.execute(
+                "SELECT COUNT(*) FROM categories WHERE id='咖啡'"
+            ).fetchone()[0]
+            self.assertEqual(count, 1)
+
+
+    def test_delete_to_transfer_rejects_refund_linked_transactions(self):
+        """Category deletion must not bypass the refund/transfer guard.
+
+        prepare_edit and sync_v2.push require unlinking a refund before a
+        transaction is reclassified as TRANSFER; reassignment into TRANSFER
+        has to enforce the same rule, while normal targets stay allowed.
+        """
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.create_category(db, "咖啡")
+
+            def add_transaction(event_id, category, review_status="confirmed"):
+                return db.execute(
+                    """INSERT INTO transactions
+                       (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                        category,merchant,review_status)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (event_id, 1791756000000, 1000, "CNY", "EXPENSE",
+                     "MANUAL", category, "synthetic cafe", review_status),
+                ).lastrowid
+
+            original = add_transaction("test:catalog-crud:refund:original", "咖啡")
+            refund = add_transaction(
+                "test:catalog-crud:refund:refund", "OTHER", "refund")
+            db.execute(
+                """INSERT INTO refund_links(refund_tx_id,original_tx_id,amount_cents)
+                   VALUES(?,?,?)""",
+                (refund, original, 300),
+            )
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "refund"):
+                ledger_catalog.delete_category(db, "咖啡", "TRANSFER")
+            self.assertEqual(
+                db.execute("SELECT category FROM transactions WHERE id=?",
+                           (original,)).fetchone()[0],
+                "咖啡",
+            )
+            self.assertIsNotNone(ledger_catalog.find_category(db, "咖啡"))
+
+            # A normal target is still allowed with the refund link in place.
+            moved = ledger_catalog.delete_category(db, "咖啡", "OTHER")
+            self.assertEqual(moved["reassigned_transactions"], 1)
+            self.assertEqual(
+                db.execute("SELECT category FROM transactions WHERE id=?",
+                           (original,)).fetchone()[0],
+                "OTHER",
+            )
+
+            # Without a refund link, TRANSFER remains a legal target, matching
+            # the editor's rule for ordinary transactions.
+            ledger_catalog.create_category(db, "咖啡")
+            plain = add_transaction("test:catalog-crud:plain", "咖啡")
+            moved_to_transfer = ledger_catalog.delete_category(db, "咖啡", "TRANSFER")
+            self.assertEqual(moved_to_transfer["reassigned_transactions"], 1)
+            self.assertEqual(
+                db.execute("SELECT category FROM transactions WHERE id=?",
+                           (plain,)).fetchone()[0],
+                "TRANSFER",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

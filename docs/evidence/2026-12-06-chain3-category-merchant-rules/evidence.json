@@ -1,0 +1,2601 @@
+{
+  "generated_at": "2026-12-06T14:07:34+08:00",
+  "note": "Synthetic temporary SQLite; real ASGI app, OAuth middleware and FastMCP. Amounts are integer cents. The custom-category transaction is a synthetic historical row representing data synced from a device, because the manual write endpoints accept built-in categories only.",
+  "tool_policy": {
+    "read": [
+      "finance_duplicate_review",
+      "finance_reconciliation_queue",
+      "get_bookkeeping_context",
+      "get_monthly_budget",
+      "get_recurring_expense_candidates",
+      "get_subscription_list",
+      "list_merchant_rules",
+      "list_recent_transactions",
+      "list_transactions",
+      "personal_finance_long_term_trends",
+      "spending_summary"
+    ],
+    "write": [
+      "add_record",
+      "add_subscription",
+      "create_category",
+      "create_transactions",
+      "delete_category",
+      "delete_merchant_rule",
+      "delete_record",
+      "delete_subscription",
+      "edit_record",
+      "edit_subscription",
+      "exclude_record",
+      "hide_category",
+      "link_refund",
+      "register_merchant_rule",
+      "rename_category",
+      "restore_category",
+      "set_monthly_budget",
+      "update_merchant_rule",
+      "update_transactions"
+    ]
+  },
+  "operations": [
+    {
+      "step": "create_category 饮品",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_category",
+            "arguments": {
+              "name": "饮品"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"created\": true,\n  \"category\": {\n    \"id\": \"饮品\",\n    \"name\": \"饮品\",\n    \"parent_id\": null,\n    \"builtin\": false,\n    \"hidden\": false\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "created": true,
+        "category": {
+          "id": "饮品",
+          "name": "饮品",
+          "parent_id": null,
+          "builtin": false,
+          "hidden": false
+        }
+      }
+    },
+    {
+      "step": "create_category 咖啡 parent_id=饮品",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_category",
+            "arguments": {
+              "name": "咖啡",
+              "parent_id": "饮品"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"created\": true,\n  \"category\": {\n    \"id\": \"咖啡\",\n    \"name\": \"咖啡\",\n    \"parent_id\": \"饮品\",\n    \"builtin\": false,\n    \"hidden\": false\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "created": true,
+        "category": {
+          "id": "咖啡",
+          "name": "咖啡",
+          "parent_id": "饮品",
+          "builtin": false,
+          "hidden": false
+        }
+      }
+    },
+    {
+      "step": "create_category 拿铁 parent_id=咖啡 (rejected)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_category",
+            "arguments": {
+              "name": "拿铁",
+              "parent_id": "咖啡"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"error\": \"category hierarchy supports at most two levels\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "error": "category hierarchy supports at most two levels"
+      }
+    },
+    {
+      "step": "get_bookkeeping_context {}",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "get_bookkeeping_context",
+            "arguments": {}
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"categories\": [\n    {\n      \"id\": \"BONUS\",\n      \"name\": \"奖金\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"EDUCATION\",\n      \"name\": \"学习\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"ENTERTAINMENT\",\n      \"name\": \"娱乐\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"FOOD\",\n      \"name\": \"餐饮\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"GIFT\",\n      \"name\": \"红包\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"HEALTH\",\n      \"name\": \"医疗\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"HOUSING\",\n      \"name\": \"住房\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"INSURANCE\",\n      \"name\": \"保险\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"INVESTMENT\",\n      \"name\": \"理财\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"OTHER\",\n      \"name\": \"其他\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SALARY\",\n      \"name\": \"工资\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SHOPPING\",\n      \"name\": \"购物\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SUBSCRIPTION\",\n      \"name\": \"会员订阅\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"TRANSFER\",\n      \"name\": \"转账\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"TRANSPORT\",\n      \"name\": \"交通\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"UTILITIES\",\n      \"name\": \"水电通信\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"咖啡\",\n      \"name\": \"咖啡\",\n      \"parent_id\": \"饮品\",\n      \"builtin\": false,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"饮品\",\n      \"name\": \"饮品\",\n      \"parent_id\": null,\n      \"builtin\": false,\n      \"hidden\": false\n    }\n  ],\n  \"currencies\": [],\n  \"supported_currencies\": [\n    \"CNY\",\n    \"EUR\",\n    \"GBP\",\n    \"HKD\",\n    \"JPY\",\n    \"USD\"\n  ],\n  \"scope\": \"finance:read\",\n  \"granted_scopes\": [\n    \"finance:read\"\n  ],\n  \"month\": \"2026-12\",\n  \"month_summary\": {\n    \"start_ms\": 1796054400000,\n    \"end_ms\": 1798732800000,\n    \"by_currency\": [],\n    \"note\": \"Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together.\"\n  },\n  \"tools\": [\n    \"finance_duplicate_review\",\n    \"finance_reconciliation_queue\",\n    \"get_bookkeeping_context\",\n    \"get_monthly_budget\",\n    \"get_recurring_expense_candidates\",\n    \"get_subscription_list\",\n    \"list_merchant_rules\",\n    \"list_recent_transactions\",\n    \"list_transactions\",\n    \"personal_finance_long_term_trends\",\n    \"spending_summary\"\n  ]\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "categories": [
+          {
+            "id": "BONUS",
+            "name": "奖金",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "EDUCATION",
+            "name": "学习",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "ENTERTAINMENT",
+            "name": "娱乐",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "FOOD",
+            "name": "餐饮",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "GIFT",
+            "name": "红包",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "HEALTH",
+            "name": "医疗",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "HOUSING",
+            "name": "住房",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "INSURANCE",
+            "name": "保险",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "INVESTMENT",
+            "name": "理财",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "OTHER",
+            "name": "其他",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SALARY",
+            "name": "工资",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SHOPPING",
+            "name": "购物",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SUBSCRIPTION",
+            "name": "会员订阅",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "TRANSFER",
+            "name": "转账",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "TRANSPORT",
+            "name": "交通",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "UTILITIES",
+            "name": "水电通信",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "咖啡",
+            "name": "咖啡",
+            "parent_id": "饮品",
+            "builtin": false,
+            "hidden": false
+          },
+          {
+            "id": "饮品",
+            "name": "饮品",
+            "parent_id": null,
+            "builtin": false,
+            "hidden": false
+          }
+        ],
+        "currencies": [],
+        "supported_currencies": [
+          "CNY",
+          "EUR",
+          "GBP",
+          "HKD",
+          "JPY",
+          "USD"
+        ],
+        "scope": "finance:read",
+        "granted_scopes": [
+          "finance:read"
+        ],
+        "month": "2026-12",
+        "month_summary": {
+          "start_ms": 1796054400000,
+          "end_ms": 1798732800000,
+          "by_currency": [],
+          "note": "Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together."
+        },
+        "tools": [
+          "finance_duplicate_review",
+          "finance_reconciliation_queue",
+          "get_bookkeeping_context",
+          "get_monthly_budget",
+          "get_recurring_expense_candidates",
+          "get_subscription_list",
+          "list_merchant_rules",
+          "list_recent_transactions",
+          "list_transactions",
+          "personal_finance_long_term_trends",
+          "spending_summary"
+        ]
+      }
+    },
+    {
+      "step": "rename_category 咖啡 -> 咖啡饮品",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "rename_category",
+            "arguments": {
+              "category": "咖啡",
+              "new_name": "咖啡饮品"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"renamed\": true,\n  \"unchanged\": false,\n  \"category\": {\n    \"id\": \"咖啡\",\n    \"name\": \"咖啡饮品\",\n    \"parent_id\": \"饮品\",\n    \"builtin\": false,\n    \"hidden\": false\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "renamed": true,
+        "unchanged": false,
+        "category": {
+          "id": "咖啡",
+          "name": "咖啡饮品",
+          "parent_id": "饮品",
+          "builtin": false,
+          "hidden": false
+        }
+      }
+    },
+    {
+      "step": "add_record category=ENTERTAINMENT",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "add_record",
+            "arguments": {
+              "request_id": "22222222-2222-4222-8222-222222222222",
+              "timestamp_ms": 1791756000000,
+              "amount_cents": 1800,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "category": "ENTERTAINMENT",
+              "merchant": "Synthetic Cinema"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"created\": true,\n  \"id\": 1,\n  \"request_id\": \"22222222-2222-4222-8222-222222222222\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "created": true,
+        "id": 1,
+        "request_id": "22222222-2222-4222-8222-222222222222"
+      }
+    },
+    {
+      "step": "hide_category ENTERTAINMENT",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "hide_category",
+            "arguments": {
+              "category": "ENTERTAINMENT"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"hidden\": true,\n  \"already_hidden\": false,\n  \"category\": {\n    \"id\": \"ENTERTAINMENT\",\n    \"name\": \"娱乐\",\n    \"parent_id\": null,\n    \"builtin\": true,\n    \"hidden\": true\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "hidden": true,
+        "already_hidden": false,
+        "category": {
+          "id": "ENTERTAINMENT",
+          "name": "娱乐",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": true
+        }
+      }
+    },
+    {
+      "step": "get_bookkeeping_context {}",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "get_bookkeeping_context",
+            "arguments": {}
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"categories\": [\n    {\n      \"id\": \"BONUS\",\n      \"name\": \"奖金\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"EDUCATION\",\n      \"name\": \"学习\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"FOOD\",\n      \"name\": \"餐饮\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"GIFT\",\n      \"name\": \"红包\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"HEALTH\",\n      \"name\": \"医疗\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"HOUSING\",\n      \"name\": \"住房\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"INSURANCE\",\n      \"name\": \"保险\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"INVESTMENT\",\n      \"name\": \"理财\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"OTHER\",\n      \"name\": \"其他\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SALARY\",\n      \"name\": \"工资\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SHOPPING\",\n      \"name\": \"购物\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SUBSCRIPTION\",\n      \"name\": \"会员订阅\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"TRANSFER\",\n      \"name\": \"转账\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"TRANSPORT\",\n      \"name\": \"交通\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"UTILITIES\",\n      \"name\": \"水电通信\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"咖啡\",\n      \"name\": \"咖啡饮品\",\n      \"parent_id\": \"饮品\",\n      \"builtin\": false,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"饮品\",\n      \"name\": \"饮品\",\n      \"parent_id\": null,\n      \"builtin\": false,\n      \"hidden\": false\n    }\n  ],\n  \"currencies\": [\n    \"CNY\"\n  ],\n  \"supported_currencies\": [\n    \"CNY\",\n    \"EUR\",\n    \"GBP\",\n    \"HKD\",\n    \"JPY\",\n    \"USD\"\n  ],\n  \"scope\": \"finance:read\",\n  \"granted_scopes\": [\n    \"finance:read\"\n  ],\n  \"month\": \"2026-12\",\n  \"month_summary\": {\n    \"start_ms\": 1796054400000,\n    \"end_ms\": 1798732800000,\n    \"by_currency\": [],\n    \"note\": \"Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together.\"\n  },\n  \"tools\": [\n    \"finance_duplicate_review\",\n    \"finance_reconciliation_queue\",\n    \"get_bookkeeping_context\",\n    \"get_monthly_budget\",\n    \"get_recurring_expense_candidates\",\n    \"get_subscription_list\",\n    \"list_merchant_rules\",\n    \"list_recent_transactions\",\n    \"list_transactions\",\n    \"personal_finance_long_term_trends\",\n    \"spending_summary\"\n  ]\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "categories": [
+          {
+            "id": "BONUS",
+            "name": "奖金",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "EDUCATION",
+            "name": "学习",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "FOOD",
+            "name": "餐饮",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "GIFT",
+            "name": "红包",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "HEALTH",
+            "name": "医疗",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "HOUSING",
+            "name": "住房",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "INSURANCE",
+            "name": "保险",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "INVESTMENT",
+            "name": "理财",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "OTHER",
+            "name": "其他",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SALARY",
+            "name": "工资",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SHOPPING",
+            "name": "购物",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SUBSCRIPTION",
+            "name": "会员订阅",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "TRANSFER",
+            "name": "转账",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "TRANSPORT",
+            "name": "交通",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "UTILITIES",
+            "name": "水电通信",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "咖啡",
+            "name": "咖啡饮品",
+            "parent_id": "饮品",
+            "builtin": false,
+            "hidden": false
+          },
+          {
+            "id": "饮品",
+            "name": "饮品",
+            "parent_id": null,
+            "builtin": false,
+            "hidden": false
+          }
+        ],
+        "currencies": [
+          "CNY"
+        ],
+        "supported_currencies": [
+          "CNY",
+          "EUR",
+          "GBP",
+          "HKD",
+          "JPY",
+          "USD"
+        ],
+        "scope": "finance:read",
+        "granted_scopes": [
+          "finance:read"
+        ],
+        "month": "2026-12",
+        "month_summary": {
+          "start_ms": 1796054400000,
+          "end_ms": 1798732800000,
+          "by_currency": [],
+          "note": "Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together."
+        },
+        "tools": [
+          "finance_duplicate_review",
+          "finance_reconciliation_queue",
+          "get_bookkeeping_context",
+          "get_monthly_budget",
+          "get_recurring_expense_candidates",
+          "get_subscription_list",
+          "list_merchant_rules",
+          "list_recent_transactions",
+          "list_transactions",
+          "personal_finance_long_term_trends",
+          "spending_summary"
+        ]
+      }
+    },
+    {
+      "step": "get_bookkeeping_context {\"include_hidden\": true}",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "get_bookkeeping_context",
+            "arguments": {
+              "include_hidden": true
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"categories\": [\n    {\n      \"id\": \"BONUS\",\n      \"name\": \"奖金\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"EDUCATION\",\n      \"name\": \"学习\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"FOOD\",\n      \"name\": \"餐饮\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"GIFT\",\n      \"name\": \"红包\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"HEALTH\",\n      \"name\": \"医疗\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"HOUSING\",\n      \"name\": \"住房\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"INSURANCE\",\n      \"name\": \"保险\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"INVESTMENT\",\n      \"name\": \"理财\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"OTHER\",\n      \"name\": \"其他\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SALARY\",\n      \"name\": \"工资\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SHOPPING\",\n      \"name\": \"购物\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SUBSCRIPTION\",\n      \"name\": \"会员订阅\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"TRANSFER\",\n      \"name\": \"转账\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"TRANSPORT\",\n      \"name\": \"交通\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"UTILITIES\",\n      \"name\": \"水电通信\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"咖啡\",\n      \"name\": \"咖啡饮品\",\n      \"parent_id\": \"饮品\",\n      \"builtin\": false,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"饮品\",\n      \"name\": \"饮品\",\n      \"parent_id\": null,\n      \"builtin\": false,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"ENTERTAINMENT\",\n      \"name\": \"娱乐\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": true\n    }\n  ],\n  \"currencies\": [\n    \"CNY\"\n  ],\n  \"supported_currencies\": [\n    \"CNY\",\n    \"EUR\",\n    \"GBP\",\n    \"HKD\",\n    \"JPY\",\n    \"USD\"\n  ],\n  \"scope\": \"finance:read\",\n  \"granted_scopes\": [\n    \"finance:read\"\n  ],\n  \"month\": \"2026-12\",\n  \"month_summary\": {\n    \"start_ms\": 1796054400000,\n    \"end_ms\": 1798732800000,\n    \"by_currency\": [],\n    \"note\": \"Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together.\"\n  },\n  \"tools\": [\n    \"finance_duplicate_review\",\n    \"finance_reconciliation_queue\",\n    \"get_bookkeeping_context\",\n    \"get_monthly_budget\",\n    \"get_recurring_expense_candidates\",\n    \"get_subscription_list\",\n    \"list_merchant_rules\",\n    \"list_recent_transactions\",\n    \"list_transactions\",\n    \"personal_finance_long_term_trends\",\n    \"spending_summary\"\n  ]\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "categories": [
+          {
+            "id": "BONUS",
+            "name": "奖金",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "EDUCATION",
+            "name": "学习",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "FOOD",
+            "name": "餐饮",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "GIFT",
+            "name": "红包",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "HEALTH",
+            "name": "医疗",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "HOUSING",
+            "name": "住房",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "INSURANCE",
+            "name": "保险",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "INVESTMENT",
+            "name": "理财",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "OTHER",
+            "name": "其他",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SALARY",
+            "name": "工资",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SHOPPING",
+            "name": "购物",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SUBSCRIPTION",
+            "name": "会员订阅",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "TRANSFER",
+            "name": "转账",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "TRANSPORT",
+            "name": "交通",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "UTILITIES",
+            "name": "水电通信",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "咖啡",
+            "name": "咖啡饮品",
+            "parent_id": "饮品",
+            "builtin": false,
+            "hidden": false
+          },
+          {
+            "id": "饮品",
+            "name": "饮品",
+            "parent_id": null,
+            "builtin": false,
+            "hidden": false
+          },
+          {
+            "id": "ENTERTAINMENT",
+            "name": "娱乐",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": true
+          }
+        ],
+        "currencies": [
+          "CNY"
+        ],
+        "supported_currencies": [
+          "CNY",
+          "EUR",
+          "GBP",
+          "HKD",
+          "JPY",
+          "USD"
+        ],
+        "scope": "finance:read",
+        "granted_scopes": [
+          "finance:read"
+        ],
+        "month": "2026-12",
+        "month_summary": {
+          "start_ms": 1796054400000,
+          "end_ms": 1798732800000,
+          "by_currency": [],
+          "note": "Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together."
+        },
+        "tools": [
+          "finance_duplicate_review",
+          "finance_reconciliation_queue",
+          "get_bookkeeping_context",
+          "get_monthly_budget",
+          "get_recurring_expense_candidates",
+          "get_subscription_list",
+          "list_merchant_rules",
+          "list_recent_transactions",
+          "list_transactions",
+          "personal_finance_long_term_trends",
+          "spending_summary"
+        ]
+      }
+    },
+    {
+      "step": "list_transactions category=ENTERTAINMENT after hide",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "category": "ENTERTAINMENT"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"event_id\": \"wallos:manual:22222222-2222-4222-8222-222222222222\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"ENTERTAINMENT\",\n      \"merchant\": \"Synthetic Cinema\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"unverified\",\n      \"created_at\": \"2026-12-06 06:07:34\",\n      \"tag_revision\": 0\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": [
+          {
+            "id": 1,
+            "event_id": "wallos:manual:22222222-2222-4222-8222-222222222222",
+            "timestamp_ms": 1791756000000,
+            "amount_cents": 1800,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "ENTERTAINMENT",
+            "merchant": "Synthetic Cinema",
+            "event_time_needs_confirmation": false,
+            "review_status": "unverified",
+            "created_at": "2026-12-06 06:07:34",
+            "tag_revision": 0
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null
+      }
+    },
+    {
+      "step": "restore_category ENTERTAINMENT",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "restore_category",
+            "arguments": {
+              "category": "ENTERTAINMENT"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"restored\": true,\n  \"already_available\": false,\n  \"category\": {\n    \"id\": \"ENTERTAINMENT\",\n    \"name\": \"娱乐\",\n    \"parent_id\": null,\n    \"builtin\": true,\n    \"hidden\": false\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "restored": true,
+        "already_available": false,
+        "category": {
+          "id": "ENTERTAINMENT",
+          "name": "娱乐",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        }
+      }
+    },
+    {
+      "step": "get_bookkeeping_context {\"include_hidden\": true}",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "get_bookkeeping_context",
+            "arguments": {
+              "include_hidden": true
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"categories\": [\n    {\n      \"id\": \"BONUS\",\n      \"name\": \"奖金\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"EDUCATION\",\n      \"name\": \"学习\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"ENTERTAINMENT\",\n      \"name\": \"娱乐\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"FOOD\",\n      \"name\": \"餐饮\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"GIFT\",\n      \"name\": \"红包\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"HEALTH\",\n      \"name\": \"医疗\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"HOUSING\",\n      \"name\": \"住房\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"INSURANCE\",\n      \"name\": \"保险\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"INVESTMENT\",\n      \"name\": \"理财\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"OTHER\",\n      \"name\": \"其他\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SALARY\",\n      \"name\": \"工资\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SHOPPING\",\n      \"name\": \"购物\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SUBSCRIPTION\",\n      \"name\": \"会员订阅\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"TRANSFER\",\n      \"name\": \"转账\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"TRANSPORT\",\n      \"name\": \"交通\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"UTILITIES\",\n      \"name\": \"水电通信\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"咖啡\",\n      \"name\": \"咖啡饮品\",\n      \"parent_id\": \"饮品\",\n      \"builtin\": false,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"饮品\",\n      \"name\": \"饮品\",\n      \"parent_id\": null,\n      \"builtin\": false,\n      \"hidden\": false\n    }\n  ],\n  \"currencies\": [\n    \"CNY\"\n  ],\n  \"supported_currencies\": [\n    \"CNY\",\n    \"EUR\",\n    \"GBP\",\n    \"HKD\",\n    \"JPY\",\n    \"USD\"\n  ],\n  \"scope\": \"finance:read\",\n  \"granted_scopes\": [\n    \"finance:read\"\n  ],\n  \"month\": \"2026-12\",\n  \"month_summary\": {\n    \"start_ms\": 1796054400000,\n    \"end_ms\": 1798732800000,\n    \"by_currency\": [],\n    \"note\": \"Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together.\"\n  },\n  \"tools\": [\n    \"finance_duplicate_review\",\n    \"finance_reconciliation_queue\",\n    \"get_bookkeeping_context\",\n    \"get_monthly_budget\",\n    \"get_recurring_expense_candidates\",\n    \"get_subscription_list\",\n    \"list_merchant_rules\",\n    \"list_recent_transactions\",\n    \"list_transactions\",\n    \"personal_finance_long_term_trends\",\n    \"spending_summary\"\n  ]\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "categories": [
+          {
+            "id": "BONUS",
+            "name": "奖金",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "EDUCATION",
+            "name": "学习",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "ENTERTAINMENT",
+            "name": "娱乐",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "FOOD",
+            "name": "餐饮",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "GIFT",
+            "name": "红包",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "HEALTH",
+            "name": "医疗",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "HOUSING",
+            "name": "住房",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "INSURANCE",
+            "name": "保险",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "INVESTMENT",
+            "name": "理财",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "OTHER",
+            "name": "其他",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SALARY",
+            "name": "工资",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SHOPPING",
+            "name": "购物",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SUBSCRIPTION",
+            "name": "会员订阅",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "TRANSFER",
+            "name": "转账",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "TRANSPORT",
+            "name": "交通",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "UTILITIES",
+            "name": "水电通信",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "咖啡",
+            "name": "咖啡饮品",
+            "parent_id": "饮品",
+            "builtin": false,
+            "hidden": false
+          },
+          {
+            "id": "饮品",
+            "name": "饮品",
+            "parent_id": null,
+            "builtin": false,
+            "hidden": false
+          }
+        ],
+        "currencies": [
+          "CNY"
+        ],
+        "supported_currencies": [
+          "CNY",
+          "EUR",
+          "GBP",
+          "HKD",
+          "JPY",
+          "USD"
+        ],
+        "scope": "finance:read",
+        "granted_scopes": [
+          "finance:read"
+        ],
+        "month": "2026-12",
+        "month_summary": {
+          "start_ms": 1796054400000,
+          "end_ms": 1798732800000,
+          "by_currency": [],
+          "note": "Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together."
+        },
+        "tools": [
+          "finance_duplicate_review",
+          "finance_reconciliation_queue",
+          "get_bookkeeping_context",
+          "get_monthly_budget",
+          "get_recurring_expense_candidates",
+          "get_subscription_list",
+          "list_merchant_rules",
+          "list_recent_transactions",
+          "list_transactions",
+          "personal_finance_long_term_trends",
+          "spending_summary"
+        ]
+      }
+    },
+    {
+      "step": "delete_category 咖啡 without confirm (rejected)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "delete_category",
+            "arguments": {
+              "category": "咖啡"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"error\": \"confirm=true is required for category deletion\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "error": "confirm=true is required for category deletion"
+      }
+    },
+    {
+      "step": "delete_category 咖啡 reassign_to=OTHER confirm=true",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "delete_category",
+            "arguments": {
+              "category": "咖啡",
+              "reassign_to": "OTHER",
+              "confirm": true
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"deleted\": true,\n  \"category\": \"咖啡\",\n  \"reassigned_to\": \"OTHER\",\n  \"reassigned_transactions\": 1,\n  \"reassigned_splits\": 0,\n  \"reassigned_merchant_rules\": 0\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "deleted": true,
+        "category": "咖啡",
+        "reassigned_to": "OTHER",
+        "reassigned_transactions": 1,
+        "reassigned_splits": 0,
+        "reassigned_merchant_rules": 0
+      }
+    },
+    {
+      "step": "get_bookkeeping_context {}",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "get_bookkeeping_context",
+            "arguments": {}
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"categories\": [\n    {\n      \"id\": \"BONUS\",\n      \"name\": \"奖金\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"EDUCATION\",\n      \"name\": \"学习\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"ENTERTAINMENT\",\n      \"name\": \"娱乐\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"FOOD\",\n      \"name\": \"餐饮\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"GIFT\",\n      \"name\": \"红包\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"HEALTH\",\n      \"name\": \"医疗\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"HOUSING\",\n      \"name\": \"住房\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"INSURANCE\",\n      \"name\": \"保险\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"INVESTMENT\",\n      \"name\": \"理财\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"OTHER\",\n      \"name\": \"其他\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SALARY\",\n      \"name\": \"工资\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SHOPPING\",\n      \"name\": \"购物\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SUBSCRIPTION\",\n      \"name\": \"会员订阅\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"TRANSFER\",\n      \"name\": \"转账\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"TRANSPORT\",\n      \"name\": \"交通\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"UTILITIES\",\n      \"name\": \"水电通信\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"饮品\",\n      \"name\": \"饮品\",\n      \"parent_id\": null,\n      \"builtin\": false,\n      \"hidden\": false\n    }\n  ],\n  \"currencies\": [\n    \"CNY\"\n  ],\n  \"supported_currencies\": [\n    \"CNY\",\n    \"EUR\",\n    \"GBP\",\n    \"HKD\",\n    \"JPY\",\n    \"USD\"\n  ],\n  \"scope\": \"finance:read\",\n  \"granted_scopes\": [\n    \"finance:read\"\n  ],\n  \"month\": \"2026-12\",\n  \"month_summary\": {\n    \"start_ms\": 1796054400000,\n    \"end_ms\": 1798732800000,\n    \"by_currency\": [],\n    \"note\": \"Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together.\"\n  },\n  \"tools\": [\n    \"finance_duplicate_review\",\n    \"finance_reconciliation_queue\",\n    \"get_bookkeeping_context\",\n    \"get_monthly_budget\",\n    \"get_recurring_expense_candidates\",\n    \"get_subscription_list\",\n    \"list_merchant_rules\",\n    \"list_recent_transactions\",\n    \"list_transactions\",\n    \"personal_finance_long_term_trends\",\n    \"spending_summary\"\n  ]\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "categories": [
+          {
+            "id": "BONUS",
+            "name": "奖金",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "EDUCATION",
+            "name": "学习",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "ENTERTAINMENT",
+            "name": "娱乐",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "FOOD",
+            "name": "餐饮",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "GIFT",
+            "name": "红包",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "HEALTH",
+            "name": "医疗",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "HOUSING",
+            "name": "住房",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "INSURANCE",
+            "name": "保险",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "INVESTMENT",
+            "name": "理财",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "OTHER",
+            "name": "其他",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SALARY",
+            "name": "工资",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SHOPPING",
+            "name": "购物",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "SUBSCRIPTION",
+            "name": "会员订阅",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "TRANSFER",
+            "name": "转账",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "TRANSPORT",
+            "name": "交通",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "UTILITIES",
+            "name": "水电通信",
+            "parent_id": null,
+            "builtin": true,
+            "hidden": false
+          },
+          {
+            "id": "饮品",
+            "name": "饮品",
+            "parent_id": null,
+            "builtin": false,
+            "hidden": false
+          }
+        ],
+        "currencies": [
+          "CNY"
+        ],
+        "supported_currencies": [
+          "CNY",
+          "EUR",
+          "GBP",
+          "HKD",
+          "JPY",
+          "USD"
+        ],
+        "scope": "finance:read",
+        "granted_scopes": [
+          "finance:read"
+        ],
+        "month": "2026-12",
+        "month_summary": {
+          "start_ms": 1796054400000,
+          "end_ms": 1798732800000,
+          "by_currency": [],
+          "note": "Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together."
+        },
+        "tools": [
+          "finance_duplicate_review",
+          "finance_reconciliation_queue",
+          "get_bookkeeping_context",
+          "get_monthly_budget",
+          "get_recurring_expense_candidates",
+          "get_subscription_list",
+          "list_merchant_rules",
+          "list_recent_transactions",
+          "list_transactions",
+          "personal_finance_long_term_trends",
+          "spending_summary"
+        ]
+      }
+    },
+    {
+      "step": "register_merchant_rule Synthetic Roastery -> FOOD",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "register_merchant_rule",
+            "arguments": {
+              "needle": "Synthetic Roastery",
+              "category": "FOOD"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true
+      }
+    },
+    {
+      "step": "list_merchant_rules after add",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_merchant_rules",
+            "arguments": {}
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"needle\": \"Synthetic Roastery\",\n      \"category\": \"FOOD\",\n      \"sub_id\": null,\n      \"created_at\": \"2026-12-06 06:07:34\"\n    }\n  ]\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": [
+          {
+            "id": 1,
+            "needle": "Synthetic Roastery",
+            "category": "FOOD",
+            "sub_id": null,
+            "created_at": "2026-12-06 06:07:34"
+          }
+        ]
+      }
+    },
+    {
+      "step": "update_merchant_rule -> SHOPPING",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "update_merchant_rule",
+            "arguments": {
+              "rule_id": 1,
+              "needle": "Synthetic Roastery Two",
+              "category": "SHOPPING"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"updated\": true,\n  \"rule\": {\n    \"id\": 1,\n    \"needle\": \"Synthetic Roastery Two\",\n    \"category\": \"SHOPPING\",\n    \"sub_id\": null,\n    \"created_at\": \"2026-12-06 06:07:34\"\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "updated": true,
+        "rule": {
+          "id": 1,
+          "needle": "Synthetic Roastery Two",
+          "category": "SHOPPING",
+          "sub_id": null,
+          "created_at": "2026-12-06 06:07:34"
+        }
+      }
+    },
+    {
+      "step": "delete_merchant_rule",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "delete_merchant_rule",
+            "arguments": {
+              "rule_id": 1
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"deleted\": true,\n  \"rule\": {\n    \"id\": 1,\n    \"needle\": \"Synthetic Roastery Two\",\n    \"category\": \"SHOPPING\",\n    \"sub_id\": null,\n    \"created_at\": \"2026-12-06 06:07:34\"\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "deleted": true,
+        "rule": {
+          "id": 1,
+          "needle": "Synthetic Roastery Two",
+          "category": "SHOPPING",
+          "sub_id": null,
+          "created_at": "2026-12-06 06:07:34"
+        }
+      }
+    },
+    {
+      "step": "list_merchant_rules after delete",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_merchant_rules",
+            "arguments": {}
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": []\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": []
+      }
+    }
+  ],
+  "snapshots": {
+    "context_after_create": {
+      "categories": [
+        {
+          "id": "BONUS",
+          "name": "奖金",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "EDUCATION",
+          "name": "学习",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "ENTERTAINMENT",
+          "name": "娱乐",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "FOOD",
+          "name": "餐饮",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "GIFT",
+          "name": "红包",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "HEALTH",
+          "name": "医疗",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "HOUSING",
+          "name": "住房",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "INSURANCE",
+          "name": "保险",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "INVESTMENT",
+          "name": "理财",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "OTHER",
+          "name": "其他",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SALARY",
+          "name": "工资",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SHOPPING",
+          "name": "购物",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SUBSCRIPTION",
+          "name": "会员订阅",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "TRANSFER",
+          "name": "转账",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "TRANSPORT",
+          "name": "交通",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "UTILITIES",
+          "name": "水电通信",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "咖啡",
+          "name": "咖啡",
+          "parent_id": "饮品",
+          "builtin": false,
+          "hidden": false
+        },
+        {
+          "id": "饮品",
+          "name": "饮品",
+          "parent_id": null,
+          "builtin": false,
+          "hidden": false
+        }
+      ],
+      "currencies": [],
+      "supported_currencies": [
+        "CNY",
+        "EUR",
+        "GBP",
+        "HKD",
+        "JPY",
+        "USD"
+      ],
+      "scope": "finance:read",
+      "granted_scopes": [
+        "finance:read"
+      ],
+      "month": "2026-12",
+      "month_summary": {
+        "start_ms": 1796054400000,
+        "end_ms": 1798732800000,
+        "by_currency": [],
+        "note": "Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together."
+      },
+      "tools": [
+        "finance_duplicate_review",
+        "finance_reconciliation_queue",
+        "get_bookkeeping_context",
+        "get_monthly_budget",
+        "get_recurring_expense_candidates",
+        "get_subscription_list",
+        "list_merchant_rules",
+        "list_recent_transactions",
+        "list_transactions",
+        "personal_finance_long_term_trends",
+        "spending_summary"
+      ]
+    },
+    "context_after_hide": {
+      "categories": [
+        {
+          "id": "BONUS",
+          "name": "奖金",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "EDUCATION",
+          "name": "学习",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "FOOD",
+          "name": "餐饮",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "GIFT",
+          "name": "红包",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "HEALTH",
+          "name": "医疗",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "HOUSING",
+          "name": "住房",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "INSURANCE",
+          "name": "保险",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "INVESTMENT",
+          "name": "理财",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "OTHER",
+          "name": "其他",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SALARY",
+          "name": "工资",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SHOPPING",
+          "name": "购物",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SUBSCRIPTION",
+          "name": "会员订阅",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "TRANSFER",
+          "name": "转账",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "TRANSPORT",
+          "name": "交通",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "UTILITIES",
+          "name": "水电通信",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "咖啡",
+          "name": "咖啡饮品",
+          "parent_id": "饮品",
+          "builtin": false,
+          "hidden": false
+        },
+        {
+          "id": "饮品",
+          "name": "饮品",
+          "parent_id": null,
+          "builtin": false,
+          "hidden": false
+        }
+      ],
+      "currencies": [
+        "CNY"
+      ],
+      "supported_currencies": [
+        "CNY",
+        "EUR",
+        "GBP",
+        "HKD",
+        "JPY",
+        "USD"
+      ],
+      "scope": "finance:read",
+      "granted_scopes": [
+        "finance:read"
+      ],
+      "month": "2026-12",
+      "month_summary": {
+        "start_ms": 1796054400000,
+        "end_ms": 1798732800000,
+        "by_currency": [],
+        "note": "Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together."
+      },
+      "tools": [
+        "finance_duplicate_review",
+        "finance_reconciliation_queue",
+        "get_bookkeeping_context",
+        "get_monthly_budget",
+        "get_recurring_expense_candidates",
+        "get_subscription_list",
+        "list_merchant_rules",
+        "list_recent_transactions",
+        "list_transactions",
+        "personal_finance_long_term_trends",
+        "spending_summary"
+      ]
+    },
+    "context_after_hide_include_hidden": {
+      "categories": [
+        {
+          "id": "BONUS",
+          "name": "奖金",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "EDUCATION",
+          "name": "学习",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "FOOD",
+          "name": "餐饮",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "GIFT",
+          "name": "红包",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "HEALTH",
+          "name": "医疗",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "HOUSING",
+          "name": "住房",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "INSURANCE",
+          "name": "保险",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "INVESTMENT",
+          "name": "理财",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "OTHER",
+          "name": "其他",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SALARY",
+          "name": "工资",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SHOPPING",
+          "name": "购物",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SUBSCRIPTION",
+          "name": "会员订阅",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "TRANSFER",
+          "name": "转账",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "TRANSPORT",
+          "name": "交通",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "UTILITIES",
+          "name": "水电通信",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "咖啡",
+          "name": "咖啡饮品",
+          "parent_id": "饮品",
+          "builtin": false,
+          "hidden": false
+        },
+        {
+          "id": "饮品",
+          "name": "饮品",
+          "parent_id": null,
+          "builtin": false,
+          "hidden": false
+        },
+        {
+          "id": "ENTERTAINMENT",
+          "name": "娱乐",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": true
+        }
+      ],
+      "currencies": [
+        "CNY"
+      ],
+      "supported_currencies": [
+        "CNY",
+        "EUR",
+        "GBP",
+        "HKD",
+        "JPY",
+        "USD"
+      ],
+      "scope": "finance:read",
+      "granted_scopes": [
+        "finance:read"
+      ],
+      "month": "2026-12",
+      "month_summary": {
+        "start_ms": 1796054400000,
+        "end_ms": 1798732800000,
+        "by_currency": [],
+        "note": "Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together."
+      },
+      "tools": [
+        "finance_duplicate_review",
+        "finance_reconciliation_queue",
+        "get_bookkeeping_context",
+        "get_monthly_budget",
+        "get_recurring_expense_candidates",
+        "get_subscription_list",
+        "list_merchant_rules",
+        "list_recent_transactions",
+        "list_transactions",
+        "personal_finance_long_term_trends",
+        "spending_summary"
+      ]
+    },
+    "context_after_restore": {
+      "categories": [
+        {
+          "id": "BONUS",
+          "name": "奖金",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "EDUCATION",
+          "name": "学习",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "ENTERTAINMENT",
+          "name": "娱乐",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "FOOD",
+          "name": "餐饮",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "GIFT",
+          "name": "红包",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "HEALTH",
+          "name": "医疗",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "HOUSING",
+          "name": "住房",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "INSURANCE",
+          "name": "保险",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "INVESTMENT",
+          "name": "理财",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "OTHER",
+          "name": "其他",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SALARY",
+          "name": "工资",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SHOPPING",
+          "name": "购物",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SUBSCRIPTION",
+          "name": "会员订阅",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "TRANSFER",
+          "name": "转账",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "TRANSPORT",
+          "name": "交通",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "UTILITIES",
+          "name": "水电通信",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "咖啡",
+          "name": "咖啡饮品",
+          "parent_id": "饮品",
+          "builtin": false,
+          "hidden": false
+        },
+        {
+          "id": "饮品",
+          "name": "饮品",
+          "parent_id": null,
+          "builtin": false,
+          "hidden": false
+        }
+      ],
+      "currencies": [
+        "CNY"
+      ],
+      "supported_currencies": [
+        "CNY",
+        "EUR",
+        "GBP",
+        "HKD",
+        "JPY",
+        "USD"
+      ],
+      "scope": "finance:read",
+      "granted_scopes": [
+        "finance:read"
+      ],
+      "month": "2026-12",
+      "month_summary": {
+        "start_ms": 1796054400000,
+        "end_ms": 1798732800000,
+        "by_currency": [],
+        "note": "Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together."
+      },
+      "tools": [
+        "finance_duplicate_review",
+        "finance_reconciliation_queue",
+        "get_bookkeeping_context",
+        "get_monthly_budget",
+        "get_recurring_expense_candidates",
+        "get_subscription_list",
+        "list_merchant_rules",
+        "list_recent_transactions",
+        "list_transactions",
+        "personal_finance_long_term_trends",
+        "spending_summary"
+      ]
+    },
+    "context_after_delete": {
+      "categories": [
+        {
+          "id": "BONUS",
+          "name": "奖金",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "EDUCATION",
+          "name": "学习",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "ENTERTAINMENT",
+          "name": "娱乐",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "FOOD",
+          "name": "餐饮",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "GIFT",
+          "name": "红包",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "HEALTH",
+          "name": "医疗",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "HOUSING",
+          "name": "住房",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "INSURANCE",
+          "name": "保险",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "INVESTMENT",
+          "name": "理财",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "OTHER",
+          "name": "其他",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SALARY",
+          "name": "工资",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SHOPPING",
+          "name": "购物",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "SUBSCRIPTION",
+          "name": "会员订阅",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "TRANSFER",
+          "name": "转账",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "TRANSPORT",
+          "name": "交通",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "UTILITIES",
+          "name": "水电通信",
+          "parent_id": null,
+          "builtin": true,
+          "hidden": false
+        },
+        {
+          "id": "饮品",
+          "name": "饮品",
+          "parent_id": null,
+          "builtin": false,
+          "hidden": false
+        }
+      ],
+      "currencies": [
+        "CNY"
+      ],
+      "supported_currencies": [
+        "CNY",
+        "EUR",
+        "GBP",
+        "HKD",
+        "JPY",
+        "USD"
+      ],
+      "scope": "finance:read",
+      "granted_scopes": [
+        "finance:read"
+      ],
+      "month": "2026-12",
+      "month_summary": {
+        "start_ms": 1796054400000,
+        "end_ms": 1798732800000,
+        "by_currency": [],
+        "note": "Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together."
+      },
+      "tools": [
+        "finance_duplicate_review",
+        "finance_reconciliation_queue",
+        "get_bookkeeping_context",
+        "get_monthly_budget",
+        "get_recurring_expense_candidates",
+        "get_subscription_list",
+        "list_merchant_rules",
+        "list_recent_transactions",
+        "list_transactions",
+        "personal_finance_long_term_trends",
+        "spending_summary"
+      ]
+    },
+    "category_before_delete": {
+      "id": "咖啡",
+      "name": "咖啡饮品",
+      "parent_id": "饮品",
+      "is_builtin": 0,
+      "is_hidden": 0,
+      "icon_key": null,
+      "color_argb": null,
+      "updated_at_ms": 1796537254078,
+      "deleted_at_ms": null
+    },
+    "category_after_delete": {
+      "id": "咖啡",
+      "name": "咖啡饮品",
+      "parent_id": "饮品",
+      "is_builtin": 0,
+      "is_hidden": 0,
+      "icon_key": null,
+      "color_argb": null,
+      "updated_at_ms": 1796537254429,
+      "deleted_at_ms": 1796537254429
+    },
+    "transaction_after_delete": {
+      "id": 2,
+      "category": "OTHER",
+      "amount_cents": 2600
+    },
+    "audited_tools": [
+      "add_record",
+      "create_category",
+      "delete_category",
+      "delete_merchant_rule",
+      "get_bookkeeping_context",
+      "hide_category",
+      "list_merchant_rules",
+      "list_transactions",
+      "register_merchant_rule",
+      "rename_category",
+      "restore_category",
+      "update_merchant_rule"
+    ]
+  },
+  "checks": {
+    "tool_count_is_30": true,
+    "read_tools_is_11": true,
+    "write_tools_is_19": true,
+    "create_ok": true,
+    "child_parent_id_matches": true,
+    "grandchild_rejected": true,
+    "context_lists_child_parent": true,
+    "rename_keeps_key_changes_name": true,
+    "hidden_category_absent_by_default": true,
+    "hidden_category_marked_when_requested": true,
+    "history_survives_hide": true,
+    "restore_returns_category": true,
+    "delete_requires_confirm": true,
+    "delete_migrates_transaction": true,
+    "delete_tombstones_category": true,
+    "deleted_category_absent_from_context": true,
+    "merchant_rule_added": true,
+    "merchant_rule_updated": true,
+    "merchant_rule_deleted": true,
+    "merchant_rule_list_empty_after_delete": true,
+    "new_tools_audited": true
+  }
+}

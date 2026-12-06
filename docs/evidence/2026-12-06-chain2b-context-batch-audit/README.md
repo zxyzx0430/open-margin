@@ -13,11 +13,11 @@ python scripts/verify_mcp_bookkeeping_context.py \
 
 - 请求：`POST /mcp/`、JSON-RPC `tools/call`、`get_bookkeeping_context`、`finance:read` OAuth token（原文脱敏为 `<finance:read token>`）。
 - 响应：HTTP 200 与完整 JSON-RPC 响应体（`result.content[0].text` 是工具返回的完整 JSON）。
-- `checks`：scope 为 `finance:read`、隐藏分类被标注、工具列表与 `READ_TOOLS` 一致、本月 CNY/USD 收支与排除规则一致（excluded 与上月记录未计入）。
+- `checks`：scope 为 `finance:read`、隐藏分类在 `include_hidden=true` 时被标注且默认清单不含它、工具列表与 `READ_TOOLS` 一致、本月 CNY/USD 收支与排除规则一致（excluded 与上月记录未计入）。
 
 合成数据：分类表含一个内置分类 + 一个自定义隐藏分类（`CUSTOM_PET`）；本月 CNY 支出 1200 分、CNY 收入 5000 分、USD 支出 900 分；另有 1 条 `excluded` 与 1 条上月记录，均不计入 `month_summary`。
 
-说明：当前主线尚无分类表（分类层级属于链 1）。工具在分类表不存在时回退为「内置分类 + 交易中已出现的分类」，`hidden` 均为 `false`；分类表存在时读取 `is_hidden` / `parent_id` / `is_builtin`。两种路径都由 `test_mcp_protocol` 覆盖。
+说明：当前主线尚无分类表（分类层级属于链 1）。工具在分类表不存在时回退为「内置分类 + 交易中已出现的分类」，`hidden` 均为 `false`；分类表存在时读取 `is_hidden` / `parent_id` / `is_builtin`。链 3（AC-20261206-6）起默认可用清单排除隐藏分类，管理/恢复场景传 `include_hidden=true`；本目录脚本与证据已按该语义更新。两种路径都由 `test_mcp_protocol` 覆盖。
 
 ## AC-20261206-5：`create_transactions` / `update_transactions`
 

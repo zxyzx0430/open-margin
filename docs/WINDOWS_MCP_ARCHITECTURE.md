@@ -5,7 +5,7 @@
 
 ## 0. 核心决定
 
-- **不另写一套 MCP 工具。** 复用 `backend/mcp_service.py` 的 18 个工具、`backend/mcp_access.py` 的 8 read / 10 write 语义，以及 SQLite / Wallos 业务代码。
+- **不另写一套 MCP 工具。** 复用 `backend/mcp_service.py` 的工具、`backend/mcp_access.py` 的 read / write 权限语义，以及 SQLite / Wallos 业务代码（本 RFC 写作时为 18 个工具、8 read / 10 write；当前数量以 `docs/MCP_V120_COMPATIBILITY.md` 为准）。
 - **保持 Android 同步的 Tailscale Serve API-only 不变。** 现有 `deploy/windows/private-sync-gateway.conf` 必须继续默认拒绝 `/mcp`、OAuth、Wallos 和管理 API。
 - Windows 开放 MCP 是**独立的、默认关闭的功能**。先交付本地 MCP 客户端；再提供面向 ChatGPT 的私有隧道或 HTTPS OAuth 接入。
 - 任何默认通道必须最小权限（只读）；写入需要用户明确启用、不同凭证和可审计记录。**严禁把 Finance Admin Token 或 Android Device Token 作为长期隧道凭证。**
@@ -18,7 +18,7 @@
 | 一套 Compose，Finance API、Wallos、SQLite volumes | `compose.yaml` |
 | Finance HTTP MCP Streamable，复用业务工具 | `backend/app.py`, `backend/mcp_service.py` |
 | OAuth 2.1 + DCR + PKCE 已存在 | `backend/oauth_support.py` |
-| 全部 18 个工具注册，8 只读/10 写入注解 | `backend/mcp_access.py`, `backend/test_mcp_protocol.py` |
+| 全部工具注册，读/写注解（当时 18 个，8 只读/10 写入） | `backend/mcp_access.py`, `backend/test_mcp_protocol.py` |
 | Windows Finance 回环端口 | `127.0.0.1:8767` |
 | Windows Wallos 回环端口 | `127.0.0.1:18082` |
 | Windows API-only 回环网关 | `127.0.0.1:18768` |
@@ -43,7 +43,7 @@ IDE / Claude Desktop / local MCP client
 - 应构建一个**专用的 stdio 启动器/进程**，复用现有 MCP Tool 对象，并在启动前按用户配置筛选只读工具；不能误把全部 Finance Admin 环境变量复制到 Windows 主机进程。
 - 优先测试容器内 `mcp.run(transport="stdio")` 可否与 `docker compose exec -T finance-api ...` 正确交换 JSON-RPC；尤其验证 stdin、stdout 无非协议日志，Docker Desktop 关闭时的错误提示。
 - 需保证本机用户边界以及客户端配置文件权限，不要把数据库卷挂成 Windows 可随意访问的目录。
-- **本地原型已实现：** backend/mcp_stdio.py 启动前核对 18 个注册工具并删除 10 个写工具；deploy/windows/Start-OpenMarginLocalMcp.ps1 通过 Docker Compose exec -T 启动同一 MCP；backend/test_mcp_stdio.py 使用临时 SQLite 进行真实 stdio 会话测试。当前未进行 Windows 实机验证。
+- **本地原型已实现：** backend/mcp_stdio.py 启动前按 `READ_TOOLS` / `WRITE_TOOLS` 集合核对全部注册工具并删除全部写工具（写作时为 18 个工具中删除 10 个写工具，之后新增工具自动纳入，不写死数量）；deploy/windows/Start-OpenMarginLocalMcp.ps1 通过 Docker Compose exec -T 启动同一 MCP；backend/test_mcp_stdio.py 使用临时 SQLite 进行真实 stdio 会话测试。当前未进行 Windows 实机验证。
 - 实现前需完成 Docker Desktop + 一个实际本地 MCP 客户端的端到端验证。
 
 ### B. Windows + ChatGPT 云端（首选私有方案，技术用户）

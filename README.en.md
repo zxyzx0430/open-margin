@@ -46,22 +46,29 @@ Amount, category, account, date and direction parse out on their own. You can al
 
 ## MCP: an AI that reads and manages the ledger
 
-清衡 exposes 22 MCP tools — 10 read, 12 write. Once connected and authorized, an AI can query spending, add records, change categories, set budgets, manage subscriptions and work the reconciliation queue.
+清衡 exposes 30 MCP tools — 11 read, 19 write. Once connected and authorized, an AI can query spending, add records, change categories, set budgets, manage subscriptions and work the reconciliation queue.
 
 | Read | Write |
 |---|---|
 | `get_bookkeeping_context` | `create_transactions` (batch) |
 | `list_transactions` | `update_transactions` (batch) |
 | `list_recent_transactions` (compatibility alias) | `add_record` |
-| `list_recent_transactions` (compatibility alias) | `edit_record` |
-| `spending_summary` | `exclude_record` |
-| `personal_finance_long_term_trends` | `delete_record` |
-| `get_subscription_list` | `register_merchant_rule` |
-| `get_recurring_expense_candidates` | `link_refund` |
-| `get_monthly_budget` | `add_subscription` |
-| `finance_reconciliation_queue` | `edit_subscription` |
-| `finance_duplicate_review` | `delete_subscription` |
+| `spending_summary` | `edit_record` |
+| `personal_finance_long_term_trends` | `exclude_record` |
+| `get_subscription_list` | `delete_record` |
+| `get_recurring_expense_candidates` | `register_merchant_rule` |
+| `get_monthly_budget` | `update_merchant_rule` |
+| `finance_reconciliation_queue` | `delete_merchant_rule` |
+| `finance_duplicate_review` | `link_refund` |
+| `list_merchant_rules` | `add_subscription` |
+| | `edit_subscription` |
+| | `delete_subscription` |
 | | `set_monthly_budget` |
+| | `create_category` |
+| | `rename_category` |
+| | `delete_category` |
+| | `hide_category` |
+| | `restore_category` |
 
 Auth uses OAuth 2.1 dynamic client registration with S256 PKCE and scopes; a client that requests no scope is read-only. The ledger stays yours, and the AI works through the same data and permissions. Grant access only to clients you trust.
 
