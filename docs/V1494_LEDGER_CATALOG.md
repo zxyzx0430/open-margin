@@ -42,6 +42,9 @@
 - 新客户端 pull 老数据：`changes()` 在读取时关联当前 `tags`/`categories`，所以老 journal 也能得到标签与父级；旧客户端忽略新增键。
 - 分类行在服务端尚不存在时（v1.49.3 老交易里的自定义分类），`changes()` **省略** `category_parent_id`，不下发 `null`。`null` 的语义是「明确一级」，否则新客户端首次拉取会清掉它在本地设置、尚未 push 的层级。
 - 新客户端总是发送当前标签集合（含空数组），保证「移除最后一个标签」是显式清空；父级只在本地分类目录认识该分类时发送，避免用未知状态覆盖服务端。
+- 父级变化会为该分类下所有交易递增 `tag_revision`，让已经消费到当前 head 的设备也能在下一次 pull 拿到新层级；父级没变则不产生多余 revision。
+- 本地层级编辑（新增子分类、改父、父类改名、导入分类目录）会把这些分类下的交易标脏，进入现有推送队列；同步下发得到的父级不标脏，避免回声。
+- 客户端在生成每条上传 payload 时读取**当前**分类目录，而不是同步开始前的快照：先 pull 后 push 时，刚学到的父级不会被旧快照覆盖。
 
 ## 3. 迁移与失败安全（AC-20261206-20）
 
@@ -57,7 +60,7 @@
 ```
 cd backend
 python -m unittest discover -p 'test_*.py'
-Ran 153 tests in 93.138s
+Ran 154 tests in 71.922s
 OK
 ```
 
@@ -69,6 +72,7 @@ OK
 | 标签增删、老客户端更新保留标签、标签不改变分类总额 | `test_tags_round_trip_and_old_client_update_preserves_them`、`test_tags_do_not_change_category_totals` |
 | 两级分类往返、三级/内置子类 422 | `test_two_level_category_parent_round_trip_and_grandchild_rejected` |
 | 未知分类不下发 parent（避免清掉本地层级） | `test_unknown_category_parent_is_omitted_until_this_ledger_knows_it` |
+| 父级变化为分类下每笔交易产生新的 journal revision；重复同一父级不重复产生 | `test_category_parent_change_reaches_devices_that_already_synced` |
 | v1 上传/墓碑与标签链接一致 | `test_v1_upload_and_tombstone_keep_tag_links_consistent` |
 
 Android（JVM，CI 执行）：
@@ -81,7 +85,7 @@ Android（JVM，CI 执行）：
 | v17 注册、`MIGRATION_16_17` 在迁移链中、无 destructive fallback | `DiagnosticMigrationTest.kt` |
 | 标签名归一化/上限/大小写去重 | `TagNamesTest.kt` |
 | 可选字段「缺失=保留、空=清空」 | `SyncPayloadPolicyTest.kt` |
-| 两级分类增删改、旧 JSON、导入压平 | `CategoryHierarchyTest.kt` |
+| 两级分类增删改、旧 JSON、导入压平、本地层级编辑入队且同步下发不入队 | `CategoryHierarchyTest.kt` |
 | 可读迁移错误与不删库守卫 | `DatabaseOpenGuardTest.kt` |
 | 真实 Room 打开路径（设备） | `android/app/src/androidTest/.../LedgerCatalogRoomMigrationTest.kt` |
 
