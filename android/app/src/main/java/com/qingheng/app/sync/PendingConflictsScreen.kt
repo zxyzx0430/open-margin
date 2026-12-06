@@ -51,16 +51,17 @@ fun PendingConflictsScreen(onBack: () -> Unit) {
     val prefs = remember {
         context.getSharedPreferences(TransactionSyncWorker.PREFS, Context.MODE_PRIVATE)
     }
+    val credentials = remember(context) { SyncCredentialStore(context) }
     val pendingViewModel: PendingSyncViewModel = hiltViewModel()
     val pendingRows by pendingViewModel.pending.collectAsState()
-    var snapshot by remember { mutableStateOf(readSyncSnapshot(prefs)) }
+    var snapshot by remember { mutableStateOf(readSyncSnapshot(prefs, credentials)) }
     var deferred by remember { mutableStateOf(setOf<String>()) }
     var resolving by remember { mutableStateOf(mapOf<String, Long>()) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(resolving.isNotEmpty()) {
         while (true) {
-            val latest = readSyncSnapshot(prefs)
+            val latest = readSyncSnapshot(prefs, credentials)
             snapshot = latest
             if (resolving.isNotEmpty()) {
                 val now = System.currentTimeMillis()
@@ -148,13 +149,13 @@ fun PendingConflictsScreen(onBack: () -> Unit) {
                             resolving = resolving + (entry.eventId to System.currentTimeMillis())
                             applyConflictChoice(prefs, entry, keepPhone = true)
                             TransactionSyncWorker.requestImmediate(context)
-                            snapshot = readSyncSnapshot(prefs)
+                            snapshot = readSyncSnapshot(prefs, credentials)
                         },
                         onKeepServer = {
                             resolving = resolving + (entry.eventId to System.currentTimeMillis())
                             applyConflictChoice(prefs, entry, keepPhone = false)
                             TransactionSyncWorker.requestImmediate(context)
-                            snapshot = readSyncSnapshot(prefs)
+                            snapshot = readSyncSnapshot(prefs, credentials)
                         },
                     )
                 }

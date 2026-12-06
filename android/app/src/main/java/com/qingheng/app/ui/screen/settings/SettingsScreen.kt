@@ -131,6 +131,8 @@ import com.qingheng.app.update.UpdateInstallFlow
 import com.qingheng.app.update.UpdatePresentation
 import com.qingheng.app.update.UpdateVersionPolicy
 import com.qingheng.app.update.asCheckResult
+import com.qingheng.app.sync.SyncCredentialState
+import com.qingheng.app.sync.SyncCredentialStore
 import com.qingheng.app.sync.SyncState
 import com.qingheng.app.sync.SyncStateKind
 import com.qingheng.app.sync.endpointHost
@@ -201,6 +203,7 @@ fun SettingsScreen(
     val syncPrefs = remember {
         context.getSharedPreferences(TransactionSyncWorker.PREFS, android.content.Context.MODE_PRIVATE)
     }
+    val syncCredentials = remember(context) { SyncCredentialStore(context) }
 
     var accessibilityHealth by remember {
         mutableStateOf(AccessibilityCaptureHealth.snapshot(context))
@@ -230,12 +233,22 @@ fun SettingsScreen(
         mutableStateOf(readPendingCounts(syncPrefs).conflicts)
     }
     var syncEnabled by remember { mutableStateOf(syncPrefs.getBoolean("enabled", false)) }
+    val initialSyncCredential = remember { syncCredentials.read() }
     var syncConfigured by remember {
         mutableStateOf(
-            SyncState.isConfigured(
-                syncPrefs.getString("url", ""),
-                syncPrefs.getString("token", ""),
-            ),
+            initialSyncCredential is SyncCredentialState.Available &&
+                SyncState.isConfigured(
+                    syncPrefs.getString("url", ""),
+                    initialSyncCredential.token,
+                ),
+        )
+    }
+    var syncNeedsReauth by remember {
+        mutableStateOf(initialSyncCredential is SyncCredentialState.NeedsReauth)
+    }
+    var syncCredentialMessage by remember {
+        mutableStateOf(
+            (initialSyncCredential as? SyncCredentialState.NeedsReauth)?.message.orEmpty(),
         )
     }
     // 列表里只放主机名；完整地址留在同步设置页，避免 URL 从中间断行。
@@ -341,10 +354,15 @@ fun SettingsScreen(
                     pendingUploads = readPendingCounts(syncPrefs).uploads
                     pendingConflicts = readPendingCounts(syncPrefs).conflicts
                     syncEnabled = syncPrefs.getBoolean("enabled", false)
-                    syncConfigured = SyncState.isConfigured(
-                        syncPrefs.getString("url", ""),
-                        syncPrefs.getString("token", ""),
-                    )
+                    val credential = syncCredentials.read()
+                    syncNeedsReauth = credential is SyncCredentialState.NeedsReauth
+                    syncCredentialMessage =
+                        (credential as? SyncCredentialState.NeedsReauth)?.message.orEmpty()
+                    syncConfigured = credential is SyncCredentialState.Available &&
+                        SyncState.isConfigured(
+                            syncPrefs.getString("url", ""),
+                            credential.token,
+                        )
                     syncHost = endpointHost(syncPrefs.getString("url", ""))
                     batteryOptimizationMissing =
                         AutomationStatus.batteryOptimizationMissing(context)
@@ -515,6 +533,8 @@ fun SettingsScreen(
                 SyncOverviewGroup(
                     enabled = syncEnabled,
                     configured = syncConfigured,
+                    needsReauth = syncNeedsReauth,
+                    credentialMessage = syncCredentialMessage,
                     uploads = pendingUploads,
                     conflicts = pendingConflicts,
                     lastSuccessMs = lastSyncMs,
@@ -924,6 +944,8 @@ private fun requestBatteryOptimizationAllowlist(context: Context) {
 private fun SyncOverviewGroup(
     enabled: Boolean,
     configured: Boolean,
+    needsReauth: Boolean,
+    credentialMessage: String,
     uploads: Int,
     conflicts: Int,
     lastSuccessMs: Long,
@@ -936,15 +958,20 @@ private fun SyncOverviewGroup(
         configured = configured,
         code = SyncResultCode.from(lastResultCode),
         lastSuccessMs = lastSuccessMs,
+        needsReauth = needsReauth,
     )
     val syncTone = when (kind) {
         SyncStateKind.OK -> StatusTone.POSITIVE
-        SyncStateKind.RETRY, SyncStateKind.BLOCKED, SyncStateKind.AUTH -> StatusTone.ERROR
+        SyncStateKind.RETRY, SyncStateKind.BLOCKED, SyncStateKind.AUTH,
+        SyncStateKind.REAUTH -> StatusTone.ERROR
         SyncStateKind.NOT_ENABLED, SyncStateKind.NOT_CONFIGURED, SyncStateKind.NEVER_RUN ->
             StatusTone.NEUTRAL
     }
     // 标题就是「最近同步」，副标题只给相对时间，不再复述状态词。
-    val lastSyncSubtitle = if (lastSuccessMs > 0L) {
+    // 凭据解不开时副标题改为原因，避免用户在设置页只看到一个红点。
+    val lastSyncSubtitle = if (needsReauth && credentialMessage.isNotBlank()) {
+        tr(credentialMessage)
+    } else if (lastSuccessMs > 0L) {
         relativeSyncTime(lastSuccessMs)
     } else {
         tr("尚未同步")

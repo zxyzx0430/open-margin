@@ -22,6 +22,10 @@ class SyncSettingsPagePolicyTest {
             "同步异常",
             syncSettingsHeadline(SyncStateKind.AUTH, syncing = false, configured = true),
         )
+        assertEquals(
+            "需要重新认证",
+            syncSettingsHeadline(SyncStateKind.REAUTH, syncing = false, configured = false),
+        )
     }
 
     @Test
