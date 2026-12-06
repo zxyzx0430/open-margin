@@ -845,3 +845,23 @@ def execute_import(content_base64:str, filename:str="import.csv") -> dict:
         return {"error": _error_detail(exc)}
 
 
+@mcp.tool(annotations=READ_ONLY)
+def export_transactions_csv() -> dict:
+    """Export the whole ledger as the App-compatible bill CSV.
+
+    Columns, order, Chinese labels, UTF-8 BOM, CRLF endings and RFC 4180
+    quoting match the Android BillExport exactly: 时间, 类型, 金额（元）,
+    分类, 商户, 账户, 来源, 备注. The backend does not receive account or note
+    fields from the sync protocol, so those two columns are empty. Rows are
+    newest first and are not filtered by review status. The response includes
+    row_count and the SHA-256 of the exact CSV bytes.
+    """
+    import app as core
+    import app_csv_export
+    try:
+        with core.db_connection() as db:
+            return app_csv_export.export_csv(db)
+    except ValueError as exc:
+        return {"error": _error_detail(exc)}
+
+

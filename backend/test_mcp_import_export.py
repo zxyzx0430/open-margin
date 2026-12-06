@@ -1,0 +1,230 @@
+"""MCP import preview/execute and App-compatible CSV export (AC-20261206-8/9)."""
+import io
+import json
+import sqlite3
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import app as core
+import app_csv_export
+import mcp_access
+import mcp_service
+import transaction_import
+
+TS = 1791756000000
+
+
+def _xlsx(rows: list[list[str]]) -> bytes:
+    """Build a minimal single-sheet XLSX with inline strings."""
+    def cell(column: int, row: int, value: str) -> str:
+        name = ""
+        index = column
+        while True:
+            name = chr(ord("A") + index % 26) + name
+            index = index // 26 - 1
+            if index < 0:
+                break
+        return (f'<c r="{name}{row}" t="inlineStr"><is><t>{value}</t></is></c>')
+    sheet_rows = "".join(
+        f'<row r="{index}">' + "".join(cell(column, index, value)
+                                       for column, value in enumerate(values)) + "</row>"
+        for index, values in enumerate(rows, start=1))
+    sheet = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+             f"<sheetData>{sheet_rows}</sheetData></worksheet>")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", sheet)
+    return output.getvalue()
+
+
+class MCPImportExportTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="openmargin-ac8-")
+        core.DB = Path(self.tmp.name) / "transactions.sqlite3"
+        core.ADMIN_TOKEN = "test-admin-key-1234567890"
+        import hashlib
+        identity = f"{TS}|1234|CNY|EXPENSE|MANUAL|Existing Cafe"
+        event_id = "csv:" + hashlib.sha256(identity.encode()).hexdigest()
+        with core.db_connection() as db:
+            db.execute("""INSERT INTO transactions
+                (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                 category,merchant,review_status)
+                VALUES(?,?,1234,'CNY','EXPENSE','MANUAL','FOOD',
+                       'Existing Cafe','confirmed')""", (event_id, TS))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def count(self):
+        with core.db_connection() as db:
+            return db.execute("SELECT COUNT(*) FROM transactions").fetchone()[0]
+
+    def csv(self, rows):
+        header = "timestamp_ms,amount_cents,currency,direction,merchant,source,category\n"
+        return (header + "\n".join(rows) + "\n").encode("utf-8")
+
+    def preview(self, data, filename="bill.csv"):
+        return mcp_service.preview_import(__import__("base64").b64encode(data).decode(),
+                                          filename)
+
+    def execute(self, data, filename="bill.csv"):
+        return mcp_service.execute_import(__import__("base64").b64encode(data).decode(),
+                                          filename)
+
+    def test_preview_never_writes_and_execute_matches_preview_groups(self):
+        data = self.csv([
+            f"{TS + 1000},500,CNY,EXPENSE,New Shop,WECHAT,FOOD",
+            f"{TS},1234,CNY,EXPENSE,Existing Cafe,MANUAL,FOOD",
+            f"{TS + 2000},0,CNY,EXPENSE,Bad Shop,NOT_A_SOURCE,FOOD",
+            f"{TS + 3000},700,CNY,EXPENSE,Alipay Shop,ALIPAY,",
+        ])
+        before = self.count()
+        preview = self.preview(data)
+        self.assertTrue(preview["dry_run"], preview)
+        self.assertEqual(preview["total_rows"], 4)
+        self.assertEqual((preview["valid"], preview["duplicates"], preview["invalid_rows"]),
+                         (2, 1, 1))
+        self.assertEqual([row["status"] for row in preview["rows"]],
+                         ["valid", "duplicate", "error", "valid"])
+        self.assertEqual(preview["rows"][1]["reason"], "already exists")
+        self.assertIn("source must be one of", preview["rows"][2]["reason"])
+        self.assertEqual(self.count(), before, "preview wrote to the ledger")
+
+        result = self.execute(data)
+        self.assertFalse(result["dry_run"])
+        self.assertRegex(result["operation_id"], r"^imp_[0-9a-f]{32}$")
+        self.assertEqual((result["valid"], result["duplicates"], result["invalid_rows"]),
+                         (preview["valid"], preview["duplicates"], preview["invalid_rows"]))
+        self.assertEqual([row["status"] for row in result["rows"]],
+                         [row["status"] for row in preview["rows"]])
+        self.assertEqual(self.count(), before + 2)
+        with core.db_connection() as db:
+            operation = db.execute("SELECT * FROM import_operations WHERE operation_id=?",
+                                   (result["operation_id"],)).fetchone()
+            links = db.execute("""SELECT record_id FROM import_operation_records
+                WHERE operation_id=? AND record_kind='transaction'""",
+                (result["operation_id"],)).fetchall()
+        self.assertEqual((operation["kind"], operation["total_rows"],
+                          operation["written_rows"], operation["duplicate_rows"],
+                          operation["error_rows"]),
+                         ("transaction_import", 4, 2, 1, 1))
+        self.assertEqual({row[0] for row in links},
+                         {row["transaction_id"] for row in result["rows"]
+                          if row["status"] == "valid"})
+
+    def test_execute_twice_is_idempotent_for_the_ledger(self):
+        data = self.csv([f"{TS + 1000},500,CNY,EXPENSE,Replay Shop,WECHAT,FOOD"])
+        first = self.execute(data)
+        second = self.execute(data)
+        self.assertEqual(first["valid"], 1)
+        self.assertEqual(second["valid"], 0)
+        self.assertEqual(second["duplicates"], 1)
+        self.assertEqual(self.count(), 2)
+
+    def test_xlsx_uses_the_same_columns_and_classification(self):
+        data = _xlsx([
+            ["timestamp_ms", "amount_cents", "currency", "direction", "merchant",
+             "source", "category"],
+            [str(TS + 4000), "900", "CNY", "EXPENSE", "Workbook Shop", "BANK_SMS", "SHOPPING"],
+            [str(TS + 5000), "not-a-number", "CNY", "EXPENSE", "Broken", "WECHAT", "FOOD"],
+        ])
+        preview = self.preview(data, "bill.xlsx")
+        self.assertEqual(preview["format"], "xlsx")
+        self.assertEqual((preview["valid"], preview["invalid_rows"]), (1, 1))
+        self.assertEqual(preview["rows"][0]["status"], "valid")
+        self.assertIn("amount_cents must be an integer", preview["rows"][1]["reason"])
+        result = self.execute(data, "bill.xlsx")
+        self.assertEqual(result["valid"], 1)
+        self.assertEqual(self.count(), 2)
+
+    def test_xlsx_rejects_a_dtd_instead_of_expanding_entities(self):
+        sheet = ('<?xml version="1.0"?>'
+                 '<!DOCTYPE worksheet [<!ENTITY boom "boom">]>'
+                 '<worksheet xmlns="http://schemas.openxmlformats.org/'
+                 'spreadsheetml/2006/main"><sheetData/></worksheet>')
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("xl/worksheets/sheet1.xml", sheet)
+        result = self.preview(output.getvalue(), "bill.xlsx")
+        self.assertIn("must not contain a DTD", result["error"])
+        self.assertEqual(self.count(), 1)
+
+    def test_tombstoned_row_is_reported_and_not_reinserted(self):
+        data = self.csv([f"{TS + 1000},500,CNY,EXPENSE,Tombstone Shop,WECHAT,FOOD"])
+        result = self.execute(data)
+        event_id = result["rows"][0]["event_id"]
+        with core.db_connection() as db:
+            db.execute("""INSERT INTO sync_journal(event_id,action,payload,changed_at_ms)
+                          VALUES(?,'delete',NULL,?)""", (event_id, TS))
+        preview = self.preview(data)
+        self.assertEqual(preview["valid"], 0)
+        self.assertEqual(preview["skipped_deleted"], 1)
+        self.assertEqual(preview["rows"][0]["status"], "duplicate")
+        self.assertIn("tombstone", preview["rows"][0]["reason"])
+        self.assertEqual(self.count(), 2)
+
+    def test_whole_file_errors_are_reported_without_writing(self):
+        missing = mcp_service.preview_import(
+            __import__("base64").b64encode(b"merchant\nshop\n").decode(), "bill.csv")
+        self.assertIn("Missing required columns", missing["error"])
+        invalid = mcp_service.preview_import("not-base64!!", "bill.csv")
+        self.assertIn("not valid base64", invalid["error"])
+        self.assertEqual(self.count(), 1)
+
+    def test_csv_export_matches_the_app_contract(self):
+        with core.db_connection() as db:
+            db.execute("""INSERT INTO transactions
+                (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                 category,merchant,review_status)
+                VALUES('export:food',?,'1234','CNY','EXPENSE','WECHAT','FOOD',
+                       'Cafe, "A"','confirmed')""", (TS + 2000,))
+            db.execute("""INSERT INTO transactions
+                (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                 category,merchant,review_status)
+                VALUES('export:salary',?,'500000','CNY','INCOME','BANK_SMS','SALARY',
+                       'Employer','confirmed')""", (TS + 3000,))
+        result = mcp_service.export_transactions_csv()
+        self.assertEqual(result["columns"],
+                         ["时间", "类型", "金额（元）", "分类", "商户", "账户", "来源", "备注"])
+        self.assertEqual(result["row_count"], 3)
+        text = result["csv"]
+        self.assertTrue(text.startswith("﻿时间,类型,金额（元）,分类,商户,账户,来源,备注\r\n"))
+        self.assertTrue(text.endswith("\r\n"))
+        lines = text.split("\r\n")
+        # Newest first; the seed row is oldest.
+        self.assertEqual(lines[1], "2026-10-12 06:00:03,收入,5000.00,工资,Employer,,银行短信,")
+        self.assertEqual(lines[2], '2026-10-12 06:00:02,支出,12.34,餐饮,"Cafe, ""A""",,微信,')
+        self.assertEqual(lines[3], "2026-10-12 06:00:00,支出,12.34,餐饮,Existing Cafe,,手动,")
+        import hashlib
+        self.assertEqual(result["sha256"], hashlib.sha256(text.encode("utf-8")).hexdigest())
+        self.assertEqual(result["size_bytes"], len(text.encode("utf-8")))
+
+    def test_export_does_not_filter_review_status(self):
+        with core.db_connection() as db:
+            db.execute("""INSERT INTO transactions
+                (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                 category,merchant,review_status)
+                VALUES('export:excluded',?,'100','CNY','EXPENSE','MANUAL','OTHER',
+                       'Excluded','excluded')""", (TS + 4000,))
+        result = mcp_service.export_transactions_csv()
+        self.assertEqual(result["row_count"], 2)
+        self.assertIn("Excluded", result["csv"])
+
+    def test_new_tools_have_explicit_scopes(self):
+        self.assertEqual(mcp_access.required_scope(
+            {"method": "tools/call", "params": {"name": "preview_import", "arguments": {}}}),
+            "finance:read")
+        self.assertEqual(mcp_access.required_scope(
+            {"method": "tools/call", "params": {"name": "execute_import", "arguments": {}}}),
+            "finance:write")
+        self.assertEqual(mcp_access.required_scope(
+            {"method": "tools/call", "params": {"name": "export_transactions_csv",
+                                                "arguments": {}}}),
+            "finance:read")
+
+
+if __name__ == "__main__":
+    unittest.main()

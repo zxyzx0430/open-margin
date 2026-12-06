@@ -26,6 +26,7 @@ READ_TOOLS = frozenset({
     "get_monthly_budget",
     "list_merchant_rules",
     "preview_import",
+    "export_transactions_csv",
 })
 WRITE_TOOLS = frozenset({
     "create_transactions",
