@@ -127,6 +127,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryHierarchy
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
@@ -977,12 +978,7 @@ fun TransactionListScreen(
                         val valid = remember(dayItems) { dayItems.filter {
                             it.currency == "CNY" &&
                                 it.duplicateOfId == null &&
-                                it.remoteReviewStatus !in setOf(
-                                    "excluded",
-                                    "transfer",
-                                    "refund",
-                                    "possible_duplicate",
-                                )
+                                it.remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_BUDGET
                         } }
                         val (expense, income) = remember(valid) {
                             valid.filter { it.type == "EXPENSE" && it.category != "TRANSFER" }.sumOf { it.amountCents } to

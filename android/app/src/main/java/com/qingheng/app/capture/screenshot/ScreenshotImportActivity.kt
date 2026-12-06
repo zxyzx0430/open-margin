@@ -91,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.repository.CrossSourceDuplicatePolicy
@@ -579,14 +580,18 @@ class ScreenshotImportActivity : ComponentActivity() {
     }
 
     private fun toggleExcludeTransaction(entity: TransactionEntity) {
-        if (entity.remoteReviewStatus == "refund") return
-        val nextStatus = if (entity.remoteReviewStatus == "excluded") "unverified" else "excluded"
+        if (entity.remoteReviewStatus == ReviewStatus.REFUND) return
+        val nextStatus = if (entity.remoteReviewStatus == ReviewStatus.EXCLUDED) {
+            ReviewStatus.UNVERIFIED
+        } else {
+            ReviewStatus.EXCLUDED
+        }
         val repo = repository ?: return
         scope.launch {
             repo.update(
                 entity.copy(
                     remoteReviewStatus = nextStatus,
-                    duplicateOfId = if (nextStatus == "excluded") null else entity.duplicateOfId,
+                    duplicateOfId = if (nextStatus == ReviewStatus.EXCLUDED) null else entity.duplicateOfId,
                 ),
             )
         }

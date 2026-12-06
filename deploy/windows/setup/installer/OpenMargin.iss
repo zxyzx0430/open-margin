@@ -116,6 +116,7 @@ Source: "{#RepoRoot}\backend\mcp_service.py"; DestDir: "{app}\backend"; Flags: i
 Source: "{#RepoRoot}\backend\mcp_stdio.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\oauth_support.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\request_limits.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\review_status.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\sync_v2.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\transaction_import.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\transaction_query.py"; DestDir: "{app}\backend"; Flags: ignoreversion

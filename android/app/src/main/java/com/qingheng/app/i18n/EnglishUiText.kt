@@ -1368,6 +1368,7 @@ internal object EnglishUiText {
         "已授权 · 未连接" to "Permission granted · not connected",
         "已授权，但服务当前未连接；连接恢复后才能处理没有通知的场景。" to "Permission granted, but the service is disconnected. It can handle cases without notifications after reconnecting.",
         "已确认" to "Confirmed",
+        "已确认重复" to "Confirmed duplicate",
         "已连接（不代表已抓取支付记录）" to "Connected (payment records may not have been captured)",
         "当日交易笔数" to "Count",
         "当日支出" to "Expenses",

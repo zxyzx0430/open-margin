@@ -13,6 +13,7 @@ import com.qingheng.app.data.budget.MonthComparison
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.category.CategoryHierarchy
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.SubscriptionEntity
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
@@ -130,11 +131,7 @@ data class MonthlyTotal(
  * Duplicate flags are kept out so one physical payment is not counted twice.
  */
 internal object StatsTransactionPolicy {
-    private val EXCLUDED_STATUSES = setOf(
-        "excluded",
-        "possible_duplicate",
-        "duplicate",
-    )
+    private val EXCLUDED_STATUSES = ReviewStatus.NOT_COUNTED_IN_STATS
 
     fun matches(transaction: TransactionEntity, type: TransactionType): Boolean {
         if (transaction.type != type.name) return false

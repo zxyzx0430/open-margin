@@ -1,5 +1,6 @@
 package com.qingheng.app.data.repository
 
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.merchant.MerchantRules
@@ -34,16 +35,16 @@ object CaptureMergePolicy {
      */
     const val AUTO_MERGE_WINDOW_MS: Long = 120_000L
 
-    const val STATUS_POSSIBLE_DUPLICATE: String = "possible_duplicate"
+    const val STATUS_POSSIBLE_DUPLICATE: String = ReviewStatus.POSSIBLE_DUPLICATE
 
     /**
      * 被合并掉的那条记录复用现有「不计入」语义（excluded）：所有统计、预算、
      * 日历查询本来就会跳过它，无需改数据库结构，也不引入新状态值。
      * 与用户手动「不计入」的区别是 duplicateOfId 仍指向保留的那条。
      */
-    const val STATUS_MERGED_DUPLICATE: String = "excluded"
+    const val STATUS_MERGED_DUPLICATE: String = ReviewStatus.EXCLUDED
 
-    private const val STATUS_UNVERIFIED: String = "unverified"
+    private const val STATUS_UNVERIFIED: String = ReviewStatus.UNVERIFIED
 
     /**
      * 采集路径没拿到真实商户时写下的占位名，以及 OCR 偶尔误当成商户的页面导航
@@ -58,7 +59,7 @@ object CaptureMergePolicy {
     )
 
     /** 用户/规则已经明确「不计入」的状态，不能作为合并目标，也不能被合并掉。 */
-    private val NON_MERGEABLE_STATUSES = setOf("excluded", "refund", "transfer")
+    private val NON_MERGEABLE_STATUSES = ReviewStatus.NON_MERGEABLE
 
     /** 空商户、占位商户都算「没有商户信息」。 */
     fun hasMerchantInfo(merchant: String): Boolean {
@@ -365,7 +366,7 @@ object CaptureMergePolicy {
             remoteReviewStatus = if (original.remoteReviewStatus == STATUS_POSSIBLE_DUPLICATE ||
                 original.remoteReviewStatus == STATUS_UNVERIFIED
             ) {
-                "confirmed"
+                ReviewStatus.CONFIRMED
             } else {
                 original.remoteReviewStatus
             },

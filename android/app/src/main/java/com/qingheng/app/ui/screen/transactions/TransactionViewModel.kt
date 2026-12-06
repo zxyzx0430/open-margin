@@ -13,6 +13,7 @@ import com.qingheng.app.data.category.CategoryHierarchy
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.local.dao.TransactionDao
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
@@ -56,7 +57,7 @@ internal fun TransactionEntity.isLedgerTotalsCandidate(): Boolean =
     currency == "CNY" &&
         !syncDeleted &&
         duplicateOfId == null &&
-        remoteReviewStatus !in setOf("excluded", "refund", "possible_duplicate")
+        remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_LEDGER_TOTALS
 
 internal object LedgerFilter {
     fun parseAmountCents(query: String): Long? {
@@ -734,6 +735,7 @@ class TransactionViewModel @Inject constructor(
                 currency = DuplicateRule.normalizeCurrency(transaction.currency),
                 windowStartMs = transaction.timestamp - window,
                 windowEndMs = transaction.timestamp + window,
+                excludedStatuses = listOf(ReviewStatus.EXCLUDED),
             )
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -876,13 +878,21 @@ class TransactionViewModel @Inject constructor(
     }
 
     fun setReviewStatus(entity: TransactionEntity, status: String) {
-        if (status !in setOf("unverified", "confirmed", "excluded", "transfer")) return
-        if (entity.remoteReviewStatus == "refund") return
+        if (status !in setOf(
+                ReviewStatus.UNVERIFIED,
+                ReviewStatus.CONFIRMED,
+                ReviewStatus.EXCLUDED,
+                ReviewStatus.TRANSFER,
+            )
+        ) {
+            return
+        }
+        if (entity.remoteReviewStatus == ReviewStatus.REFUND) return
         viewModelScope.launch {
             repository.update(
                 entity.copy(
                     remoteReviewStatus = status,
-                    duplicateOfId = if (status == "excluded") null else entity.duplicateOfId,
+                    duplicateOfId = if (status == ReviewStatus.EXCLUDED) null else entity.duplicateOfId,
                 )
             )
         }

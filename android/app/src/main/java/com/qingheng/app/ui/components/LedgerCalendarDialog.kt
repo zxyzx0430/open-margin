@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.qingheng.app.data.budget.BudgetMonth
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.i18n.CalendarDateText
@@ -456,12 +457,12 @@ private fun CalendarTransactionRow(transaction: TransactionEntity) {
 private fun TransactionEntity.isCountedExpense(): Boolean =
     type == "EXPENSE" && category != "TRANSFER" && currency == "CNY" &&
         !syncDeleted && duplicateOfId == null &&
-        remoteReviewStatus !in setOf("excluded", "transfer", "refund", "possible_duplicate")
+        remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_BUDGET
 
 private fun TransactionEntity.isCountedIncome(): Boolean =
     type == "INCOME" && currency == "CNY" &&
         !syncDeleted && duplicateOfId == null &&
-        remoteReviewStatus !in setOf("excluded", "transfer", "refund", "possible_duplicate")
+        remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_BUDGET
 
 private fun dayAt(
     position: Offset,

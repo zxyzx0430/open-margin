@@ -10,6 +10,7 @@ from fastapi import Depends, HTTPException, Query, UploadFile, File
 from pydantic import BaseModel, Field
 from zoneinfo import ZoneInfo
 from config import LOCAL_TIMEZONE
+from review_status import ReviewStatusValue
 from wallos_ledger import ACTUAL_LEDGER_ROW
 
 LOCAL = ZoneInfo(LOCAL_TIMEZONE)
@@ -26,7 +27,7 @@ def attach(api, core):
         active: bool = True
 
     class Review(BaseModel):
-        status: Literal["unverified","confirmed","possible_duplicate","excluded","transfer","refund"]
+        status: ReviewStatusValue
 
     def schema(db):
         db.execute("""CREATE TABLE IF NOT EXISTS subscriptions(

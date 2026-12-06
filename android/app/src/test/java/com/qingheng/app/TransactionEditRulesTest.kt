@@ -1,10 +1,10 @@
 package com.qingheng.app
 
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
 import com.qingheng.app.data.local.entity.TransactionType
-import com.qingheng.app.sync.UploadPayload
 import com.qingheng.app.ui.screen.transactions.TransactionEditFields
 import com.qingheng.app.ui.screen.transactions.TransactionEditRules
 import org.junit.Assert.assertEquals
@@ -95,22 +95,25 @@ class TransactionEditRulesTest {
     }
 
     @Test
-    fun reviewStatusesMatchTheSyncPayloadAndStayUserSelectable() {
-        // 不新造审核状态：编辑页接受的集合必须覆盖上传层已有的全部取值。
-        assertTrue(
-            TransactionEditRules.STORED_REVIEW_STATUSES.containsAll(UploadPayload.REVIEW_STATUSES)
-        )
+    fun reviewStatusesUseTheSingleVocabularyAndStayUserSelectable() {
+        // 存、读、上传、备份都引用 ReviewStatus.ALL；这里直接钉住同一集合。
+        assertEquals(ReviewStatus.STORED, TransactionEditRules.STORED_REVIEW_STATUSES)
+        assertTrue(TransactionEditRules.STORED_REVIEW_STATUSES.containsAll(ReviewStatus.ALL))
         assertTrue(TransactionEditRules.SELECTABLE_REVIEW_STATUSES.isNotEmpty())
         assertTrue(
             TransactionEditRules.STORED_REVIEW_STATUSES.containsAll(
                 TransactionEditRules.SELECTABLE_REVIEW_STATUSES
             )
         )
-        // 自动标记不提供给用户手动选择。
-        assertFalse("possible_duplicate" in TransactionEditRules.SELECTABLE_REVIEW_STATUSES)
-        // refund 只由服务端下发，同步白名单里没有它（协议不改）。
-        assertTrue("refund" in TransactionEditRules.SELECTABLE_REVIEW_STATUSES)
-        assertFalse("refund" in UploadPayload.REVIEW_STATUSES)
+        // 自动/历史状态不提供给用户手动选择，但必须能存储和原样保留。
+        listOf(ReviewStatus.POSSIBLE_DUPLICATE, ReviewStatus.DUPLICATE).forEach {
+            assertFalse(it in TransactionEditRules.SELECTABLE_REVIEW_STATUSES)
+            assertTrue(it in TransactionEditRules.STORED_REVIEW_STATUSES)
+            assertNull(TransactionEditRules.reviewStatusError(it))
+        }
+        // refund 是用户可选、也必须随上传保存的状态。
+        assertTrue(ReviewStatus.REFUND in TransactionEditRules.SELECTABLE_REVIEW_STATUSES)
+        assertTrue(ReviewStatus.REFUND in ReviewStatus.UPLOADABLE)
         TransactionEditRules.SELECTABLE_REVIEW_STATUSES.forEach {
             assertNull(TransactionEditRules.reviewStatusError(it))
         }

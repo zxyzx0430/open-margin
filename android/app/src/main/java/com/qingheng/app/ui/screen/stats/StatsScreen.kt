@@ -114,6 +114,7 @@ import com.qingheng.app.data.budget.BudgetMonth
 import com.qingheng.app.data.budget.MonthComparison
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryHierarchy
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
@@ -2589,9 +2590,7 @@ private fun CategoryDetailDialog(
                     it.category == categoryKey &&
                     it.currency == "CNY" &&
                     it.duplicateOfId == null &&
-                    it.remoteReviewStatus !in setOf(
-                        "excluded", "possible_duplicate", "duplicate",
-                    )
+                    it.remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_STATS,
             }
             .sortedByDescending { it.timestamp }
     }
@@ -2761,9 +2760,7 @@ private fun DayDetailDialog(
                     it.type == type.name &&
                     it.currency == "CNY" &&
                     it.duplicateOfId == null &&
-                    it.remoteReviewStatus !in setOf(
-                        "excluded", "possible_duplicate", "duplicate",
-                    )
+                    it.remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_STATS,
             }
             .sortedByDescending { it.timestamp }
     }

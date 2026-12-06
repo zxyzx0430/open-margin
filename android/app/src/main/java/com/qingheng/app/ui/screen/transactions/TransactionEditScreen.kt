@@ -66,6 +66,7 @@ import com.qingheng.app.ui.theme.QingRadiusTokens
 import com.qingheng.app.ui.theme.QingTypeTokens
 import com.qingheng.app.ui.theme.qingColors
 import com.qingheng.app.capture.screenshot.ReceiptEvidenceStore
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
@@ -148,7 +149,8 @@ fun TransactionEditScreen(
     }
     var previewingEvidence by remember(initial.id) { mutableStateOf(false) }
 
-    // possible_duplicate 由抓取流程自动标记，不在下拉框里；用户没动过就原样保留。
+    // possible_duplicate / duplicate 由采集或旧账本写入，不在下拉框里；
+    // 用户没动过就原样保留，不能因为下拉框没有这一项就改写成别的状态。
     val reviewStatus = if (reviewStatusTouched || storedReviewStatus in
         TransactionEditRules.SELECTABLE_REVIEW_STATUSES
     ) {
@@ -660,12 +662,15 @@ private fun sourceLabel(source: TransactionSource): String = when (source) {
 }
 
 private fun reviewStatusLabel(status: String): String = when (status) {
-    "confirmed" -> tr("已确认")
-    "excluded" -> tr("不计入")
-    "transfer" -> tr("转账")
-    "refund" -> tr("退款")
-    "possible_duplicate" -> tr("待确认重复")
-    else -> tr("未核实")
+    ReviewStatus.UNVERIFIED -> tr("未核实")
+    ReviewStatus.CONFIRMED -> tr("已确认")
+    ReviewStatus.EXCLUDED -> tr("不计入")
+    ReviewStatus.TRANSFER -> tr("转账")
+    ReviewStatus.REFUND -> tr("退款")
+    ReviewStatus.POSSIBLE_DUPLICATE -> tr("待确认重复")
+    ReviewStatus.DUPLICATE -> tr("已确认重复")
+    // Unknown values are shown verbatim instead of pretending to be "unverified".
+    else -> status
 }
 
 private fun formatEditDate(timestampMs: Long): String =

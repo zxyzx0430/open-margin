@@ -17,6 +17,7 @@ import com.qingheng.app.data.local.dao.ProcessedNoticeDao
 import com.qingheng.app.data.local.dao.MerchantUsageRow
 import com.qingheng.app.data.local.dao.TransactionDao
 import com.qingheng.app.data.local.entity.ProcessedNoticeEntity
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
 import com.qingheng.app.data.merchant.MerchantRules
@@ -376,7 +377,7 @@ class TransactionRepository @Inject constructor(
         // Only a real insert reaches this point. Notification failures must
         // never affect the ledger or sync path.
         val possibleDuplicate = transaction.duplicateOfId != null ||
-            transaction.remoteReviewStatus == "possible_duplicate"
+            transaction.remoteReviewStatus == ReviewStatus.POSSIBLE_DUPLICATE
         if (!deferPostCommitEffects && notifySuccess && id > 0L) {
             try {
                 // Duplicate review is an important prompt, not a success
@@ -811,7 +812,7 @@ class TransactionRepository @Inject constructor(
         val candidate = if (reviewAnchor != null) {
             transaction.copy(
                 duplicateOfId = reviewAnchor.id,
-                remoteReviewStatus = "possible_duplicate",
+                remoteReviewStatus = ReviewStatus.POSSIBLE_DUPLICATE,
             )
         } else {
             transaction
@@ -1291,7 +1292,7 @@ class TransactionRepository @Inject constructor(
         requestSync(diagnosticInput, committed)
         if (notifySuccess) {
             val possibleDuplicate = committed.duplicateOfId != null ||
-                committed.remoteReviewStatus == "possible_duplicate"
+                committed.remoteReviewStatus == ReviewStatus.POSSIBLE_DUPLICATE
             try {
                 if (possibleDuplicate || settings.successNotificationsEnabledNow()) {
                     CaptureNotifier.notifySaved(
@@ -1320,8 +1321,8 @@ class TransactionRepository @Inject constructor(
     // 用户在交易页确认“两笔都是真的”：清除本地标记，并把状态同步为已确认。
     suspend fun keepBoth(transaction: TransactionEntity) {
         if (transaction.duplicateOfId == null &&
-            transaction.remoteReviewStatus != "possible_duplicate") return
-        update(transaction.copy(duplicateOfId = null, remoteReviewStatus = "confirmed"))
+            transaction.remoteReviewStatus != ReviewStatus.POSSIBLE_DUPLICATE) return
+        update(transaction.copy(duplicateOfId = null, remoteReviewStatus = ReviewStatus.CONFIRMED))
     }
 
     /**
@@ -1967,5 +1968,5 @@ object CrossSourceDuplicatePolicy {
     }
 
     /** 已经不计入或已判定为重复的行不参与比较，否则会被列表里看不见的旧行拦下。 */
-    private val SKIPPED_STATUSES = setOf("excluded", "possible_duplicate")
+    private val SKIPPED_STATUSES = ReviewStatus.SKIPPED_IN_CAPTURE_MATCH
 }

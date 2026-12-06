@@ -10,6 +10,7 @@ import com.qingheng.app.data.budget.BudgetSettings
 import com.qingheng.app.data.budget.BudgetSummary
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryHierarchy
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.repository.TransactionRepository
@@ -163,5 +164,5 @@ private fun TransactionEntity.countsAsBudgetExpense(): Boolean =
     type == TransactionType.EXPENSE.name &&
         currency == "CNY" &&
         duplicateOfId == null &&
-        remoteReviewStatus !in setOf("excluded", "transfer", "refund", "possible_duplicate") &&
+        remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_BUDGET &&
         category != "TRANSFER"

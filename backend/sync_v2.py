@@ -25,6 +25,7 @@ from ledger_catalog import (
     ensure_category,
     set_transaction_tags,
 )
+from review_status import ReviewStatusValue
 
 DEFAULT_FX_RATES: dict[str, float] = {
     "CNY": 1.0,
@@ -267,8 +268,10 @@ class Record(BaseModel):
     # with old clients: an old update must not clear tags or a category parent.
     tags: list[str] | None = Field(default=None, max_length=20)
     category_parent_id: str | None = Field(default=None, min_length=1, max_length=45)
-    # Refund links are managed by the dedicated server workflow, not a naked flag.
-    review_status: Literal["unverified","confirmed","excluded","transfer","possible_duplicate"] | None = None
+    # Refund links are managed by the dedicated server workflow, but a captured
+    # refund is still a first-class review decision: accept and persist every
+    # value from the shared vocabulary instead of rejecting or rewriting it.
+    review_status: ReviewStatusValue | None = None
 
     @field_validator("tags")
     @classmethod

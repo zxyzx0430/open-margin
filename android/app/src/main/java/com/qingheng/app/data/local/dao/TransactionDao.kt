@@ -90,8 +90,10 @@ interface TransactionDao {
     fun observeBetween(startMs: Long, endMs: Long): Flow<List<TransactionEntity>>
 
     // 统计某段时间内的总支出（单位:分）。COALESCE 处理"没数据时返回 0 而不是 null"
+    // 排除集合与 ReviewStatus.NOT_COUNTED_IN_BUDGET / StatsTransactionPolicy 保持一致；
+    // SQL 注解里无法引用 Kotlin 集合，新增状态时两处一起改。
     @Query("""SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND currency = 'CNY' AND syncDeleted = 0
-              AND remoteReviewStatus NOT IN ('excluded','transfer','refund','possible_duplicate')
+              AND remoteReviewStatus NOT IN ('excluded','transfer','refund','possible_duplicate','duplicate')
               AND duplicateOfId IS NULL
               AND category <> 'TRANSFER' AND timestamp >= :startMs AND timestamp < :endMs""")
     fun observeTotalExpenseBetween(startMs: Long, endMs: Long): Flow<Long>
@@ -170,22 +172,25 @@ interface TransactionDao {
      * 已隐藏的重复副本（duplicateOfId 非空）和不计入统计的记录不参与，
      * 否则用户会被一条列表里根本看不到的旧记录拦下来。
      */
-    @Query("""
+    @Query(
+        """
         SELECT * FROM transactions
         WHERE syncDeleted = 0 AND amountCents = :amountCents
           AND type = :type AND currency = :currency
-          AND (remoteReviewStatus IS NULL OR remoteReviewStatus <> 'excluded')
+          AND (remoteReviewStatus IS NULL OR remoteReviewStatus NOT IN (:excludedStatuses))
           AND duplicateOfId IS NULL
           AND timestamp >= :windowStartMs AND timestamp <= :windowEndMs
         ORDER BY timestamp DESC
         LIMIT 100
-    """)
+        """,
+    )
     suspend fun findAmountCandidatesAround(
         amountCents: Long,
         type: String,
         currency: String,
         windowStartMs: Long,
         windowEndMs: Long,
+        excludedStatuses: List<String>,
     ): List<TransactionEntity>
 
     // 不确定是否重复：同金额/方向/币种、时间接近，但来源或商户可能不同。
