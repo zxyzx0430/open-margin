@@ -74,6 +74,19 @@ class EnglishUiTextTest {
     }
 
     @Test
+    fun webDavPasswordFailureLabelsTranslate() {
+        val expected = mapOf(
+            "应用密码加密失败，配置未保存，请重试" to
+                "Could not encrypt the app password. Nothing was saved; try again.",
+            "已保存的应用密码无法解密（可能更换过设备或系统重置），请重新输入应用密码" to
+                "The saved app password can no longer be decrypted (for example, after switching devices or resetting the system). Enter the app password again.",
+            "已保存的密码无法读取，请重新填写" to "The saved password cannot be read. Enter it again.",
+            "已保存的密码无法读取，点击重新填写" to "The saved password cannot be read. Tap to enter it again.",
+        )
+        expected.forEach { (key, value) -> assertEquals(value, EnglishUiText.translate(key)) }
+    }
+
+    @Test
     fun tagLabelsTranslate() {
         val expected = mapOf(
             "标签" to "Tags",

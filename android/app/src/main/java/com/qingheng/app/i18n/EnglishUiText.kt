@@ -112,6 +112,11 @@ internal object EnglishUiText {
         "仅 Wi-Fi 下自动备份" to "Automatic backup on Wi-Fi only",
         "今天有新账变动时自动备份 1 次" to "Back up once a day when transactions change",
         "保存失败" to "Save failed",
+        "应用密码加密失败，配置未保存，请重试" to "Could not encrypt the app password. Nothing was saved; try again.",
+        "已保存的应用密码无法解密（可能更换过设备或系统重置），请重新输入应用密码" to
+            "The saved app password can no longer be decrypted (for example, after switching devices or resetting the system). Enter the app password again.",
+        "已保存的密码无法读取，请重新填写" to "The saved password cannot be read. Enter it again.",
+        "已保存的密码无法读取，点击重新填写" to "The saved password cannot be read. Tap to enter it again.",
         "保底" to "Required",
         "其中本机还没有的新账单：%d 笔；已有重复账单：%d 笔。" to "New transactions not on this device: %d; existing duplicates: %d.",
         "分类名称（最多 20 字）" to "Category name (up to 20 characters)",

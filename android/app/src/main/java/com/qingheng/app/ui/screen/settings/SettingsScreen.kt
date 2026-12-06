@@ -529,6 +529,7 @@ fun SettingsScreen(
                         icon = Icons.Filled.Cloud,
                         title = tr("WebDAV 网盘自动备份"),
                         subtitle = when {
+                            webDavSnap.passwordDecryptFailed -> tr("已保存的密码无法读取，点击重新填写")
                             webDavSnap.lastBackupMs > 0L -> tr("上次备份：%s").format(
                                 DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                                     .format(Date(webDavSnap.lastBackupMs)),
