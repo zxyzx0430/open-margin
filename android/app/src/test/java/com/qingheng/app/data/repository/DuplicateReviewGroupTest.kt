@@ -258,6 +258,29 @@ class DuplicateReviewGroupTest {
     }
 
     @Test
+    fun aWideWindowNeverAttachesToADifferentPaymentPlatform() {
+        // 3 分钟内允许跨来源标记是既有语义；加宽窗口不跨平台。支付宝的中转行
+        // 不能把一笔支付宝采集接到 6 分钟外的微信组根上——那会并掉一笔钱。
+        val wechat = capture(1, t0, "未知商户", source = TransactionSource.WECHAT.name)
+        val alipayBridge = capture(
+            2,
+            t0 + 2 * 60_000L,
+            "回首页",
+            source = TransactionSource.ALIPAY.name,
+            duplicateOfId = 1L,
+            reviewStatus = CaptureMergePolicy.STATUS_POSSIBLE_DUPLICATE,
+        )
+        val incoming = capture(
+            0,
+            t0 + 6 * 60_000L,
+            "未知商户",
+            source = TransactionSource.ALIPAY.name,
+        )
+
+        assertNull(DuplicateReviewPolicy.findReviewAnchor(listOf(wechat, alipayBridge), incoming))
+    }
+
+    @Test
     fun rowsAlreadyMergedAwayAreNotUsedAsGroupRoots() {
         val mergedAway = capture(
             1,

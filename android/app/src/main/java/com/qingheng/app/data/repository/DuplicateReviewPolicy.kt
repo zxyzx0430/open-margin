@@ -85,6 +85,13 @@ object DuplicateReviewPolicy {
             if (root.id == candidate.id) continue
             // 组的跨度按「组根到新记录」计算，而不是按相邻两条计算。
             if (abs(root.timestamp - candidate.timestamp) > GROUP_WINDOW_MS) continue
+            // 3 分钟内保留既有语义（不比较平台）；加宽窗口不跨支付平台，即使组根
+            // 是通过一条同平台的中转行接上的——把支付宝的采集并进微信行会丢钱。
+            if (abs(root.timestamp - candidate.timestamp) > WINDOW_MS &&
+                !samePaymentPlatform(root.source, candidate.source)
+            ) {
+                continue
+            }
             val group = groups.getOrPut(root.id) { ReviewGroup(root) }
             group.members += row
             if (CaptureMergePolicy.canReceiveMerge(row) && canJoinReviewGroup(row, candidate)) {
