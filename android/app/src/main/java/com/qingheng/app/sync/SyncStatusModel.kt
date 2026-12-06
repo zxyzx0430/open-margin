@@ -24,7 +24,8 @@ internal enum class SyncStateKind(val label: String) {
     OK("同步正常"),
     RETRY("同步异常"),
     BLOCKED("同步已阻断"),
-    AUTH("授权失败");
+    AUTH("授权失败"),
+    REAUTH("需要重新认证");
 
     /**
      * 需要回同步设置页改地址/密钥的状态。网络类异常（RETRY）不在此列：
@@ -32,11 +33,11 @@ internal enum class SyncStateKind(val label: String) {
      */
     val needsReconnect: Boolean
         get() = this == NOT_ENABLED || this == NOT_CONFIGURED ||
-            this == AUTH || this == BLOCKED
+            this == AUTH || this == BLOCKED || this == REAUTH
 
     /** 是否具备发起同步的前提（开关已开、地址和密钥有效），与成功与否无关。 */
     val syncAvailable: Boolean
-        get() = this != NOT_ENABLED && this != NOT_CONFIGURED
+        get() = this != NOT_ENABLED && this != NOT_CONFIGURED && this != REAUTH
 }
 
 internal object SyncState {
@@ -55,8 +56,11 @@ internal object SyncState {
         configured: Boolean,
         code: SyncResultCode?,
         lastSuccessMs: Long,
+        needsReauth: Boolean = false,
     ): SyncStateKind = when {
         !enabled -> SyncStateKind.NOT_ENABLED
+        // 解密/迁移失败绝不能落进「未配置」：那会让用户以为从没配对过。
+        needsReauth -> SyncStateKind.REAUTH
         !configured -> SyncStateKind.NOT_CONFIGURED
         code == SyncResultCode.OK -> SyncStateKind.OK
         code == SyncResultCode.RETRY -> SyncStateKind.RETRY

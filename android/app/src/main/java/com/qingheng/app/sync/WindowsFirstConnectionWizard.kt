@@ -26,6 +26,8 @@ internal fun WindowsFirstConnectionWizard(
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(TransactionSyncWorker.PREFS, Context.MODE_PRIVATE) }
+    val credentials = remember(context) { SyncCredentialStore(context) }
+    val storedCredential = remember(initialPayload) { credentials.read() }
     var expanded by remember(initialPayload, openManualEntry) {
         mutableStateOf(initialPayload != null || openManualEntry)
     }
@@ -36,7 +38,10 @@ internal fun WindowsFirstConnectionWizard(
         mutableStateOf(initialPayload?.url ?: (prefs.getString("url", "") ?: ""))
     }
     var token by remember(initialPayload) {
-        mutableStateOf(initialPayload?.token ?: (prefs.getString("token", "") ?: ""))
+        mutableStateOf(
+            initialPayload?.token
+                ?: (storedCredential as? SyncCredentialState.Available)?.token.orEmpty(),
+        )
     }
     var testResult by remember { mutableStateOf<WindowsConnectionPolicy.Result?>(null) }
     var verifiedServer by remember { mutableStateOf("") }
@@ -45,7 +50,11 @@ internal fun WindowsFirstConnectionWizard(
     var scannedServerId by remember(initialPayload) { mutableStateOf(initialPayload?.serverId) }
     var testing by remember { mutableStateOf(false) }
     var confirmed by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
+    var message by remember {
+        mutableStateOf(
+            tr((storedCredential as? SyncCredentialState.NeedsReauth)?.message.orEmpty()),
+        )
+    }
     val scope = rememberCoroutineScope()
 
     fun syncHistory() = PairingFlowPolicy.History(
@@ -239,6 +248,8 @@ internal fun WindowsFirstConnectionWizard(
                                     onConnected()
                                 } catch (e: IllegalArgumentException) {
                                     message = e.message ?: tr("保存配置失败，请检查服务器地址")
+                                } catch (e: SyncCredentialException) {
+                                    message = tr(e.message ?: SyncCredentialStore.ENCRYPT_FAILED_MESSAGE)
                                 }
                             }) { Text(tr("启用双向同步")) }
                         }

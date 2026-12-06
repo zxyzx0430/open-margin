@@ -1,6 +1,7 @@
 package com.qingheng.app.ui.screen.diagnostics
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.PowerManager
 import com.qingheng.app.BuildConfig
@@ -18,6 +19,8 @@ import com.qingheng.app.notification.accessibility.AccessibilityCaptureHealth
 import com.qingheng.app.rom.DeviceRomDetector
 import com.qingheng.app.notification.capture.CaptureCandidate
 import com.qingheng.app.notification.capture.CaptureCandidateStore
+import com.qingheng.app.sync.SyncCredentialState
+import com.qingheng.app.sync.SyncCredentialStore
 import com.qingheng.app.sync.TransactionSyncWorker
 import com.qingheng.app.ui.components.AutomationStatus
 import com.qingheng.app.ui.screen.settings.RawTextPolicy
@@ -617,21 +620,10 @@ internal object DiagnosticExportFormatter {
             "state=${albumState.name}, enabled=$albumEnabled, lastScannedId=${lastScannedId ?: "未初始化"}"
 
         val syncSummary = runCatching {
-            val prefs = appContext.getSharedPreferences(TransactionSyncWorker.PREFS, Context.MODE_PRIVATE)
-            val enabled = prefs.getBoolean("enabled", false)
-            val urlConfigured = !prefs.getString("url", "").isNullOrBlank()
-            val lastCode = prefs.getString(TransactionSyncWorker.LAST_RESULT_CODE, null).orEmpty().ifBlank { "none" }
-            val lastResult = prefs.getString("last_result", "").orEmpty().ifBlank { "none" }
-            val lastSuccessMs = prefs.getLong("last_success_ms", 0L)
-            val lastSuccessText = if (lastSuccessMs > 0L) {
-                SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(lastSuccessMs))
-            } else {
-                "尚无"
-            }
-            val pendingUploads = prefs.getInt(TransactionSyncWorker.PENDING_UPLOADS, 0)
-            val pendingConflicts = prefs.getInt(TransactionSyncWorker.PENDING_CONFLICTS, 0)
-            "enabled=$enabled, urlConfigured=$urlConfigured, lastCode=$lastCode, " +
-                "lastSuccess=$lastSuccessText, pendingUploads=$pendingUploads, pendingConflicts=$pendingConflicts, lastResult=$lastResult"
+            syncSummaryLine(
+                appContext.getSharedPreferences(TransactionSyncWorker.PREFS, Context.MODE_PRIVATE),
+                SyncCredentialStore(appContext),
+            )
         }.getOrDefault("读取失败")
 
         val romProfile = DeviceRomDetector.current()
@@ -703,4 +695,35 @@ internal object DiagnosticExportFormatter {
             ocrEngineSummary = ocrEngineSummary,
         )
     }
+}
+
+/**
+ * 诊断导出里的同步概况：只写开关、地址是否存在、凭据状态和结果码。
+ * 设备密钥的明文与密文都不得进入这里——凭据状态只是一个枚举名。
+ */
+internal fun syncSummaryLine(
+    prefs: SharedPreferences,
+    credentials: SyncCredentialStore,
+): String {
+    val enabled = prefs.getBoolean("enabled", false)
+    val urlConfigured = !prefs.getString("url", "").isNullOrBlank()
+    val lastCode = prefs.getString(TransactionSyncWorker.LAST_RESULT_CODE, null)
+        .orEmpty().ifBlank { "none" }
+    val lastResult = prefs.getString("last_result", "").orEmpty().ifBlank { "none" }
+    val lastSuccessMs = prefs.getLong("last_success_ms", 0L)
+    val lastSuccessText = if (lastSuccessMs > 0L) {
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(lastSuccessMs))
+    } else {
+        "尚无"
+    }
+    val pendingUploads = prefs.getInt(TransactionSyncWorker.PENDING_UPLOADS, 0)
+    val pendingConflicts = prefs.getInt(TransactionSyncWorker.PENDING_CONFLICTS, 0)
+    val credential = when (credentials.read()) {
+        SyncCredentialState.Missing -> "missing"
+        is SyncCredentialState.Available -> "available"
+        is SyncCredentialState.NeedsReauth -> "needs_reauth"
+    }
+    return "enabled=$enabled, urlConfigured=$urlConfigured, credential=$credential, " +
+        "lastCode=$lastCode, lastSuccess=$lastSuccessText, pendingUploads=$pendingUploads, " +
+        "pendingConflicts=$pendingConflicts, lastResult=$lastResult"
 }

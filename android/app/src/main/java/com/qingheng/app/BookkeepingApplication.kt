@@ -22,6 +22,7 @@ import com.qingheng.app.notification.SubscriptionReminderWorker
 import com.qingheng.app.notification.capture.CaptureCandidateStore
 import com.qingheng.app.notification.capture.ScreenshotEvidenceRetentionWorker
 import com.qingheng.app.notification.CategoryLearning
+import com.qingheng.app.sync.SyncCredentialStore
 import com.qingheng.app.sync.SyncResultCode
 import com.qingheng.app.sync.TransactionSyncWorker
 import com.qingheng.app.voice.asr.AsrMemoryAction
@@ -69,6 +70,10 @@ class BookkeepingApplication : Application() {
             applicationScope.launch { queueCategoryHierarchyChange(categories) }
         }
         applicationScope.launch {
+            // 升级首启：明文 token 必须在任何同步/界面读取之前迁移成密文。
+            // 失败会留下可见的「需要重新认证」标记，不会静默退回明文。
+            runCatching { SyncCredentialStore(applicationContext).migrateLegacyPlaintext() }
+                .onFailure { Log.w(TAG, "同步凭据迁移失败", it) }
             // Open the ledger once, off the main thread. A failed schema
             // upgrade must leave a readable message (and the original file)
             // instead of surfacing later as an unrelated empty-looking state.

@@ -72,6 +72,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     val prefs = remember {
         context.getSharedPreferences(TransactionSyncWorker.PREFS, Context.MODE_PRIVATE)
     }
+    val credentials = remember(context) { SyncCredentialStore(context) }
     val workManager = remember(context) { WorkManager.getInstance(context) }
     val workInfos by remember(workManager) {
         workManager.getWorkInfosForUniqueWorkFlow(TransactionSyncWorker.IMMEDIATE_WORK_NAME)
@@ -79,7 +80,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     val periodicWorkInfos by remember(workManager) {
         workManager.getWorkInfosForUniqueWorkFlow(TransactionSyncWorker.PERIODIC_WORK_NAME)
     }.collectAsState(initial = emptyList())
-    var snapshot by remember(prefs) { mutableStateOf(readSettingsSnapshot(prefs)) }
+    var snapshot by remember(prefs) { mutableStateOf(readSettingsSnapshot(prefs, credentials)) }
     var advancedExpanded by remember { mutableStateOf(false) }
     var tokenVisible by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
@@ -95,14 +96,14 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
 
     DisposableEffect(prefs) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-            snapshot = readSettingsSnapshot(prefs)
+            snapshot = readSettingsSnapshot(prefs, credentials)
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     LaunchedEffect(Unit) {
         while (true) {
-            snapshot = readSettingsSnapshot(prefs)
+            snapshot = readSettingsSnapshot(prefs, credentials)
             delay(2_000L)
         }
     }
@@ -133,16 +134,28 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     fun invalidQrMessage() = tr("二维码无效，请扫描清衡服务器上的配对二维码。")
     fun cameraPermissionMessage() = tr("未获得相机权限，无法扫码，请在系统设置中允许相机权限。")
     fun setAutoSync(enabled: Boolean) {
+        if (enabled && snapshot.needsReauth) {
+            feedback = tr("同步凭据需要重新认证，请重新配对服务器")
+            return
+        }
         if (enabled && !snapshot.configured) {
             feedback = tr("请先配对服务器再开启自动同步")
             return
         }
         try {
-            TransactionSyncWorker.configure(context, snapshot.url, snapshot.token, enabled)
-            snapshot = readSettingsSnapshot(prefs)
+            // 解密失败时只关闭开关，不能顺手把无法解开的密文抹掉。
+            TransactionSyncWorker.configure(
+                context,
+                snapshot.url,
+                if (snapshot.credentialAvailable) snapshot.token else null,
+                enabled,
+            )
+            snapshot = readSettingsSnapshot(prefs, credentials)
             feedback = tr(if (enabled) "自动同步已开启" else "自动同步已关闭")
         } catch (_: IllegalArgumentException) {
             feedback = tr("同步配置未通过校验")
+        } catch (failure: SyncCredentialException) {
+            feedback = tr(failure.message ?: SyncCredentialStore.ENCRYPT_FAILED_MESSAGE)
         }
     }
 
@@ -191,7 +204,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                     initialPayload = wizardPayload,
                     openManualEntry = manualEntry,
                     onConnected = {
-                        snapshot = readSettingsSnapshot(prefs)
+                        snapshot = readSettingsSnapshot(prefs, credentials)
                         closeWizard()
                     },
                 )
@@ -249,7 +262,8 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                     SyncAdvancedCard(
                         expanded = advancedExpanded,
                         enabled = snapshot.enabled,
-                        canReset = snapshot.url.isNotBlank() || snapshot.token.isNotBlank(),
+                        canReset = snapshot.url.isNotBlank() || snapshot.token.isNotBlank() ||
+                            snapshot.needsReauth,
                         feedback = feedback,
                         onToggleExpanded = { advancedExpanded = !advancedExpanded },
                         onAutoSyncChange = ::setAutoSync,
@@ -287,7 +301,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                 TextButton(onClick = {
                     confirmReset = false
                     TransactionSyncWorker.resetConnection(context)
-                    snapshot = readSettingsSnapshot(prefs)
+                    snapshot = readSettingsSnapshot(prefs, credentials)
                     feedback = tr("连接已重置")
                 }) { Text(tr("重置连接")) }
             },
@@ -316,7 +330,8 @@ private fun SyncStatusCard(
         syncing || snapshot.kind == SyncStateKind.OK -> MaterialTheme.colorScheme.primary
         snapshot.kind == SyncStateKind.RETRY ||
             snapshot.kind == SyncStateKind.BLOCKED ||
-            snapshot.kind == SyncStateKind.AUTH -> MaterialTheme.colorScheme.error
+            snapshot.kind == SyncStateKind.AUTH ||
+            snapshot.kind == SyncStateKind.REAUTH -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Card(
@@ -346,6 +361,15 @@ private fun SyncStatusCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (snapshot.needsReauth) {
+                Text(
+                    text = tr(snapshot.credentialMessage),
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 text = "${tr("上次成功")} · ${relativeSyncTime(snapshot.lastSuccessMs)}",
                 fontSize = 13.sp,
@@ -462,8 +486,10 @@ private fun SyncServerCard(
     onFailure: () -> Unit,
     scanMessage: String,
 ) {
+    // 解密失败时地址与「重新配对」入口仍要可见，否则用户会被当成从未配置。
+    val showStoredConnection = snapshot.configured || snapshot.needsReauth
     SyncSettingsCard {
-        if (snapshot.configured) {
+        if (showStoredConnection) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -496,12 +522,14 @@ private fun SyncServerCard(
                     Text(tr("密钥"), fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     Text(
                         text = when {
+                            snapshot.needsReauth -> tr("需要重新认证")
                             snapshot.token.isBlank() -> tr("未配置")
                             tokenVisible -> snapshot.token
                             else -> "••••••"
                         },
                         fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (snapshot.needsReauth) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -518,7 +546,7 @@ private fun SyncServerCard(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
-        if (snapshot.configured) {
+        if (showStoredConnection) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -681,6 +709,9 @@ private data class SyncSettingsSnapshot(
     val enabled: Boolean,
     val url: String,
     val token: String,
+    val credentialAvailable: Boolean,
+    val needsReauth: Boolean,
+    val credentialMessage: String,
     val configured: Boolean,
     val kind: SyncStateKind,
     val lastSuccessMs: Long,
@@ -689,23 +720,33 @@ private data class SyncSettingsSnapshot(
     val recoveryCandidate: String?,
 )
 
-private fun readSettingsSnapshot(prefs: SharedPreferences): SyncSettingsSnapshot {
+private fun readSettingsSnapshot(
+    prefs: SharedPreferences,
+    credentials: SyncCredentialStore,
+): SyncSettingsSnapshot {
     val enabled = prefs.getBoolean("enabled", false)
     val url = prefs.getString("url", "").orEmpty()
-    val token = prefs.getString("token", "").orEmpty()
-    val configured = SyncState.isConfigured(url, token)
+    // 唯一解密入口：拿不到明文时区分「从未配置」和「需要重新认证」。
+    val credential = credentials.read()
+    val token = (credential as? SyncCredentialState.Available)?.token.orEmpty()
+    val needsReauth = credential is SyncCredentialState.NeedsReauth
+    val configured = !needsReauth && SyncState.isConfigured(url, token)
     val lastSuccessMs = prefs.getLong("last_success_ms", 0L)
     val kind = SyncState.of(
         enabled = enabled,
         configured = configured,
         code = SyncResultCode.from(prefs.getString(TransactionSyncWorker.LAST_RESULT_CODE, null)),
         lastSuccessMs = lastSuccessMs,
+        needsReauth = needsReauth,
     )
     val counts = readPendingCounts(prefs)
     return SyncSettingsSnapshot(
         enabled = enabled,
         url = url,
         token = token,
+        credentialAvailable = credential is SyncCredentialState.Available,
+        needsReauth = needsReauth,
+        credentialMessage = (credential as? SyncCredentialState.NeedsReauth)?.message.orEmpty(),
         configured = configured,
         kind = kind,
         lastSuccessMs = lastSuccessMs,
@@ -721,6 +762,7 @@ internal fun syncSettingsHeadline(
     configured: Boolean,
 ): String = when {
     syncing -> "同步中"
+    kind == SyncStateKind.REAUTH -> "需要重新认证"
     !configured -> "未配置"
     kind == SyncStateKind.OK -> "已连接"
     kind == SyncStateKind.NOT_ENABLED -> "同步已关闭"

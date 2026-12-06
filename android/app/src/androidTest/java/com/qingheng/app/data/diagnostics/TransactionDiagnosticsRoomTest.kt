@@ -1012,6 +1012,8 @@ class TransactionDiagnosticsRoomTest {
         val previousEnabled = syncPrefs.getBoolean("enabled", false)
         val previousUrl = syncPrefs.getString("url", null)
         val previousToken = syncPrefs.getString("token", null)
+        val previousTokenEnc = syncPrefs.getString("token_enc", null)
+        val previousMigrationFailed = syncPrefs.getBoolean("sync_credential_migration_failed", false)
         val workManager = WorkManager.getInstance(context)
         try {
             workManager.cancelUniqueWork(TransactionSyncWorker.IMMEDIATE_WORK_NAME)
@@ -1020,7 +1022,9 @@ class TransactionDiagnosticsRoomTest {
             syncPrefs.edit()
                 .putBoolean("enabled", true)
                 .putString("url", "")
-                .putString("token", "")
+                .remove("token")
+                .remove("token_enc")
+                .remove("sync_credential_migration_failed")
                 .commit()
             val transactionDao = database.transactionDao()
             val repository = TransactionRepository(
@@ -1099,7 +1103,12 @@ class TransactionDiagnosticsRoomTest {
             syncPrefs.edit()
                 .putBoolean("enabled", previousEnabled)
                 .putString("url", previousUrl)
-                .putString("token", previousToken)
+                .apply {
+                    if (previousToken == null) remove("token") else putString("token", previousToken)
+                    if (previousTokenEnc == null) remove("token_enc")
+                    else putString("token_enc", previousTokenEnc)
+                    putBoolean("sync_credential_migration_failed", previousMigrationFailed)
+                }
                 .commit()
             database.close()
         }

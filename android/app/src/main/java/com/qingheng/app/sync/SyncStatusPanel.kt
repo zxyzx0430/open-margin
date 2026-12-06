@@ -90,14 +90,15 @@ fun SyncStatusPanel(onOpenSyncSettings: () -> Unit) {
     val prefs = remember {
         context.getSharedPreferences(TransactionSyncWorker.PREFS, Context.MODE_PRIVATE)
     }
-    var snapshot by remember { mutableStateOf(readSyncSnapshot(prefs)) }
+    val credentials = remember(context) { SyncCredentialStore(context) }
+    var snapshot by remember { mutableStateOf(readSyncSnapshot(prefs, credentials)) }
     var deferred by remember { mutableStateOf(setOf<String>()) }
     var syncRequested by remember { mutableStateOf(false) }
 
     // 同步在后台 WorkManager 里跑，没有可观察的回调；沿用原来的 5 秒轮询。
     LaunchedEffect(Unit) {
         while (true) {
-            snapshot = readSyncSnapshot(prefs)
+            snapshot = readSyncSnapshot(prefs, credentials)
             delay(5_000L)
         }
     }
@@ -140,12 +141,12 @@ fun SyncStatusPanel(onOpenSyncSettings: () -> Unit) {
                 onKeepPhone = { entry ->
                     applyConflictChoice(prefs, entry, keepPhone = true)
                     TransactionSyncWorker.requestImmediate(context)
-                    snapshot = readSyncSnapshot(prefs)
+                    snapshot = readSyncSnapshot(prefs, credentials)
                 },
                 onKeepServer = { entry ->
                     applyConflictChoice(prefs, entry, keepPhone = false)
                     TransactionSyncWorker.requestImmediate(context)
-                    snapshot = readSyncSnapshot(prefs)
+                    snapshot = readSyncSnapshot(prefs, credentials)
                 },
             )
             SyncLastResultRow(snapshot = snapshot)
@@ -263,8 +264,10 @@ private fun SyncLastResultRow(snapshot: SyncSnapshot) {
         }
     }
     val code = snapshot.code
-    val raw = snapshot.message
+    // 凭据状态优先于历史结果：升级后还没跑过同步时，也必须把「需要重新认证」说清楚。
+    val raw = if (snapshot.needsReauth) snapshot.credentialMessage else snapshot.message
     val resultLabel = when {
+        snapshot.needsReauth -> SyncStateKind.REAUTH.label
         code != null -> code.label
         raw.isBlank() -> "尚未执行同步"
         SyncState.legacyFailed(raw) -> "同步异常"
@@ -432,7 +435,7 @@ private val SyncStateKind.tone: StatusTone
     get() = when (this) {
         SyncStateKind.OK, SyncStateKind.NEVER_RUN -> StatusTone.POSITIVE
         SyncStateKind.RETRY -> StatusTone.WARNING
-        SyncStateKind.BLOCKED, SyncStateKind.AUTH -> StatusTone.ERROR
+        SyncStateKind.BLOCKED, SyncStateKind.AUTH, SyncStateKind.REAUTH -> StatusTone.ERROR
         SyncStateKind.NOT_ENABLED, SyncStateKind.NOT_CONFIGURED -> StatusTone.NEUTRAL
     }
 
@@ -601,6 +604,8 @@ internal data class SyncSnapshot(
     val enabled: Boolean,
     val url: String,
     val token: String,
+    val needsReauth: Boolean,
+    val credentialMessage: String,
     val code: SyncResultCode?,
     val message: String,
     val resultAtMs: Long,
@@ -609,16 +614,26 @@ internal data class SyncSnapshot(
     val conflictIds: Set<String>,
     val missingIds: Set<String>,
 ) {
-    val configured: Boolean get() = SyncState.isConfigured(url, token)
-    val kind: SyncStateKind get() = SyncState.of(enabled, configured, code, lastSuccessMs)
+    val configured: Boolean
+        get() = !needsReauth && SyncState.isConfigured(url, token)
+    val kind: SyncStateKind
+        get() = SyncState.of(enabled, configured, code, lastSuccessMs, needsReauth)
 }
 
-internal fun readSyncSnapshot(prefs: SharedPreferences): SyncSnapshot {
+internal fun readSyncSnapshot(
+    prefs: SharedPreferences,
+    credentials: SyncCredentialStore,
+): SyncSnapshot {
     val counts = readPendingCounts(prefs)
+    // 唯一解密入口：区分「从未配置」与「需要重新认证」。
+    val credential = credentials.read()
+    val token = (credential as? SyncCredentialState.Available)?.token.orEmpty()
     return SyncSnapshot(
         enabled = prefs.getBoolean("enabled", false),
         url = prefs.getString("url", "").orEmpty(),
-        token = prefs.getString("token", "").orEmpty(),
+        token = token,
+        needsReauth = credential is SyncCredentialState.NeedsReauth,
+        credentialMessage = (credential as? SyncCredentialState.NeedsReauth)?.message.orEmpty(),
         code = SyncResultCode.from(prefs.getString(TransactionSyncWorker.LAST_RESULT_CODE, null)),
         message = prefs.getString("last_result", "").orEmpty(),
         resultAtMs = prefs.getLong(TransactionSyncWorker.LAST_RESULT_MS, 0L),

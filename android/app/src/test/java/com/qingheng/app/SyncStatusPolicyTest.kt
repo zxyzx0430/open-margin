@@ -42,6 +42,42 @@ class SyncStatusPolicyTest {
     }
 
     @Test
+    fun decryptFailureIsVisibleAsReauthInsteadOfNotConfigured() {
+        // 密文解不开时 configured=false，但绝不能显示成「未配置」。
+        assertEquals(
+            SyncStateKind.REAUTH,
+            SyncState.of(
+                enabled = true,
+                configured = false,
+                code = null,
+                lastSuccessMs = 0L,
+                needsReauth = true,
+            ),
+        )
+        // 开关关着仍然先说「同步未开启」，和原有优先级一致。
+        assertEquals(
+            SyncStateKind.NOT_ENABLED,
+            SyncState.of(
+                enabled = false,
+                configured = false,
+                code = null,
+                lastSuccessMs = 0L,
+                needsReauth = true,
+            ),
+        )
+        // 可解密的凭据不受历史 REAUTH 结果码影响，避免重新配对后一直显示旧错误。
+        assertEquals(
+            SyncStateKind.OK,
+            SyncState.of(
+                enabled = true,
+                configured = true,
+                code = SyncResultCode.REAUTH,
+                lastSuccessMs = 1L,
+            ),
+        )
+    }
+
+    @Test
     fun structuredCodeDrivesStatusWord() {
         assertEquals(
             SyncStateKind.OK,
@@ -73,6 +109,7 @@ class SyncStatusPolicyTest {
         assertTrue(SyncStateKind.AUTH.needsReconnect)
         assertTrue(SyncStateKind.BLOCKED.needsReconnect)
         assertTrue(SyncStateKind.NOT_ENABLED.needsReconnect)
+        assertTrue(SyncStateKind.REAUTH.needsReconnect)
         // 网络类异常：点「立即同步」重试即可，去设置页没有可改的东西。
         assertFalse(SyncStateKind.RETRY.needsReconnect)
         assertFalse(SyncStateKind.OK.needsReconnect)
@@ -80,6 +117,7 @@ class SyncStatusPolicyTest {
         assertTrue(SyncStateKind.RETRY.syncAvailable)
         assertFalse(SyncStateKind.NOT_ENABLED.syncAvailable)
         assertFalse(SyncStateKind.NOT_CONFIGURED.syncAvailable)
+        assertFalse(SyncStateKind.REAUTH.syncAvailable)
     }
 
     @Test
@@ -163,6 +201,9 @@ class SyncStatusPolicyTest {
             "换地址等于换账本，本地记录不会自动迁移。请先在原服务器备份并迁移数据；已成功同步的手机不能直接换服务器。",
             "我已备份，继续更换", "已清空地址和密钥：填写新服务器地址和密钥后再保存",
             "短信与 ROM 设置可选",
+            "需要重新认证", "同步凭据无法安全保存，请重新登录同步",
+            "同步凭据无法解密，请重新登录同步",
+            "同步凭据需要重新认证，请重新配对服务器",
         )
         labels.forEach { label ->
             assertTrue("Missing English UI label: $label", EnglishUiText.hasTranslation(label))

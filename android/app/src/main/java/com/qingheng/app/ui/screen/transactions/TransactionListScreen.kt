@@ -139,6 +139,8 @@ import com.qingheng.app.notification.CaptureHealth
 import com.qingheng.app.notification.CaptureReviewOpenRequest
 import com.qingheng.app.notification.KeepAliveService
 import com.qingheng.app.notification.NotificationListenerHelper
+import com.qingheng.app.sync.SyncCredentialState
+import com.qingheng.app.sync.SyncCredentialStore
 import com.qingheng.app.sync.SyncResultCode
 import com.qingheng.app.sync.TransactionSyncWorker
 import com.qingheng.app.sync.readPendingCounts
@@ -1692,6 +1694,9 @@ private fun readLedgerStatus(context: Context): LedgerStatus {
 
     val prefs = context.getSharedPreferences(TransactionSyncWorker.PREFS, Context.MODE_PRIVATE)
     val syncEnabled = prefs.getBoolean("enabled", false)
+    // 设备密钥只能经 store 读取：解密失败要显示「需要重新认证」，不能当成未配置。
+    val syncCredentialNeedsReauth =
+        SyncCredentialStore(context).read() is SyncCredentialState.NeedsReauth
     // 待上传是正常现象，冲突才需要警告：两个数字分开读，不能混成一个。
     val pendingCounts = readPendingCounts(prefs)
     val conflicts = pendingCounts.conflicts
@@ -1719,6 +1724,11 @@ private fun readLedgerStatus(context: Context): LedgerStatus {
             syncText = tr("同步未开启")
             syncTone = StatusTone.NEUTRAL
             syncIcon = Icons.Outlined.Sync
+        }
+        syncCredentialNeedsReauth -> {
+            syncText = tr("需要重新认证")
+            syncTone = StatusTone.ERROR
+            syncIcon = Icons.Outlined.ErrorOutline
         }
         conflicts > 0 -> {
             syncText = tr("同步待处理 ") + conflicts

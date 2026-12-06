@@ -1584,7 +1584,7 @@ internal object EnglishUiText {
         "可选，银行短信" to "Optional, bank SMS",
 
         // === 状态弹窗重设计：同步状态改成底部面板，常驻状态改成四块式布局 ===
-        // 状态词仍然只有六个（同步正常 / 同步异常 / 同步已阻断 / 授权失败 / 未配置 / 同步未开启）。
+        // 状态词现在是七个（同步正常 / 同步异常 / 同步已阻断 / 授权失败 / 需要重新认证 / 未配置 / 同步未开启）。
         "常驻通知" to "Persistent notification",
         "在通知栏显示采集状态" to "Shows capture status in the notification",
         "通知栏显示采集状态" to "Notification shows capture status",
@@ -2442,6 +2442,13 @@ internal object EnglishUiText {
         "设置 → 帮助与反馈 → 反馈；发送前可以关掉原始文本和截图。" to "Settings → Help & feedback → feedback; original text and screenshots can be turned off before sending.",
         "设置 → 帮助与反馈 → 反馈问题，写下遇到的情况，可选附上最近 7 天的截图，点「发送给开发者」。发送前可以关掉「包含原始文本」，关掉后通知、短信、页面文字和语音转写都不会写进日志，金额与商户仍保留；截图也可以逐张移除，一张不留就只发文字和日志。不想上传：用诊断页的本地分享，自己把日志发邮件或提 GitHub Issue。" to
             "In Settings → Help & feedback → send feedback, describe what happened, optionally attach screenshots from the last 7 days, and tap Send to developer. Before sending you can turn off Include original text, which keeps notification content, SMS, on-screen text and voice transcripts out of the log while amounts and merchant names are still kept; screenshots can also be removed one by one, and with none left only text and the log are sent. To avoid uploading, use Local share on the diagnostics page to send the log by email or a GitHub Issue yourself.",
+        "需要重新认证" to "Reauthentication required",
+        "同步凭据无法安全保存，请重新登录同步" to
+            "The sync credential could not be saved securely. Sign in to sync again.",
+        "同步凭据无法解密，请重新登录同步" to
+            "The saved sync credential could not be decrypted. Sign in to sync again.",
+        "同步凭据需要重新认证，请重新配对服务器" to
+            "The sync credential needs reauthentication. Pair the server again.",
 
     )
 

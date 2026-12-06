@@ -893,6 +893,23 @@ class EnglishUiTextTest {
     }
 
     @Test
+    fun syncCredentialReauthCopyTranslates() {
+        val expected = mapOf(
+            "需要重新认证" to "Reauthentication required",
+            "同步凭据无法安全保存，请重新登录同步" to
+                "The sync credential could not be saved securely. Sign in to sync again.",
+            "同步凭据无法解密，请重新登录同步" to
+                "The saved sync credential could not be decrypted. Sign in to sync again.",
+            "同步凭据需要重新认证，请重新配对服务器" to
+                "The sync credential needs reauthentication. Pair the server again.",
+        )
+        expected.forEach { (source, translated) ->
+            assertTrue("Missing English UI label: $source", EnglishUiText.hasTranslation(source))
+            assertEquals(translated, EnglishUiText.translate(source))
+        }
+    }
+
+    @Test
     fun pageRecognitionAlertCopyTranslates() {
         // PS v3 final copy; the settings card and the startup prompt share these keys.
         val expected = mapOf(
