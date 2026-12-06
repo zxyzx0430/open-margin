@@ -94,6 +94,7 @@ fun TransactionEditScreen(
     onSave: (TransactionEditFields, List<String>) -> Unit,
     initialTags: List<String> = emptyList(),
     availableTags: List<String> = emptyList(),
+    onCreateTag: (suspend (String) -> String)? = null,
 ) {
     // 状态都以 initial.id 为 key：同步把新行刷进来时不会覆盖用户正在编辑的内容。
     var amountText by remember(initial.id) {
@@ -545,6 +546,7 @@ fun TransactionEditScreen(
                 selectedTags = emptyList()
             },
             onDismiss = { showTagPicker = false },
+            onCreateTag = onCreateTag,
         )
     }
 
