@@ -1,15 +1,14 @@
 # 链 2A 证据：MCP 与 HTTP 查询同语义（AC-20261206-1、-2）
 
-本目录是 `docs/../backend/verify_transaction_query_parity.py` 的输出快照。
+本目录是 `scripts/verify_transaction_query_parity.py` 的输出快照。
 
 ## 怎么跑
 
-在 `backend/` 下执行（只使用临时合成账本，不接触真实数据）：
+在仓库根目录执行（只使用临时合成账本，不接触真实数据）：
 
 ```sh
-cd backend
-python verify_transaction_query_parity.py \
-  --output ../docs/evidence/2026-12-06-chain2a-transaction-query/parity.json
+python scripts/verify_transaction_query_parity.py \
+  --output docs/evidence/2026-12-06-chain2a-transaction-query/parity.json
 ```
 
 脚本自建临时 SQLite，种入 7 条合成交易，然后用真实的 ASGI 应用：

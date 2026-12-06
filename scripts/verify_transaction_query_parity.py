@@ -5,9 +5,10 @@ ledger): a temporary synthetic SQLite database is seeded, then the same
 arguments are sent to the MCP JSON-RPC endpoint and to the HTTP route. It
 fails non-zero if the responses differ.
 
-Run from the backend directory:
+Run from the repository root:
 
-    python verify_transaction_query_parity.py --output ../docs/evidence/2026-12-06-chain2a-transaction-query/parity.json
+    python scripts/verify_transaction_query_parity.py \
+        --output docs/evidence/2026-12-06-chain2a-transaction-query/parity.json
 
 The JSON written there contains the raw request and response for every call,
 the cursor-paging union/intersection proof, the empty-result case and the
@@ -22,6 +23,11 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+# The script lives outside backend/ so the Windows installer manifest (which
+# hashes every non-test backend module) does not treat it as a runtime file.
+BACKEND = Path(__file__).resolve().parent.parent / "backend"
+sys.path.insert(0, str(BACKEND))
 
 from fastapi.testclient import TestClient
 
