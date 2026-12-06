@@ -651,6 +651,8 @@ fun RootNavigation(
         activeDetailId?.let { detailId ->
         val allTransactions by transactionViewModel.allTransactions.collectAsState()
         val detailEntry = allTransactions.firstOrNull { it.id == detailId }
+        val tagNamesByTransaction by transactionViewModel.tagNamesByTransaction.collectAsState()
+        val availableTags by transactionViewModel.activeTagNames.collectAsState()
         var detailEditing by remember(detailId) { mutableStateOf(false) }
         val anchor = remember(detailId, detailAvatarOrigin, ledgerOriginId, receiptRows) {
             if (detailAvatarOrigin != null && ledgerOriginId == detailId) {
@@ -681,7 +683,10 @@ fun RootNavigation(
                     onSaveMerchantRuleWithHistory = { merchant, category, update ->
                         transactionViewModel.saveMerchantRule(merchant, category, update)
                     },
-                    onSave = { current, fields -> transactionViewModel.saveTransaction(current, fields) },
+                    onSave = { current, fields, tags -> transactionViewModel.saveTransaction(current, fields, tags) },
+                    onSaveTags = { current, tags -> transactionViewModel.updateTags(current, tags) },
+                    initialTags = tagNamesByTransaction[detailId]?.toList().orEmpty(),
+                    availableTags = availableTags,
                     onToggleExclude = { current ->
                         transactionViewModel.setReviewStatus(
                             current,

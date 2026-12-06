@@ -2,8 +2,12 @@ package com.qingheng.app.data.tag
 
 import androidx.room.withTransaction
 import com.qingheng.app.data.local.BookkeepingDatabase
+import com.qingheng.app.data.local.dao.TagDao
+import com.qingheng.app.data.local.dao.TagLinkRow
+import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.data.local.entity.TagEntity
 import com.qingheng.app.data.local.entity.TransactionTagEntity
+import kotlinx.coroutines.flow.Flow
 
 /**
  * Pure name rules shared by the editor, the DAO layer and the sync client.
@@ -66,22 +70,118 @@ object TagNames {
 }
 
 /**
+ * Runs a tag mutation atomically. Production uses Room's transaction; tests
+ * inject a direct runner so the attach/detach/delete rules are unit-testable
+ * without an Android database.
+ */
+internal interface TagTransactionRunner {
+    suspend fun <T> run(block: suspend () -> T): T
+}
+
+internal object DirectTagTransactionRunner : TagTransactionRunner {
+    override suspend fun <T> run(block: suspend () -> T): T = block()
+}
+
+private class RoomTagTransactionRunner(
+    private val database: BookkeepingDatabase,
+) : TagTransactionRunner {
+    override suspend fun <T> run(block: suspend () -> T): T =
+        database.withTransaction { block() }
+}
+
+/**
  * Tag attach/detach/delete against Room.
  *
  * User edits mark the ledger row dirty so the existing mutation queue uploads
  * the new tag set. Pulls use [replaceFromSync], which never marks the row dirty
  * (the server value is the new baseline, not an unsent local edit).
  */
-class TagRepository(private val database: BookkeepingDatabase) {
-    private val tagDao = database.tagDao()
+class TagRepository internal constructor(
+    private val tagDao: TagDao,
+    private val transactionRunner: TagTransactionRunner,
+) {
+    constructor(database: BookkeepingDatabase) : this(
+        tagDao = database.tagDao(),
+        transactionRunner = RoomTagTransactionRunner(database),
+    )
+
+    fun observeActiveTags(): Flow<List<TagEntity>> = tagDao.observeActive()
+
+    fun observeActiveWithUsage(): Flow<List<TagUsageRow>> = tagDao.observeActiveWithUsage()
+
+    fun observeLinks(): Flow<List<TagLinkRow>> = tagDao.observeLinks()
+
+    fun observeTagsFor(transactionId: Long): Flow<List<TagEntity>> =
+        tagDao.observeTagsFor(transactionId)
 
     suspend fun tagsFor(transactionId: Long): List<String> =
         tagDao.tagsFor(transactionId).map { it.name }
 
     suspend fun activeTags(): List<TagEntity> = tagDao.active()
 
+    suspend fun usageCount(tagId: Long): Int = tagDao.usageCount(tagId)
+
     suspend fun transactionIdsForTag(rawName: String): List<Long> =
         tagDao.transactionIdsForTagName(TagNames.normalizeName(rawName))
+
+    /**
+     * Creates a tag, or revives the tombstone with the same name. Restoring the
+     * old row keeps its device-local id and any stale links harmless, matching
+     * what attaching a previously deleted name already does in [ensureTagId].
+     */
+    suspend fun createTag(rawName: String, nowMs: Long = System.currentTimeMillis()): TagEntity {
+        val name = TagNames.normalizeName(rawName)
+        return transactionRunner.run {
+            val existing = tagDao.findByName(name)
+            when {
+                existing == null -> {
+                    val id = tagDao.insert(
+                        TagEntity(name = name, createdAtMs = nowMs, updatedAtMs = nowMs),
+                    )
+                    TagEntity(id = id, name = name, createdAtMs = nowMs, updatedAtMs = nowMs)
+                }
+                existing.deletedAtMs != null -> {
+                    tagDao.restore(existing.id, nowMs)
+                    existing.copy(deletedAtMs = null, updatedAtMs = nowMs)
+                }
+                else -> throw IllegalArgumentException("标签名称已存在")
+            }
+        }
+    }
+
+    /**
+     * Renames a tag in place. The name is tag identity in the sync payload, so
+     * every row carrying it is queued for upload with the new name.
+     *
+     * A tombstoned tag holding the target name is revived and the current links
+     * move onto it; this avoids an invisible unique-index conflict after the
+     * user deleted a tag with that name earlier.
+     */
+    suspend fun renameTag(
+        tagId: Long,
+        rawName: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val name = TagNames.normalizeName(rawName)
+        return transactionRunner.run {
+            val tag = tagDao.findById(tagId)
+                ?: throw IllegalArgumentException("标签不存在")
+            if (tag.deletedAtMs != null) throw IllegalArgumentException("标签不存在")
+            if (tag.name == name) return@run name
+            val conflict = tagDao.findByName(name)
+            if (conflict != null && conflict.id != tagId) {
+                if (conflict.deletedAtMs == null) {
+                    throw IllegalArgumentException("标签名称已存在")
+                }
+                mergeIntoTombstone(sourceId = tagId, targetId = conflict.id, nowMs = nowMs)
+                return@run name
+            }
+            val affected = tagDao.transactionIdsForTag(tagId)
+            tagDao.rename(tagId, name, nowMs)
+            affected.forEach { tagDao.markTransactionDirty(it, nowMs) }
+            name
+        }
+    }
 
     /** Replaces the tag set; returns the canonical names actually stored. */
     suspend fun setTags(
@@ -91,7 +191,7 @@ class TagRepository(private val database: BookkeepingDatabase) {
         nowMs: Long = System.currentTimeMillis(),
     ): List<String> {
         val names = TagNames.normalize(rawNames)
-        return database.withTransaction {
+        return transactionRunner.run {
             replaceLinks(transactionId, names, markDirty, nowMs)
             names
         }
@@ -104,19 +204,30 @@ class TagRepository(private val database: BookkeepingDatabase) {
         nowMs: Long = System.currentTimeMillis(),
     ) {
         val names = TagNames.normalize(rawNames, strict = false)
-        database.withTransaction {
+        transactionRunner.run {
             replaceLinks(transactionId, names, markDirty = false, nowMs = nowMs)
         }
     }
 
     /** Tombstones the tag and detaches it from every ledger row. */
     suspend fun deleteTag(tagId: Long, nowMs: Long = System.currentTimeMillis()) {
-        database.withTransaction {
+        transactionRunner.run {
             val affected = tagDao.transactionIdsForTag(tagId)
             tagDao.markDeleted(tagId, nowMs)
             tagDao.unlinkAllForTag(tagId)
             affected.forEach { tagDao.markTransactionDirty(it, nowMs) }
         }
+    }
+
+    private suspend fun mergeIntoTombstone(sourceId: Long, targetId: Long, nowMs: Long) {
+        val affected = tagDao.transactionIdsForTag(sourceId)
+        for (transactionId in affected) {
+            tagDao.unlink(transactionId, sourceId)
+            tagDao.link(TransactionTagEntity(transactionId = transactionId, tagId = targetId))
+            tagDao.markTransactionDirty(transactionId, nowMs)
+        }
+        tagDao.restore(targetId, nowMs)
+        tagDao.markDeleted(sourceId, nowMs)
     }
 
     private suspend fun replaceLinks(

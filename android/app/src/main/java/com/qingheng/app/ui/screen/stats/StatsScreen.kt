@@ -117,6 +117,7 @@ import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.subscription.MonthlyForecastPoint
+import com.qingheng.app.data.tag.TagSummaryRow
 import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.ui.components.AnimatedAmountText
@@ -178,6 +179,11 @@ fun StatsScreen(
     val balanceCents = core.balanceCents
     val viewingType by viewModel.viewingType.collectAsState()
     val dailyTotals = if (isFinancial && period == StatsPeriod.MONTH) viewModel.dailyTotals.collectAsState().value else emptyList()
+    val tagStats = if (isFinancial && period == StatsPeriod.MONTH) {
+        viewModel.tagStats.collectAsState().value
+    } else {
+        emptyList()
+    }
     val selectedMonth by viewModel.selectedMonth.collectAsState()
     val dailyAverage = if (isFinancial) viewModel.dailyAverageCents.collectAsState().value else viewModel.dailyAverageCents.value
     val comparison = if (isFinancial) viewModel.previousComparison.collectAsState().value else viewModel.previousComparison.value
@@ -400,6 +406,9 @@ fun StatsScreen(
                                         transactions = periodTransactions,
                                         onCategoryClick = { selectedCategory = it },
                                     )
+                                    if (period == StatsPeriod.MONTH && tagStats.isNotEmpty()) {
+                                        TagSummaryCard(stats = tagStats, type = viewingType)
+                                    }
                                     if (isAccountMostlyUncategorized) {
                                         CollapsedAccountDistributionHint()
                                     } else if (accountStats.isNotEmpty()) {
@@ -682,6 +691,80 @@ private fun CollapsedAccountDistributionHint() {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+/**
+ * Monthly per-tag totals. This card is intentionally separate from the
+ * category donut: tags are an extra dimension, so they must never change how
+ * the category totals are bucketed.
+ */
+@Composable
+private fun TagSummaryCard(
+    stats: List<TagSummaryRow>,
+    type: TransactionType,
+) {
+    WalletCardSurface(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (type == TransactionType.EXPENSE) {
+                        tr("本月标签支出")
+                    } else {
+                        tr("本月标签收入")
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = tr("%d 个标签").format(stats.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = QingTextSecondary,
+                )
+            }
+            Text(
+                text = if (type == TransactionType.EXPENSE) {
+                    tr("人民币支出，排除已排除、疑似重复、重复和外币账目；一笔账有多个标签时分别计入。")
+                } else {
+                    tr("人民币收入，排除已排除、疑似重复、重复和外币账目；一笔账有多个标签时分别计入。")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = QingTextSecondary,
+            )
+            stats.forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "#${row.name}",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = tr("%d 笔").format(row.count),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = QingTextSecondary,
+                    )
+                    Text(
+                        text = formatCny(row.totalCents),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
         }
     }
 }

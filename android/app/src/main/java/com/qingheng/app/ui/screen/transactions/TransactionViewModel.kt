@@ -20,6 +20,9 @@ import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.repository.CaptureMergePolicy
 import com.qingheng.app.data.repository.TransactionRepository
 import com.qingheng.app.data.settings.SettingsPreferences
+import com.qingheng.app.data.tag.TagFilterPolicy
+import com.qingheng.app.data.tag.TagNames
+import com.qingheng.app.data.tag.TagRepository
 import com.qingheng.app.ui.screen.stats.AccountNormalization
 import com.qingheng.app.ui.screen.transactions.DuplicateCandidate as SaveCandidate
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -72,11 +75,14 @@ internal object LedgerFilter {
         endMs: Long?,
         account: String? = null,
         merchantQuery: String? = null,
+        transactionTags: Collection<String> = emptyList(),
+        selectedTags: Set<String> = emptySet(),
     ): Boolean {
         if (type != null && transaction.type != type.name) return false
         if (categoryKeys != null && transaction.category !in categoryKeys) return false
         if (!AccountNormalization.matchesFilter(transaction, account)) return false
         if (!matchesMerchant(transaction, merchantQuery)) return false
+        if (!TagFilterPolicy.matches(transactionTags, selectedTags)) return false
         if (startMs != null && transaction.timestamp < startMs) return false
         if (endMs != null && transaction.timestamp >= endMs) return false
         val q = query.trim()
@@ -107,11 +113,14 @@ internal object LedgerFilter {
         endMs: Long?,
         account: String? = null,
         merchantQuery: String? = null,
+        transactionTags: Collection<String> = emptyList(),
+        selectedTags: Set<String> = emptySet(),
     ): Boolean {
         if (type != null && transaction.type != type.name) return false
         if (categoryKeys != null && transaction.category !in categoryKeys) return false
         if (!AccountNormalization.matchesFilter(transaction, account)) return false
         if (!matchesMerchant(transaction, merchantQuery)) return false
+        if (!TagFilterPolicy.matches(transactionTags, selectedTags)) return false
         if (startMs != null && transaction.timestamp < startMs) return false
         if (endMs != null && transaction.timestamp >= endMs) return false
         val q = query.trim()
@@ -144,6 +153,7 @@ class TransactionViewModel @Inject constructor(
     private val repository: TransactionRepository,
     private val dao: TransactionDao,
     private val settings: SettingsPreferences,
+    private val tagRepository: TagRepository,
     @ApplicationContext appContext: Context,
 ) : ViewModel() {
 
@@ -171,6 +181,8 @@ class TransactionViewModel @Inject constructor(
         val period: PeriodState,
         val merchant: String?,
         val dateRange: LedgerDateRange?,
+        /** Selected tag names; multiple tags match any one of them (union). */
+        val tags: Set<String>,
     )
 
     /** Half-open local-time bounds that the ledger list, totals and category sheet share. */
@@ -199,6 +211,26 @@ class TransactionViewModel @Inject constructor(
     /** Custom local-day range; independent of the month/year period and intersected with it. */
     private val _dateRangeFilter = MutableStateFlow<LedgerDateRange?>(null)
     internal val dateRangeFilter: StateFlow<LedgerDateRange?> = _dateRangeFilter
+
+    private val _tagFilters = MutableStateFlow<Set<String>>(emptySet())
+    val tagFilters: StateFlow<Set<String>> = _tagFilters
+
+    val activeTagNames: StateFlow<List<String>> = tagRepository.observeActiveTags()
+        .map { tags -> tags.map { it.name } }
+        .onEach { names -> pruneTagFilters(names) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
+
+    /**
+     * One live link snapshot for the whole ledger. Keyed by transaction id so the
+     * list and the detail sheet can answer "which tags does this row carry?"
+     * without issuing a query per row.
+     */
+    val tagNamesByTransaction: StateFlow<Map<Long, Set<String>>> = tagRepository.observeLinks()
+        .map { links ->
+            links.groupBy({ it.transactionId }, { it.name })
+                .mapValues { (_, names) -> names.toSet() }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyMap())
 
     private val _timeFilter = MutableStateFlow(LedgerTimeFilter.ALL)
     val timeFilter: StateFlow<LedgerTimeFilter> = _timeFilter
@@ -230,16 +262,19 @@ class TransactionViewModel @Inject constructor(
 
     private val filterState: StateFlow<FilterState> = combine(
         _typeFilter, categorySelection, _accountFilter, _merchantFilter,
-        combine(periodState, _dateRangeFilter) { period, dateRange -> period to dateRange },
-    ) { type, category, account, merchant, periodAndDateRange ->
+        combine(periodState, _dateRangeFilter, _tagFilters) { period, dateRange, tags ->
+            Triple(period, dateRange, tags)
+        },
+    ) { type, category, account, merchant, rest ->
         FilterState(
             type,
             category.first,
             category.second,
             account,
-            periodAndDateRange.first,
+            rest.first,
             merchant,
-            periodAndDateRange.second,
+            rest.second,
+            rest.third,
         )
     }.stateIn(
         viewModelScope,
@@ -252,6 +287,7 @@ class TransactionViewModel @Inject constructor(
             period = PeriodState(LedgerTimeFilter.ALL, BudgetMonth.currentKey(), Calendar.getInstance().get(Calendar.YEAR)),
             merchant = null,
             dateRange = null,
+            tags = emptySet(),
         ),
     )
 
@@ -293,8 +329,9 @@ class TransactionViewModel @Inject constructor(
         combine(
             _searchQuery.debounce(220),
             filterState,
-        ) { query, filters -> query to filters }
-            .flatMapLatest { (query, filters) ->
+            tagNamesByTransaction,
+        ) { query, filters, tagNames -> Triple(query, filters, tagNames) }
+            .flatMapLatest { (query, filters, tagNames) ->
                 val spec = ledgerQuerySpec(
                     searchQuery = query,
                     type = filters.type,
@@ -315,7 +352,11 @@ class TransactionViewModel @Inject constructor(
                 ).map { list ->
                     val visible = list.filter {
                         !CaptureMergePolicy.isAutoMergedDuplicate(it) &&
-                            AccountNormalization.matchesFilter(it, filters.account)
+                            AccountNormalization.matchesFilter(it, filters.account) &&
+                            TagFilterPolicy.matches(
+                                tagNames[it.id].orEmpty(),
+                                filters.tags,
+                            )
                     }
                     if (LedgerFilter.parseAmountCents(query) != null) {
                         visible.filter {
@@ -328,6 +369,8 @@ class TransactionViewModel @Inject constructor(
                                 spec.endMs,
                                 filters.account,
                                 filters.merchant,
+                                transactionTags = tagNames[it.id].orEmpty(),
+                                selectedTags = filters.tags,
                             )
                         }
                     } else {
@@ -409,8 +452,21 @@ class TransactionViewModel @Inject constructor(
 
     internal val ledgerFilterUiState: StateFlow<LedgerFilterUiState> = combine(
         searchQuery, typeFilter, categoryFilter, accountFilter,
-        combine(merchantFilter, dateRangeFilter, timeFilter, selectedMonth) { merchant, dateRange, time, month ->
-            LedgerSecondaryFilterUiState(merchant, dateRange, time, month)
+        combine(
+            combine(merchantFilter, dateRangeFilter) { merchant, dateRange ->
+                merchant to dateRange
+            },
+            combine(timeFilter, selectedMonth, tagFilters) { time, month, tags ->
+                Triple(time, month, tags)
+            },
+        ) { merchantAndDateRange, timeMonthAndTags ->
+            LedgerSecondaryFilterUiState(
+                merchant = merchantAndDateRange.first,
+                dateRange = merchantAndDateRange.second,
+                time = timeMonthAndTags.first,
+                month = timeMonthAndTags.second,
+                tags = timeMonthAndTags.third,
+            )
         },
     ) { query, type, category, account, secondary ->
         LedgerFilterUiState(
@@ -422,6 +478,7 @@ class TransactionViewModel @Inject constructor(
             dateRange = secondary.dateRange,
             time = secondary.time,
             month = secondary.month,
+            tags = secondary.tags,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), LedgerFilterUiState())
 
@@ -450,6 +507,35 @@ class TransactionViewModel @Inject constructor(
     /** Stores the range in chronological order; an empty range clears the dimension. */
     internal fun setDateRangeFilter(range: LedgerDateRange?) {
         _dateRangeFilter.value = range?.takeUnless { it.isEmpty }?.normalized()
+    }
+
+    /** Toggles one tag inside the multi-select tag dimension. */
+    fun toggleTagFilter(tagName: String) {
+        val name = tagName.trim()
+        if (name.isEmpty()) return
+        val current = _tagFilters.value
+        _tagFilters.value = if (current.any { it.equals(name, ignoreCase = true) }) {
+            current.filterNot { it.equals(name, ignoreCase = true) }.toSet()
+        } else {
+            current + name
+        }
+    }
+
+    /**
+     * Drops selections whose tag no longer exists (deleted or renamed on another
+     * screen), otherwise the ledger would keep filtering on an invisible name.
+     */
+    private fun pruneTagFilters(activeNames: List<String>) {
+        val current = _tagFilters.value
+        if (current.isEmpty()) return
+        val kept = current.filterTo(mutableSetOf()) { selected ->
+            activeNames.any { it.equals(selected, ignoreCase = true) }
+        }
+        if (kept.size != current.size) _tagFilters.value = kept
+    }
+
+    fun clearTagFilters() {
+        _tagFilters.value = emptySet()
     }
 
     /** Merchants for the filter sheet, most recently used first. */
@@ -499,6 +585,7 @@ class TransactionViewModel @Inject constructor(
         _accountFilter.value = null
         _merchantFilter.value = null
         _dateRangeFilter.value = null
+        _tagFilters.value = emptySet()
         _selectedMonth.value = BudgetMonth.currentKey()
         _selectedYear.value = Calendar.getInstance().get(Calendar.YEAR)
         _timeFilter.value = LedgerTimeFilter.ALL
@@ -512,10 +599,11 @@ class TransactionViewModel @Inject constructor(
         _accountFilter.value = null
         _merchantFilter.value = null
         _dateRangeFilter.value = null
+        _tagFilters.value = emptySet()
         _timeFilter.value = LedgerTimeFilter.ALL
     }
 
-    fun isVisibleWithCurrentFilters(transaction: TransactionEntity): Boolean {
+    suspend fun isVisibleWithCurrentFilters(transaction: TransactionEntity): Boolean {
         if (transaction.syncDeleted || CaptureMergePolicy.isAutoMergedDuplicate(transaction)) {
             return false
         }
@@ -529,6 +617,7 @@ class TransactionViewModel @Inject constructor(
             ),
             custom = LedgerDateRangePolicy.rangeMs(_dateRangeFilter.value),
         )
+        val tags = runCatching { tagRepository.tagsFor(transaction.id) }.getOrDefault(emptyList())
         return LedgerFilter.matchesDisplayed(
             transaction = transaction,
             query = _searchQuery.value,
@@ -541,6 +630,8 @@ class TransactionViewModel @Inject constructor(
             endMs = range.second,
             account = _accountFilter.value,
             merchantQuery = _merchantFilter.value,
+            transactionTags = tags,
+            selectedTags = _tagFilters.value,
         )
     }
 
@@ -553,7 +644,11 @@ class TransactionViewModel @Inject constructor(
         timestampMs: Long = System.currentTimeMillis(),
         account: String? = null,
         diagnosticInput: TransactionDiagnosticInput = TransactionDiagnosticInput(),
+        tags: List<String> = emptyList(),
     ): Long = viewModelScope.async {
+        // Validate tag names before inserting the row: a bad name must fail the
+        // save as a whole instead of leaving a transaction without its tags.
+        val tagNames = TagNames.normalize(tags)
         val entity = TransactionEntity(
             amountCents = amountCents,
             type = type.name,
@@ -565,6 +660,9 @@ class TransactionViewModel @Inject constructor(
             timestamp = timestampMs,
         )
         val id = repository.insert(entity, diagnosticInput = diagnosticInput)
+        if (tagNames.isNotEmpty()) {
+            tagRepository.setTags(id, tagNames)
+        }
         if (merchant.isNotBlank()) {
             val builtIn = TransactionCategory.entries.firstOrNull { it.name == categoryKey }
             if (builtIn != null) {
@@ -712,19 +810,39 @@ class TransactionViewModel @Inject constructor(
      *
      * 这里只做二次校验和字段复制；syncDirty / syncModifiedMs / syncMutationId
      * 仍由 TransactionRepository.update 统一写入，同步协议不变。
+     *
+     * [tags] 为 null 表示调用方不管标签；非 null 时即使其他字段没变，也会按标签
+     * 改动决定是否入队同步。
      */
-    fun saveTransaction(original: TransactionEntity, fields: TransactionEditFields) {
+    fun saveTransaction(
+        original: TransactionEntity,
+        fields: TransactionEditFields,
+        tags: List<String>? = null,
+    ) {
         val now = System.currentTimeMillis()
         // 与编辑页同一套校验；非法或没有改动就不写库，也不触发同步。
         if (!TransactionEditRules.errorsOf(fields, now).isValid) return
-        if (!TransactionEditRules.hasChanges(original, fields)) return
+        val fieldsChanged = TransactionEditRules.hasChanges(original, fields)
+        if (!fieldsChanged && tags == null) return
         viewModelScope.launch {
             val input = TransactionDiagnosticInput()
-            repository.update(TransactionEditRules.applyTo(original, fields), input)
+            if (fieldsChanged) {
+                repository.update(TransactionEditRules.applyTo(original, fields), input)
+            }
+            if (tags != null) {
+                tagRepository.setTags(original.id, tags)
+            }
             val category = runCatching { TransactionCategory.valueOf(fields.category) }.getOrNull()
             if (category != null && original.category != fields.category && fields.merchant.isNotBlank()) {
                 settings.recordCategoryLearning(fields.merchant, category)
             }
+        }
+    }
+
+    /** Replaces tags from the detail sheet; marks the row dirty through the repository. */
+    fun updateTags(entity: TransactionEntity, tags: List<String>) {
+        viewModelScope.launch {
+            tagRepository.setTags(entity.id, tags)
         }
     }
 
@@ -856,6 +974,8 @@ internal data class LedgerFilterUiState(
     val dateRange: LedgerDateRange? = null,
     val time: LedgerTimeFilter = LedgerTimeFilter.ALL,
     val month: String = BudgetMonth.currentKey(),
+    /** Selected tag names; several tags match any one of them. */
+    val tags: Set<String> = emptySet(),
 )
 
 internal data class LedgerSecondaryFilterUiState(
@@ -863,4 +983,5 @@ internal data class LedgerSecondaryFilterUiState(
     val dateRange: LedgerDateRange? = null,
     val time: LedgerTimeFilter = LedgerTimeFilter.ALL,
     val month: String = BudgetMonth.currentKey(),
+    val tags: Set<String> = emptySet(),
 )

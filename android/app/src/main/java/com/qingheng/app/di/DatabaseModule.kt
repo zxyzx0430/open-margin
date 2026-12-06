@@ -7,6 +7,7 @@ import com.qingheng.app.data.local.dao.SubscriptionDao
 import com.qingheng.app.data.local.dao.TagDao
 import com.qingheng.app.data.local.dao.TransactionDiagnosticDao
 import com.qingheng.app.data.local.dao.TransactionDao
+import com.qingheng.app.data.tag.TagRepository
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -43,4 +44,8 @@ object DatabaseModule {
 
     @Provides
     fun provideTagDao(db: BookkeepingDatabase): TagDao = db.tagDao()
+
+    @Provides
+    @Singleton
+    fun provideTagRepository(db: BookkeepingDatabase): TagRepository = TagRepository(db)
 }

@@ -6,6 +6,20 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.qingheng.app.data.local.entity.TagEntity
 import com.qingheng.app.data.local.entity.TransactionTagEntity
+import kotlinx.coroutines.flow.Flow
+
+/** One active tag plus how many ledger rows currently carry it. */
+data class TagUsageRow(
+    val id: Long,
+    val name: String,
+    val usageCount: Int,
+)
+
+/** One active transaction-tag link, flattened for UI-side filtering and summaries. */
+data class TagLinkRow(
+    val transactionId: Long,
+    val name: String,
+)
 
 /**
  * Tag storage. Tag identity is the normalized name; ids stay device-local.
@@ -22,6 +36,30 @@ interface TagDao {
     @Query("SELECT * FROM tags WHERE deletedAtMs IS NULL ORDER BY name COLLATE NOCASE")
     suspend fun active(): List<TagEntity>
 
+    @Query("SELECT * FROM tags WHERE deletedAtMs IS NULL ORDER BY name COLLATE NOCASE")
+    fun observeActive(): Flow<List<TagEntity>>
+
+    /**
+     * Active tags with their live usage count. The manager uses the same query
+     * that backs the picker, so the "N transactions" subtitle cannot drift from
+     * the actual link table. Tombstoned ledger rows are not counted: deleting a
+     * transaction keeps its links, but the user no longer sees that row.
+     */
+    @Query(
+        """SELECT t.id AS id, t.name AS name,
+                  COUNT(DISTINCT tr.id) AS usageCount
+           FROM tags t
+           LEFT JOIN transaction_tags tt ON tt.tagId = t.id
+           LEFT JOIN transactions tr ON tr.id = tt.transactionId AND tr.syncDeleted = 0
+           WHERE t.deletedAtMs IS NULL
+           GROUP BY t.id, t.name
+           ORDER BY t.name COLLATE NOCASE""",
+    )
+    fun observeActiveWithUsage(): Flow<List<TagUsageRow>>
+
+    @Query("SELECT * FROM tags WHERE id = :id LIMIT 1")
+    suspend fun findById(id: Long): TagEntity?
+
     @Query("SELECT * FROM tags WHERE name = :name COLLATE NOCASE LIMIT 1")
     suspend fun findByName(name: String): TagEntity?
 
@@ -30,6 +68,9 @@ interface TagDao {
 
     @Query("UPDATE tags SET deletedAtMs = NULL, updatedAtMs = :nowMs WHERE id = :id")
     suspend fun restore(id: Long, nowMs: Long)
+
+    @Query("UPDATE tags SET name = :name, updatedAtMs = :nowMs WHERE id = :id")
+    suspend fun rename(id: Long, name: String, nowMs: Long)
 
     @Query("UPDATE tags SET deletedAtMs = :nowMs, updatedAtMs = :nowMs WHERE id = :id")
     suspend fun markDeleted(id: Long, nowMs: Long)
@@ -41,6 +82,34 @@ interface TagDao {
            ORDER BY t.name COLLATE NOCASE""",
     )
     suspend fun tagsFor(transactionId: Long): List<TagEntity>
+
+    @Query(
+        """SELECT t.* FROM tags t
+           INNER JOIN transaction_tags tt ON tt.tagId = t.id
+           WHERE tt.transactionId = :transactionId AND t.deletedAtMs IS NULL
+           ORDER BY t.name COLLATE NOCASE""",
+    )
+    fun observeTagsFor(transactionId: Long): Flow<List<TagEntity>>
+
+    /**
+     * Every active link with its tag name. The ledger needs the whole relation
+     * to filter rows by tag; a per-row query would be N+1 inside a Flow.
+     */
+    @Query(
+        """SELECT tt.transactionId AS transactionId, t.name AS name
+           FROM transaction_tags tt
+           INNER JOIN tags t ON t.id = tt.tagId
+           WHERE t.deletedAtMs IS NULL
+           ORDER BY t.name COLLATE NOCASE""",
+    )
+    fun observeLinks(): Flow<List<TagLinkRow>>
+
+    @Query(
+        """SELECT COUNT(DISTINCT tt.transactionId) FROM transaction_tags tt
+           INNER JOIN transactions tr ON tr.id = tt.transactionId
+           WHERE tt.tagId = :tagId AND tr.syncDeleted = 0""",
+    )
+    suspend fun usageCount(tagId: Long): Int
 
     @Query("SELECT tagId FROM transaction_tags WHERE transactionId = :transactionId")
     suspend fun tagIdsFor(transactionId: Long): List<Long>

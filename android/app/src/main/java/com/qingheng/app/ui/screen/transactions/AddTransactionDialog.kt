@@ -88,6 +88,8 @@ import com.qingheng.app.ui.components.MerchantHistorySuggestions
 import com.qingheng.app.ui.components.QingConfirmationSheet
 import com.qingheng.app.ui.components.QuickEntryBar
 import com.qingheng.app.ui.components.QuickEntryRule
+import com.qingheng.app.ui.components.TagPickerSheet
+import com.qingheng.app.ui.components.TagSelectionField
 import com.qingheng.app.ui.theme.QingExpense
 import com.qingheng.app.ui.theme.QingIncome
 import com.qingheng.app.ui.theme.QingOutline
@@ -138,6 +140,7 @@ private data class PendingSave(
     val account: String,
     val timePrecision: TimePrecision,
     val diagnosticInput: TransactionDiagnosticInput,
+    val tags: List<String>,
 )
 
 // "新建账单"底部面板
@@ -148,6 +151,8 @@ private data class PendingSave(
 fun AddTransactionDialog(
     onDismiss: () -> Unit,
     initial: TransactionEntity? = null,
+    initialTags: List<String> = emptyList(),
+    availableTags: List<String> = emptyList(),
     onConfirm: suspend (
         amountCents: Long,
         type: TransactionType,
@@ -157,6 +162,7 @@ fun AddTransactionDialog(
         timestamp: Long,
         account: String,
         diagnosticInput: TransactionDiagnosticInput,
+        tags: List<String>,
     ) -> Long,
     onSaved: (TransactionEntity) -> Unit = {},
     // 语音识别结果带进来的原文：为空就是普通新建。填了就在打开时先解析一次，
@@ -206,6 +212,11 @@ fun AddTransactionDialog(
     var note by remember(initial?.id) { mutableStateOf(initial?.note ?: "") }
     // 账户：空串 = 「不填」，写库时转成 null。编辑已有账单时回填原值。
     var account by remember(initial?.id) { mutableStateOf(initial?.account.orEmpty()) }
+    // 标签只在面板存活期间维护；保存时与账目同一条 onConfirm 路径写入。
+    var selectedTags by remember(initial?.id) {
+        mutableStateOf(initialTags.distinctBy { it.lowercase() })
+    }
+    var showTagPicker by remember { mutableStateOf(false) }
     var categoryMenuExpanded by remember { mutableStateOf(false) }
     var amountTouched by remember(initial?.id) { mutableStateOf(initial != null) }
     var typeTouched by remember(initial?.id) { mutableStateOf(initial != null) }
@@ -330,6 +341,7 @@ fun AddTransactionDialog(
                     payload.timestamp,
                     payload.account,
                     payload.diagnosticInput,
+                    payload.tags,
                 )
             } catch (cancellation: CancellationException) {
                 saving = false
@@ -382,6 +394,7 @@ fun AddTransactionDialog(
                     !timestampTouched && quickEntryTimePrecision != TimePrecision.NONE
                 ) quickEntryTimePrecision else TimePrecision.PRECISE,
                 diagnosticInput = diagnosticInput,
+                tags = selectedTags,
             )
             else -> null
         }
@@ -832,6 +845,16 @@ fun AddTransactionDialog(
                 }
             }
 
+            // 4b. 标签：多选，标签只做附加维度，不参与分类汇总。
+            TagSelectionField(
+                selected = selectedTags,
+                onAdd = { showTagPicker = true },
+                onRemove = { removed ->
+                    selectedTags = selectedTags.filterNot { it.equals(removed, ignoreCase = true) }
+                },
+                enabled = !saving,
+            )
+
             // 5. 商户 + 备注合并分组卡片
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -948,6 +971,25 @@ fun AddTransactionDialog(
                     pendingSave = null
                 }) { Text(tr("取消")) }
             },
+        )
+    }
+
+    if (showTagPicker) {
+        TagPickerSheet(
+            selected = selectedTags.toSet(),
+            tags = availableTags,
+            onToggle = { name ->
+                val existing = selectedTags.firstOrNull { it.equals(name, ignoreCase = true) }
+                selectedTags = if (existing != null) {
+                    selectedTags - existing
+                } else if (selectedTags.size < com.qingheng.app.data.tag.TagNames.MAX_TAGS_PER_TRANSACTION) {
+                    selectedTags + name
+                } else {
+                    selectedTags
+                }
+            },
+            onClear = { selectedTags = emptyList() },
+            onDismiss = { showTagPicker = false },
         )
     }
 

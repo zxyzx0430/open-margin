@@ -236,6 +236,8 @@ fun TransactionListScreen(
     val categoryFilter = filters.category
     val accountFilter = filters.account
     val merchantFilter = filters.merchant
+    val tagFilters = filters.tags
+    val activeTagNames by viewModel.activeTagNames.collectAsStateWithLifecycle()
     val dateRangeFilter = filters.dateRange
     val timeFilter = filters.time
     val budgetMonth = filters.month
@@ -265,6 +267,7 @@ fun TransactionListScreen(
     var showCategorySheet by remember { mutableStateOf(false) }
     var showDateRangeSheet by remember { mutableStateOf(false) }
     var showMerchantSheet by remember { mutableStateOf(false) }
+    var showTagSheet by remember { mutableStateOf(false) }
     var recentMerchants by remember { mutableStateOf<List<String>>(emptyList()) }
     var showVoiceHint by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<TransactionEntity?>(null) }
@@ -466,6 +469,7 @@ fun TransactionListScreen(
         categoryFilter == null &&
         accountFilter == null &&
         merchantFilter == null &&
+        tagFilters.isEmpty() &&
         dateRangeFilter == null &&
         timeFilter == LedgerTimeFilter.ALL
     val filterActive = !noChips || exactDateFilter != null
@@ -913,6 +917,15 @@ fun TransactionListScreen(
                                 selected = merchantFilter != null,
                                 onClick = { showMerchantSheet = true },
                             )
+                            LedgerFilterChip(
+                                label = when (tagFilters.size) {
+                                    0 -> tr("标签")
+                                    1 -> "#" + tagFilters.first()
+                                    else -> tr("标签 · %d").format(tagFilters.size)
+                                },
+                                selected = tagFilters.isNotEmpty(),
+                                onClick = { showTagSheet = true },
+                            )
                         }
                     }
                 },
@@ -1079,6 +1092,7 @@ fun TransactionListScreen(
             },
             initialQuickEntry = addDialogQuickEntry,
             initialDiagnosticAttemptId = addDialogDiagnosticAttemptId,
+            availableTags = activeTagNames,
             // 手动新建和语音预填共用这一条保存路径：先查疑似重复，再入账。
             // 方向/币种/时间精度都一起传下去：不同方向的同金额、不同币种的同数字金额
             // 不是同一笔；时间精度决定同商户窗口（1 小时 / 12 小时）。
@@ -1094,7 +1108,7 @@ fun TransactionListScreen(
             },
             countByCategory = viewModel::countByCategory,
             reassignCategory = viewModel::reassignCategory,
-            onConfirm = { amount, type, categoryKey, merchant, note, timestampMs, account, diagnosticInput ->
+            onConfirm = { amount, type, categoryKey, merchant, note, timestampMs, account, diagnosticInput, tags ->
                 viewModel.addTransactionWithKey(
                     amountCents = amount,
                     type = type,
@@ -1104,6 +1118,7 @@ fun TransactionListScreen(
                     timestampMs = timestampMs,
                     account = account,
                     diagnosticInput = diagnosticInput,
+                    tags = tags,
                 )
             },
             onSaved = { saved ->
@@ -1151,6 +1166,16 @@ fun TransactionListScreen(
             range = dateRangeFilter,
             onChange = viewModel::setDateRangeFilter,
             onDismiss = { showDateRangeSheet = false },
+        )
+    }
+
+    if (showTagSheet) {
+        LedgerTagFilterSheet(
+            selected = tagFilters,
+            tags = activeTagNames,
+            onToggle = viewModel::toggleTagFilter,
+            onClear = viewModel::clearTagFilters,
+            onDismiss = { showTagSheet = false },
         )
     }
 

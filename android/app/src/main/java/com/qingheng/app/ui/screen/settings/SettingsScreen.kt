@@ -146,6 +146,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Store
 import com.qingheng.app.data.category.CategoryCatalog
 import androidx.compose.material.icons.filled.Receipt
@@ -193,6 +194,7 @@ fun SettingsScreen(
     val keepAlive by viewModel.keepAliveEnabled.collectAsState()
     val successNotifications by viewModel.successNotificationsEnabled.collectAsState()
     val merchantRules by viewModel.merchantRules.collectAsState()
+    val tags by viewModel.tags.collectAsState()
     val context = LocalContext.current
     val importViewModel: BillImportViewModel = hiltViewModel()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -249,6 +251,7 @@ fun SettingsScreen(
     var showExportGuide by remember { mutableStateOf(false) }
     var showImportExportSheet by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
+    var showTagManager by remember { mutableStateOf(false) }
     var showSupportedScenarios by remember { mutableStateOf(false) }
     var showWebDavBackup by remember { mutableStateOf(false) }
     // Draft lives at screen level so closing the drawer keeps what the user typed.
@@ -482,6 +485,13 @@ fun SettingsScreen(
                     )
                     SettingsRowDivider()
                     SettingsActionRow(
+                        icon = Icons.Filled.Label,
+                        title = tr("标签管理"),
+                        subtitle = tr("已创建 %d 个标签 · 新建、改名或删除").format(tags.size),
+                        onClick = { showTagManager = true },
+                    )
+                    SettingsRowDivider()
+                    SettingsActionRow(
                         icon = Icons.Filled.Store,
                         title = tr("商户图标管理"),
                         subtitle = tr("自定义图标与一键刷新老账本"),
@@ -634,6 +644,17 @@ fun SettingsScreen(
                 onDismiss = { showCategoryManager = false },
                 countByCategory = viewModel::countByCategory,
                 reassignCategory = viewModel::reassignCategory,
+            )
+        }
+
+        if (showTagManager) {
+            TagManagerSheet(
+                tags = tags,
+                onDismiss = { showTagManager = false },
+                onCreate = viewModel::createTag,
+                onRename = viewModel::renameTag,
+                onDelete = viewModel::deleteTag,
+                onUsageCount = viewModel::tagUsageCount,
             )
         }
 

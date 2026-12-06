@@ -6,9 +6,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qingheng.app.billexport.BillExport
 import com.qingheng.app.data.local.dao.TransactionDao
+import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.settings.SettingsPreferences
 import com.qingheng.app.data.repository.TransactionRepository
+import com.qingheng.app.data.tag.TagRepository
 import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.notification.KeepAliveService
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -31,7 +33,11 @@ class SettingsViewModel @Inject constructor(
     private val prefs: SettingsPreferences,
     private val transactionDao: TransactionDao,
     private val repository: TransactionRepository,
+    private val tagRepository: TagRepository,
 ) : ViewModel() {
+
+    val tags: StateFlow<List<TagUsageRow>> = tagRepository.observeActiveWithUsage()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val keepAliveEnabled: StateFlow<Boolean> = prefs.observeKeepAliveEnabled()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
@@ -116,6 +122,22 @@ class SettingsViewModel @Inject constructor(
 
     suspend fun reassignCategory(sourceKey: String, targetKey: String): Int = withContext(Dispatchers.IO) {
         repository.reassignCategory(sourceKey, targetKey)
+    }
+
+    suspend fun createTag(name: String) = withContext(Dispatchers.IO) {
+        tagRepository.createTag(name)
+    }
+
+    suspend fun renameTag(tagId: Long, name: String) = withContext(Dispatchers.IO) {
+        tagRepository.renameTag(tagId, name)
+    }
+
+    suspend fun deleteTag(tagId: Long) = withContext(Dispatchers.IO) {
+        tagRepository.deleteTag(tagId)
+    }
+
+    suspend fun tagUsageCount(tagId: Long): Int = withContext(Dispatchers.IO) {
+        tagRepository.usageCount(tagId)
     }
 
     fun setKeepAlive(enabled: Boolean) {
