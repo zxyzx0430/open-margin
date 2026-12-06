@@ -142,11 +142,22 @@ class LedgerMigration16To17Test {
 
         statements.forEach { sql ->
             val upper = sql.uppercase()
-            assertFalse("must not drop anything: $sql", upper.contains("DROP"))
-            assertFalse("must not delete rows: $sql", upper.contains("DELETE"))
-            assertFalse("must not rewrite ledger rows: $sql", upper.contains("UPDATE "))
-            assertFalse("must not alter the ledger table: $sql", upper.contains("ALTER TABLE"))
-            assertFalse("must not rename anything: $sql", upper.contains("RENAME"))
+            // Foreign keys legitimately contain "ON DELETE CASCADE" and
+            // "ON UPDATE NO ACTION"; match only real DML, not DDL actions.
+            assertFalse("must not drop anything: $sql", Regex("""\bDROP\b""").containsMatchIn(upper))
+            assertFalse(
+                "must not delete rows: $sql",
+                Regex("""\bDELETE\s+FROM\b""").containsMatchIn(upper),
+            )
+            assertFalse(
+                "must not rewrite ledger rows: $sql",
+                Regex("""\bUPDATE\s+\w+\s+SET\b""").containsMatchIn(upper),
+            )
+            assertFalse(
+                "must not alter the ledger table: $sql",
+                Regex("""\bALTER\s+TABLE\b""").containsMatchIn(upper),
+            )
+            assertFalse("must not rename anything: $sql", Regex("""\bRENAME\b""").containsMatchIn(upper))
         }
     }
 
