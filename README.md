@@ -44,7 +44,7 @@
 直接打一句人话或者说一句话，金额、分类、账户、日期和收支方向都会自动填好。语音识别完全在手机本地离线完成，音频不会上传。
 
 ### 4. 通过 MCP 接入 AI，像聊天一样查账和管账
-清衡内置了 45 个 MCP 工具，支持通过 OAuth 2.1 接入 ChatGPT、Claude 以及各类支持 MCP 的 Agent 客户端。连上之后你可以直接对 AI 说：
+清衡内置了 46 个 MCP 工具，支持通过 OAuth 2.1 接入 ChatGPT、Claude 以及各类支持 MCP 的 Agent 客户端。连上之后你可以直接对 AI 说：
 
 - “帮我看看这个月的钱主要花在哪些地方了，和上个月比怎么样？”
 - “刚才在楼下买咖啡花了 22 块，微信付的，帮我记一下”
@@ -54,7 +54,7 @@
 AI 读写的是你自己的同一份账本，权限按需授权（只读 / 写入分离），账本控制权始终在你手里。导入执行、备份恢复和 WebDAV 上传属于 `finance:write`；预览、导出与列表属于 `finance:read`。
 
 <details>
-<summary>查看全部 45 个 MCP 工具（18 只读 / 27 写入）</summary>
+<summary>查看全部 46 个 MCP 工具（18 只读 / 28 写入）</summary>
 
 | 只读工具 | 写入工具 |
 |---|---|
@@ -83,6 +83,7 @@ AI 读写的是你自己的同一份账本，权限按需授权（只读 / 写�
 | | `tag_record`（单条打标/去标） |
 | | `tag_transactions`（批量打标/去标） |
 | | `execute_import` |
+| | `undo_operation`（撤销批量写 / 导入 / 删除） |
 | | `restore_backup`（需 `confirm=true`） |
 | | `webdav_upload_backup` |
 

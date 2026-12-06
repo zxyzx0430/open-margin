@@ -119,6 +119,7 @@ Source: "{#RepoRoot}\backend\request_limits.py"; DestDir: "{app}\backend"; Flags
 Source: "{#RepoRoot}\backend\sync_v2.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\transaction_import.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\transaction_query.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\undo_operations.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\v15_reconciliation.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\wallos_api.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\wallos_bridge.py"; DestDir: "{app}\backend"; Flags: ignoreversion

@@ -44,6 +44,18 @@ def schema(db: sqlite3.Connection) -> None:
         request_fingerprint TEXT NOT NULL,
         response_json TEXT NOT NULL,
         created_at_ms INTEGER NOT NULL)""")
+    # AC-20261206-13 adds undo metadata without rewriting stored responses.
+    columns = {row[1] for row in db.execute("PRAGMA table_info(mcp_batch_operations)")}
+    if "operation_id" not in columns:
+        db.execute("ALTER TABLE mcp_batch_operations ADD COLUMN operation_id TEXT")
+    # Pre-upgrade rows get the same deterministic id a new call would receive,
+    # so an operation id returned by an old response stays resolvable.
+    for row in db.execute("""SELECT request_id, tool FROM mcp_batch_operations
+                             WHERE operation_id IS NULL OR operation_id=''""").fetchall():
+        db.execute("UPDATE mcp_batch_operations SET operation_id=? WHERE request_id=?",
+                   (operation_id_for(row[1], row[0]), row[0]))
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS mcp_batch_operation_id
+                  ON mcp_batch_operations(operation_id)""")
 
 
 def _detail(exc: Exception) -> str:
@@ -58,6 +70,34 @@ def _detail(exc: Exception) -> str:
 
 def _item_uuid(request_id: str, index: int) -> uuid.UUID:
     return uuid.uuid5(_BATCH_NAMESPACE, f"{request_id}:{index}")
+
+
+def operation_id_for(tool: str, request_id: str) -> str:
+    """Stable operation id shared by new and pre-upgrade batch rows."""
+    canonical = f"{tool}\n{request_id}".encode("utf-8")
+    return "bop_" + hashlib.sha256(canonical).hexdigest()[:32]
+
+
+def _principal() -> str:
+    from mcp_access import token_identity
+    return token_identity.get()
+
+
+def _merge_undo_items(items: list[dict]) -> list[dict]:
+    """One row updated twice in a batch keeps its first old and last new value."""
+    merged: dict[int, dict] = {}
+    order: list[int] = []
+    for item in items:
+        tx_id = item["id"]
+        if tx_id not in merged:
+            merged[tx_id] = {"id": tx_id, "old": dict(item["old"]),
+                             "new": dict(item["new"])}
+            order.append(tx_id)
+        else:
+            for field, value in item["old"].items():
+                merged[tx_id]["old"].setdefault(field, value)
+            merged[tx_id]["new"].update(item["new"])
+    return [merged[tx_id] for tx_id in order]
 
 
 def _fingerprint(tool: str, items: list) -> str:
@@ -108,15 +148,19 @@ def _stored_response(row, tool: str, fingerprint: str) -> dict:
                 "error": "request_id was already used with different items"}
     response = json.loads(row["response_json"])
     response["idempotent_replay"] = True
+    response.setdefault("operation_id", row["operation_id"])
     return response
 
 
-def _store(db, request_id: str, tool: str, fingerprint: str, response: dict) -> None:
+def _store(db, request_id: str, tool: str, fingerprint: str, response: dict,
+           *, operation_id: str) -> None:
     db.execute("""INSERT INTO mcp_batch_operations
-        (request_id,tool,request_fingerprint,response_json,created_at_ms)
-        VALUES(?,?,?,?,?)""",
+        (request_id,tool,request_fingerprint,response_json,created_at_ms,
+         operation_id)
+        VALUES(?,?,?,?,?,?)""",
         (request_id, tool, fingerprint,
-         json.dumps(response, ensure_ascii=False), int(time.time() * 1000)))
+         json.dumps(response, ensure_ascii=False), int(time.time() * 1000),
+         operation_id))
 
 
 def create_transactions(request_id: str, items: list[dict]) -> dict:
@@ -129,6 +173,7 @@ def create_transactions(request_id: str, items: list[dict]) -> dict:
         return {"ok": False, "error": str(exc), "request_id": request_id, "tool": tool}
 
     fingerprint = _fingerprint(tool, items)
+    operation_id = operation_id_for(tool, request_id)
     with core.db_connection() as db:
         db.execute("BEGIN IMMEDIATE")
         stored = db.execute("SELECT * FROM mcp_batch_operations WHERE request_id=?",
@@ -162,11 +207,13 @@ def create_transactions(request_id: str, items: list[dict]) -> dict:
             return _failed(request_id, tool, len(items), errors)
 
         results = []
+        undo_items = []
         try:
             for index, entry, event_id in entries:
                 outcome = add_manual_in(db, entry, event_id=event_id)
                 results.append({"index": index, "ok": True, "written": True,
                                 "id": outcome["id"], "created": outcome["created"]})
+                undo_items.append({"id": outcome["id"], "event_id": event_id})
         except (HTTPException, sqlite3.Error) as exc:
             db.rollback()
             errors = {index: _detail(exc)}
@@ -178,9 +225,15 @@ def create_transactions(request_id: str, items: list[dict]) -> dict:
         response = {
             "ok": True, "applied": True, "written": len(results),
             "request_id": request_id, "tool": tool,
+            "operation_id": operation_id,
             "items": results, "idempotent_replay": False,
         }
-        _store(db, request_id, tool, fingerprint, response)
+        import undo_operations
+        undo_operations.register(db, operation_id=operation_id,
+                                 kind="batch_create", principal=_principal(),
+                                 state={"items": undo_items})
+        _store(db, request_id, tool, fingerprint, response,
+               operation_id=operation_id)
         return response
 
 
@@ -194,6 +247,7 @@ def update_transactions(request_id: str, items: list[dict]) -> dict:
         return {"ok": False, "error": str(exc), "request_id": request_id, "tool": tool}
 
     fingerprint = _fingerprint(tool, items)
+    operation_id = operation_id_for(tool, request_id)
     with core.db_connection() as db:
         db.execute("BEGIN IMMEDIATE")
         stored = db.execute("SELECT * FROM mcp_batch_operations WHERE request_id=?",
@@ -227,13 +281,18 @@ def update_transactions(request_id: str, items: list[dict]) -> dict:
             return _failed(request_id, tool, len(items), errors)
 
         results = []
+        undo_items = []
         try:
             for index, tx_id, edit in updates:
                 prepared = prepare_edit(db, tx_id, edit)
+                changed = dict(prepared["changed"])
+                old = {field: prepared["row"][field] for field in changed}
                 apply_edit(db, tx_id, prepared)
                 results.append({"index": index, "ok": True, "written": True,
                                 "id": tx_id,
                                 "changed_fields": list(prepared["changes"])})
+                if changed:
+                    undo_items.append({"id": tx_id, "old": old, "new": changed})
         except (HTTPException, sqlite3.Error) as exc:
             db.rollback()
             errors = {index: _detail(exc)}
@@ -245,9 +304,15 @@ def update_transactions(request_id: str, items: list[dict]) -> dict:
         response = {
             "ok": True, "applied": True, "written": len(results),
             "request_id": request_id, "tool": tool,
+            "operation_id": operation_id,
             "items": results, "idempotent_replay": False,
         }
-        _store(db, request_id, tool, fingerprint, response)
+        import undo_operations
+        undo_operations.register(db, operation_id=operation_id,
+                                 kind="batch_update", principal=_principal(),
+                                 state={"items": _merge_undo_items(undo_items)})
+        _store(db, request_id, tool, fingerprint, response,
+               operation_id=operation_id)
         return response
 
 

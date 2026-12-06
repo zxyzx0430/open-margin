@@ -809,16 +809,24 @@ def exclude_record(tx_id:int) -> dict:
 
 @mcp.tool(annotations=MUTATES_LEDGER)
 def delete_record(tx_id:int,confirm:bool=False) -> dict:
-    """Permanently delete one ordinary ledger record and publish a sync_v2 tombstone.
-    Requires confirm=true. Refuses refund-linked or bank-statement-matched records.
-    Split breakdowns and subscription links are removed with the record.
+    """Delete one ordinary ledger record and publish a sync_v2 tombstone.
+
+    Requires confirm=true. Refuses refund-linked or bank-statement-matched
+    records. Split breakdowns and subscription links are removed with the
+    record. The removal is reversible: the response carries operation_id, and
+    undo_operation restores the same transaction id and fields with a newer
+    sync revision. Undo of a deletion only works until a new record reuses the
+    event_id; the restore then refuses rather than overwrite it.
     """
     import app as core
     from fastapi import HTTPException
     from sync_v2 import latest
+    import undo_operations
+    from mcp_access import token_identity
     try:
         if not isinstance(tx_id,int) or tx_id<1:raise ValueError("bad transaction ID")
         if confirm is not True:raise ValueError("confirm=true is required for permanent record deletion")
+        operation_id = undo_operations.new_operation_id("del")
         with core.db_connection() as db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT event_id FROM transactions WHERE id=?",(tx_id,)).fetchone()
@@ -829,6 +837,9 @@ def delete_record(tx_id:int,confirm:bool=False) -> dict:
             if db.execute("SELECT 1 FROM statement_rows WHERE matched_tx_id=? LIMIT 1",(tx_id,)).fetchone():
                 raise ValueError("Transaction is matched to a bank statement row; unmatch it first")
             event_id=row["event_id"]
+            snapshot=undo_operations.snapshot_delete(db,tx_id)
+            undo_operations.register(db, operation_id=operation_id, kind="delete",
+                                     principal=token_identity.get(), state=snapshot)
             links=db.execute("DELETE FROM tx_subscription_links WHERE tx_id=?",(tx_id,)).rowcount
             splits=db.execute("DELETE FROM transaction_splits WHERE transaction_id=?",(tx_id,)).rowcount
             db.execute("DELETE FROM transactions WHERE id=?",(tx_id,))
@@ -841,12 +852,35 @@ def delete_record(tx_id:int,confirm:bool=False) -> dict:
                               VALUES(?,'delete',NULL,?)""",(event_id,int(_time.time()*1000)))
                 tombstone=latest(db,event_id)
         return {"deleted":True,"tx_id":tx_id,"event_id":event_id,
+                "operation_id":operation_id,
                 "tombstone_revision":tombstone["revision"],
                 "tombstone_action":tombstone["action"],
                 "subscription_links_removed":links,"splits_removed":splits,
                 "verified":tombstone["action"]=="delete"}
     except (HTTPException,ValueError) as exc:
         return {"error":_error_detail(exc)}
+
+@mcp.tool(annotations=MUTATES_IDEMPOTENT)
+def undo_operation(operation_id:str) -> dict:
+    """Undo one recorded batch write, import or record deletion.
+
+    operation_id comes from create_transactions, update_transactions,
+    execute_import or delete_record. Undo reads only the record ids and field
+    values stored with that operation; it never infers targets from the
+    current ledger. A batch update is refused if any recorded record changed
+    after the operation, so a later edit is not overwritten. Deleting an
+    imported or batch-created record that is now refund-linked or matched to a
+    bank statement is refused until that link is removed. Everything runs in
+    one transaction; a failure changes nothing. Calling undo twice reports
+    already_undone=true without writing again. An OAuth client can undo only
+    its own operations; the local administrator can undo any operation on the
+    current ledger. A delete undo restores the same transaction id and fields
+    with a newer sync revision than the tombstone, so clients converge to the
+    restored record.
+    """
+    from undo_operations import undo
+    return undo(operation_id)
+
 
 @mcp.tool(annotations=READ_ONLY)
 def list_merchant_rules() -> dict:
@@ -1036,11 +1070,13 @@ def execute_import(content_base64:str, filename:str="import.csv") -> dict:
     """
     import app as core
     import transaction_import
+    from mcp_access import token_identity
     try:
         data = _decode_base64(content_base64, _MAX_IMPORT_BYTES)
         with core.db_connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            return transaction_import.execute(db, data, filename)
+            return transaction_import.execute(db, data, filename,
+                                              principal=token_identity.get())
     except (ValueError, OSError) as exc:
         return {"error": _error_detail(exc)}
 
