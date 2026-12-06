@@ -105,7 +105,7 @@ try {
         $entry=(string)($_POST['entry_id'] ?? '');
         $status=(string)($_POST['status'] ?? '');
         if (!ctype_digit($entry) || !in_array($status,
-          ['confirmed','unverified','excluded','transfer','refund'],true)) {
+          ['confirmed','unverified','excluded','transfer','refund','possible_duplicate','duplicate'],true)) {
             throw new InvalidArgumentException('Invalid review details');
         }
         $payload = ['status'=>$status];

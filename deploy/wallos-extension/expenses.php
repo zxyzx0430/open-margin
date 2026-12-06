@@ -46,7 +46,8 @@ $nextOffset=null;
 $labels=[
     'FOOD'=>'餐饮','TRANSPORT'=>'交通','SHOPPING'=>'购物','ENTERTAINMENT'=>'娱乐',
     'HOUSING'=>'住房','UTILITIES'=>'水电通信','HEALTH'=>'医疗','EDUCATION'=>'学习',
-    'SUBSCRIPTION'=>'订阅','OTHER'=>'其他','SALARY'=>'工资','TRANSFER'=>'转账'
+    'SUBSCRIPTION'=>'订阅','OTHER'=>'其他','SALARY'=>'工资','TRANSFER'=>'转账',
+    'BONUS'=>'奖金','INVESTMENT'=>'理财','INSURANCE'=>'保险','GIFT'=>'红包'
 ];
 $error='';$ledgerLoaded=false;
 $sourceNames=['WECHAT'=>'微信','ALIPAY'=>'支付宝','BANK_SMS'=>'银行短信',
@@ -496,6 +497,8 @@ $notice=$_GET['notice'] ?? '';
            'SHOPPING'=>'fa-bag-shopping','ENTERTAINMENT'=>'fa-gamepad',
            'HEALTH'=>'fa-heart-pulse','EDUCATION'=>'fa-book',
            'UTILITIES'=>'fa-bolt','SUBSCRIPTION'=>'fa-arrows-rotate',
+           'BONUS'=>'fa-award','INVESTMENT'=>'fa-chart-line',
+           'INSURANCE'=>'fa-shield-halved','GIFT'=>'fa-gift',
            default=>'fa-wallet'
          };
       ?>
@@ -546,9 +549,10 @@ $notice=$_GET['notice'] ?? '';
               </form>
             </details>
             <div class="ledger-review">
-              <small class="ledger-review-state <?= (in_array($status,['excluded','transfer','refund'],true)||($category==='TRANSFER'&&$direction==='EXPENSE'))?'is-excluded':'' ?>"><?= ledger_escape(in_array($status,['excluded','transfer','refund'],true)?'不计入统计':($category==='TRANSFER'?($direction==='INCOME'?'转账入账 · 已计入':'转账 · 不计入'):match($status) {
+              <small class="ledger-review-state <?= (in_array($status,['excluded','transfer','refund','duplicate'],true)||($category==='TRANSFER'&&$direction==='EXPENSE'))?'is-excluded':'' ?>"><?= ledger_escape(in_array($status,['excluded','transfer','refund'],true)?'不计入统计':($category==='TRANSFER'?($direction==='INCOME'?'转账入账 · 已计入':'转账 · 不计入'):match($status) {
                 'confirmed'=>'已确认', 'excluded'=>'不计入统计', 'transfer'=>'转账 · 不计入',
                 'refund'=>'退款 · 不计入', 'possible_duplicate'=>'疑似重复 · 待核对',
+                'duplicate'=>'重复（Duplicate） · 不计入',
                 default=>'待核对'
               })) ?></small>
               <form method="post" action="expenses-action.php">
@@ -567,6 +571,7 @@ $notice=$_GET['notice'] ?? '';
                   <?php endforeach; ?>
                   <?php if($status==='possible_duplicate'): ?><option value="possible_duplicate" selected>疑似重复</option><?php endif; ?>
                   <?php if($status==='refund'): ?><option value="refund" selected>已关联退款</option><?php endif; ?>
+                  <?php if($status==='duplicate'): ?><option value="duplicate" selected>重复（Duplicate）</option><?php endif; ?>
                 </select>
               </form>
             </div>

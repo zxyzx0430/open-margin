@@ -26,7 +26,7 @@ try {
     if($operation==='review') {
         $id=filter_var($body['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         $status=(string)($body['status']??'');
-        if(!$id||!in_array($status,['confirmed','unverified','excluded','transfer','possible_duplicate'],true))
+        if(!$id||!in_array($status,['confirmed','unverified','excluded','transfer','possible_duplicate','refund','duplicate'],true))
             throw new InvalidArgumentException('Invalid review');
         ledger_request('PATCH','review/'.$id,['status'=>$status]+$identity);
     } elseif($operation==='edit') {
