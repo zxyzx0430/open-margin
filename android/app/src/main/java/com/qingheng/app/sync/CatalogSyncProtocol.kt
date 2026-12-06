@@ -136,6 +136,10 @@ internal object CatalogSyncProtocol {
             current = parseCategoryRow(result.optJSONObject("current")),
             conflicts = conflicts,
             blockedBy = blockedBy,
+            reassignedTransactions = result.optJSONObject("reassigned")
+                ?.optInt("transactions", 0)
+                ?.coerceAtLeast(0)
+                ?: 0,
         )
     }
 
@@ -147,4 +151,7 @@ internal object CatalogSyncProtocol {
     }
 
     fun isUnsupportedStatus(code: Int): Boolean = code == 404 || code == 405 || code == 501
+
+    /** 422 = field/hierarchy/reserved-name validation failure (plan §B.2). */
+    fun isValidationStatus(code: Int): Boolean = code == 422
 }

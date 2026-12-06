@@ -257,6 +257,8 @@ internal object EnglishUiText {
         "分类目录保存失败，将重试" to "Could not save the category catalog; retrying",
         "分类目录推送失败：网络异常，将自动重试" to "Category catalog push failed: network error; retrying automatically",
         "分类同步请求与服务器记录冲突，请重试" to "The category sync request conflicts with the server; try again",
+        "分类同步被服务器拒绝：名称或层级不符合规则，请检查待同步的分类" to
+            "The server rejected a category change: the name or hierarchy is not allowed. Check the categories waiting to sync.",
         "当前服务器不支持分类目录同步；分类修改仅保存在本机" to "This server does not support category catalog sync; category changes stay on this device",
         "分类目录不可用，且本地状态保存失败" to "The category catalog is unavailable and the local state could not be saved",
         "服务器账本身份已变化" to "The server ledger identity changed",
@@ -2632,6 +2634,12 @@ internal object EnglishUiText {
         if (chinese.startsWith("本地交易 ") && chinese.endsWith(" 数据异常，无法同步")) {
             val id = chinese.removePrefix("本地交易 ").removeSuffix(" 数据异常，无法同步")
             return "Local transaction $id is invalid and cannot sync"
+        }
+        if (chinese.startsWith("分类「") && chinese.contains("」已删除，服务器迁移了 ")) {
+            val name = chinese.removePrefix("分类「").substringBefore("」")
+            val count = chinese.substringAfter("」已删除，服务器迁移了 ")
+                .removeSuffix(" 笔账单")
+            return "Category “$name” was deleted; the server moved $count transactions"
         }
         if (chinese.startsWith("服务器返回 ") && chinese.endsWith("，稍后重试")) {
             val code = chinese.removePrefix("服务器返回 ").removeSuffix("，稍后重试")

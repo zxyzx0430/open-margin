@@ -113,6 +113,8 @@ class EnglishUiTextTest {
                 "Category catalog push failed: network error; retrying automatically",
             "分类同步请求与服务器记录冲突，请重试" to
                 "The category sync request conflicts with the server; try again",
+            "分类同步被服务器拒绝：名称或层级不符合规则，请检查待同步的分类" to
+                "The server rejected a category change: the name or hierarchy is not allowed. Check the categories waiting to sync.",
             "当前服务器不支持分类目录同步；分类修改仅保存在本机" to
                 "This server does not support category catalog sync; category changes stay on this device",
         )

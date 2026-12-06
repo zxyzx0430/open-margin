@@ -179,6 +179,16 @@ internal class CatalogSyncClient(
             if (CatalogSyncProtocol.isUnsupportedStatus(response.first)) {
                 return markUnsupported()
             }
+            if (CatalogSyncProtocol.isValidationStatus(response.first)) {
+                // The server rejected one operation as invalid (name/hierarchy/
+                // reserved-name). Later batches would hit the same wall, so
+                // stop and surface it: the pending change stays for the user
+                // to fix, instead of being silently retried forever.
+                return writeStatus(
+                    CatalogSyncStatus.CONFLICT,
+                    "分类同步被服务器拒绝：名称或层级不符合规则，请检查待同步的分类",
+                )
+            }
             if (response.first == 409) {
                 return writeStatus(
                     CatalogSyncStatus.CONFLICT,

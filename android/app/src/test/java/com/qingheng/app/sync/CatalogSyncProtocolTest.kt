@@ -184,10 +184,26 @@ class CatalogSyncProtocolTest {
         assertEquals("拿铁", ack.current?.name)
         assertEquals(listOf("name", "color_argb"), ack.conflicts)
         assertEquals(listOf("茶"), ack.blockedBy)
+        assertEquals(0, ack.reassignedTransactions)
         assertEquals(
             CategoryPushAck(status = "deleted", revision = 2),
             CatalogSyncProtocol.parsePushAck(JSONObject().put("status", "deleted").put("revision", 2)),
         )
+    }
+
+    @Test
+    fun `delete ack reports the rows the server reassigned`() {
+        val ack = CatalogSyncProtocol.parsePushAck(
+            JSONObject(
+                """{"status":"applied","revision":7,
+                    "reassigned":{"transactions":12,"splits":0,"rules":1}}""",
+            ),
+        )
+        assertEquals(12, ack.reassignedTransactions)
+        val malformed = CatalogSyncProtocol.parsePushAck(
+            JSONObject().put("status", "applied").put("revision", 7).put("reassigned", "n/a"),
+        )
+        assertEquals(0, malformed.reassignedTransactions)
     }
 
     @Test
@@ -205,5 +221,7 @@ class CatalogSyncProtocolTest {
         assertTrue(CatalogSyncProtocol.isUnsupportedStatus(501))
         assertFalse(CatalogSyncProtocol.isUnsupportedStatus(400))
         assertFalse(CatalogSyncProtocol.isUnsupportedStatus(500))
+        assertTrue("422 is a validation failure, not a missing endpoint", CatalogSyncProtocol.isValidationStatus(422))
+        assertFalse(CatalogSyncProtocol.isValidationStatus(404))
     }
 }

@@ -195,6 +195,8 @@ data class CategoryPushAck(
     val current: CategoryCatalogRow? = null,
     val conflicts: List<String> = emptyList(),
     val blockedBy: List<String> = emptyList(),
+    /** Delete acks: ledger rows the server itself reassigned. */
+    val reassignedTransactions: Int = 0,
 )
 
 data class CategoryAckResult(
@@ -1716,6 +1718,11 @@ class CategoryCatalogStore(
             }
         }
         "deleted" -> "分类「$key」已在服务器删除"
+        "applied" -> if (ack.reassignedTransactions > 0) {
+            "分类「$key」已删除，服务器迁移了 ${ack.reassignedTransactions} 笔账单"
+        } else {
+            null
+        }
         else -> null
     }
 
