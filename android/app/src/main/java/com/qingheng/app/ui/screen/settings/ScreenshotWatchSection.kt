@@ -55,6 +55,7 @@ internal fun screenshotWatchSubtitle(state: ScreenshotWatchController.State): St
     ScreenshotWatchController.State.OFF -> tr("默认关闭，开启后只处理新截图")
     ScreenshotWatchController.State.PERMISSION_MISSING -> tr("相册权限已关闭，监听没有运行")
     ScreenshotWatchController.State.PERMISSION_PARTIAL -> tr("只授权了部分照片，监听无法运行")
+    ScreenshotWatchController.State.REGISTRATION_FAILED -> tr("监听注册失败，打开应用时会补扫")
     ScreenshotWatchController.State.ACTIVE -> tr("正在监听新增截图，会自动识别")
 }
 
@@ -65,6 +66,7 @@ internal fun screenshotWatchStatus(state: ScreenshotWatchController.State): Pair
         ScreenshotWatchController.State.OFF -> tr("未开启") to StatusTone.NEUTRAL
         ScreenshotWatchController.State.PERMISSION_PARTIAL -> tr("部分授权") to StatusTone.WARNING
         ScreenshotWatchController.State.PERMISSION_MISSING -> tr("未授权") to StatusTone.NEUTRAL
+        ScreenshotWatchController.State.REGISTRATION_FAILED -> tr("注册失败") to StatusTone.WARNING
         ScreenshotWatchController.State.UNSUPPORTED -> tr("不可用") to StatusTone.NEUTRAL
     }
 
@@ -75,6 +77,7 @@ internal fun screenshotWatchStatus(state: ScreenshotWatchController.State): Pair
 internal fun screenshotWatchActionLabel(state: ScreenshotWatchController.State): String? = when (state) {
     ScreenshotWatchController.State.PERMISSION_MISSING -> tr("打开系统设置")
     ScreenshotWatchController.State.PERMISSION_PARTIAL -> tr("授权全部照片")
+    ScreenshotWatchController.State.REGISTRATION_FAILED -> tr("重试")
     ScreenshotWatchController.State.OFF,
     ScreenshotWatchController.State.ACTIVE,
     ScreenshotWatchController.State.UNSUPPORTED -> null
@@ -94,6 +97,7 @@ internal fun screenshotWatchGuideActionLabel(state: ScreenshotWatchController.St
     ScreenshotWatchController.State.ACTIVE -> tr("关闭识别")
     ScreenshotWatchController.State.PERMISSION_MISSING -> tr("打开系统设置")
     ScreenshotWatchController.State.PERMISSION_PARTIAL -> tr("授权全部照片")
+    ScreenshotWatchController.State.REGISTRATION_FAILED -> tr("重试识别")
     ScreenshotWatchController.State.UNSUPPORTED -> null
 }
 
@@ -146,6 +150,11 @@ internal fun rememberScreenshotWatchAction(
             ScreenshotWatchController.State.PERMISSION_MISSING -> openPhotoAccessSettings(context)
             ScreenshotWatchController.State.PERMISSION_PARTIAL,
             ScreenshotWatchController.State.OFF -> permissionLauncher.launch(photoPermission())
+            ScreenshotWatchController.State.REGISTRATION_FAILED -> {
+                // 注册失败不是权限问题：重新注册一次，成功则回到 ACTIVE。
+                ScreenshotWatchController.refresh(context)
+                state.value = ScreenshotWatchController.state(context)
+            }
             ScreenshotWatchController.State.ACTIVE -> {
                 ScreenshotWatchSettings.setEnabled(context, false)
                 ScreenshotWatchController.stop(context)
@@ -212,6 +221,14 @@ private fun ScreenshotCaptureRows(
             title = tr("自动识别新截图"),
             subtitle = screenshotWatchSubtitle(state),
             trailing = tr("授权全部照片"),
+            onClick = onAction,
+        )
+
+        ScreenshotWatchController.State.REGISTRATION_FAILED -> SettingsActionRow(
+            icon = Icons.Filled.PhotoCamera,
+            title = tr("自动识别新截图"),
+            subtitle = screenshotWatchSubtitle(state),
+            trailing = tr("重试"),
             onClick = onAction,
         )
 

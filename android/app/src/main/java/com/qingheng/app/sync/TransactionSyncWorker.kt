@@ -51,9 +51,13 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
                 prefs, SyncResultCode.CONFIG, "未配置有效 HTTPS 地址或密钥", Result.failure()
             )
         }
-        val installation = prefs.getString("installation_id", null) ?: UUID.randomUUID().toString().also {
-            prefs.edit().putString("installation_id", it).commit()
-        }
+        val installation = readOrCreateInstallationId(prefs)
+            ?: return finish(
+                prefs,
+                SyncResultCode.RETRY,
+                "同步标识保存失败，将自动重试",
+                Result.retry(),
+            )
         val db = try {
             BookkeepingDatabase.openChecked(applicationContext)
         } catch (failure: DatabaseMigrationException) {
@@ -497,4 +501,19 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
             workManager.cancelUniqueWork(IMMEDIATE_WORK_NAME)
         }
     }
+}
+
+/**
+ * Persists a generated installation id before it is used. A failed commit used
+ * to be ignored; the next run then generated a different id and looked like a
+ * new device. Returning null forces a retry instead of proceeding with an id
+ * that was never saved.
+ */
+internal fun readOrCreateInstallationId(
+    prefs: SharedPreferences,
+    createId: () -> String = { UUID.randomUUID().toString() },
+): String? {
+    prefs.getString("installation_id", null)?.takeIf { it.isNotBlank() }?.let { return it }
+    val created = createId()
+    return if (prefs.edit().putString("installation_id", created).commit()) created else null
 }

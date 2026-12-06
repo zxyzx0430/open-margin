@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.capture.screenshot.ScreenshotWatchController
+import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -76,8 +77,10 @@ class KeepAliveService : Service() {
             true
         } catch (failure: RuntimeException) {
             // FGS start can be refused by the system (background restrictions or
-            // a missing type/permission). Stop cleanly instead of crashing.
+            // a missing type/permission). Stop cleanly instead of crashing, and
+            // leave a status the settings page can show.
             Log.e(TAG, "startForeground failed: ${failure.javaClass.simpleName}")
+            recordStartFailure(this, failure)
             false
         }
         if (!started) {
@@ -85,6 +88,8 @@ class KeepAliveService : Service() {
             return START_NOT_STICKY
         }
         isRunning = true
+        // A successful start clears a stale "last start failed" warning.
+        CaptureHealth.onKeepAliveStarted(this)
         registerScreenReceiver()
         startUptimeTicker()
 
@@ -160,7 +165,25 @@ class KeepAliveService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, KeepAliveService::class.java)
-            ContextCompat.startForegroundService(context, intent)
+            val failure = startForegroundServiceSafely {
+                ContextCompat.startForegroundService(context, intent)
+            }
+            if (failure != null) recordStartFailure(context.applicationContext, failure)
+        }
+
+        /**
+         * The service could not even be requested (background-start restriction,
+         * missing permission). Record it where the settings page can read it and
+         * in the diagnostics log instead of only writing logcat.
+         */
+        internal fun recordStartFailure(context: Context, failure: Throwable) {
+            CaptureHealth.onKeepAliveStartFailed(context, failure)
+            ServiceHealthLog.record(
+                context = context,
+                channel = ServiceHealthLog.CHANNEL_APP,
+                event = ServiceHealthLog.EVENT_ERROR,
+                summary = "常驻通知启动失败：${failure.javaClass.simpleName}",
+            )
         }
 
         fun stop(context: Context) {
@@ -192,3 +215,16 @@ class KeepAliveService : Service() {
         }
     }
 }
+
+/**
+ * Runs a foreground-service start request and returns the refusal instead of
+ * throwing. `SecurityException` extends `RuntimeException`, so both expected
+ * refusal types are covered.
+ */
+internal inline fun startForegroundServiceSafely(start: () -> Unit): RuntimeException? =
+    try {
+        start()
+        null
+    } catch (failure: RuntimeException) {
+        failure
+    }

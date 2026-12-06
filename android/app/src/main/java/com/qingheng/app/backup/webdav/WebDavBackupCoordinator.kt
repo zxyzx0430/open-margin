@@ -11,9 +11,11 @@ import com.qingheng.app.backup.FullBackupManager
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 
 class WebDavBackupCoordinator(
     private val context: Context,
@@ -63,6 +65,8 @@ class WebDavBackupCoordinator(
             backupNow()
             true
         }.getOrElse { err ->
+            // 协程取消不是备份失败：不能把进程收尾记成一次「自动备份失败」。
+            if (err is CancellationException) throw err
             prefs.recordBackupOutcome(
                 timeMs = 0L,
                 status = err.message ?: "自动备份失败",
@@ -88,21 +92,32 @@ class WebDavBackupCoordinator(
     suspend fun restoreFromBytes(
         zipBytes: ByteArray,
         options: BackupRestoreOptions,
-    ): BackupRestoreResult {
-        if (options.overwriteExistingConfigs) {
-            saveLocalSafetySnapshot()
+    ): BackupRestoreResult =
+        restoreWithSafetySnapshot(
+            overwriteExistingConfigs = options.overwriteExistingConfigs,
+            saveSafetySnapshot = ::saveLocalSafetySnapshot,
+        ) {
+            ByteArrayInputStream(zipBytes).use { backupManager.restoreFromZip(it, options) }
         }
-        return ByteArrayInputStream(zipBytes).use { backupManager.restoreFromZip(it, options) }
-    }
 
+    /**
+     * 覆盖设置前的本地兜底快照是恢复流程的安全保证：快照失败必须中止恢复，
+     * 不能继续覆盖设置。旧实现把异常吞在 runCatching 里，用户以为有回滚，
+     * 实际没有。
+     */
     private suspend fun saveLocalSafetySnapshot() {
+        val dir = File(context.noBackupFilesDir, SAFETY_DIR)
+        saveSafetySnapshotOrThrow(
+            directory = dir,
+            nowMs = System.currentTimeMillis(),
+            export = { stream -> backupManager.exportToZip(stream, includeEvidence = false) },
+        )
+        // 只保留最近几份；清理失败不影响已经写好的兜底文件。
         runCatching {
-            val dir = File(context.noBackupFilesDir, "safety_backups").apply { mkdirs() }
-            val safetyFile = File(dir, "pre-restore-${System.currentTimeMillis()}.zip")
-            safetyFile.outputStream().use { stream ->
-                backupManager.exportToZip(stream, includeEvidence = false)
-            }
-            dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(3)?.forEach { it.delete() }
+            dir.listFiles()
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(SAFETY_BACKUPS_KEPT)
+                ?.forEach { it.delete() }
         }
     }
 
@@ -127,5 +142,47 @@ class WebDavBackupCoordinator(
 
     companion object {
         const val MAX_REMOTE_BACKUPS = 10
+    }
+}
+
+internal const val SAFETY_SNAPSHOT_FAILED_MESSAGE =
+    "本地兜底备份失败，已取消覆盖，原有设置未改动"
+
+private const val SAFETY_DIR = "safety_backups"
+private const val SAFETY_BACKUPS_KEPT = 3
+
+/**
+ * The ordering contract for an overwrite restore: the safety snapshot runs first
+ * and a failure propagates before [restore] is invoked. Extracted so the
+ * "abort before destructive work" rule is testable without an Android context.
+ */
+internal suspend fun <T> restoreWithSafetySnapshot(
+    overwriteExistingConfigs: Boolean,
+    saveSafetySnapshot: suspend () -> Unit,
+    restore: suspend () -> T,
+): T {
+    if (overwriteExistingConfigs) saveSafetySnapshot()
+    return restore()
+}
+
+/**
+ * Writes one safety snapshot or throws [WebDavException]. A partial file is
+ * removed; a failed snapshot must never look like a usable rollback.
+ */
+internal suspend fun saveSafetySnapshotOrThrow(
+    directory: File,
+    nowMs: Long,
+    export: suspend (OutputStream) -> Unit,
+) {
+    if (!directory.isDirectory && !directory.mkdirs()) {
+        throw WebDavException(null, SAFETY_SNAPSHOT_FAILED_MESSAGE)
+    }
+    val safetyFile = File(directory, "pre-restore-$nowMs.zip")
+    try {
+        safetyFile.outputStream().use { stream -> export(stream) }
+    } catch (failure: Exception) {
+        runCatching { safetyFile.delete() }
+        if (failure is CancellationException) throw failure
+        throw WebDavException(null, SAFETY_SNAPSHOT_FAILED_MESSAGE, failure)
     }
 }

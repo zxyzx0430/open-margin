@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.qingheng.app.MainActivity
 import com.qingheng.app.R
+import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.notification.CaptureReviewOpenContract
@@ -43,12 +44,28 @@ object ScreenshotReviewNotifier {
     }
 
     /** Actionable warning for a rejected candidate-index write. */
-    fun notifyCandidateStorageFull(context: Context, intakeKind: CandidateStorageIntakeKind) {
+    fun notifyCandidateStorageFull(
+        context: Context,
+        intakeKind: CandidateStorageIntakeKind,
+    ): ScreenshotReviewNotifyOutcome {
         if (!CandidateStorageWarningQueue.markPending(context, intakeKind)) {
             Log.e(TAG, "Could not persist candidate-storage warning state")
+            ServiceHealthLog.record(
+                context = context,
+                channel = ServiceHealthLog.CHANNEL_SCREENSHOT,
+                event = ServiceHealthLog.EVENT_ERROR,
+                summary = "待确认存储已满，但告警状态未能保存",
+            )
         }
         val notifications = NotificationManagerCompat.from(context)
-        if (!notifications.areNotificationsEnabled()) return
+        if (!notifications.areNotificationsEnabled()) {
+            recordNotifyOutcome(
+                context,
+                ScreenshotReviewNotifyOutcome.NOTIFICATIONS_DISABLED,
+                "待确认存储已满，但通知权限已关闭",
+            )
+            return ScreenshotReviewNotifyOutcome.NOTIFICATIONS_DISABLED
+        }
         ensureChannel(context)
         val openPending = PendingIntent.getActivity(
             context,
@@ -70,11 +87,30 @@ object ScreenshotReviewNotifier {
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build()
-        runCatching { notifications.notify(STORAGE_FULL_NOTIFICATION_ID, notification) }
+        val post = runCatching { notifications.notify(STORAGE_FULL_NOTIFICATION_ID, notification) }
+        post.exceptionOrNull()?.let { Log.e(TAG, "storage-full notification failed", it) }
+        val outcome = screenshotReviewNotifyOutcome(
+            candidatesEmpty = false,
+            notificationsEnabled = true,
+            postSucceeded = post.isSuccess,
+        )
+        recordNotifyOutcome(context, outcome, "待确认存储已满通知未发出")
+        return outcome
     }
 
-    fun notifyPending(context: Context, candidates: List<CaptureCandidate>) {
-        if (candidates.isEmpty() || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+    fun notifyPending(
+        context: Context,
+        candidates: List<CaptureCandidate>,
+    ): ScreenshotReviewNotifyOutcome {
+        if (candidates.isEmpty()) return ScreenshotReviewNotifyOutcome.NOTHING_TO_POST
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            recordNotifyOutcome(
+                context,
+                ScreenshotReviewNotifyOutcome.NOTIFICATIONS_DISABLED,
+                "有交易待确认，但通知权限已关闭",
+            )
+            return ScreenshotReviewNotifyOutcome.NOTIFICATIONS_DISABLED
+        }
         ensureChannel(context)
         val candidate = candidates.first()
         val availableActions = ScreenshotReviewNotificationPolicy.availableActions(candidate)
@@ -127,7 +163,46 @@ object ScreenshotReviewNotifier {
             }
         }
         // Only an explicit tap opens review; image failures have no shortcut to book or ignore.
-        runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build()) }
+        val post = runCatching {
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build())
+        }
+        post.exceptionOrNull()?.let { Log.e(TAG, "pending-review notification failed", it) }
+        val outcome = screenshotReviewNotifyOutcome(
+            candidatesEmpty = false,
+            notificationsEnabled = true,
+            postSucceeded = post.isSuccess,
+        )
+        recordNotifyOutcome(context, outcome, "待确认通知未发出")
+        return outcome
+    }
+
+    /**
+     * A notification that never reached the shade must leave a queryable status:
+     * the diagnostics screen and export both read [ServiceHealthLog]. Missing
+     * notification permission is the user's setting, so it is a rate-limited
+     * skip; an actual post failure is an error.
+     */
+    private fun recordNotifyOutcome(
+        context: Context,
+        outcome: ScreenshotReviewNotifyOutcome,
+        summary: String,
+    ) {
+        when (outcome) {
+            ScreenshotReviewNotifyOutcome.NOTIFICATIONS_DISABLED -> ServiceHealthLog.record(
+                context = context,
+                channel = ServiceHealthLog.CHANNEL_SCREENSHOT,
+                event = ServiceHealthLog.EVENT_SKIPPED,
+                summary = summary,
+            )
+            ScreenshotReviewNotifyOutcome.POST_FAILED -> ServiceHealthLog.record(
+                context = context,
+                channel = ServiceHealthLog.CHANNEL_SCREENSHOT,
+                event = ServiceHealthLog.EVENT_ERROR,
+                summary = summary,
+            )
+            ScreenshotReviewNotifyOutcome.NOTHING_TO_POST,
+            ScreenshotReviewNotifyOutcome.POSTED -> Unit
+        }
     }
 
     private fun actionIntent(context: Context, candidate: CaptureCandidate, action: String): PendingIntent =
@@ -220,4 +295,23 @@ object ScreenshotReviewNotifier {
     }
 
     private const val TAG = "ScreenshotReview"
+}
+
+/** What happened to a review notification; callers and tests must not read a skip as success. */
+internal enum class ScreenshotReviewNotifyOutcome {
+    NOTHING_TO_POST,
+    POSTED,
+    NOTIFICATIONS_DISABLED,
+    POST_FAILED,
+}
+
+internal fun screenshotReviewNotifyOutcome(
+    candidatesEmpty: Boolean,
+    notificationsEnabled: Boolean,
+    postSucceeded: Boolean,
+): ScreenshotReviewNotifyOutcome = when {
+    candidatesEmpty -> ScreenshotReviewNotifyOutcome.NOTHING_TO_POST
+    !notificationsEnabled -> ScreenshotReviewNotifyOutcome.NOTIFICATIONS_DISABLED
+    postSucceeded -> ScreenshotReviewNotifyOutcome.POSTED
+    else -> ScreenshotReviewNotifyOutcome.POST_FAILED
 }

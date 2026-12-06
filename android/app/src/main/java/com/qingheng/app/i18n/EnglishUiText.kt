@@ -2443,6 +2443,25 @@ internal object EnglishUiText {
         "设置 → 帮助与反馈 → 反馈问题，写下遇到的情况，可选附上最近 7 天的截图，点「发送给开发者」。发送前可以关掉「包含原始文本」，关掉后通知、短信、页面文字和语音转写都不会写进日志，金额与商户仍保留；截图也可以逐张移除，一张不留就只发文字和日志。不想上传：用诊断页的本地分享，自己把日志发邮件或提 GitHub Issue。" to
             "In Settings → Help & feedback → send feedback, describe what happened, optionally attach screenshots from the last 7 days, and tap Send to developer. Before sending you can turn off Include original text, which keeps notification content, SMS, on-screen text and voice transcripts out of the log while amounts and merchant names are still kept; screenshots can also be removed one by one, and with none left only text and the log are sent. To avoid uploading, use Local share on the diagnostics page to send the log by email or a GitHub Issue yourself.",
 
+        // C5: failures that used to be silent must be visible in the UI.
+        "上次自动备份失败：%s · %s" to "Last automatic backup failed: %s · %s",
+        "上次自动备份失败：%s" to "Last automatic backup failed: %s",
+        "本地兜底备份失败，已取消覆盖，原有设置未改动" to
+            "Could not create the local safety backup. Overwriting was cancelled and your settings are unchanged.",
+        "恢复失败" to "Restore failed",
+        "上次启动常驻通知失败（%s）" to "Last attempt to start the persistent notification failed (%s)",
+        "系统限制了后台启动通知，可重试或检查通知权限。" to
+            "The system blocked the background start. Retry, or check notification permission.",
+        "重试启动" to "Retry start",
+        "监听注册失败，打开应用时会补扫" to
+            "Watcher could not start; screenshots are scanned when the app opens",
+        "注册失败" to "Watcher failed",
+        "重试识别" to "Retry watcher",
+        "分类规则读取失败，请重新设置" to
+            "Category rules could not be read. Set them up again.",
+        "同步标识保存失败，将自动重试" to
+            "Could not save this device's sync ID; retrying later",
+
     )
 
     private val diagnosticDetailTranslationKeys: Map<String, String> = mapOf(

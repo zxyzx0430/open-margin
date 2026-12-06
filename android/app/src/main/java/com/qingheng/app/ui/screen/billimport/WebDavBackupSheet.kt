@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -106,7 +107,42 @@ fun WebDavBackupSheet(
                 }
             }
 
-            if (state.lastBackupMs > 0L) {
+            // 失败卡片不依赖 lastBackupMs：自动备份第一次就失败时，上次成功时间
+            // 仍是 0，旧界面因此什么都不显示。
+            if (state.lastBackupFailed) {
+                val failureMs = state.lastBackupFailureMs.takeIf { it > 0L }
+                val timeStr = failureMs
+                    ?.let { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(it)) }
+                val failureText = if (timeStr != null) {
+                    tr("上次自动备份失败：%s · %s").format(timeStr, state.lastBackupStatus)
+                } else {
+                    tr("上次自动备份失败：%s").format(state.lastBackupStatus)
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = failureText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            } else if (state.lastBackupMs > 0L) {
                 val timeStr = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(state.lastBackupMs))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -377,6 +413,15 @@ fun WebDavBackupSheet(
                     )
                     for (warning in preview.warnings) {
                         Text(tr(warning), style = MaterialTheme.typography.bodySmall, color = QingTextSecondary)
+                    }
+                    // 覆盖恢复失败（例如本地兜底快照写不出来）时弹窗仍然开着，
+                    // 错误必须显示在弹窗里，否则会被挡在下面的 sheet 里看不见。
+                    state.error?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             },

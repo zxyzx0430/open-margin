@@ -23,7 +23,7 @@ class ScreenshotWatchStatusTest {
     }
 
     @Test
-    fun `folded entry labels the four available states`() {
+    fun `folded entry labels the available states`() {
         assertEquals("已开启", screenshotWatchStatus(ScreenshotWatchController.State.ACTIVE).first)
         assertEquals(StatusTone.POSITIVE, screenshotWatchStatus(ScreenshotWatchController.State.ACTIVE).second)
         assertEquals("未开启", screenshotWatchStatus(ScreenshotWatchController.State.OFF).first)
@@ -31,12 +31,16 @@ class ScreenshotWatchStatusTest {
         assertEquals(StatusTone.WARNING, screenshotWatchStatus(ScreenshotWatchController.State.PERMISSION_PARTIAL).second)
         assertEquals("未授权", screenshotWatchStatus(ScreenshotWatchController.State.PERMISSION_MISSING).first)
         assertEquals(StatusTone.NEUTRAL, screenshotWatchStatus(ScreenshotWatchController.State.PERMISSION_MISSING).second)
+        // 注册失败绝不能读成「已开启」：这正是 C5 修掉的假 ACTIVE。
+        assertEquals("注册失败", screenshotWatchStatus(ScreenshotWatchController.State.REGISTRATION_FAILED).first)
+        assertEquals(StatusTone.WARNING, screenshotWatchStatus(ScreenshotWatchController.State.REGISTRATION_FAILED).second)
     }
 
     @Test
     fun `guide row offers the same action wording as the settings page`() {
         assertEquals("打开系统设置", screenshotWatchActionLabel(ScreenshotWatchController.State.PERMISSION_MISSING))
         assertEquals("授权全部照片", screenshotWatchActionLabel(ScreenshotWatchController.State.PERMISSION_PARTIAL))
+        assertEquals("重试", screenshotWatchActionLabel(ScreenshotWatchController.State.REGISTRATION_FAILED))
         // Switch states show the state itself; the guide falls back to it too.
         assertNull(screenshotWatchActionLabel(ScreenshotWatchController.State.OFF))
         assertNull(screenshotWatchActionLabel(ScreenshotWatchController.State.ACTIVE))
@@ -49,6 +53,7 @@ class ScreenshotWatchStatusTest {
         assertEquals("关闭识别", screenshotWatchGuideActionLabel(ScreenshotWatchController.State.ACTIVE))
         assertEquals("打开系统设置", screenshotWatchGuideActionLabel(ScreenshotWatchController.State.PERMISSION_MISSING))
         assertEquals("授权全部照片", screenshotWatchGuideActionLabel(ScreenshotWatchController.State.PERMISSION_PARTIAL))
+        assertEquals("重试识别", screenshotWatchGuideActionLabel(ScreenshotWatchController.State.REGISTRATION_FAILED))
         assertNull(screenshotWatchGuideActionLabel(ScreenshotWatchController.State.UNSUPPORTED))
     }
 

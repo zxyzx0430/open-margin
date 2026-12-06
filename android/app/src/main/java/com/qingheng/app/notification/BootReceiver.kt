@@ -28,14 +28,10 @@ class BootReceiver : BroadcastReceiver() {
                         BootEntryPoint::class.java,
                     ).settingsPreferences()
                     if (!settings.keepAliveEnabledBlocking()) return@runCatching
-                    try {
-                        KeepAliveService.start(context)
-                    } catch (_: IllegalStateException) {
-                        // ForegroundServiceStartNotAllowedException or
-                        // MissingForegroundServiceTypeException.
-                    } catch (_: SecurityException) {
-                        // The system refused the foreground-service start.
-                    }
+                    // The start helper records a system refusal in CaptureHealth
+                    // and the diagnostics log; swallowing it here hid the fact
+                    // that the persistent notification never started.
+                    KeepAliveService.start(context)
                 }
             } finally {
                 pending.finish()

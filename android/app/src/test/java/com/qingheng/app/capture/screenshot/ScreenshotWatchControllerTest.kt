@@ -40,4 +40,28 @@ class ScreenshotWatchControllerTest {
         assertEquals(102L, watermarkAfterMediaRow(102L, 100L, true))
         assertEquals(101L, resolveBaselineId(101L, 103L))
     }
+
+    @Test fun registrationFailureIsNeverReportedAsActive() {
+        // 有权限、开关也开着，但 ContentObserver 注册失败：状态不能继续骗人。
+        assertEquals(
+            ScreenshotWatchController.State.REGISTRATION_FAILED,
+            resolveWatchState(ScreenshotWatchPermissionPolicy.State.ACTIVE, registrationFailed = true),
+        )
+        assertEquals(
+            ScreenshotWatchController.State.ACTIVE,
+            resolveWatchState(ScreenshotWatchPermissionPolicy.State.ACTIVE, registrationFailed = false),
+        )
+        // 权限状态优先级更高：没权限时仍显示没权限。
+        assertEquals(
+            ScreenshotWatchController.State.PERMISSION_MISSING,
+            resolveWatchState(
+                ScreenshotWatchPermissionPolicy.State.PERMISSION_MISSING,
+                registrationFailed = true,
+            ),
+        )
+        assertEquals(
+            ScreenshotWatchController.State.OFF,
+            resolveWatchState(ScreenshotWatchPermissionPolicy.State.OFF, registrationFailed = true),
+        )
+    }
 }

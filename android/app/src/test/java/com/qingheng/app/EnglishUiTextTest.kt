@@ -215,27 +215,32 @@ class EnglishUiTextTest {
 
     @Test
     fun screenshotWatchStatesTranslate() {
-        // 五种监听状态各一句，且必须互不相同：读起来一样说明状态又糊成一句了。
+        // 六种监听状态各一句，且必须互不相同：读起来一样说明状态又糊成一句了。
         val subtitles = listOf(
             "此安装包不含相册监听，用分享或选图",
             "默认关闭，开启后只处理新截图",
             "相册权限已关闭，监听没有运行",
             "只授权了部分照片，监听无法运行",
+            "监听注册失败，打开应用时会补扫",
             "正在监听新增截图，会自动识别",
         )
-        assertEquals("screenshot-watch states must read differently", 5, subtitles.toSet().size)
+        assertEquals("screenshot-watch states must read differently", 6, subtitles.toSet().size)
 
         val expected = mapOf(
             "此安装包不含相册监听，用分享或选图" to "No album watcher here; share or pick a photo",
             "默认关闭，开启后只处理新截图" to "Off by default; only new screenshots are processed",
             "相册权限已关闭，监听没有运行" to "No photo access; watching is off",
             "只授权了部分照片，监听无法运行" to "Partial photo access; watching is off",
+            "监听注册失败，打开应用时会补扫" to
+                "Watcher could not start; screenshots are scanned when the app opens",
             "正在监听新增截图，会自动识别" to "Watching new screenshots automatically",
             "不可用" to "Unavailable",
             "打开系统设置" to "Open system settings",
             "授权全部照片" to "Allow all photos",
             "开启识别" to "Turn on",
             "关闭识别" to "Turn off",
+            "注册失败" to "Watcher failed",
+            "重试识别" to "Retry watcher",
             "自动识别新截图" to "Recognise new screenshots",
             "从相册选截图" to "Pick a screenshot",
             "识别微信 / 支付宝交易截图" to "Recognise WeChat / Alipay transaction screenshots",
@@ -890,6 +895,30 @@ class EnglishUiTextTest {
         // repeat a limit the client cannot know (1.49.2: 4m nginx, "8 MB" text).
         val overLimit = EnglishUiText.translate("反馈包超过上传上限，已中止发送，可以移除几张后重试")
         assertFalse(overLimit.contains("MB"))
+    }
+
+    @Test
+    fun silentFailureRecoveryLabelsTranslate() {
+        val expected = mapOf(
+            "上次自动备份失败：%s · %s" to "Last automatic backup failed: %s · %s",
+            "上次自动备份失败：%s" to "Last automatic backup failed: %s",
+            "本地兜底备份失败，已取消覆盖，原有设置未改动" to
+                "Could not create the local safety backup. Overwriting was cancelled and your settings are unchanged.",
+            "恢复失败" to "Restore failed",
+            "上次启动常驻通知失败（%s）" to
+                "Last attempt to start the persistent notification failed (%s)",
+            "系统限制了后台启动通知，可重试或检查通知权限。" to
+                "The system blocked the background start. Retry, or check notification permission.",
+            "重试启动" to "Retry start",
+            "分类规则读取失败，请重新设置" to
+                "Category rules could not be read. Set them up again.",
+            "同步标识保存失败，将自动重试" to
+                "Could not save this device's sync ID; retrying later",
+        )
+        expected.forEach { (source, translated) ->
+            assertTrue("Missing C5 translation: $source", EnglishUiText.hasTranslation(source))
+            assertEquals(translated, EnglishUiText.translate(source))
+        }
     }
 
     @Test

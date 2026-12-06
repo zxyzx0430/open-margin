@@ -50,6 +50,11 @@ class SettingsViewModel @Inject constructor(
         prefs.observeMerchantRules()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
+    /** 存储里的规则 JSON 解析失败时不再假装「还没有规则」。 */
+    val merchantRulesCorrupt: StateFlow<Boolean> =
+        prefs.observeMerchantRulesCorrupt()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     val learningDisabled: StateFlow<Set<String>> = prefs.observeLearningDisabled()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
