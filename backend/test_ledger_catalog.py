@@ -796,6 +796,39 @@ class CatalogCrudTests(unittest.TestCase):
             ).fetchone()[0]
             self.assertEqual(count, 1)
 
+    def test_writable_category_key_resolves_only_existing_definitions(self):
+        """Write paths accept keys, labels and custom names but never invent one."""
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.create_category(db, "饮品")
+            ledger_catalog.create_category(db, "咖啡", parent_id="饮品")
+            ledger_catalog.rename_category(db, "咖啡", "咖啡饮品")
+
+            # Custom categories resolve by stable key or current display name;
+            # children and parents are both ordinary writable categories.
+            self.assertEqual(ledger_catalog.writable_category_key(db, "咖啡"), "咖啡")
+            self.assertEqual(
+                ledger_catalog.writable_category_key(db, "咖啡饮品"), "咖啡")
+            self.assertEqual(ledger_catalog.writable_category_key(db, "饮品"), "饮品")
+            # Built-ins resolve by key or seeded label to the stable key.
+            self.assertEqual(ledger_catalog.writable_category_key(db, "FOOD"), "FOOD")
+            self.assertEqual(ledger_catalog.writable_category_key(db, "餐饮"), "FOOD")
+
+            with self.assertRaisesRegex(
+                    ledger_catalog.CatalogError, "unknown category"):
+                ledger_catalog.writable_category_key(db, "NOT_A_CATEGORY")
+
+            # Hiding only removes a category from the default picker list; an
+            # edit that round-trips an existing row's category still resolves.
+            ledger_catalog.hide_category(db, "咖啡")
+            self.assertEqual(
+                ledger_catalog.writable_category_key(db, "咖啡饮品"), "咖啡")
+
+            # A deleted (tombstoned) definition is no longer writable.
+            ledger_catalog.delete_category(db, "咖啡", "OTHER")
+            with self.assertRaisesRegex(
+                    ledger_catalog.CatalogError, "unknown category"):
+                ledger_catalog.writable_category_key(db, "咖啡饮品")
 
     def test_delete_to_transfer_rejects_refund_linked_transactions(self):
         """Category deletion must not bypass the refund/transfer guard.

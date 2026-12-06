@@ -94,7 +94,7 @@ class MCPBatchTest(unittest.TestCase):
         self.assertEqual(items[0], {"index": 0, "ok": True, "written": False})
         self.assertFalse(items[1]["ok"])
         self.assertIn("amount_cents", items[1]["error"])
-        self.assertEqual(items[2]["error"], "Invalid currency, direction, or category")
+        self.assertEqual(items[2]["error"], "unknown category: NOT_A_CATEGORY")
 
     def test_create_replayed_three_times_keeps_one_copy(self):
         request = ("batch-create-replay", [self.item(merchant="Replay Cafe")])

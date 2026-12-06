@@ -551,7 +551,8 @@ def add_record(request_id:str,timestamp_ms:int,amount_cents:int,direction:str="E
         # A later edit is legitimate; never turn a replay into a spurious conflict.
         same=bool(row) and (row["timestamp_ms"]==entry.timestamp_ms
                 and row["amount_cents"]==entry.amount_cents and row["currency"]==entry.currency
-                and row["direction"]==entry.direction and row["category"]==entry.category
+                and row["direction"]==entry.direction
+                and row["category"]==result.get("category",entry.category)
                 and row["merchant"]==entry.merchant)
         reply = {**result,"request_id":request_id.lower(),"idempotent_replay":True}
         if include_read_details.get():

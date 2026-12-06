@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from typing import Literal
 
-from wallos_ledger import require_wallos_token, CATEGORIES, ACTUAL_LEDGER_ROW as VALID
+from wallos_ledger import require_wallos_token, require_writable_category, CATEGORIES, ACTUAL_LEDGER_ROW as VALID
 from wallos_api import get_all, WallosError
 from config import LOCAL_TIMEZONE
 
@@ -384,8 +384,9 @@ def prepare_edit(db, tx_id:int, t:Edit) -> dict:
     """
     changes=t.model_dump(exclude_unset=True,exclude={"event_id"})
     if not changes:raise HTTPException(422,"No edits supplied")
-    if "category" in changes and changes["category"] not in CATEGORIES:raise HTTPException(422,"Unknown category")
     if any(v is None for v in changes.values()):raise HTTPException(422,"Null values not permitted")
+    if "category" in changes:
+        changes["category"]=require_writable_category(db,changes["category"])
     row=db.execute("SELECT * FROM transactions WHERE id=?",(tx_id,)).fetchone()
     if t.event_id is not None and (not row or row["event_id"] != t.event_id):
         raise HTTPException(409,"Transaction changed. Refresh the ledger.")

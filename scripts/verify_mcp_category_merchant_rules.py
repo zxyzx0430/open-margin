@@ -237,8 +237,7 @@ def main() -> int:
         "generated_at": datetime.now(wallos_ledger.LOCAL).isoformat(timespec="seconds"),
         "note": ("Synthetic temporary SQLite; real ASGI app, OAuth middleware and FastMCP. "
                  "Amounts are integer cents. The custom-category transaction is a synthetic "
-                 "historical row representing data synced from a device, because the manual "
-                 "write endpoints accept built-in categories only."),
+                 "historical row representing data synced from a device."),
         "tool_policy": {"read": sorted(mcp_access.READ_TOOLS),
                         "write": sorted(mcp_access.WRITE_TOOLS)},
         "operations": operations,

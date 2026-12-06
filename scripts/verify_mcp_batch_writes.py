@@ -193,7 +193,7 @@ def main() -> int:
             == scenarios["create_invalid"]["counts_after"],
             "create_invalid_reports_the_bad_columns": any(
                 "amount_cents" in item.get("error", "") for item in create_invalid_tool["items"])
-            and any("Invalid currency" in item.get("error", "")
+            and any("unknown category" in item.get("error", "")
                     for item in create_invalid_tool["items"]),
             "create_replay_one_copy": (
                 create_replay["attempts"][0]["counts_after"]["transactions"]

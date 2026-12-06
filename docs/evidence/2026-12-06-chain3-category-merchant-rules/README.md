@@ -75,7 +75,7 @@ OK
 
 ## 未做 / 风险
 
-- `add_record` / `create_transactions` / `edit_record` 仍只接受内置分类（`NewEntry` / `prepare_edit` 的既有校验），因此 MCP 新建的自定义分类目前不能用于 MCP 手动记账；自定义分类照旧通过设备同步写入。是否放开属于记账写入链的产品决定，本链未改。
+- `add_record` / `create_transactions` / `edit_record` 当时仍只接受内置分类（`NewEntry` / `prepare_edit` 的既有校验），MCP 新建的自定义分类不能立即用于 MCP 手动记账；该缺口已由 `docs/evidence/2026-12-06-mcp-custom-category-writes/` 记录的补口关闭——写入口现在接受 `categories` 表中已有的自定义分类，未删除且名字存在即可用。
 - 商户规则的 category 仍只接受内置分类（沿用 `rule_add` 校验），不能指向新建的自定义分类。
 - 后端分类目录没有向 Android 下发「分类定义」的新同步协议；改名只在后端显示名与 `get_bookkeeping_context` 生效，设备本地目录的同步不在本链范围。
 - 未在真实生产库、真实 ChatGPT/Claude 客户端上执行；版本号 `versionCode` / `versionName` 未改。

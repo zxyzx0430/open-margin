@@ -1,0 +1,1063 @@
+{
+  "generated_at": "2026-12-06T14:39:41+08:00",
+  "note": "Synthetic temporary SQLite; real ASGI app, device auth, OAuth middleware and FastMCP. Amounts are integer cents. The App side is a real /api/v2/sync/push from a synthetic device, which is how a phone-created custom category reaches the server catalog.",
+  "operations": [
+    {
+      "step": "create_category 饮品",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_category",
+            "arguments": {
+              "name": "饮品"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"created\": true,\n  \"category\": {\n    \"id\": \"饮品\",\n    \"name\": \"饮品\",\n    \"parent_id\": null,\n    \"builtin\": false,\n    \"hidden\": false\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "created": true,
+        "category": {
+          "id": "饮品",
+          "name": "饮品",
+          "parent_id": null,
+          "builtin": false,
+          "hidden": false
+        }
+      }
+    },
+    {
+      "step": "create_category 咖啡 parent_id=饮品",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_category",
+            "arguments": {
+              "name": "咖啡",
+              "parent_id": "饮品"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"created\": true,\n  \"category\": {\n    \"id\": \"咖啡\",\n    \"name\": \"咖啡\",\n    \"parent_id\": \"饮品\",\n    \"builtin\": false,\n    \"hidden\": false\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "created": true,
+        "category": {
+          "id": "咖啡",
+          "name": "咖啡",
+          "parent_id": "饮品",
+          "builtin": false,
+          "hidden": false
+        }
+      }
+    },
+    {
+      "step": "rename_category 咖啡 -> 咖啡饮品",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "rename_category",
+            "arguments": {
+              "category": "咖啡",
+              "new_name": "咖啡饮品"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"renamed\": true,\n  \"unchanged\": false,\n  \"category\": {\n    \"id\": \"咖啡\",\n    \"name\": \"咖啡饮品\",\n    \"parent_id\": \"饮品\",\n    \"builtin\": false,\n    \"hidden\": false\n  }\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "renamed": true,
+        "unchanged": false,
+        "category": {
+          "id": "咖啡",
+          "name": "咖啡饮品",
+          "parent_id": "饮品",
+          "builtin": false,
+          "hidden": false
+        }
+      }
+    },
+    {
+      "step": "sync push (App path) category=夜宵",
+      "request": {
+        "method": "POST",
+        "path": "/api/v2/sync/push",
+        "headers": {
+          "X-Device-Token": "<device token>"
+        },
+        "body": {
+          "operations": [
+            {
+              "mutation_id": "evidence-app-custom-category-001",
+              "event_id": "android:evidence-device:9001",
+              "base_revision": 0,
+              "action": "upsert",
+              "record": {
+                "timestamp_ms": 1791756000000,
+                "amount_cents": 2200,
+                "currency": "CNY",
+                "direction": "EXPENSE",
+                "source": "WECHAT",
+                "category": "夜宵",
+                "merchant": "Synthetic Night Market"
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "results": [
+            {
+              "mutation_id": "evidence-app-custom-category-001",
+              "status": "applied",
+              "revision": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "step": "add_record category=夜宵 (created by the App push)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "add_record",
+            "arguments": {
+              "request_id": "55555555-5555-4555-8555-555555555555",
+              "timestamp_ms": 1791756001000,
+              "amount_cents": 2300,
+              "category": "夜宵",
+              "merchant": "MCP Night Market"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"created\": true,\n  \"id\": 2,\n  \"category\": \"夜宵\",\n  \"request_id\": \"55555555-5555-4555-8555-555555555555\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "created": true,
+        "id": 2,
+        "category": "夜宵",
+        "request_id": "55555555-5555-4555-8555-555555555555"
+      }
+    },
+    {
+      "step": "add_record category=咖啡饮品 (renamed display name)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "add_record",
+            "arguments": {
+              "request_id": "66666666-6666-4666-8666-666666666666",
+              "timestamp_ms": 1791756002000,
+              "amount_cents": 1800,
+              "category": "咖啡饮品",
+              "merchant": "MCP Coffee"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"created\": true,\n  \"id\": 3,\n  \"category\": \"咖啡\",\n  \"request_id\": \"66666666-6666-4666-8666-666666666666\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "created": true,
+        "id": 3,
+        "category": "咖啡",
+        "request_id": "66666666-6666-4666-8666-666666666666"
+      }
+    },
+    {
+      "step": "add_record category=饮品 (parent)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "add_record",
+            "arguments": {
+              "request_id": "77777777-7777-4777-8777-777777777777",
+              "timestamp_ms": 1791756003000,
+              "amount_cents": 500,
+              "category": "饮品",
+              "merchant": "MCP Parent"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"created\": true,\n  \"id\": 4,\n  \"category\": \"饮品\",\n  \"request_id\": \"77777777-7777-4777-8777-777777777777\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "created": true,
+        "id": 4,
+        "category": "饮品",
+        "request_id": "77777777-7777-4777-8777-777777777777"
+      }
+    },
+    {
+      "step": "edit_record transaction -> 咖啡饮品",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "edit_record",
+            "arguments": {
+              "tx_id": 4,
+              "category": "咖啡饮品"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"changed_fields\": [\n    \"category\"\n  ]\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "changed_fields": [
+          "category"
+        ]
+      }
+    },
+    {
+      "step": "create_transactions [咖啡, 饮品]",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_transactions",
+            "arguments": {
+              "request_id": "custom-category-evidence-batch",
+              "items": [
+                {
+                  "timestamp_ms": 1791756004000,
+                  "amount_cents": 900,
+                  "category": "咖啡",
+                  "merchant": "Batch Coffee"
+                },
+                {
+                  "timestamp_ms": 1791756005000,
+                  "amount_cents": 700,
+                  "category": "饮品",
+                  "merchant": "Batch Parent"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"applied\": true,\n  \"written\": 2,\n  \"request_id\": \"custom-category-evidence-batch\",\n  \"tool\": \"create_transactions\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 5,\n      \"created\": true\n    },\n    {\n      \"index\": 1,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 6,\n      \"created\": true\n    }\n  ],\n  \"idempotent_replay\": false\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "applied": true,
+        "written": 2,
+        "request_id": "custom-category-evidence-batch",
+        "tool": "create_transactions",
+        "items": [
+          {
+            "index": 0,
+            "ok": true,
+            "written": true,
+            "id": 5,
+            "created": true
+          },
+          {
+            "index": 1,
+            "ok": true,
+            "written": true,
+            "id": 6,
+            "created": true
+          }
+        ],
+        "idempotent_replay": false
+      }
+    },
+    {
+      "step": "update_transactions -> 咖啡饮品",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "update_transactions",
+            "arguments": {
+              "request_id": "custom-category-evidence-update",
+              "items": [
+                {
+                  "id": 6,
+                  "category": "咖啡饮品"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": true,\n  \"applied\": true,\n  \"written\": 1,\n  \"request_id\": \"custom-category-evidence-update\",\n  \"tool\": \"update_transactions\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": true,\n      \"id\": 6,\n      \"changed_fields\": [\n        \"category\"\n      ]\n    }\n  ],\n  \"idempotent_replay\": false\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": true,
+        "applied": true,
+        "written": 1,
+        "request_id": "custom-category-evidence-update",
+        "tool": "update_transactions",
+        "items": [
+          {
+            "index": 0,
+            "ok": true,
+            "written": true,
+            "id": 6,
+            "changed_fields": [
+              "category"
+            ]
+          }
+        ],
+        "idempotent_replay": false
+      }
+    },
+    {
+      "step": "add_record category=NO_SUCH_CATEGORY (rejected)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "add_record",
+            "arguments": {
+              "request_id": "88888888-8888-4888-8888-888888888888",
+              "timestamp_ms": 1791756006000,
+              "amount_cents": 100,
+              "category": "NO_SUCH_CATEGORY"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"error\": \"unknown category: NO_SUCH_CATEGORY\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "error": "unknown category: NO_SUCH_CATEGORY"
+      }
+    },
+    {
+      "step": "create_transactions [咖啡, NO_SUCH_CATEGORY] (rejected)",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:write token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "create_transactions",
+            "arguments": {
+              "request_id": "custom-category-evidence-bad-batch",
+              "items": [
+                {
+                  "timestamp_ms": 1791756007000,
+                  "amount_cents": 100,
+                  "category": "咖啡",
+                  "merchant": "Should Not Exist"
+                },
+                {
+                  "timestamp_ms": 1791756008000,
+                  "amount_cents": 100,
+                  "category": "NO_SUCH_CATEGORY"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"ok\": false,\n  \"applied\": false,\n  \"written\": 0,\n  \"request_id\": \"custom-category-evidence-bad-batch\",\n  \"tool\": \"create_transactions\",\n  \"error\": \"Batch validation failed; no records were written\",\n  \"items\": [\n    {\n      \"index\": 0,\n      \"ok\": true,\n      \"written\": false\n    },\n    {\n      \"index\": 1,\n      \"ok\": false,\n      \"written\": false,\n      \"error\": \"unknown category: NO_SUCH_CATEGORY\"\n    }\n  ]\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "ok": false,
+        "applied": false,
+        "written": 0,
+        "request_id": "custom-category-evidence-bad-batch",
+        "tool": "create_transactions",
+        "error": "Batch validation failed; no records were written",
+        "items": [
+          {
+            "index": 0,
+            "ok": true,
+            "written": false
+          },
+          {
+            "index": 1,
+            "ok": false,
+            "written": false,
+            "error": "unknown category: NO_SUCH_CATEGORY"
+          }
+        ]
+      }
+    },
+    {
+      "step": "list_transactions category=咖啡",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/",
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "category": "咖啡"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 6,\n      \"event_id\": \"wallos:manual:dd1f18fd-4451-5105-9955-d80bc6b4a83d\",\n      \"timestamp_ms\": 1791756005000,\n      \"amount_cents\": 700,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"咖啡\",\n      \"merchant\": \"Batch Parent\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"unverified\",\n      \"created_at\": \"2026-12-06 06:39:41\",\n      \"tag_revision\": 0\n    },\n    {\n      \"id\": 5,\n      \"event_id\": \"wallos:manual:39cc8bf3-bf53-50fe-a72d-58d43a5d0b30\",\n      \"timestamp_ms\": 1791756004000,\n      \"amount_cents\": 900,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"咖啡\",\n      \"merchant\": \"Batch Coffee\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"unverified\",\n      \"created_at\": \"2026-12-06 06:39:41\",\n      \"tag_revision\": 0\n    },\n    {\n      \"id\": 4,\n      \"event_id\": \"wallos:manual:77777777-7777-4777-8777-777777777777\",\n      \"timestamp_ms\": 1791756003000,\n      \"amount_cents\": 500,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"咖啡\",\n      \"merchant\": \"MCP Parent\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"unverified\",\n      \"created_at\": \"2026-12-06 06:39:40\",\n      \"tag_revision\": 0\n    },\n    {\n      \"id\": 3,\n      \"event_id\": \"wallos:manual:66666666-6666-4666-8666-666666666666\",\n      \"timestamp_ms\": 1791756002000,\n      \"amount_cents\": 1800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"咖啡\",\n      \"merchant\": \"MCP Coffee\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"unverified\",\n      \"created_at\": \"2026-12-06 06:39:40\",\n      \"tag_revision\": 0\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      },
+      "tool": {
+        "items": [
+          {
+            "id": 6,
+            "event_id": "wallos:manual:dd1f18fd-4451-5105-9955-d80bc6b4a83d",
+            "timestamp_ms": 1791756005000,
+            "amount_cents": 700,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "咖啡",
+            "merchant": "Batch Parent",
+            "event_time_needs_confirmation": false,
+            "review_status": "unverified",
+            "created_at": "2026-12-06 06:39:41",
+            "tag_revision": 0
+          },
+          {
+            "id": 5,
+            "event_id": "wallos:manual:39cc8bf3-bf53-50fe-a72d-58d43a5d0b30",
+            "timestamp_ms": 1791756004000,
+            "amount_cents": 900,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "咖啡",
+            "merchant": "Batch Coffee",
+            "event_time_needs_confirmation": false,
+            "review_status": "unverified",
+            "created_at": "2026-12-06 06:39:41",
+            "tag_revision": 0
+          },
+          {
+            "id": 4,
+            "event_id": "wallos:manual:77777777-7777-4777-8777-777777777777",
+            "timestamp_ms": 1791756003000,
+            "amount_cents": 500,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "咖啡",
+            "merchant": "MCP Parent",
+            "event_time_needs_confirmation": false,
+            "review_status": "unverified",
+            "created_at": "2026-12-06 06:39:40",
+            "tag_revision": 0
+          },
+          {
+            "id": 3,
+            "event_id": "wallos:manual:66666666-6666-4666-8666-666666666666",
+            "timestamp_ms": 1791756002000,
+            "amount_cents": 1800,
+            "currency": "CNY",
+            "direction": "EXPENSE",
+            "source": "MANUAL",
+            "category": "咖啡",
+            "merchant": "MCP Coffee",
+            "event_time_needs_confirmation": false,
+            "review_status": "unverified",
+            "created_at": "2026-12-06 06:39:40",
+            "tag_revision": 0
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null
+      }
+    }
+  ],
+  "snapshots": {
+    "categories_before_app_push": [
+      {
+        "id": "BONUS",
+        "name": "奖金",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "EDUCATION",
+        "name": "学习",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "ENTERTAINMENT",
+        "name": "娱乐",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "FOOD",
+        "name": "餐饮",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "GIFT",
+        "name": "红包",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "HEALTH",
+        "name": "医疗",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "HOUSING",
+        "name": "住房",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "INSURANCE",
+        "name": "保险",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "INVESTMENT",
+        "name": "理财",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "OTHER",
+        "name": "其他",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "SALARY",
+        "name": "工资",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "SHOPPING",
+        "name": "购物",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "SUBSCRIPTION",
+        "name": "会员订阅",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "TRANSFER",
+        "name": "转账",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "TRANSPORT",
+        "name": "交通",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "UTILITIES",
+        "name": "水电通信",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "咖啡",
+        "name": "咖啡饮品",
+        "parent_id": "饮品",
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "饮品",
+        "name": "饮品",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      }
+    ],
+    "categories_after_app_push": [
+      {
+        "id": "BONUS",
+        "name": "奖金",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "EDUCATION",
+        "name": "学习",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "ENTERTAINMENT",
+        "name": "娱乐",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "FOOD",
+        "name": "餐饮",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "GIFT",
+        "name": "红包",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "HEALTH",
+        "name": "医疗",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "HOUSING",
+        "name": "住房",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "INSURANCE",
+        "name": "保险",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "INVESTMENT",
+        "name": "理财",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "OTHER",
+        "name": "其他",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "SALARY",
+        "name": "工资",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "SHOPPING",
+        "name": "购物",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "SUBSCRIPTION",
+        "name": "会员订阅",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "TRANSFER",
+        "name": "转账",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "TRANSPORT",
+        "name": "交通",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "UTILITIES",
+        "name": "水电通信",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "咖啡",
+        "name": "咖啡饮品",
+        "parent_id": "饮品",
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "夜宵",
+        "name": "夜宵",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      },
+      {
+        "id": "饮品",
+        "name": "饮品",
+        "parent_id": null,
+        "is_hidden": 0,
+        "deleted_at_ms": null
+      }
+    ],
+    "transactions": [
+      {
+        "id": 1,
+        "event_id": "android:evidence-device:9001",
+        "category": "夜宵",
+        "merchant": "Synthetic Night Market"
+      },
+      {
+        "id": 2,
+        "event_id": "wallos:manual:55555555-5555-4555-8555-555555555555",
+        "category": "夜宵",
+        "merchant": "MCP Night Market"
+      },
+      {
+        "id": 3,
+        "event_id": "wallos:manual:66666666-6666-4666-8666-666666666666",
+        "category": "咖啡",
+        "merchant": "MCP Coffee"
+      },
+      {
+        "id": 4,
+        "event_id": "wallos:manual:77777777-7777-4777-8777-777777777777",
+        "category": "咖啡",
+        "merchant": "MCP Parent"
+      },
+      {
+        "id": 5,
+        "event_id": "wallos:manual:39cc8bf3-bf53-50fe-a72d-58d43a5d0b30",
+        "category": "咖啡",
+        "merchant": "Batch Coffee"
+      },
+      {
+        "id": 6,
+        "event_id": "wallos:manual:dd1f18fd-4451-5105-9955-d80bc6b4a83d",
+        "category": "咖啡",
+        "merchant": "Batch Parent"
+      }
+    ],
+    "audited_tools": [
+      "add_record",
+      "create_category",
+      "create_transactions",
+      "edit_record",
+      "list_transactions",
+      "rename_category",
+      "update_transactions"
+    ]
+  },
+  "checks": {
+    "app_push_applied": true,
+    "app_push_category_was_new": true,
+    "app_push_creates_category": true,
+    "app_category_is_custom_top_level": true,
+    "mcp_add_accepts_app_created_category": true,
+    "same_category_on_both_sides": true,
+    "mcp_add_accepts_display_name": true,
+    "mcp_add_accepts_parent": true,
+    "mcp_edit_accepts_custom_name": true,
+    "mcp_batch_create_accepts_custom_categories": true,
+    "mcp_batch_update_accepts_custom_name": true,
+    "unknown_category_rejected": true,
+    "unknown_batch_item_rejected": true,
+    "unknown_batch_writes_nothing": true,
+    "list_transactions_reads_custom_category": true,
+    "existing_tools_audited": true
+  }
+}
