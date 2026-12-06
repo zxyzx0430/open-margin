@@ -30,7 +30,7 @@ import com.qingheng.app.data.local.entity.TransactionTagEntity
         TagEntity::class,
         TransactionTagEntity::class,
     ],
-    version = 17,
+    version = 18,
     exportSchema = false  // 不导出 schema 文件；正式上线建议开
 )
 abstract class BookkeepingDatabase : RoomDatabase() {
@@ -78,6 +78,7 @@ abstract class BookkeepingDatabase : RoomDatabase() {
                     MIGRATION_14_15,
                     MIGRATION_15_16,
                     MIGRATION_16_17,
+                    MIGRATION_17_18,
                 )
                 .build()
 
@@ -100,6 +101,38 @@ abstract class BookkeepingDatabase : RoomDatabase() {
             } catch (failure: Exception) {
                 runCatching { database.close() }
                 throw DatabaseOpenGuard.readable(failure)
+            }
+        }
+
+        /**
+         * v18: immutable tag catalog identity plus per-row sync metadata.
+         *
+         * Additive only and `transactions` is untouched. `key` is backfilled
+         * from `name` because the old model used the name as identity; the
+         * unique index is safe for the same reason the pre-existing NOCASE
+         * name index is. Statements stay as data so the JVM migration test can
+         * run the exact same SQL against a real SQLite file.
+         */
+        val MIGRATION_17_18_STATEMENTS = listOf(
+            "ALTER TABLE `tags` ADD COLUMN `key` TEXT NOT NULL DEFAULT ''",
+            "UPDATE `tags` SET `key` = `name` WHERE `key` = ''",
+            "ALTER TABLE `tags` ADD COLUMN `serverRevision` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `tags` ADD COLUMN `pendingSync` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `tags` ADD COLUMN `createdBy` TEXT NOT NULL DEFAULT 'local'",
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_tags_key` ON `tags` (`key`)",
+        )
+
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Explicit transaction: a failure must leave the v17 database
+                // byte-identical, exactly like the 16->17 migration.
+                db.beginTransaction()
+                try {
+                    MIGRATION_17_18_STATEMENTS.forEach { db.execSQL(it) }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
             }
         }
 

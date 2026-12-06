@@ -86,8 +86,11 @@ internal object LedgerEval {
         fun create(value: String) = store.addCustomCategory(value, "tag", 0xFF56928AL)
         val ok = when (input.getString("scenario")) {
             "create" -> create(name).isSuccess && store.find(name)?.isBuiltIn == false
-            "rename" -> create(name).isSuccess && store.updateCustomCategory(name, target!!, "tag", 0xFF56928AL).isSuccess &&
-                store.find(name) == null && store.find(target) != null
+            "rename" -> create(name).isSuccess &&
+                store.updateCustomCategory(name, target!!, "tag", 0xFF56928AL).isSuccess &&
+                // Identity is the immutable key: the old key still resolves and
+                // the display name moves; the new name resolves to the same id.
+                store.find(name)?.name == target && store.find(target)?.id == name
             "duplicate_name" -> create(name).isSuccess && create(name).isSuccess
             "blank_name" -> create(name).isSuccess
             "delete_one" -> create(name).isSuccess && store.deleteCategory(name).isSuccess && store.find(name) == null

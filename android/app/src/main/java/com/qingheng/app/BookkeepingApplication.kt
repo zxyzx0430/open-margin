@@ -22,6 +22,7 @@ import com.qingheng.app.notification.SubscriptionReminderWorker
 import com.qingheng.app.notification.capture.CaptureCandidateStore
 import com.qingheng.app.notification.capture.ScreenshotEvidenceRetentionWorker
 import com.qingheng.app.notification.CategoryLearning
+import com.qingheng.app.sync.CatalogReconciler
 import com.qingheng.app.sync.SyncCredentialStore
 import com.qingheng.app.sync.SyncResultCode
 import com.qingheng.app.sync.TransactionSyncWorker
@@ -78,6 +79,17 @@ class BookkeepingApplication : Application() {
             // upgrade must leave a readable message (and the original file)
             // instead of surfacing later as an unrelated empty-looking state.
             verifyDatabaseOpens()
+            // Catalog identity migration (plan §7.3): adopt transaction-only
+            // category strings and normalize the proven built-in labels once.
+            // Failure writes no version marker, so the next start retries; it
+            // never blocks launch or sync.
+            runCatching {
+                CatalogReconciler.run(
+                    context = applicationContext,
+                    store = CategoryCatalog.get(applicationContext),
+                    dao = database.transactionDao(),
+                )
+            }.onFailure { Log.w(TAG, "分类目录迁移失败，下次启动重试", it) }
             MerchantRules.replace(settings.merchantRulesBlocking())
             val (counts, disabled) = settings.categoryLearningBlocking()
             CategoryLearning.replace(counts, disabled)

@@ -52,6 +52,31 @@ class TagRepositoryTest {
         override suspend fun findByName(name: String): TagEntity? =
             tags.values.firstOrNull { it.name.equals(name, ignoreCase = true) }
 
+        override suspend fun findByKey(key: String): TagEntity? =
+            tags.values.firstOrNull { it.key == key }
+
+        override suspend fun applyCatalogRow(
+            id: Long,
+            key: String,
+            name: String,
+            colorArgb: Long?,
+            deletedAtMs: Long?,
+            serverRevision: Long,
+            createdBy: String,
+            nowMs: Long,
+        ) {
+            tags[id] = tags.getValue(id).copy(
+                key = key,
+                name = name,
+                colorArgb = colorArgb,
+                deletedAtMs = deletedAtMs,
+                serverRevision = serverRevision,
+                pendingSync = false,
+                createdBy = createdBy,
+                updatedAtMs = nowMs,
+            )
+        }
+
         override suspend fun insert(tag: TagEntity): Long {
             val id = if (tag.id > 0L && tags[tag.id] == null) tag.id else nextId++
             nextId = maxOf(nextId, id + 1)
@@ -263,5 +288,85 @@ class TagRepositoryTest {
         assertEquals(null, dao.tags.getValue(existing.id).deletedAtMs)
         assertEquals(setOf(7L to existing.id), dao.links)
         assertEquals(listOf(7L), dao.dirtyTransactions.distinct())
+    }
+
+    @Test
+    fun catalogSnapshotAdoptsByKeyAndIsRevisionGuarded() = runBlocking {
+        val dao = FakeTagDao()
+        val repo = repository(dao)
+
+        val first = repo.applyCatalog(
+            listOf(TagCatalogRow(key = "coffee", name = "咖啡", colorArgb = 1L, revision = 1)),
+        )
+        assertEquals(1, first.adopted)
+        val tag = dao.tags.values.single()
+        assertEquals("coffee", tag.key)
+        assertEquals("咖啡", tag.name)
+        assertEquals(1L, tag.serverRevision)
+
+        val replay = repo.applyCatalog(
+            listOf(TagCatalogRow(key = "coffee", name = "咖啡", revision = 1)),
+        )
+        assertEquals(1, replay.ignored)
+
+        val renamed = repo.applyCatalog(
+            listOf(TagCatalogRow(key = "coffee", name = "咖啡豆", revision = 2)),
+        )
+        assertEquals(1, renamed.updated)
+        val updated = dao.tags.getValue(tag.id)
+        assertEquals("coffee", updated.key)
+        assertEquals("咖啡豆", updated.name)
+        assertEquals(2L, updated.serverRevision)
+    }
+
+    @Test
+    fun catalogTombstoneUnlinksRowsWithoutDirtyingTheLedger() = runBlocking {
+        val dao = FakeTagDao()
+        val tag = dao.addTag("咖啡")
+        dao.tags[tag.id] = tag.copy(key = "coffee")
+        dao.link(transactionId = 7L, tagId = tag.id)
+        val repo = repository(dao)
+
+        val result = repo.applyCatalog(
+            listOf(
+                TagCatalogRow(
+                    key = "coffee",
+                    name = "咖啡",
+                    deletedAtMs = 1_234L,
+                    revision = 2,
+                ),
+            ),
+        )
+
+        assertEquals(1, result.tombstones)
+        assertTrue(dao.tags.getValue(tag.id).deletedAtMs != null)
+        assertTrue(dao.links.isEmpty())
+        assertTrue(
+            "the server already unlinked this row; it is not a local edit",
+            dao.dirtyTransactions.isEmpty(),
+        )
+    }
+
+    @Test
+    fun keyedTagRefsReuseTheImmutableKeyAcrossANameChange() = runBlocking {
+        val dao = FakeTagDao()
+        val tag = dao.addTag("咖啡")
+        val repo = repository(dao)
+
+        val names = repo.replaceRefsFromSync(
+            transactionId = 7L,
+            refs = listOf(
+                TagRef(key = "咖啡", name = "咖啡豆"),
+                TagRef(key = "", name = "工作"),
+            ),
+        )
+
+        assertEquals(listOf("工作", "咖啡"), names.sorted())
+        assertTrue(dao.links.contains(7L to tag.id))
+        assertEquals("the key finds the same row; the catalog owns renames", "咖啡", dao.tags.getValue(tag.id).name)
+        val implicit = dao.tags.values.first { it.name == "工作" }
+        assertEquals("工作", implicit.key)
+        assertEquals("transaction", implicit.createdBy)
+        assertTrue(dao.dirtyTransactions.isEmpty())
     }
 }

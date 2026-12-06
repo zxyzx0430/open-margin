@@ -70,6 +70,33 @@ object TagNames {
 }
 
 /**
+ * One `tag_refs` entry from a transaction payload. [key] is the immutable
+ * catalog identity; [name] is the current display name. An old server omits
+ * the whole array, which means "fall back to `tags` names".
+ */
+data class TagRef(
+    val key: String,
+    val name: String,
+)
+
+/** One tag row from `GET /api/v2/sync/catalog`; already JSON-decoded. */
+data class TagCatalogRow(
+    val key: String,
+    val name: String,
+    val colorArgb: Long? = null,
+    val deletedAtMs: Long? = null,
+    val revision: Long = 0L,
+    val createdBy: String? = null,
+)
+
+data class TagCatalogApplyResult(
+    val adopted: Int = 0,
+    val updated: Int = 0,
+    val ignored: Int = 0,
+    val tombstones: Int = 0,
+)
+
+/**
  * Runs a tag mutation atomically. Production uses Room's transaction; tests
  * inject a direct runner so the attach/detach/delete rules are unit-testable
  * without an Android database.
@@ -116,6 +143,10 @@ class TagRepository internal constructor(
 
     suspend fun tagsFor(transactionId: Long): List<String> =
         tagDao.tagsFor(transactionId).map { it.name }
+
+    /** Full entities for the push payload: the wire also carries immutable keys. */
+    suspend fun tagEntitiesFor(transactionId: Long): List<TagEntity> =
+        tagDao.tagsFor(transactionId)
 
     suspend fun activeTags(): List<TagEntity> = tagDao.active()
 
@@ -207,6 +238,170 @@ class TagRepository internal constructor(
         transactionRunner.run {
             replaceLinks(transactionId, names, markDirty = false, nowMs = nowMs)
         }
+    }
+
+    /**
+     * Applies the keyed tag set (`tag_refs`) from a newer server.
+     *
+     * Keys are preferred over names so a rename on another device keeps the
+     * same local row. A server key this device has never seen is inserted as
+     * an implicit tag (`createdBy = "transaction"`) with no revision; the
+     * catalog snapshot fills it in later. Tombstoned rows are never revived
+     * from a stale transaction record.
+     *
+     * Returns the canonical names now linked, so callers can compare payloads.
+     */
+    suspend fun replaceRefsFromSync(
+        transactionId: Long,
+        refs: List<TagRef>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<String> = transactionRunner.run {
+        val resolved = mutableListOf<TagEntity>()
+        val seenNames = mutableSetOf<String>()
+        val seenKeys = mutableSetOf<String>()
+        for (ref in refs) {
+            if (resolved.size >= TagNames.MAX_TAGS_PER_TRANSACTION) break
+            val name = runCatching { TagNames.normalizeName(ref.name) }.getOrNull() ?: continue
+            val key = ref.key.trim().ifEmpty { name }
+            if (!seenNames.add(name.lowercase())) continue
+            if (!seenKeys.add(key)) continue
+            val byKey = tagDao.findByKey(key)
+            val tag = byKey ?: tagDao.findByName(name)
+            if (tag != null) {
+                if (tag.deletedAtMs != null) continue
+                resolved += tag
+            } else {
+                val id = tagDao.insert(
+                    TagEntity(
+                        name = name,
+                        key = key,
+                        createdAtMs = nowMs,
+                        updatedAtMs = nowMs,
+                        createdBy = "transaction",
+                    ),
+                )
+                resolved += TagEntity(
+                    id = id,
+                    name = name,
+                    key = key,
+                    createdAtMs = nowMs,
+                    updatedAtMs = nowMs,
+                    createdBy = "transaction",
+                )
+            }
+        }
+        val before = tagDao.tagIdsFor(transactionId).toSet()
+        val wanted = resolved.map { it.id }.toSet()
+        if (before != wanted) {
+            for (tagId in before - wanted) tagDao.unlink(transactionId, tagId)
+            for (tagId in wanted - before) {
+                tagDao.link(TransactionTagEntity(transactionId = transactionId, tagId = tagId))
+            }
+        }
+        resolved.map { it.name }
+    }
+
+    /**
+     * Applies the tag half of a catalog snapshot, keyed by the immutable
+     * `key`. Revision is the merge guard: a row is only applied when the
+     * server revision is newer than the one last stored, so re-applying the
+     * same snapshot is a no-op and an old snapshot cannot roll a rename back.
+     *
+     * A tombstone removes the local links without marking any ledger row
+     * dirty: the server already unlinked them, and the next transaction pull
+     * carries the same empty tag set.
+     */
+    suspend fun applyCatalog(
+        rows: List<TagCatalogRow>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): TagCatalogApplyResult = transactionRunner.run {
+        var adopted = 0
+        var updated = 0
+        var ignored = 0
+        var tombstones = 0
+        for (row in rows) {
+            val key = row.key.trim()
+            if (key.isEmpty()) {
+                ignored++
+                continue
+            }
+            val local = tagDao.findByKey(key)
+            if (local == null) {
+                if (row.deletedAtMs != null) {
+                    ignored++
+                    continue
+                }
+                val name = runCatching { TagNames.normalizeName(row.name) }.getOrNull()
+                if (name == null) {
+                    ignored++
+                    continue
+                }
+                // A same-named row with a different key is the legacy
+                // name-identity case; phase 3's alias map resolves it. Do not
+                // merge two identities behind the user's back.
+                if (tagDao.findByName(name) != null) {
+                    ignored++
+                    continue
+                }
+                tagDao.insert(
+                    TagEntity(
+                        name = name,
+                        key = key,
+                        colorArgb = row.colorArgb,
+                        createdAtMs = nowMs,
+                        updatedAtMs = nowMs,
+                        serverRevision = row.revision,
+                        pendingSync = false,
+                        createdBy = row.createdBy?.takeIf { it.isNotBlank() } ?: "unknown",
+                    ),
+                )
+                adopted++
+                continue
+            }
+            if (row.revision <= local.serverRevision) {
+                ignored++
+                continue
+            }
+            if (row.deletedAtMs != null) {
+                tagDao.applyCatalogRow(
+                    id = local.id,
+                    key = key,
+                    name = local.name,
+                    colorArgb = local.colorArgb,
+                    deletedAtMs = row.deletedAtMs,
+                    serverRevision = row.revision,
+                    createdBy = row.createdBy?.takeIf { it.isNotBlank() } ?: local.createdBy,
+                    nowMs = nowMs,
+                )
+                tagDao.unlinkAllForTag(local.id)
+                tombstones++
+                continue
+            }
+            val candidate = runCatching { TagNames.normalizeName(row.name) }.getOrNull()
+            val conflict = candidate?.let { tagDao.findByName(it) }
+            val name = if (candidate == null || (conflict != null && conflict.id != local.id)) {
+                local.name
+            } else {
+                candidate
+            }
+            tagDao.applyCatalogRow(
+                id = local.id,
+                key = key,
+                name = name,
+                colorArgb = row.colorArgb ?: local.colorArgb,
+                deletedAtMs = null,
+                serverRevision = row.revision,
+                createdBy = row.createdBy?.takeIf { it.isNotBlank() } ?: local.createdBy,
+                nowMs = nowMs,
+            )
+            updated++
+        }
+        TagCatalogApplyResult(
+            adopted = adopted,
+            updated = updated,
+            ignored = ignored,
+            tombstones = tombstones,
+        )
     }
 
     /**

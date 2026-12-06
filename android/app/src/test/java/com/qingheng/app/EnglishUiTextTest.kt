@@ -83,6 +83,46 @@ class EnglishUiTextTest {
     }
 
     @Test
+    fun catalogSyncAndTombstoneLabelsTranslate() {
+        val expected = mapOf(
+            "分类目录" to "Category catalog",
+            "%d 个修改待同步" to "%d changes pending sync",
+            "%d 个分类修改等待同步" to "%d category changes waiting to sync",
+            "分类目录同步失败，将自动重试" to "Category catalog sync failed; retrying automatically",
+            "部分分类修改未应用：服务器版本优先" to
+                "Some category changes were not applied; the server version wins",
+            "当前服务器不支持分类目录同步" to "This server does not support category catalog sync",
+            "提交删除" to "Submit deletion",
+            "隐藏分类" to "Hide category",
+            "等待同步删除" to "Waiting to sync deletion",
+            "修改待同步" to "Changes pending sync",
+            "待删除" to "Pending deletion",
+            "服务器分类 · 目录确认前不可编辑" to
+                "Server category · read-only until the catalog confirms it",
+            "删除会随下一次同步生效；在服务器确认前，账单仍显示原分类。" to
+                "The deletion takes effect on the next sync. Until the server confirms it, transactions keep the old category.",
+            "隐藏后，已有 %d 笔账单仍保留在「%s」，统计和预算不变；分类只会从选择器和分类管理中消失。" to
+                "After hiding, %d existing transactions stay in “%s”; statistics and budgets are unchanged. The category only disappears from pickers and category management.",
+            "分类目录同步异常，将自动重试" to "Category catalog sync error; retrying automatically",
+            "分类目录拉取失败：网络异常，将自动重试" to
+                "Category catalog pull failed: network error; retrying automatically",
+            "服务器账本身份已变化，分类目录未应用" to
+                "The server ledger identity changed; the category catalog was not applied",
+            "分类目录保存失败，将重试" to "Could not save the category catalog; retrying",
+            "分类目录推送失败：网络异常，将自动重试" to
+                "Category catalog push failed: network error; retrying automatically",
+            "分类同步请求与服务器记录冲突，请重试" to
+                "The category sync request conflicts with the server; try again",
+            "当前服务器不支持分类目录同步；分类修改仅保存在本机" to
+                "This server does not support category catalog sync; category changes stay on this device",
+        )
+        expected.forEach { (source, translated) ->
+            assertTrue("Missing catalog sync translation: $source", EnglishUiText.hasTranslation(source))
+            assertEquals(translated, EnglishUiText.translate(source))
+        }
+    }
+
+    @Test
     fun webDavPasswordFailureLabelsTranslate() {
         val expected = mapOf(
             "应用密码加密失败，配置未保存，请重试" to

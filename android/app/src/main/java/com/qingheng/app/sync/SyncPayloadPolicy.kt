@@ -1,5 +1,6 @@
 package com.qingheng.app.sync
 
+import com.qingheng.app.data.tag.TagRef
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -63,4 +64,44 @@ object SyncPayloadPolicy {
     /** Tag identity is the name, compared case-insensitively like the server. */
     fun sameTags(left: List<String>, right: List<String>): Boolean =
         left.map { it.lowercase() }.toSet() == right.map { it.lowercase() }.toSet()
+
+    /**
+     * `tag_refs` is optional in both directions. `null` means "old server/old
+     * client": callers fall back to the name array. An empty list is explicit
+     * and clears the set.
+     */
+    fun parseTagRefs(record: JSONObject?): List<TagRef>? {
+        if (record == null || !record.has("tag_refs") || record.isNull("tag_refs")) return null
+        val array = record.optJSONArray("tag_refs") ?: return emptyList()
+        val refs = mutableListOf<TagRef>()
+        val seenNames = mutableSetOf<String>()
+        for (index in 0 until array.length()) {
+            val obj = array.optJSONObject(index) ?: continue
+            val name = obj.optString("name").trim()
+            if (name.isEmpty() || !seenNames.add(name.lowercase())) continue
+            refs += TagRef(key = obj.optString("key").trim().ifEmpty { name }, name = name)
+        }
+        return refs
+    }
+
+    fun tagRefsJson(refs: List<TagRef>): JSONArray = JSONArray().apply {
+        refs.forEach { ref ->
+            put(JSONObject().put("key", ref.key).put("name", ref.name))
+        }
+    }
+
+    /** Server display name for an unknown category; absent on an old server. */
+    fun parseCategoryName(record: JSONObject?): String? {
+        if (record == null || !record.has("category_name") || record.isNull("category_name")) {
+            return null
+        }
+        return record.optString("category_name").trim().ifEmpty { null }
+    }
+
+    /** Optional hint that the key is a server built-in; absent means "custom". */
+    fun parseCategoryBuiltin(record: JSONObject?): Boolean =
+        record != null && record.optBoolean("category_builtin", false)
+
+    fun sameTagRefs(localNames: List<String>, refs: List<TagRef>): Boolean =
+        sameTags(localNames, refs.map { it.name })
 }

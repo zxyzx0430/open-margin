@@ -334,6 +334,44 @@ interface TransactionDao {
         mutationId: String,
     ): Int
 
+    /** Distinct active category keys, for the startup catalog reconciler. */
+    @Query("""SELECT DISTINCT category FROM transactions
+              WHERE syncDeleted = 0 AND TRIM(category) <> ''
+              ORDER BY category""")
+    suspend fun distinctActiveCategories(): List<String>
+
+    /**
+     * Applies a server-confirmed tombstone remap. The server already moved
+     * these rows, so this is a local catch-up: it must NOT mark them dirty or
+     * the same change would echo back as a new mutation. Idempotent.
+     */
+    @Query("""UPDATE transactions
+              SET category = :targetCategory
+              WHERE syncDeleted = 0 AND category = :sourceCategory""")
+    suspend fun reassignCategorySilently(
+        sourceCategory: String,
+        targetCategory: String,
+    ): Int
+
+    /**
+     * Rewrites a category key and queues the affected rows for upload. Used by
+     * the startup reconciler (proven label normalization must reach the
+     * server) and by the old-server path (that server has no catalog, so the
+     * new key only travels in transaction payloads). Mutation ids stay NULL so
+     * the normal push assigns a fresh one per row.
+     */
+    @Query("""UPDATE transactions
+              SET category = :targetCategory,
+                  syncDirty = 1,
+                  syncModifiedMs = :nowMs,
+                  syncMutationId = NULL
+              WHERE syncDeleted = 0 AND category = :sourceCategory""")
+    suspend fun reassignCategoryAndMarkDirty(
+        sourceCategory: String,
+        targetCategory: String,
+        nowMs: Long,
+    ): Int
+
     @Query("""UPDATE transactions
               SET merchantIconKey = :iconKey,
                   merchantIconPath = :iconPath

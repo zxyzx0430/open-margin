@@ -69,8 +69,35 @@ interface TagDao {
     @Query("SELECT * FROM tags WHERE name = :name COLLATE NOCASE LIMIT 1")
     suspend fun findByName(name: String): TagEntity?
 
+    /** Catalog identity lookup; a rename never changes this key. */
+    @Query("SELECT * FROM tags WHERE `key` = :key LIMIT 1")
+    suspend fun findByKey(key: String): TagEntity?
+
     @Insert
     suspend fun insert(tag: TagEntity): Long
+
+    /**
+     * Applies one server catalog row. Used only by the catalog snapshot: it
+     * never marks any ledger row dirty because the server row is the new
+     * baseline, not a local edit.
+     */
+    @Query(
+        """UPDATE tags
+           SET `key` = :key, name = :name, colorArgb = :colorArgb,
+               deletedAtMs = :deletedAtMs, serverRevision = :serverRevision,
+               pendingSync = 0, createdBy = :createdBy, updatedAtMs = :nowMs
+           WHERE id = :id""",
+    )
+    suspend fun applyCatalogRow(
+        id: Long,
+        key: String,
+        name: String,
+        colorArgb: Long?,
+        deletedAtMs: Long?,
+        serverRevision: Long,
+        createdBy: String,
+        nowMs: Long,
+    )
 
     @Query("UPDATE tags SET deletedAtMs = NULL, updatedAtMs = :nowMs WHERE id = :id")
     suspend fun restore(id: Long, nowMs: Long)
