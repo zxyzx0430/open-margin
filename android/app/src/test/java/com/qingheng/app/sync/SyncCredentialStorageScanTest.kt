@@ -44,7 +44,7 @@ class SyncCredentialStorageScanTest {
 
     @Test
     fun syncPreferencesStayOutOfAndroidCloudBackupAndDeviceTransfer() {
-        val mainRoot = sourceRoot().parentFile.parentFile
+        val mainRoot = locateMainRoot()
         listOf("backup_rules.xml", "data_extraction_rules.xml").forEach { name ->
             val file = File(mainRoot, "res/xml/$name")
             assertTrue("missing backup rule file: $file", file.isFile)
@@ -56,6 +56,16 @@ class SyncCredentialStorageScanTest {
                 )
             }
         }
+    }
+
+    /** Walk up from the package directory instead of assuming a fixed package depth. */
+    private fun locateMainRoot(): File {
+        var dir: File? = sourceRoot().absoluteFile
+        while (dir != null) {
+            if (File(dir, "res/xml/backup_rules.xml").isFile) return dir
+            dir = dir.parentFile
+        }
+        throw AssertionError("Cannot locate src/main/res from ${sourceRoot().absoluteFile}")
     }
 
     private fun sourceRoot(): File {
