@@ -398,6 +398,50 @@ class SyncCatalogCompatibilityTests(unittest.TestCase):
         items = self.changes()["items"]
         return items[-1]["record"]
 
+    def test_category_parent_change_reaches_devices_that_already_synced(self):
+        """A parent-only edit must create a journal revision for every row.
+
+        Without this, a device that already consumed the current head would
+        never learn the new hierarchy: the transaction update changes no
+        business field and no tag, so the ordinary journal trigger stays
+        silent.
+        """
+        parent = "餐饮父类"
+        first = self.push(
+            "parent-seed-0001",
+            self.record(category="咖啡", category_parent_id=parent),
+        )
+        self.push(
+            "parent-seed-0002",
+            self.record(category="咖啡", category_parent_id=parent),
+            event_id="android:new-phone:2",
+        )
+        head = self.changes()["head_revision"]
+
+        applied = self.push(
+            "parent-move-0001",
+            self.record(category="咖啡", category_parent_id="饮品父类"),
+            revision=first["revision"],
+        )
+        self.assertEqual(applied["status"], "applied")
+
+        moved = self.changes(since=head)
+        self.assertEqual(
+            {"android:new-phone:1", "android:new-phone:2"},
+            {item["event_id"] for item in moved["items"]},
+        )
+        for item in moved["items"]:
+            self.assertEqual("饮品父类", item["record"]["category_parent_id"])
+
+        # Repeating the same parent must not mint another revision.
+        head_after_move = self.changes()["head_revision"]
+        self.push(
+            "parent-move-0002",
+            self.record(category="咖啡", category_parent_id="饮品父类"),
+            revision=applied["revision"],
+        )
+        self.assertEqual(head_after_move, self.changes()["head_revision"])
+
     def test_old_client_payload_reads_back_with_optional_fields(self):
         applied = self.push("legacy-record-0001")
         self.assertEqual(applied["status"], "applied")

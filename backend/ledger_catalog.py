@@ -251,6 +251,8 @@ def ensure_category(
                VALUES(?,?,?,?)""",
             (key, key, parent_key, 1 if key in CATEGORIES else 0),
         )
+        if parent_key is not None:
+            _bump_transactions_revision(db, key)
     elif row["is_builtin"] and parent_key is not None and supplied:
         raise CatalogError("built-in categories must stay at the top level")
 
@@ -259,7 +261,23 @@ def ensure_category(
             "UPDATE categories SET parent_id=?,updated_at_ms=? WHERE id=?",
             (parent_key, _now_ms(now_ms), key),
         )
+        _bump_transactions_revision(db, key)
     return key
+
+
+def _bump_transactions_revision(db: sqlite3.Connection, category_key: str) -> None:
+    """Make a category-level change visible to already-synced devices.
+
+    The sync journal only records transaction rows. A parent change touches
+    neither money fields nor tags, so without this bump the transaction
+    trigger would stay silent and a device that already consumed the current
+    head would never learn the new hierarchy. tag_revision is the existing
+    row-level metadata signal the journal trigger already watches.
+    """
+    db.execute(
+        "UPDATE transactions SET tag_revision=tag_revision+1 WHERE category=?",
+        (category_key,),
+    )
 
 
 def ensure_tag(
