@@ -15,8 +15,8 @@ class DatabaseOpenGuardTest {
 
         assertSame(original, wrapped.cause)
         assertEquals(DatabaseOpenGuard.READABLE_MESSAGE, wrapped.message)
-        assertTrue("the message must say the ledger is still there", wrapped.message.contains("原有账目仍保留"))
-        assertTrue("the message must discourage clearing app data", wrapped.message.contains("请勿清除应用数据"))
+        assertTrue("the message must say the ledger is still there", wrapped.message.orEmpty().contains("原有账目仍保留"))
+        assertTrue("the message must discourage clearing app data", wrapped.message.orEmpty().contains("请勿清除应用数据"))
         assertTrue(DatabaseOpenGuard.READABLE_MESSAGE.contains("请安装最新版本"))
     }
 
