@@ -8,8 +8,14 @@ from __future__ import annotations
 from contextvars import ContextVar
 
 include_read_details = ContextVar("mcp_include_read_details", default=True)
+# Set by the HTTP MCP middleware for the duration of one request. Local stdio
+# has no OAuth token, so it keeps the read-only defaults.
+current_scope = ContextVar("mcp_current_scope", default="finance:read")
+token_identity = ContextVar("mcp_token_identity", default="local-stdio")
 
 READ_TOOLS = frozenset({
+    "get_bookkeeping_context",
+    "list_transactions",
     "list_recent_transactions",
     "spending_summary",
     "get_subscription_list",
@@ -20,6 +26,8 @@ READ_TOOLS = frozenset({
     "get_monthly_budget",
 })
 WRITE_TOOLS = frozenset({
+    "create_transactions",
+    "update_transactions",
     "add_subscription",
     "edit_subscription",
     "edit_record",
@@ -35,6 +43,19 @@ TOOL_SCOPES = {
     **{name: "finance:read" for name in READ_TOOLS},
     **{name: "finance:write" for name in WRITE_TOOLS},
 }
+
+
+def granted_scopes(scope: str) -> frozenset[str]:
+    """Expand the scope string carried for one MCP request."""
+    if scope == "admin":
+        return frozenset({"finance:read", "finance:write"})
+    return frozenset(part for part in (scope or "").split() if part)
+
+
+def available_tool_names(scope: str) -> list[str]:
+    """Tools the caller's scope may invoke, sorted for a stable response."""
+    granted = granted_scopes(scope)
+    return sorted(name for name, required in TOOL_SCOPES.items() if required in granted)
 
 
 class InvalidMCPCall(ValueError):

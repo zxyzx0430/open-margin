@@ -40,14 +40,122 @@ def _error_detail(exc) -> str:
 
 
 @mcp.tool(annotations=READ_ONLY)
-def list_recent_transactions(limit:int=30) -> dict:
-    """Return up to 100 latest recorded payment events. Values are integer cents; unverified events are not bank-confirmed."""
+def list_transactions(date_from:str|None=None, date_to:str|None=None,
+                      category:str|None=None, merchant:str|None=None,
+                      direction:str|None=None, amount_min:int|None=None,
+                      amount_max:int|None=None, limit:int|None=None,
+                      cursor:str|None=None) -> dict:
+    """List recorded payment events, newest first, with optional filters.
+
+    All supplied filters combine with AND (intersection). Values are integer
+    cents. date_from/date_to are inclusive calendar dates (YYYY-MM-DD) in the
+    ledger timezone. category is an exact category name (case-insensitive);
+    merchant is a literal case-insensitive substring; direction is EXPENSE or
+    INCOME. limit is 1..500 (default 50). Pass the previous response's
+    next_cursor back as cursor to page without duplicates or gaps; has_more
+    says whether another page exists. No matches returns {"items": []}, not
+    an error. Invalid arguments return {"error": "<reason>"}.
+    """
     import app as core
+    from transaction_query import (QueryValidationError, execute_transaction_query,
+                                   parse_transaction_query)
+    try:
+        query=parse_transaction_query(date_from=date_from,date_to=date_to,
+            category=category,merchant=merchant,direction=direction,
+            amount_min=amount_min,amount_max=amount_max,limit=limit,cursor=cursor)
+    except QueryValidationError as exc:
+        return {"error":str(exc)}
+    with core.db_connection() as db:
+        return execute_transaction_query(db,query)
+
+@mcp.tool(annotations=READ_ONLY)
+def list_recent_transactions(limit:int=30) -> dict:
+    """Deprecated alias for list_transactions. Return up to 100 latest recorded
+    payment events. Values are integer cents; unverified events are not
+    bank-confirmed.
+    """
+    import app as core
+    from transaction_query import TransactionQuery, execute_transaction_query
     limit=max(1,min(100,limit))
     with core.db_connection() as db:
-        return {"items":[{**dict(r),
-                           "event_time_needs_confirmation":bool(r["event_time_needs_confirmation"])}
-                         for r in db.execute("SELECT * FROM transactions ORDER BY timestamp_ms DESC LIMIT ?",(limit,)).fetchall()]}
+        return {"items":execute_transaction_query(db,TransactionQuery(limit=limit))["items"]}
+
+def _category_catalog(db) -> list[dict]:
+    """Merge the optional category table with built-ins and observed custom names.
+
+    The category table belongs to the category-model migration. It may not
+    exist yet on an older database; built-ins and category strings already
+    present on transactions still describe everything the ledger can contain.
+    """
+    import sqlite3
+    from wallos_ledger import CATEGORIES
+    entries: dict[str, dict] = {}
+    try:
+        rows = db.execute("""SELECT id,name,parent_id,is_builtin,is_hidden,deleted_at_ms
+                             FROM categories WHERE deleted_at_ms IS NULL""").fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    for row in rows:
+        entries[row["id"]] = {
+            "id": row["id"], "name": row["name"], "parent_id": row["parent_id"],
+            "builtin": bool(row["is_builtin"]), "hidden": bool(row["is_hidden"]),
+        }
+    for key, label in CATEGORIES.items():
+        entries.setdefault(key, {"id": key, "name": label, "parent_id": None,
+                                 "builtin": True, "hidden": False})
+    for row in db.execute("SELECT DISTINCT category FROM transactions WHERE category<>''"):
+        key = row[0]
+        entries.setdefault(key, {"id": key, "name": key, "parent_id": None,
+                                 "builtin": False, "hidden": False})
+    return sorted(entries.values(), key=lambda item: (item["hidden"], not item["builtin"], item["id"]))
+
+
+@mcp.tool(annotations=READ_ONLY)
+def get_bookkeeping_context() -> dict:
+    """Return the read context needed before bookkeeping work.
+
+    Includes every category (built-in, custom and hidden, with a hidden flag),
+    currencies seen in the ledger plus the supported set, this token's scope,
+    the current month's income/expense totals by currency, and the tool names
+    this token may call. Currencies are never combined and no FX rate is
+    assumed; month totals use the same exclusion rules as /api/v1/summary.
+    """
+    import app as core
+    from mcp_access import available_tool_names, current_scope, granted_scopes
+    from wallos_ledger import ACTUAL_LEDGER_ROW, CURRENCIES, LOCAL
+    scope = current_scope.get()
+    now = datetime.now(LOCAL)
+    start = datetime(now.year, now.month, 1, tzinfo=LOCAL)
+    end = (datetime(now.year + 1, 1, 1, tzinfo=LOCAL) if now.month == 12
+           else datetime(now.year, now.month + 1, 1, tzinfo=LOCAL))
+    start_ms, end_ms = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
+    with core.db_connection() as db:
+        db.execute("BEGIN")  # One WAL snapshot for categories, currencies and totals.
+        categories = _category_catalog(db)
+        currencies = [row[0] for row in db.execute(
+            "SELECT DISTINCT currency FROM transactions ORDER BY currency")]
+        totals = db.execute(f"""SELECT currency,direction,COUNT(*) AS count,
+                  SUM(amount_cents) AS total_cents FROM transactions
+                  WHERE timestamp_ms>=? AND timestamp_ms<? AND {ACTUAL_LEDGER_ROW}
+                  GROUP BY currency,direction ORDER BY currency,direction""",
+                  (start_ms, end_ms)).fetchall()
+    return {
+        "categories": categories,
+        "currencies": currencies,
+        "supported_currencies": sorted(CURRENCIES),
+        "scope": scope,
+        "granted_scopes": sorted(granted_scopes(scope)),
+        "month": now.strftime("%Y-%m"),
+        "month_summary": {
+            "start_ms": start_ms, "end_ms": end_ms,
+            "by_currency": [dict(row) for row in totals],
+            "note": ("Same exclusion rules as /api/v1/summary: excluded, transfer, "
+                     "refund and possible-duplicate rows are omitted; currencies are "
+                     "never added together."),
+        },
+        "tools": available_tool_names(scope),
+    }
+
 
 @mcp.tool(annotations=READ_ONLY)
 def spending_summary(start_ms:int,end_ms:int) -> dict:
@@ -335,6 +443,38 @@ def add_record(request_id:str,timestamp_ms:int,amount_cents:int,direction:str="E
         return reply
     except (ValidationError,HTTPException,ValueError) as exc:
         return {"error":_error_detail(exc)}
+
+@mcp.tool(annotations=MUTATES_IDEMPOTENT)
+def create_transactions(request_id:str, items:list[dict]) -> dict:
+    """Create up to 100 manual entries in one all-or-nothing batch.
+
+    Each item accepts the same fields as add_record except request_id:
+    timestamp_ms (epoch ms), amount_cents (integer cents), direction
+    EXPENSE/INCOME, currency, category (must be an existing category name) and
+    merchant. If any item fails validation or writing, nothing is written;
+    per-item results carry ok/written plus id or error.
+
+    Idempotent: replaying the same request_id with the same items returns the
+    stored response (idempotent_replay=true) and never creates a second copy.
+    The same request_id with different items is rejected.
+    """
+    from mcp_batch import create_transactions as run_batch
+    return run_batch(request_id, items)
+
+@mcp.tool(annotations=MUTATES_IDEMPOTENT)
+def update_transactions(request_id:str, items:list[dict]) -> dict:
+    """Update up to 100 existing entries in one all-or-nothing batch.
+
+    Each item requires id (transaction id) and accepts the same edit fields as
+    edit_record: amount_cents, merchant, category, timestamp_ms. The optional
+    event_id guard rejects an item if the row changed since it was read. If any
+    item fails validation or writing, nothing is written; per-item results
+    carry ok/written plus changed_fields or error.
+
+    Idempotent by request_id with the same replay rules as create_transactions.
+    """
+    from mcp_batch import update_transactions as run_batch
+    return run_batch(request_id, items)
 
 @mcp.tool(annotations=MUTATES_IDEMPOTENT)
 def exclude_record(tx_id:int) -> dict:

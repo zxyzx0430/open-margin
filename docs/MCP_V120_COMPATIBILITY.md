@@ -1,6 +1,6 @@
 # 清衡 v1.2.0 · MCP 兼容性和权限验收
 
-适用范围：已有 MCP 连接、18 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
+适用范围：已有 MCP 连接、22 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
 
 ## 当前 MCP 接口
 
@@ -11,26 +11,72 @@
 - 旧的、已经签发的令牌不因本次变更被自动提权、降权或重新签发。令牌到期后的权限随原授权范围续期。
 - 管理员令牌的原有授权方式保持兼容（仅用于可信后端客户端）。
 
-### 18 个工具（原有 12 个名称和参数不变，新增 6 个财务管理工具）
+### 22 个工具（10 只读 / 12 写入；原有 18 个名称和参数不变，新增查询工具 `list_transactions`、上下文工具 `get_bookkeeping_context` 与批量写入工具 `create_transactions` / `update_transactions`）
 
 | finance:read | finance:write |
 | --- | --- |
-| list_recent_transactions | add_subscription |
-| spending_summary | edit_subscription |
-| get_subscription_list | edit_record |
-| get_recurring_expense_candidates | register_merchant_rule |
-| personal_finance_long_term_trends | link_refund |
-| finance_reconciliation_queue | add_record |
-| finance_duplicate_review | exclude_record |
-| get_monthly_budget | delete_record |
-| | delete_subscription |
-| | set_monthly_budget |
+| get_bookkeeping_context | add_subscription |
+| list_transactions | edit_subscription |
+| list_recent_transactions | edit_record |
+| spending_summary | register_merchant_rule |
+| get_subscription_list | link_refund |
+| get_recurring_expense_candidates | add_record |
+| personal_finance_long_term_trends | exclude_record |
+| finance_reconciliation_queue | delete_record |
+| finance_duplicate_review | delete_subscription |
+| get_monthly_budget | set_monthly_budget |
+| | create_transactions |
+| | update_transactions |
 
 `edit_subscription` 早已在源码中注册并属于 `finance:write`；此前文档写成 11 个工具（漏列该工具）是文档口径错误，不是服务端未暴露。若 ChatGPT 仍只看到旧工具，先确认部署的是当前 commit，再重新连接/重新授权以刷新客户端缓存的 `tools/list`。
 
 任何新增 MCP 工具必须先加入 `backend/mcp_access.py` 中的显式权限表，否则 OAuth 请求会被拒绝；不能将未知工具默认为只读。读取工具需要 `finance:read`；写入工具需要 `finance:write`。无效 JSON-RPC、未知工具名和批量调用一律拒绝。
 
 **MCP 工具执行一次可导致真实持久化变更。** 不要仅凭工具注册列表认为某项写操作已经由用户确认；在聊天代理层发起写操作前仍需用户授权。此版本不会通过 MCP 执行真实支付。
+
+### 查询工具 `list_transactions`（2026-12）
+
+`list_transactions` 与 HTTP `GET /api/v1/transactions` 共用 `backend/transaction_query.py` 的同一套参数解析与 SQL 构造，参数名和语义完全一致：
+
+| 参数 | 语义 |
+| --- | --- |
+| `date_from` / `date_to` | 闭区间日历日期 `YYYY-MM-DD`，按账本时区（`FINANCE_TIMEZONE`，默认 Asia/Shanghai）；`date_to` 含当天 23:59:59.999 |
+| `category` | 分类名精确匹配，ASCII 大小写不敏感 |
+| `merchant` | 商户名子串匹配，大小写不敏感；`%` / `_` 按字面量处理，不是通配符 |
+| `direction` | `EXPENSE` 或 `INCOME`，大小写不敏感 |
+| `amount_min` / `amount_max` | 闭区间，整数分 |
+| `limit` | 1..500，默认 50 |
+| `cursor` | 上一页响应里的 `next_cursor`，不透明值 |
+
+所有条件取交集；无命中返回 `{"items": []}` 而不是错误；非法参数返回 `{"error": "<原因>"}`（HTTP 对应 422 + `detail`）。排序为 `timestamp_ms DESC, id DESC`，同一毫秒的多笔记录也不会在翻页时重复或遗漏。响应含 `items`、`has_more`、`next_cursor`。
+
+`list_recent_transactions` 保留为兼容别名（仅 `limit`，仍只返回 `items`），内部调用同一查询构造器。`GET /api/v1/transactions` 的旧 `before_ms` 参数继续接受，等价于 `timestamp_ms < before_ms`。
+
+### 上下文工具 `get_bookkeeping_context`（2026-12）
+
+只读，`finance:read`。一次调用返回记账前需要的上下文：
+
+- `categories`：每项含 `id`、`name`、`parent_id`、`builtin`、`hidden`。存在分类表时读取分类表（含隐藏分类）；旧库回退到内置分类 + 交易中已出现的分类，此时 `hidden` 均为 `false`。
+- `currencies`：账本中出现过的币种；`supported_currencies`：可写入的币种集合。
+- `scope` / `granted_scopes`：本次请求 token 的授权范围（管理员令牌为 `admin`）。
+- `month` / `month_summary`：本月的 `by_currency` 按币种 + 收支方向分别汇总（`count`、`total_cents`），与 `/api/v1/wallos-ledger/month` 使用同一 `ACTUAL_LEDGER_ROW` 排除规则（excluded、转账、退款、疑似重复不计入），不做汇率换算、不跨币种相加。
+- `tools`：当前 token 可调用的工具名。
+
+### 批量写入工具 `create_transactions` / `update_transactions`（2026-12）
+
+两者都接受 `request_id` 与 1..100 条 `items`，需要 `finance:write`：
+
+- **整批原子**：任一条校验或写入失败，整批回滚，一条都不写；响应 `applied=false`、`written=0`，`items` 逐条给出 `ok` / `written` / `error`。
+- **复用既有校验**：创建走 `NewEntry` + `check_new` + `add_manual_in`（与 `POST /api/v1/wallos-ledger/manual` 同一函数）；更新走 `Edit` + `prepare_edit` / `apply_edit`（与 `PATCH /api/v1/wallos-ledger/integration/transaction/{id}` 同一函数），不另造分类或商户规则。
+- `create_transactions` 的 item 字段与 `add_record` 相同（不含 `request_id`）：`timestamp_ms`、`amount_cents`、`direction`、`currency`、`category`、`merchant`。每条记录的事件 ID 由 `request_id + 序号` 确定性生成。
+- `update_transactions` 的 item 必须含 `id`，其余字段与 `edit_record` 相同，可带 `event_id` 做乐观并发校验。
+- **按 request_id 幂等**：同一 `request_id` 重放返回首次存储的响应（`idempotent_replay=true`），不会产生第二份记录；同一 `request_id` 配不同 items 会被拒绝。`mcp_batch_operations` 只存请求指纹（SHA-256）与响应摘要（记录 id、字段名），不存金额或商户原文。
+
+### 调用审计 `mcp_audit`（2026-12）
+
+每个 HTTP MCP `tools/call` 在 `mcp_audit` 写一行：`at_ms`、`tool`、`scope`、`success`、`duration_ms`、`token_id`。`token_id` 是 token 的 SHA-256 前缀（`admin:` / `oauth:`），不保存原始 token。写入失败只记 warning，不影响工具调用本身。
+
+表中不保存金额、商户、备注、请求体或响应体，列只有上述七个。只有进入工具分发的调用才写审计行；在鉴权或范围检查阶段被拒绝（400/403）的请求不写，保证被拒请求对数据库零副作用。已分发但参数非法、返回 `{"error": ...}` 的调用记为失败。表由 `_initialize_database` 以 `CREATE TABLE IF NOT EXISTS` 原地创建，已有账本升级时无需手工迁移。本地 stdio 不经过 HTTP 中间件、也没有 token，因此不写审计行。
 
 ## 可重现测试（必须使用隔离临时数据）
 
@@ -42,9 +88,9 @@ python -m unittest test_mcp_protocol test_oauth -v
 python -m unittest discover -p 'test_*.py' -v
 ```
 
-`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 18 个工具，包括十个写工具。它验证：
+`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 22 个工具，包括十二个写工具。它验证：
 
-1. 18 个工具全部在权限表中。
+1. 22 个工具全部在权限表中。
 2. 匿名请求及错误令牌返回 401，读令牌调用写工具和写令牌调用读工具返回 403。
 3. 未知工具、异常参数、无效 JSON 与批量请求 fail-closed。
 4. 读写工具可按现有 JSON-RPC 接口执行，返回值可用，模拟账本状态正确。

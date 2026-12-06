@@ -1,0 +1,47 @@
+{
+  "generated_at": "2026-12-06T12:03:37+08:00",
+  "note": "Synthetic temporary SQLite; real ASGI app, OAuth middleware and FastMCP. Amounts are integer cents, one row per currency.",
+  "request": {
+    "method": "POST",
+    "path": "/mcp/",
+    "headers": {
+      "Authorization": "Bearer <finance:read token>",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "tools/call",
+      "params": {
+        "name": "get_bookkeeping_context",
+        "arguments": {}
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"categories\": [\n    {\n      \"id\": \"BONUS\",\n      \"name\": \"奖金\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"EDUCATION\",\n      \"name\": \"学习\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"ENTERTAINMENT\",\n      \"name\": \"娱乐\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"FOOD\",\n      \"name\": \"Food\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"GIFT\",\n      \"name\": \"红包\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"HEALTH\",\n      \"name\": \"医疗\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"HOUSING\",\n      \"name\": \"住房\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"INSURANCE\",\n      \"name\": \"保险\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"INVESTMENT\",\n      \"name\": \"理财\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"OTHER\",\n      \"name\": \"其他\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SALARY\",\n      \"name\": \"工资\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SHOPPING\",\n      \"name\": \"购物\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"SUBSCRIPTION\",\n      \"name\": \"会员订阅\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"TRANSFER\",\n      \"name\": \"转账\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"TRANSPORT\",\n      \"name\": \"交通\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"UTILITIES\",\n      \"name\": \"水电通信\",\n      \"parent_id\": null,\n      \"builtin\": true,\n      \"hidden\": false\n    },\n    {\n      \"id\": \"CUSTOM_PET\",\n      \"name\": \"Pets\",\n      \"parent_id\": null,\n      \"builtin\": false,\n      \"hidden\": true\n    }\n  ],\n  \"currencies\": [\n    \"CNY\",\n    \"USD\"\n  ],\n  \"supported_currencies\": [\n    \"CNY\",\n    \"EUR\",\n    \"GBP\",\n    \"HKD\",\n    \"JPY\",\n    \"USD\"\n  ],\n  \"scope\": \"finance:read\",\n  \"granted_scopes\": [\n    \"finance:read\"\n  ],\n  \"month\": \"2026-12\",\n  \"month_summary\": {\n    \"start_ms\": 1796054400000,\n    \"end_ms\": 1798732800000,\n    \"by_currency\": [\n      {\n        \"currency\": \"CNY\",\n        \"direction\": \"EXPENSE\",\n        \"count\": 1,\n        \"total_cents\": 1200\n      },\n      {\n        \"currency\": \"CNY\",\n        \"direction\": \"INCOME\",\n        \"count\": 1,\n        \"total_cents\": 5000\n      },\n      {\n        \"currency\": \"USD\",\n        \"direction\": \"EXPENSE\",\n        \"count\": 1,\n        \"total_cents\": 900\n      }\n    ],\n    \"note\": \"Same exclusion rules as /api/v1/summary: excluded, transfer, refund and possible-duplicate rows are omitted; currencies are never added together.\"\n  },\n  \"tools\": [\n    \"finance_duplicate_review\",\n    \"finance_reconciliation_queue\",\n    \"get_bookkeeping_context\",\n    \"get_monthly_budget\",\n    \"get_recurring_expense_candidates\",\n    \"get_subscription_list\",\n    \"list_recent_transactions\",\n    \"list_transactions\",\n    \"personal_finance_long_term_trends\",\n    \"spending_summary\"\n  ]\n}"
+          }
+        ],
+        "isError": false
+      }
+    }
+  },
+  "checks": {
+    "http_status_200": true,
+    "tool_call_not_error": true,
+    "scope_is_finance_read": true,
+    "hidden_category_marked": true,
+    "all_tools_are_read_tools": true,
+    "cny_expense_total_is_1200": true,
+    "usd_expense_total_is_900": true,
+    "cny_income_total_is_5000": true
+  }
+}

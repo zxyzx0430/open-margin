@@ -335,46 +335,65 @@ class Edit(BaseModel):
     category:str|None=None
     event_id:str|None=Field(default=None,max_length=130)
 
-@router.patch("/integration/transaction/{tx_id}")
-def edit_transaction(tx_id:int, t:Edit):
-    import app as core
+def prepare_edit(db, tx_id:int, t:Edit) -> dict:
+    """Validate one edit and return the state needed to apply it.
+
+    Read-only: the caller owns the transaction boundary. Shared by the HTTP
+    editor and the MCP batch writer so both enforce identical rules.
+    """
     changes=t.model_dump(exclude_unset=True,exclude={"event_id"})
     if not changes:raise HTTPException(422,"No edits supplied")
     if "category" in changes and changes["category"] not in CATEGORIES:raise HTTPException(422,"Unknown category")
     if any(v is None for v in changes.values()):raise HTTPException(422,"Null values not permitted")
+    row=db.execute("SELECT * FROM transactions WHERE id=?",(tx_id,)).fetchone()
+    if t.event_id is not None and (not row or row["event_id"] != t.event_id):
+        raise HTTPException(409,"Transaction changed. Refresh the ledger.")
+    if not row:raise HTTPException(404,"Transaction not found")
+    if "amount_cents" in changes:
+        linked=db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM refund_links WHERE original_tx_id=?",
+                          (tx_id,)).fetchone()[0]
+        if linked>changes["amount_cents"]:
+            raise HTTPException(409,"Corrected amount below existing linked refunds")
+        income_refund=db.execute("SELECT amount_cents FROM refund_links WHERE refund_tx_id=?",
+                                (tx_id,)).fetchone()
+        if income_refund and income_refund[0]!=changes["amount_cents"]:
+            raise HTTPException(409,"Unlink refund before editing its income amount")
+    if changes.get("category") == "TRANSFER" and db.execute(
+        "SELECT 1 FROM refund_links WHERE original_tx_id=? OR refund_tx_id=?", (tx_id,tx_id)
+    ).fetchone():
+        raise HTTPException(409,"Unlink refunds before reclassifying as a transfer")
+    if ("timestamp_ms" in changes and changes["timestamp_ms"]!=row["timestamp_ms"]
+            and row["event_time_needs_confirmation"]):
+        # This endpoint accepts timestamp only from the existing explicit
+        # transaction editor; a real changed value is an actual-time correction.
+        changes["event_time_needs_confirmation"]=0
+    changed={key:new for key,new in changes.items() if row[key]!=new}
+    return {"changes":changes,"row":row,"changed":changed}
+
+def apply_edit(db, tx_id:int, prepared:dict) -> None:
+    """Persist one edit produced by prepare_edit on the same connection."""
+    changed=prepared["changed"]
+    if not changed:return
+    row=prepared["row"]
+    assignments=",".join(f"{key}=?" for key in changed)
+    db.execute(f"UPDATE transactions SET {assignments} WHERE id=?",
+               (*changed.values(),tx_id))
+    for key,new in changed.items():
+        db.execute("INSERT INTO transaction_edits(tx_id,field,old_value,new_value) VALUES (?,?,?,?)",
+                   (tx_id,key,str(row[key]),str(new)))
+
+def edit_transaction_in(db, tx_id:int, t:Edit) -> dict:
+    """Validate and apply one edit on an existing connection."""
+    prepared=prepare_edit(db, tx_id, t)
+    apply_edit(db, tx_id, prepared)
+    return {"ok":True,"changed_fields":list(prepared["changes"])}
+
+@router.patch("/integration/transaction/{tx_id}")
+def edit_transaction(tx_id:int, t:Edit):
+    import app as core
     with core.db_connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        row=db.execute("SELECT * FROM transactions WHERE id=?",(tx_id,)).fetchone()
-        if t.event_id is not None and (not row or row["event_id"] != t.event_id):
-            raise HTTPException(409,"Transaction changed. Refresh the ledger.")
-        if not row:raise HTTPException(404,"Transaction not found")
-        if "amount_cents" in changes:
-            linked=db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM refund_links WHERE original_tx_id=?",
-                              (tx_id,)).fetchone()[0]
-            if linked>changes["amount_cents"]:
-                raise HTTPException(409,"Corrected amount below existing linked refunds")
-            income_refund=db.execute("SELECT amount_cents FROM refund_links WHERE refund_tx_id=?",
-                                    (tx_id,)).fetchone()
-            if income_refund and income_refund[0]!=changes["amount_cents"]:
-                raise HTTPException(409,"Unlink refund before editing its income amount")
-        if changes.get("category") == "TRANSFER" and db.execute(
-            "SELECT 1 FROM refund_links WHERE original_tx_id=? OR refund_tx_id=?", (tx_id,tx_id)
-        ).fetchone():
-            raise HTTPException(409,"Unlink refunds before reclassifying as a transfer")
-        if ("timestamp_ms" in changes and changes["timestamp_ms"]!=row["timestamp_ms"]
-                and row["event_time_needs_confirmation"]):
-            # This endpoint accepts timestamp only from the existing explicit
-            # transaction editor; a real changed value is an actual-time correction.
-            changes["event_time_needs_confirmation"]=0
-        changed={key:new for key,new in changes.items() if row[key]!=new}
-        if changed:
-            assignments=",".join(f"{key}=?" for key in changed)
-            db.execute(f"UPDATE transactions SET {assignments} WHERE id=?",
-                       (*changed.values(),tx_id))
-            for key,new in changed.items():
-                db.execute("INSERT INTO transaction_edits(tx_id,field,old_value,new_value) VALUES (?,?,?,?)",
-                           (tx_id,key,str(row[key]),str(new)))
-    return {"ok":True,"changed_fields":list(changes)}
+        return edit_transaction_in(db, tx_id, t)
 
 class Refund(BaseModel):
     original_tx_id:int=Field(gt=0)

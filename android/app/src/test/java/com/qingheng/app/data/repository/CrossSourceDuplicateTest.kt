@@ -408,6 +408,44 @@ class CrossSourceDuplicateTest {
         )
     }
 
+    // 「回首页」这类页面导航文字被 OCR 读成商户名时，按「没有商户信息」处理：
+    // 它不能当成另一家店来阻断弱证据，否则同一笔支付会被记成两行。
+    @Test
+    fun `page navigation label still allows a weak cross channel review`() {
+        val notification = ledgerRow(merchant = "瑞幸咖啡")
+        val incoming = ledgerRow(
+            id = 0,
+            merchant = "回首页",
+            timestamp = t0 + 30_000L,
+            fromScreenshot = true,
+        )
+        val match = CrossSourceDuplicatePolicy.findMatchDetailed(
+            candidates = listOf(notification),
+            incoming = incoming,
+            windowMs = CrossSourceDuplicatePolicy.SCREENSHOT_WINDOW_MS,
+            allowWeakEvidence = true,
+        )
+        assertNotNull(match)
+        assertEquals(CrossSourceDuplicatePolicy.MatchStrength.WEAK, match!!.strength)
+        assertEquals(notification.id, match.transaction.id)
+    }
+
+    // 两侧同一个平台订单号是强证据：商户名是导航文字时不构成「商户矛盾」，
+    // 不能被一个 OCR 噪声挡在自动/人工确认之外。
+    @Test
+    fun `navigation merchant does not contradict an exact order id`() {
+        val notification = ledgerRow(merchant = "回首页", orderId = "4200001234")
+        val incoming = ledgerRow(
+            id = 0,
+            merchant = "瑞幸咖啡",
+            orderId = "4200001234",
+            timestamp = t0 + 30_000L,
+            fromScreenshot = true,
+        )
+
+        assertNotNull(crossSourceMatch(notification, incoming))
+    }
+
     // ---------- 调用链：不自动匹配之后必须继续到合并 / 疑似重复 / 正常插入 ----------
 
     /**

@@ -46,11 +46,15 @@ object CaptureMergePolicy {
     private const val STATUS_UNVERIFIED: String = "unverified"
 
     /**
-     * 采集路径没拿到真实商户时写下的占位名。与 CategoryLearning.WEAK_MERCHANTS
-     * 保持一致：这些名字不构成「一方有商户」的证据。
+     * 采集路径没拿到真实商户时写下的占位名，以及 OCR 偶尔误当成商户的页面导航
+     * 文字。与 CategoryLearning.WEAK_MERCHANTS 的占位名保持一致；导航文字是去重
+     * 层的补充：它同样不构成「一方有商户」的证据。
      */
     private val PLACEHOLDER_MERCHANTS = setOf(
         "微信支付", "支付宝", "微信", "云闪付", "未知商户", "未知商家", "其他", "账单", "页面",
+        // 支付成功页/聊天页的返回入口。被 OCR 读成商户名时，商户证据应当按缺失处理，
+        // 否则「未知商户」和「回首页」会被当成两家不同的店，阻断弱证据匹配。
+        "回首页", "返回首页", "回到首页", "首页",
     )
 
     /** 用户/规则已经明确「不计入」的状态，不能作为合并目标，也不能被合并掉。 */

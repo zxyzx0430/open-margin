@@ -1,0 +1,124 @@
+{
+  "generated_at": "2026-12-06T12:39:18+08:00",
+  "note": "Synthetic temporary SQLite; real ASGI app, OAuth middleware and MCP JSON-RPC. The successful call returned a row containing the canary merchant and amount; neither appears in the audit table.",
+  "calls": {
+    "successful": {
+      "request": {
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "merchant": "canary"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"event_id\": \"ac17:canary\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 987654,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"AUDIT-CANARY-MERCHANT\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 04:39:18\"\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      }
+    },
+    "failing": {
+      "request": {
+        "headers": {
+          "Authorization": "Bearer <finance:read token>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "limit": 0
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"error\": \"limit must be at least 1\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      }
+    }
+  },
+  "audit_rows": [
+    {
+      "id": 1,
+      "at_ms": 1796531958493,
+      "tool": "list_transactions",
+      "scope": "finance:read",
+      "success": 1,
+      "duration_ms": 75,
+      "token_id": "oauth:274902ed4530898f"
+    },
+    {
+      "id": 2,
+      "at_ms": 1796531958549,
+      "tool": "list_transactions",
+      "scope": "finance:read",
+      "success": 0,
+      "duration_ms": 19,
+      "token_id": "oauth:274902ed4530898f"
+    }
+  ],
+  "audit_columns": [
+    "id",
+    "at_ms",
+    "tool",
+    "scope",
+    "success",
+    "duration_ms",
+    "token_id"
+  ],
+  "audit_schema": "CREATE TABLE mcp_audit (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        at_ms INTEGER NOT NULL,\n        tool TEXT NOT NULL,\n        scope TEXT NOT NULL,\n        success INTEGER NOT NULL,\n        duration_ms INTEGER NOT NULL,\n        token_id TEXT NOT NULL)",
+  "grep": {
+    "command": "grep -Ein \"amount|merchant|note|request|response\" audit-rows.json audit-schema.sql",
+    "patterns": "amount|merchant|note|request|response",
+    "forbidden_in_schema": [],
+    "forbidden_in_rows": []
+  },
+  "checks": {
+    "two_rows_recorded": true,
+    "success_row": true,
+    "failure_row": true,
+    "scope_recorded": true,
+    "token_identifier_is_hashed": true,
+    "duration_recorded": true,
+    "columns_are_operational_only": true,
+    "schema_has_no_forbidden_fields": true,
+    "rows_have_no_forbidden_fields": true,
+    "no_canary_merchant": true,
+    "no_canary_amount": true,
+    "no_raw_token": true
+  }
+}

@@ -1,0 +1,18 @@
+[Unit]
+Description=Read-only health check for Wallos + Personal Finance
+After=network-online.target docker.service finance-api.service
+OnFailure=finance-ops-alert@finance-healthcheck.service
+
+[Service]
+Type=oneshot
+User=root
+# @APP_DIR@ stands for the install path of this repository on the server. The
+# deployed unit has the real path; it is kept out of the public copy.
+ExecStart=/usr/bin/python3 @APP_DIR@/deploy/healthcheck.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+# A hung check must not stay "running" forever: Type=oneshot has no
+# RuntimeMaxSec, so the start job is bounded instead. A job that does not
+# exit never fails, and OnFailure never fires for it.
+TimeoutStartSec=600

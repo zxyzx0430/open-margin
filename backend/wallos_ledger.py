@@ -279,23 +279,32 @@ def set_monthly_budget(month: str, t:BudgetUpdate):
     return {"ok":True,"month":month,"budget_cny_cents":t.amount_cents or None}
 
 
+def add_manual_in(db, t: NewEntry, event_id: str | None = None) -> dict:
+    """Insert one manual entry on an existing connection.
+
+    Shared by the single-entry HTTP route and the MCP batch writer so both
+    apply the same validation and sync-v2 deletion handling. The caller owns
+    the transaction boundary.
+    """
+    check_new(t)
+    event_id = event_id or "wallos:manual:"+t.idempotency_key.lower()
+    from sync_v2 import latest
+    previous = latest(db,event_id)
+    if previous is not None and previous["action"] == "delete":
+        raise HTTPException(409, "This request refers to a deleted record")
+    cur=db.execute("""INSERT OR IGNORE INTO transactions
+        (event_id,timestamp_ms,amount_cents,currency,direction,source,category,merchant,review_status)
+        VALUES (?,?,?,?,?,'MANUAL',?,?, 'unverified')""",
+        (event_id,t.timestamp_ms,t.amount_cents,t.currency,t.direction,t.category,t.merchant))
+    row=db.execute("SELECT id FROM transactions WHERE event_id=?",(event_id,)).fetchone()
+    return {"ok":True,"created":cur.rowcount==1,"id":row["id"]}
+
 @router.post("/manual", dependencies=[Depends(require_wallos_token)])
 def add_manual(t: NewEntry):
     import app as core
-    check_new(t)
-    event_id="wallos:manual:"+t.idempotency_key.lower()
     with core.db_connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        from sync_v2 import latest
-        previous = latest(db,event_id)
-        if previous is not None and previous["action"] == "delete":
-            raise HTTPException(409, "This request refers to a deleted record")
-        cur=db.execute("""INSERT OR IGNORE INTO transactions
-            (event_id,timestamp_ms,amount_cents,currency,direction,source,category,merchant,review_status)
-            VALUES (?,?,?,?,?,'MANUAL',?,?, 'unverified')""",
-            (event_id,t.timestamp_ms,t.amount_cents,t.currency,t.direction,t.category,t.merchant))
-        row=db.execute("SELECT id FROM transactions WHERE event_id=?",(event_id,)).fetchone()
-    return {"ok":True,"created":cur.rowcount==1,"id":row["id"]}
+        return add_manual_in(db, t)
 
 @router.patch("/review/{entry_id}", dependencies=[Depends(require_wallos_token)])
 def review(entry_id:int,t:ReviewEntry):

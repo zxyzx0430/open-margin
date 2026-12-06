@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -68,9 +69,9 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         tool_names = {tool["name"] for tool in r.json()["result"]["tools"]}
         self.assertEqual(tool_names, set(mcp_access.TOOL_SCOPES))
-        self.assertEqual(len(tool_names), 18)
-        self.assertEqual(len(mcp_access.READ_TOOLS), 8)
-        self.assertEqual(len(mcp_access.WRITE_TOOLS), 10)
+        self.assertEqual(len(tool_names), 22)
+        self.assertEqual(len(mcp_access.READ_TOOLS), 10)
+        self.assertEqual(len(mcp_access.WRITE_TOOLS), 12)
 
     def test_tool_annotations_match_read_write_scopes(self):
         """ChatGPT must not classify pure queries as write actions."""
@@ -93,10 +94,12 @@ class MCPProtocolTest(unittest.TestCase):
                 annotations = tools[name]["annotations"]
                 self.assertIs(annotations["readOnlyHint"], False)
                 self.assertIs(annotations["destructiveHint"], True)
-                # add_record/exclude_record/set_monthly_budget are explicitly
-                # idempotent; permanent deletes are not advertised as retry-safe.
+                # add_record/exclude_record/set_monthly_budget and the batch
+                # tools are explicitly idempotent; permanent deletes are not
+                # advertised as retry-safe.
                 self.assertIs(annotations["idempotentHint"],
-                              name in {"add_record", "exclude_record", "set_monthly_budget"})
+                              name in {"add_record", "exclude_record", "set_monthly_budget",
+                                       "create_transactions", "update_transactions"})
                 self.assertIs(annotations["openWorldHint"], False)
 
     def test_edit_subscription_is_write_scoped(self):
@@ -170,9 +173,42 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(summary.status_code, 200, summary.text)
         self.assertIn("2345", json.dumps(summary.json()))
 
+    def test_list_transactions_filters_match_http(self):
+        """AC-20261206-2: the MCP tool and the HTTP route are one query."""
+        with core.db_connection() as db:
+            rows = [
+                ("test:parity:1", 1791756000000, 2500, "FOOD", "Synthetic Cafe", "EXPENSE"),
+                ("test:parity:2", 1791757000000, 900, "FOOD", "Synthetic Cafe", "EXPENSE"),
+                ("test:parity:3", 1791758000000, 2500, "TRANSPORT", "Synthetic Metro", "EXPENSE"),
+                ("test:parity:4", 1791759000000, 2500, "FOOD", "Synthetic Cafe", "INCOME"),
+                ("test:parity:5", 1791760000000, 3000, "FOOD", "Synthetic Bakery", "EXPENSE"),
+            ]
+            for event_id, stamp, amount, category, merchant, direction in rows:
+                db.execute("""INSERT INTO transactions
+                    (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                     category,merchant,review_status)
+                    VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (event_id, stamp, amount, "CNY", direction, "MANUAL",
+                     category, merchant, "confirmed"))
+        arguments = {"category": "FOOD", "direction": "EXPENSE",
+                     "amount_min": 2000, "merchant": "synthetic"}
+        response = self.post(self.read, self.call("list_transactions", **arguments))
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()["result"]
+        self.assertFalse(result.get("isError"), response.text)
+        mcp_body = json.loads(result["content"][0]["text"])
+        http_response = self.client.get("/api/v1/transactions", params=arguments,
+                                        headers={"X-Admin-Token": core.ADMIN_TOKEN})
+        self.assertEqual(http_response.status_code, 200, http_response.text)
+        self.assertEqual(mcp_body, http_response.json())
+        self.assertEqual([item["id"] for item in mcp_body["items"]],
+                         [5, 1])
+
     def test_every_read_tool_executes_with_a_read_grant(self):
         # Wallos data stays mocked; SQL readers operate on the temp ledger.
         calls = [
+            self.call("get_bookkeeping_context"),
+            self.call("list_transactions", limit=1),
             self.call("list_recent_transactions", limit=1),
             self.call("spending_summary", start_ms=1791750000000, end_ms=1791760000000),
             self.call("get_subscription_list"),
@@ -190,6 +226,63 @@ class MCPProtocolTest(unittest.TestCase):
                     self.assertFalse(response.json().get("result", {}).get("isError"),
                                      response.text)
 
+    def test_bookkeeping_context_reports_categories_scope_and_month(self):
+        """AC-20261206-4: one read returns categories, currencies, scope and totals."""
+        import wallos_ledger
+        now = datetime.now(wallos_ledger.LOCAL)
+        in_month = int(datetime(now.year, now.month, 3, 12, tzinfo=wallos_ledger.LOCAL).timestamp() * 1000)
+        previous_month = int((datetime(now.year, now.month, 1, tzinfo=wallos_ledger.LOCAL)
+                              - timedelta(days=2)).timestamp() * 1000)
+        with core.db_connection() as db:
+            # The v1.49.4 migration now owns this table; keep the fixture
+            # compatible with a database where ledger_catalog already seeded it.
+            db.execute("""CREATE TABLE IF NOT EXISTS categories(id TEXT PRIMARY KEY,name TEXT,parent_id TEXT,
+                is_builtin INTEGER,is_hidden INTEGER,icon_key TEXT,color_argb TEXT,
+                updated_at_ms INTEGER,deleted_at_ms INTEGER)""")
+            db.execute("INSERT OR REPLACE INTO categories VALUES('FOOD','餐饮',NULL,1,0,NULL,NULL,0,NULL)")
+            db.execute("INSERT OR REPLACE INTO categories VALUES('CUSTOM_PET','宠物',NULL,0,1,NULL,NULL,0,NULL)")
+            rows = [
+                ("test:ctx:expense", in_month, 1200, "EXPENSE", "FOOD", "confirmed"),
+                ("test:ctx:income", in_month, 5000, "INCOME", "SALARY", "confirmed"),
+                ("test:ctx:excluded", in_month, 9999, "EXPENSE", "FOOD", "excluded"),
+                ("test:ctx:previous", previous_month, 7777, "EXPENSE", "FOOD", "confirmed"),
+            ]
+            for event_id, stamp, amount, direction, category, status in rows:
+                db.execute("""INSERT INTO transactions
+                    (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                     category,merchant,review_status)
+                    VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (event_id, stamp, amount, "CNY", direction, "MANUAL",
+                     category, "synthetic context", status))
+
+        def context(token):
+            response = self.post(token, self.call("get_bookkeeping_context"))
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()["result"]
+            self.assertFalse(result.get("isError"), response.text)
+            return json.loads(result["content"][0]["text"])
+
+        body = context(self.read)
+        self.assertEqual(body["scope"], "finance:read")
+        self.assertEqual(body["granted_scopes"], ["finance:read"])
+        self.assertEqual(body["tools"], sorted(mcp_access.READ_TOOLS))
+        self.assertEqual(body["month"], now.strftime("%Y-%m"))
+        categories = {item["id"]: item for item in body["categories"]}
+        self.assertTrue(categories["FOOD"]["builtin"])
+        self.assertFalse(categories["FOOD"]["hidden"])
+        self.assertTrue(categories["CUSTOM_PET"]["hidden"])
+        self.assertFalse(categories["CUSTOM_PET"]["builtin"])
+        self.assertIn("CNY", body["currencies"])
+        totals = {(item["currency"], item["direction"]): item
+                  for item in body["month_summary"]["by_currency"]}
+        self.assertEqual(totals[("CNY", "EXPENSE")]["total_cents"], 1200)
+        self.assertEqual(totals[("CNY", "EXPENSE")]["count"], 1)
+        self.assertEqual(totals[("CNY", "INCOME")]["total_cents"], 5000)
+
+        admin = context("isolated-test-admin-key")
+        self.assertEqual(admin["scope"], "admin")
+        self.assertEqual(set(admin["tools"]), set(mcp_access.TOOL_SCOPES))
+
     def test_all_write_tools_require_scope_and_work_on_synthetic_data(self):
         with core.db_connection() as db:
             expense = db.execute("""INSERT INTO transactions
@@ -204,6 +297,11 @@ class MCPProtocolTest(unittest.TestCase):
                     "MANUAL", "OTHER", "synthetic refund", "unverified")).lastrowid
         operations = [
             self.call("edit_record", tx_id=expense, merchant="edited synthetic expense"),
+            self.call("create_transactions", request_id="protocol-batch-create",
+                      items=[{"timestamp_ms": 1791759000000, "amount_cents": 700,
+                              "category": "OTHER", "merchant": "synthetic batch"}]),
+            self.call("update_transactions", request_id="protocol-batch-update",
+                      items=[{"id": refund, "merchant": "batch edited refund"}]),
             self.call("register_merchant_rule", needle="synthetic merchant", category="FOOD"),
             self.call("link_refund", original_tx_id=expense, refund_tx_id=refund, amount_cents=345),
             self.call("add_subscription", name="test only", amount_cents=300,
@@ -231,6 +329,59 @@ class MCPProtocolTest(unittest.TestCase):
         result = response.json()["result"]
         self.assertFalse(result.get("isError"), response.text)
         return json.loads(result["content"][0]["text"])
+
+    def audit_rows(self):
+        with core.db_connection() as db:
+            return [dict(row) for row in db.execute("SELECT * FROM mcp_audit ORDER BY id")]
+
+    def test_audit_records_one_row_per_call_without_financial_content(self):
+        with core.db_connection() as db:
+            db.execute("""INSERT INTO transactions
+                (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                 category,merchant,review_status)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("test:audit:canary", 1791756000000, 987654, "CNY", "EXPENSE",
+                 "MANUAL", "FOOD", "AUDIT-CANARY-MERCHANT", "confirmed"))
+        self.result(self.post(self.read, self.call("list_transactions", merchant="canary")))
+        failed = self.post(self.read, self.call("list_transactions", limit=0))
+        self.assertEqual(failed.status_code, 200, failed.text)
+        self.assertIn("error", self.result(failed))
+        denied = self.post(self.read, self.call(
+            "add_record", request_id=str(uuid.uuid4()), timestamp_ms=1791756000000,
+            amount_cents=100))
+        self.assertEqual(denied.status_code, 403, denied.text)
+        self.result(self.post("isolated-test-admin-key", self.call("get_bookkeeping_context")))
+
+        # A denied request never reaches tool dispatch, so it writes no audit
+        # row; the eval suite relies on denied calls having zero side effects.
+        rows = self.audit_rows()
+        self.assertEqual([row["tool"] for row in rows],
+                         ["list_transactions", "list_transactions",
+                          "get_bookkeeping_context"])
+        self.assertEqual([bool(row["success"]) for row in rows], [True, False, True])
+        self.assertEqual([row["scope"] for row in rows],
+                         ["finance:read", "finance:read", "admin"])
+        self.assertTrue(rows[0]["token_id"].startswith("oauth:"))
+        self.assertTrue(rows[2]["token_id"].startswith("admin:"))
+        for row in rows:
+            self.assertGreaterEqual(row["duration_ms"], 0)
+            self.assertGreater(row["at_ms"], 0)
+            self.assertNotIn(self.read, row["token_id"])
+        serialized = json.dumps(rows)
+        self.assertNotIn(self.read, serialized)
+        self.assertNotIn("AUDIT-CANARY-MERCHANT", serialized)
+        self.assertNotIn("987654", serialized)
+        with core.db_connection() as db:
+            columns = [row["name"] for row in db.execute("PRAGMA table_info(mcp_audit)")]
+        self.assertEqual(columns, ["id", "at_ms", "tool", "scope", "success",
+                                   "duration_ms", "token_id"])
+
+    def test_audit_write_failure_does_not_affect_the_tool_call(self):
+        with patch("mcp_audit.record", side_effect=sqlite3.OperationalError("audit is down")):
+            body = self.result(self.post(self.read, self.call("get_bookkeeping_context")))
+        self.assertEqual(body["scope"], "finance:read")
+        self.assertEqual(self.audit_rows(), [])
+
 
     def insert_tx(self, event_id, amount_cents=1000, direction="EXPENSE"):
         with core.db_connection() as db:
