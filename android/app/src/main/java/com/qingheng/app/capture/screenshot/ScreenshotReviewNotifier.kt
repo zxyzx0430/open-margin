@@ -298,7 +298,7 @@ object ScreenshotReviewNotifier {
 }
 
 /** What happened to a review notification; callers and tests must not read a skip as success. */
-internal enum class ScreenshotReviewNotifyOutcome {
+enum class ScreenshotReviewNotifyOutcome {
     NOTHING_TO_POST,
     POSTED,
     NOTIFICATIONS_DISABLED,

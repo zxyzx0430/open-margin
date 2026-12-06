@@ -282,7 +282,7 @@ class SettingsPreferences @Inject constructor(
             context = context,
             channel = ServiceHealthLog.CHANNEL_APP,
             event = ServiceHealthLog.EVENT_ERROR,
-            summary = "商户$kind读取失败，已按空数据继续",
+            summary = "商户${kind}读取失败，已按空数据继续",
             detail = "len=${raw.length}",
         )
     }
