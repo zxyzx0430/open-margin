@@ -4,6 +4,7 @@ import android.content.Context
 import com.qingheng.app.data.local.BookkeepingDatabase
 import com.qingheng.app.data.local.dao.ProcessedNoticeDao
 import com.qingheng.app.data.local.dao.SubscriptionDao
+import com.qingheng.app.data.local.dao.TagDao
 import com.qingheng.app.data.local.dao.TransactionDiagnosticDao
 import com.qingheng.app.data.local.dao.TransactionDao
 import dagger.Module
@@ -39,4 +40,7 @@ object DatabaseModule {
     @Provides
     fun provideSubscriptionDao(db: BookkeepingDatabase): SubscriptionDao =
         db.subscriptionDao()
+
+    @Provides
+    fun provideTagDao(db: BookkeepingDatabase): TagDao = db.tagDao()
 }

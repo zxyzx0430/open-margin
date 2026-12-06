@@ -6,9 +6,12 @@ import android.util.Log
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticRetentionWorker
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
+import com.qingheng.app.data.local.BookkeepingDatabase
+import com.qingheng.app.data.local.DatabaseOpenGuard
 import com.qingheng.app.data.merchant.MerchantRules
 import com.qingheng.app.data.repository.TransactionRepository
 import com.qingheng.app.data.settings.SettingsPreferences
@@ -19,6 +22,8 @@ import com.qingheng.app.notification.SubscriptionReminderWorker
 import com.qingheng.app.notification.capture.CaptureCandidateStore
 import com.qingheng.app.notification.capture.ScreenshotEvidenceRetentionWorker
 import com.qingheng.app.notification.CategoryLearning
+import com.qingheng.app.sync.SyncResultCode
+import com.qingheng.app.sync.TransactionSyncWorker
 import com.qingheng.app.voice.asr.AsrMemoryAction
 import com.qingheng.app.voice.asr.AsrTrimMemoryPolicy
 import com.qingheng.app.voice.asr.VoiceAsrHolder
@@ -40,6 +45,7 @@ class BookkeepingApplication : Application() {
     @Inject lateinit var settings: SettingsPreferences
     @Inject lateinit var transactionRepository: TransactionRepository
     @Inject lateinit var transactionDiagnostics: TransactionDiagnostics
+    @Inject lateinit var database: BookkeepingDatabase
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -56,7 +62,17 @@ class BookkeepingApplication : Application() {
             summary = "应用进程冷启动",
         )
         installVoiceAsr()
+        // A local hierarchy edit must reach the server even when no ledger row
+        // changed; queue that category's rows off the main thread. Sync-applied
+        // parents do not call this, so they never echo back as local edits.
+        CategoryCatalog.onHierarchyChanged = { categories ->
+            applicationScope.launch { queueCategoryHierarchyChange(categories) }
+        }
         applicationScope.launch {
+            // Open the ledger once, off the main thread. A failed schema
+            // upgrade must leave a readable message (and the original file)
+            // instead of surfacing later as an unrelated empty-looking state.
+            verifyDatabaseOpens()
             MerchantRules.replace(settings.merchantRulesBlocking())
             val (counts, disabled) = settings.categoryLearningBlocking()
             CategoryLearning.replace(counts, disabled)
@@ -75,6 +91,48 @@ class BookkeepingApplication : Application() {
         runCatching { ScreenshotWatchController.start(this) }
         // 观察者可能在上次进程里被 MIUI 静默丢掉回调：启动时按 _ID 水位补扫一次。
         runCatching { ScreenshotWatchController.catchUp(this) }
+    }
+
+    /**
+     * Startup-side schema check. Never deletes or recreates the database:
+     * Room has no destructive fallback, so a failed migration keeps every
+     * local row, and the status surfaces reuse `last_result` (already shown
+     * on the transaction list and sync status screens).
+     */
+    private fun verifyDatabaseOpens() {
+        try {
+            database.openHelper.writableDatabase
+        } catch (failure: Exception) {
+            val message = DatabaseOpenGuard.READABLE_MESSAGE
+            Log.e(TAG, message, failure)
+            getSharedPreferences(TransactionSyncWorker.PREFS, MODE_PRIVATE)
+                .edit()
+                .putString("last_result", message)
+                .putString(
+                    TransactionSyncWorker.LAST_RESULT_CODE,
+                    SyncResultCode.RETRY.preferenceValue,
+                )
+                .putLong(TransactionSyncWorker.LAST_RESULT_MS, System.currentTimeMillis())
+                .commit()
+        }
+    }
+
+    /**
+     * Queues one category's ledger rows after a local hierarchy edit.
+     *
+     * Category parents travel inside transaction payloads, so an edit that
+     * touches no money fields would otherwise stay on this device forever.
+     * Failures are only logged: the startup guard already surfaces a broken
+     * database, and the next successful sync attempt retries the same rows.
+     */
+    private suspend fun queueCategoryHierarchyChange(categories: Set<String>) {
+        if (categories.isEmpty()) return
+        runCatching {
+            val now = System.currentTimeMillis()
+            categories.forEach { category ->
+                database.tagDao().markTransactionsDirtyForCategory(category, now)
+            }
+        }.onFailure { Log.w(TAG, "无法把分类层级变更加入同步队列", it) }
     }
 
     /** 截图副本 / OCR 候选 / 诊断的 7 天清理，进程重启后仍然生效。 */

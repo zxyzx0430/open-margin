@@ -3,8 +3,10 @@ package com.qingheng.app.sync
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.work.*
+import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.local.BookkeepingDatabase
+import com.qingheng.app.data.local.DatabaseMigrationException
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.MoneyAmount
 import kotlinx.coroutines.Dispatchers
@@ -53,7 +55,9 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
             prefs.edit().putString("installation_id", it).commit()
         }
         val db = try {
-            BookkeepingDatabase.build(applicationContext)
+            BookkeepingDatabase.openChecked(applicationContext)
+        } catch (failure: DatabaseMigrationException) {
+            return finish(prefs, SyncResultCode.BLOCKED, failure.readableMessage, Result.failure())
         } catch (_: Exception) {
             return finish(prefs, SyncResultCode.RETRY, "同步异常，将自动重试", Result.retry())
         }
@@ -77,7 +81,16 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
             }
         }
         try {
-            val sync=BidirectionalSyncClient(db,prefs,base,token,installation)
+            val catalog = CategoryCatalog.get(applicationContext)
+            val sync=BidirectionalSyncClient(
+                db,prefs,base,token,installation,
+                // Read the catalog at payload time: the pull that runs before
+                // the push may have applied a new parent from the server.
+                categoryParents={ catalog.allParentLinks() },
+                onRemoteCategoryParent={ key,parentId ->
+                    catalog.applySyncedParent(key,parentId)
+                },
+            )
             // Do not write even legacy v1 batches to a new/reset server at the
             // same URL. The old cursor belongs to the original ledger only.
             if (!sync.verifyServerIdentity()) {

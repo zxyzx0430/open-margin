@@ -32,7 +32,7 @@ class SubscriptionReminderWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val nowMs = System.currentTimeMillis()
         val timeZone = TimeZone.getDefault()
-        val db = BookkeepingDatabase.build(applicationContext)
+        val db = BookkeepingDatabase.openChecked(applicationContext)
         try {
             val dao = db.subscriptionDao()
 

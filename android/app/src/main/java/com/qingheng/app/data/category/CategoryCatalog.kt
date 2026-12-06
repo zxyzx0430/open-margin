@@ -17,6 +17,11 @@ data class CategoryDefinition(
     val isBuiltIn: Boolean,
     val isLocked: Boolean = false,
     val isDeleted: Boolean = false,
+    /**
+     * Parent category id, or null for a top-level category. Only custom
+     * categories may be children; hierarchy is capped at two levels.
+     */
+    val parentId: String? = null,
 )
 
 data class CategoryIconPreset(
@@ -111,6 +116,12 @@ object CategoryPresets {
 class CategoryCatalogStore(
     private val loadRaw: () -> String? = { null },
     private val saveRaw: (String) -> Unit = {},
+    /**
+     * Notifies the sync queue that these categories' hierarchy changed
+     * locally. Sync-applied parents never call this: the server is already
+     * the source of that value and marking rows dirty would echo it back.
+     */
+    private val onHierarchyChanged: (Set<String>) -> Unit = {},
 ) {
     private val lock = Any()
     private val _categories = MutableStateFlow(buildAll(loadState()))
@@ -136,10 +147,35 @@ class CategoryCatalogStore(
             ?: categoryKey
     }
 
+    /** Direct children of [categoryKey]; empty for an unknown/deleted category. */
+    fun childrenOf(categoryKey: String): List<CategoryDefinition> {
+        val target = find(categoryKey)?.takeIf { !it.isDeleted } ?: return emptyList()
+        return activeCategories().filter { it.parentId == target.id }
+    }
+
+    fun parentOf(categoryKey: String): CategoryDefinition? {
+        val target = find(categoryKey) ?: return null
+        val parentId = target.parentId ?: return null
+        return _categories.value.firstOrNull { it.id == parentId && !it.isDeleted }
+    }
+
+    /**
+     * Snapshot for the sync payload: every active category mapped to its
+     * parent (null = top level). Built-ins are included so a child can point
+     * at one; unknown categories are absent, which keeps an older payload from
+     * clearing a parent the local catalog never knew about.
+     */
+    fun allParentLinks(): Map<String, String?> = synchronized(lock) {
+        buildAll(loadState())
+            .filterNot { it.isDeleted }
+            .associate { it.id to it.parentId }
+    }
+
     fun addCustomCategory(
         rawName: String,
         iconKey: String,
         colorArgb: Long,
+        parentId: String? = null,
     ): Result<CategoryDefinition> = synchronized(lock) {
         val name = rawName.trim()
         if (name.isEmpty()) return Result.failure(IllegalArgumentException("分类名称不能为空"))
@@ -149,6 +185,12 @@ class CategoryCatalogStore(
         if (current.any { !it.isDeleted && (it.name == name || it.id == name) }) {
             return Result.failure(IllegalArgumentException("已存在同名分类"))
         }
+        val resolvedParent = if (parentId == null) {
+            null
+        } else {
+            resolveParent(current, parentId)
+                ?: return Result.failure(IllegalArgumentException("父分类不存在或层级超过两级"))
+        }
         val created = CategoryDefinition(
             id = name,
             name = name,
@@ -157,10 +199,87 @@ class CategoryCatalogStore(
             isBuiltIn = false,
             isLocked = false,
             isDeleted = false,
+            parentId = resolvedParent?.id,
         )
         val next = state.copy(custom = state.custom.filterNot { it.id == name } + created)
         persist(next)
+        if (resolvedParent != null) onHierarchyChanged(setOf(created.id))
         Result.success(created)
+    }
+
+    /**
+     * Re-parents a custom category. `parentId = null` promotes it back to the
+     * top level; a category that already has children cannot become a child,
+     * and a built-in category always stays top-level.
+     */
+    fun setCategoryParent(id: String, parentId: String?): Result<CategoryDefinition> =
+        synchronized(lock) {
+            val state = loadState()
+            val target = state.custom.firstOrNull { it.id == id }
+                ?: return Result.failure(IllegalArgumentException("仅支持调整自定义分类的层级"))
+            val current = buildAll(state)
+            if (parentId != null) {
+                if (parentId == id) {
+                    return Result.failure(IllegalArgumentException("分类不能成为自己的父分类"))
+                }
+                val parent = resolveParent(current, parentId)
+                    ?: return Result.failure(IllegalArgumentException("父分类不存在或层级超过两级"))
+                if (current.any { !it.isDeleted && it.id != id && it.parentId == id }) {
+                    return Result.failure(IllegalArgumentException("该分类下已有子分类，不能再设为子分类"))
+                }
+                if (target.parentId == parent.id) return Result.success(target)
+                val updated = target.copy(parentId = parent.id)
+                persist(state.copy(custom = state.custom.map { if (it.id == id) updated else it }))
+                onHierarchyChanged(setOf(id))
+                return Result.success(updated)
+            }
+            if (target.parentId == null) return Result.success(target)
+            val updated = target.copy(parentId = null)
+            persist(state.copy(custom = state.custom.map { if (it.id == id) updated else it }))
+            onHierarchyChanged(setOf(id))
+            Result.success(updated)
+        }
+
+    /**
+     * Applies a parent learned from a pulled record. Only existing custom
+     * categories are touched; an unknown category is left alone rather than
+     * invented from a transaction payload.
+     */
+    fun applySyncedParent(categoryKey: String, parentId: String?): Boolean = synchronized(lock) {
+        val state = loadState()
+        val target = state.custom.firstOrNull { it.id == categoryKey || it.name == categoryKey }
+            ?: return false
+        if (target.parentId == parentId) return false
+        if (parentId != null) {
+            if (parentId == target.id) return false
+            val current = buildAll(state)
+            val parent = resolveParent(current, parentId) ?: return false
+            if (current.any { !it.isDeleted && it.id != target.id && it.parentId == target.id }) {
+                return false
+            }
+            if (parent.id == target.parentId) return false
+            val updated = target.copy(parentId = parent.id)
+            persist(state.copy(custom = state.custom.map { if (it.id == target.id) updated else it }))
+            return true
+        }
+        val updated = target.copy(parentId = null)
+        persist(state.copy(custom = state.custom.map { if (it.id == target.id) updated else it }))
+        true
+    }
+
+    /**
+     * Resolves a parent reference (id or name) to an active top-level
+     * category, or null when it does not exist / is itself a child.
+     */
+    private fun resolveParent(
+        all: List<CategoryDefinition>,
+        parentRef: String?,
+    ): CategoryDefinition? {
+        if (parentRef == null) return null
+        val parent = all.firstOrNull {
+            !it.isDeleted && (it.id == parentRef || it.name == parentRef)
+        } ?: return null
+        return parent.takeIf { it.parentId == null }
     }
 
     fun updateCustomCategory(
@@ -184,18 +303,36 @@ class CategoryCatalogStore(
             name = newName,
             iconKey = iconKey,
             colorArgb = colorArgb,
+            // A rename of a parent must follow through to its children,
+            // otherwise their parentId would point at a key that no longer
+            // exists and the hierarchy would silently flatten.
+            parentId = existing.parentId,
         )
-        val next = state.copy(custom = state.custom.map { if (it.id == id) updated else it })
+        val reparentedChildren = state.custom.filter { it.parentId == id }.map { it.id }.toSet()
+        val next = state.copy(
+            custom = state.custom.map { item ->
+                when {
+                    item.id == id -> updated
+                    item.parentId == id -> item.copy(parentId = newName)
+                    else -> item
+                }
+            },
+        )
         persist(next)
+        if (reparentedChildren.isNotEmpty()) onHierarchyChanged(reparentedChildren)
         Result.success(updated)
     }
 
     fun deleteCategory(id: String): Result<Unit> = synchronized(lock) {
         val state = loadState()
-        val target = buildAll(state).firstOrNull { it.id == id }
+        val current = buildAll(state)
+        val target = current.firstOrNull { it.id == id }
             ?: return Result.failure(IllegalArgumentException("分类不存在"))
         if (target.isLocked) {
             return Result.failure(IllegalArgumentException("系统保底分类不可删除"))
+        }
+        if (current.any { !it.isDeleted && it.parentId == target.id }) {
+            return Result.failure(IllegalArgumentException("请先删除或移动子分类"))
         }
         val next = if (target.isBuiltIn) {
             state.copy(deletedBuiltIns = state.deletedBuiltIns + target.id)
@@ -233,20 +370,58 @@ class CategoryCatalogStore(
         } else {
             current.deletedBuiltIns
         }
+        val beforeParents = current.custom.associate { it.id to it.parentId }
+        val changed = mergedCustom
+            .filter { beforeParents[it.id] != it.parentId }
+            .map { it.id }
+            .toSet()
         val next = PersistedState(custom = mergedCustom, deletedBuiltIns = mergedDeleted)
         persist(next)
+        if (changed.isNotEmpty()) onHierarchyChanged(changed)
         incoming.custom.size
     }
 
     private fun persist(state: PersistedState) {
-        saveRaw(encodeState(state))
-        _categories.value = buildAll(state)
+        val safe = state.copy(custom = sanitizeHierarchy(state.custom))
+        saveRaw(encodeState(safe))
+        _categories.value = buildAll(safe)
     }
 
     private fun loadState(): PersistedState {
         val raw = loadRaw()?.trim().orEmpty()
         if (raw.isEmpty()) return PersistedState()
-        return runCatching { decodeState(raw) }.getOrDefault(PersistedState())
+        val decoded = runCatching { decodeState(raw) }.getOrDefault(PersistedState())
+        return decoded.copy(custom = sanitizeHierarchy(decoded.custom))
+    }
+
+    /**
+     * Repairs hierarchy links that an older/foreign catalog export could not
+     * have validated: unknown parents, self-parents, and grandchildren are
+     * dropped to top level instead of making the category unusable.
+     */
+    private fun sanitizeHierarchy(
+        custom: List<CategoryDefinition>,
+    ): List<CategoryDefinition> {
+        val known = custom.map { it.id }.toSet() + TransactionCategory.entries.map { it.name }
+        var current = custom.map { item ->
+            val parentId = item.parentId
+            if (parentId != null && (parentId == item.id || parentId !in known)) {
+                item.copy(parentId = null)
+            } else {
+                item
+            }
+        }
+        // Two passes are enough for a two-level model: first remove links to
+        // unknown/self parents, then remove links whose parent is itself a child.
+        repeat(2) {
+            val byId = current.associateBy { it.id }
+            current = current.map { item ->
+                val parentId = item.parentId ?: return@map item
+                val parent = byId[parentId]
+                if (parent != null && parent.parentId != null) item.copy(parentId = null) else item
+            }
+        }
+        return current
     }
 
     private fun buildAll(state: PersistedState): List<CategoryDefinition> {
@@ -275,6 +450,7 @@ class CategoryCatalogStore(
                     put("name", item.name)
                     put("iconKey", item.iconKey)
                     put("colorArgb", item.colorArgb)
+                    item.parentId?.let { put("parentId", it) }
                 },
             )
         }
@@ -302,6 +478,9 @@ class CategoryCatalogStore(
                         isBuiltIn = false,
                         isLocked = false,
                         isDeleted = false,
+                        // Older exports have no parentId; `optString` then
+                        // returns empty and the category stays top-level.
+                        parentId = obj.optString("parentId").trim().ifEmpty { null },
                     ),
                 )
             }
@@ -326,6 +505,14 @@ object CategoryCatalog {
     @Volatile
     private var store: CategoryCatalogStore? = null
 
+    /**
+     * Installed by the application: turns a local hierarchy edit into queued
+     * ledger rows. Kept as a callback so this catalog stays a pure JVM store
+     * and sync-applied parents can bypass it.
+     */
+    @Volatile
+    var onHierarchyChanged: ((Set<String>) -> Unit)? = null
+
     fun get(context: Context): CategoryCatalogStore {
         store?.let { return it }
         return synchronized(this) {
@@ -338,6 +525,7 @@ object CategoryCatalog {
         return CategoryCatalogStore(
             loadRaw = { prefs.getString(KEY_JSON, null) },
             saveRaw = { json -> prefs.edit().putString(KEY_JSON, json).apply() },
+            onHierarchyChanged = { keys -> CategoryCatalog.onHierarchyChanged?.invoke(keys) },
         )
     }
 

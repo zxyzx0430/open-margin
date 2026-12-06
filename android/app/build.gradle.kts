@@ -167,6 +167,9 @@ dependencies {
     testImplementation(libs.junit)
     // Android's org.json is a stub in local unit tests; use the real parser.
     testImplementation(libs.org.json)
+    // Real SQLite for the JVM migration tests: runs MIGRATION_16_17 against a
+    // v1.49.3 file, proves rollback/idempotence, and never touches a device.
+    testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

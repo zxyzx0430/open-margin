@@ -17,7 +17,14 @@ from threading import Lock
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from ledger_catalog import (
+    CatalogError,
+    enrich_records,
+    ensure_category,
+    set_transaction_tags,
+)
 
 DEFAULT_FX_RATES: dict[str, float] = {
     "CNY": 1.0,
@@ -126,9 +133,17 @@ def _journal_triggers_need_upgrade(db: sqlite3.Connection) -> bool:
     }
     insert_sql = triggers.get("sync_journal_insert") or ""
     update_sql = triggers.get("sync_journal_update") or ""
+    # Standalone callers may reach this function before ledger_catalog added
+    # tag_revision (tests and older extension code). In that case the trigger
+    # cannot reference the column yet; the next schema pass upgrades it.
+    has_tag_revision = any(
+        column[1] == "tag_revision"
+        for column in db.execute("PRAGMA table_info(transactions)")
+    )
     return (
         "event_time_needs_confirmation" not in insert_sql
         or "event_time_needs_confirmation" not in update_sql
+        or (has_tag_revision and "tag_revision" not in update_sql)
         or triggers.get("sync_journal_delete") is None
     )
 
@@ -158,6 +173,19 @@ def _ensure_journal_triggers(db: sqlite3.Connection) -> None:
         # Another connection may have completed this one-time migration while
         # this connection waited for the writer lock.
         if _journal_triggers_need_upgrade(db):
+            has_tag_revision = any(
+                column[1] == "tag_revision"
+                for column in db.execute("PRAGMA table_info(transactions)")
+            )
+            update_columns = (
+                "timestamp_ms,amount_cents,currency,direction,source,\n"
+                "                category,merchant,review_status,"
+                "event_time_needs_confirmation"
+            )
+            tag_when = ""
+            if has_tag_revision:
+                update_columns += ",tag_revision"
+                tag_when = "\n                OR OLD.tag_revision<>NEW.tag_revision"
             db.execute("DROP TRIGGER IF EXISTS sync_journal_insert")
             db.execute("DROP TRIGGER IF EXISTS sync_journal_update")
             db.execute(f"""CREATE TRIGGER sync_journal_insert
@@ -166,14 +194,13 @@ def _ensure_journal_triggers(db: sqlite3.Connection) -> None:
                VALUES(NEW.event_id,'upsert',{RECORD_JSON},(CAST(strftime('%s','now') AS INTEGER)*1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER)));
               END""")
             db.execute(f"""CREATE TRIGGER sync_journal_update
-              AFTER UPDATE OF timestamp_ms,amount_cents,currency,direction,source,
-                category,merchant,review_status,event_time_needs_confirmation ON transactions
+              AFTER UPDATE OF {update_columns} ON transactions
               WHEN OLD.timestamp_ms<>NEW.timestamp_ms
                 OR OLD.amount_cents<>NEW.amount_cents OR OLD.currency<>NEW.currency
                 OR OLD.direction<>NEW.direction OR OLD.source<>NEW.source
                 OR OLD.category<>NEW.category OR OLD.merchant<>NEW.merchant
                 OR OLD.review_status<>NEW.review_status
-                OR OLD.event_time_needs_confirmation<>NEW.event_time_needs_confirmation
+                OR OLD.event_time_needs_confirmation<>NEW.event_time_needs_confirmation{tag_when}
               BEGIN
                INSERT INTO sync_journal(event_id,action,payload,changed_at_ms)
                VALUES(NEW.event_id,'upsert',{RECORD_JSON},(CAST(strftime('%s','now') AS INTEGER)*1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER)));
@@ -202,10 +229,13 @@ def latest(db: sqlite3.Connection, event_id: str):
       WHERE event_id=? ORDER BY revision DESC LIMIT 1""", (event_id,)).fetchone()
 
 
-def current_change(row):
+def current_change(row, db=None):
+    record = record_from_payload(row["payload"])
+    if db is not None and record is not None:
+        enrich_records(db, [record])
     return {
         "revision": row["revision"], "action": row["action"],
-        "record": record_from_payload(row["payload"]),
+        "record": record,
         "changed_at_ms": row["changed_at_ms"]
     }
 
@@ -217,6 +247,10 @@ def record_from_payload(payload):
     # Historical journal entries predate the flag and represent the false default.
     record["event_time_needs_confirmation"] = bool(
         record.get("event_time_needs_confirmation",False))
+    # Fields added in 1.49.4 are optional for old clients and old journals.
+    # changes()/current_change() replace them with the current catalog state.
+    record.setdefault("tags", [])
+    record.setdefault("category_parent_id", None)
     return record
 
 
@@ -229,8 +263,26 @@ class Record(BaseModel):
     category: str = Field(min_length=1,max_length=45)
     merchant: str = Field(default="",max_length=140)
     event_time_needs_confirmation: bool = False
+    # Optional 1.49.4 fields. None/omitted keeps the operation byte-compatible
+    # with old clients: an old update must not clear tags or a category parent.
+    tags: list[str] | None = Field(default=None, max_length=20)
+    category_parent_id: str | None = Field(default=None, min_length=1, max_length=45)
     # Refund links are managed by the dedicated server workflow, not a naked flag.
     review_status: Literal["unverified","confirmed","excluded","transfer","possible_duplicate"] | None = None
+
+    @field_validator("tags")
+    @classmethod
+    def _bounded_tag_names(cls, value: list[str] | None):
+        if value is None:
+            return None
+        if len(value) > 20:
+            raise ValueError("a transaction is limited to 20 tags")
+        for name in value:
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("tag names must be non-empty text")
+            if len(" ".join(name.strip().split())) > 24:
+                raise ValueError("tag names are limited to 24 characters")
+        return value
 
 
 class Mutation(BaseModel):
@@ -255,15 +307,20 @@ def changes(since: int=Query(0,ge=0),limit:int=Query(100,ge=1,le=500)):
             "SELECT value FROM ledger_settings WHERE key='sync_v2_server_id'"
         ).fetchone()[0]
         head=db.execute("SELECT COALESCE(MAX(revision),0) FROM sync_journal").fetchone()[0]
+        records=[record_from_payload(row["payload"]) for row in page]
+        # Tags and the category's parent are joined at read time. Old clients
+        # ignore these extra keys; new clients get the current catalog even for
+        # records written before tags existed.
+        enrich_records(db, records)
         return {
             "server_id":identity,
             "head_revision":head,
             "items":[{
                 "revision":row["revision"],"event_id":row["event_id"],
                 "action":row["action"],
-                "record":record_from_payload(row["payload"]),
+                "record":record,
                 "changed_at_ms":row["changed_at_ms"]
-            } for row in page],
+            } for row,record in zip(page,records)],
             "cursor":page[-1]["revision"] if page else since,
             "has_more":len(rows)>limit
         }
@@ -272,11 +329,14 @@ def changes(since: int=Query(0,ge=0),limit:int=Query(100,ge=1,le=500)):
 def mutation_hash(operation:Mutation) -> str:
     """Bind a retry ID to exactly one operation and payload."""
     payload=operation.model_dump()
-    if (operation.record is not None and
-        "event_time_needs_confirmation" not in operation.record.model_fields_set):
-        # Keep omitted-field retries byte-compatible with the pre-field protocol,
-        # while distinguishing an explicit false from omission.
-        payload["record"].pop("event_time_needs_confirmation",None)
+    if operation.record is not None:
+        # Keep omitted-field retries byte-compatible with the pre-field
+        # protocol, while distinguishing an explicit false from omission.
+        # The same rule applies to the 1.49.4 optional fields: an old client
+        # retry must hash exactly like it did before these fields existed.
+        for field in ("event_time_needs_confirmation","tags","category_parent_id"):
+            if field not in operation.record.model_fields_set:
+                payload["record"].pop(field,None)
     canonical=json.dumps(payload,sort_keys=True,separators=(",",":"),
                          ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -311,7 +371,7 @@ def push(body:Mutations):
                 current=previous["revision"] if previous else 0
                 if current!=operation.base_revision:
                     results.append({"mutation_id":operation.mutation_id,"status":"conflict",
-                                    "current":current_change(previous) if previous else None})
+                                    "current":current_change(previous,db) if previous else None})
                     continue
                 if operation.action=="upsert":
                     if operation.record is None:
@@ -319,47 +379,64 @@ def push(body:Mutations):
                     record=operation.record
                     existing=db.execute("SELECT * FROM transactions WHERE event_id=?",
                                         (operation.event_id,)).fetchone()
-                    if existing:
-                        # Preserve refund accounting constraints: edits to linked
-                        # amounts/direction/currency must first unlink the refund.
-                        linked=db.execute("""SELECT 1 FROM refund_links
-                          WHERE original_tx_id=? OR refund_tx_id=? LIMIT 1""",
-                          (existing["id"],existing["id"])).fetchone()
-                        requested_status=record.review_status or existing["review_status"]
-                        needs_confirmation=bool(existing["event_time_needs_confirmation"])
-                        if "event_time_needs_confirmation" in record.model_fields_set:
-                            if record.event_time_needs_confirmation:
-                                needs_confirmation=True
-                            elif record.timestamp_ms!=existing["timestamp_ms"]:
-                                # An explicit false only clears on an actual
-                                # event-time change, not an unrelated update.
-                                needs_confirmation=False
-                        if linked and (existing["amount_cents"]!=record.amount_cents
-                                or existing["currency"]!=record.currency
-                                or existing["direction"]!=record.direction
-                                or (record.category=="TRANSFER" and existing["category"]!="TRANSFER")
-                                or existing["review_status"]!=requested_status):
-                            results.append({"mutation_id":operation.mutation_id,
-                                            "status":"linked_refund"})
-                            continue
-                        # Never erase Wallos review / refund status from a phone edit.
-                        db.execute("""UPDATE transactions SET timestamp_ms=?,amount_cents=?,
-                          currency=?,direction=?,category=?,merchant=?,review_status=?,
-                          event_time_needs_confirmation=?
-                          WHERE event_id=?""",
-                          (record.timestamp_ms,record.amount_cents,record.currency,
-                           record.direction,record.category,record.merchant,
-                           requested_status,int(needs_confirmation),operation.event_id))
-                    else:
-                        db.execute("""INSERT INTO transactions(event_id,timestamp_ms,amount_cents,
-                          currency,direction,source,category,merchant,review_status,
-                          event_time_needs_confirmation)
-                          VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                          (operation.event_id,record.timestamp_ms,record.amount_cents,
-                           record.currency,record.direction,record.source,
-                           resolve_category(db,record.merchant,record.category),record.merchant,
-                           record.review_status or "unverified",
-                           int(record.event_time_needs_confirmation)))
+                    try:
+                        if existing:
+                            # Preserve refund accounting constraints: edits to linked
+                            # amounts/direction/currency must first unlink the refund.
+                            linked=db.execute("""SELECT 1 FROM refund_links
+                              WHERE original_tx_id=? OR refund_tx_id=? LIMIT 1""",
+                              (existing["id"],existing["id"])).fetchone()
+                            requested_status=record.review_status or existing["review_status"]
+                            needs_confirmation=bool(existing["event_time_needs_confirmation"])
+                            if "event_time_needs_confirmation" in record.model_fields_set:
+                                if record.event_time_needs_confirmation:
+                                    needs_confirmation=True
+                                elif record.timestamp_ms!=existing["timestamp_ms"]:
+                                    # An explicit false only clears on an actual
+                                    # event-time change, not an unrelated update.
+                                    needs_confirmation=False
+                            if linked and (existing["amount_cents"]!=record.amount_cents
+                                    or existing["currency"]!=record.currency
+                                    or existing["direction"]!=record.direction
+                                    or (record.category=="TRANSFER" and existing["category"]!="TRANSFER")
+                                    or existing["review_status"]!=requested_status):
+                                results.append({"mutation_id":operation.mutation_id,
+                                                "status":"linked_refund"})
+                                continue
+                            # Never erase Wallos review / refund status from a phone edit.
+                            db.execute("""UPDATE transactions SET timestamp_ms=?,amount_cents=?,
+                              currency=?,direction=?,category=?,merchant=?,review_status=?,
+                              event_time_needs_confirmation=?
+                              WHERE event_id=?""",
+                              (record.timestamp_ms,record.amount_cents,record.currency,
+                               record.direction,record.category,record.merchant,
+                               requested_status,int(needs_confirmation),operation.event_id))
+                            transaction_id=int(existing["id"])
+                        else:
+                            resolved=resolve_category(db,record.merchant,record.category)
+                            cursor=db.execute("""INSERT INTO transactions(event_id,timestamp_ms,amount_cents,
+                              currency,direction,source,category,merchant,review_status,
+                              event_time_needs_confirmation)
+                              VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                              (operation.event_id,record.timestamp_ms,record.amount_cents,
+                               record.currency,record.direction,record.source,
+                               resolved,record.merchant,
+                               record.review_status or "unverified",
+                               int(record.event_time_needs_confirmation)))
+                            transaction_id=int(cursor.lastrowid)
+                        # The category row is the hierarchy's source of truth.
+                        # An omitted category_parent_id leaves an existing parent
+                        # alone; an explicit null promotes a child back to top level.
+                        if "category_parent_id" in record.model_fields_set:
+                            ensure_category(
+                                db,record.category,record.category_parent_id
+                            )
+                        else:
+                            ensure_category(db,record.category)
+                        if "tags" in record.model_fields_set:
+                            set_transaction_tags(db,transaction_id,record.tags or [])
+                    except (CatalogError,sqlite3.IntegrityError) as exc:
+                        raise HTTPException(422,str(exc)) from exc
                 else:
                     existing=db.execute("SELECT id FROM transactions WHERE event_id=?",
                                         (operation.event_id,)).fetchone()
@@ -375,6 +452,9 @@ def push(body:Mutations):
                         db.execute("DELETE FROM tx_subscription_links WHERE tx_id=?",(existing["id"],))
                         db.execute("DELETE FROM transaction_splits WHERE transaction_id=?",(existing["id"],))
                         db.execute("DELETE FROM transactions WHERE id=?",(existing["id"],))
+                        # ON DELETE CASCADE normally removes these; keep the
+                        # explicit cleanup for databases opened without FKs.
+                        db.execute("DELETE FROM transaction_tags WHERE tx_id=?",(existing["id"],))
                     else:
                         # A deleted-before-first-upload item still needs a tombstone
                         # to prevent an old v1 client reintroducing the transaction.

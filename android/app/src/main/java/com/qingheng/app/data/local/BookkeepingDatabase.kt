@@ -8,12 +8,15 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.qingheng.app.data.local.dao.ProcessedNoticeDao
 import com.qingheng.app.data.local.dao.SubscriptionDao
+import com.qingheng.app.data.local.dao.TagDao
 import com.qingheng.app.data.local.dao.TransactionDiagnosticDao
 import com.qingheng.app.data.local.dao.TransactionDao
 import com.qingheng.app.data.local.entity.ProcessedNoticeEntity
 import com.qingheng.app.data.local.entity.SubscriptionEntity
+import com.qingheng.app.data.local.entity.TagEntity
 import com.qingheng.app.data.local.entity.TransactionDiagnosticEventEntity
 import com.qingheng.app.data.local.entity.TransactionEntity
+import com.qingheng.app.data.local.entity.TransactionTagEntity
 
 // Room 数据库本体。
 // entities = 这个库里有哪些"表"
@@ -24,8 +27,10 @@ import com.qingheng.app.data.local.entity.TransactionEntity
         ProcessedNoticeEntity::class,
         TransactionDiagnosticEventEntity::class,
         SubscriptionEntity::class,
+        TagEntity::class,
+        TransactionTagEntity::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = false  // 不导出 schema 文件；正式上线建议开
 )
 abstract class BookkeepingDatabase : RoomDatabase() {
@@ -38,6 +43,8 @@ abstract class BookkeepingDatabase : RoomDatabase() {
 
     abstract fun subscriptionDao(): SubscriptionDao
 
+    abstract fun tagDao(): TagDao
+
     companion object {
         const val DB_NAME = "qingheng.db"
 
@@ -46,8 +53,8 @@ abstract class BookkeepingDatabase : RoomDatabase() {
          * WorkManager) must register the same migration chain; missing one
          * migration breaks synchronization on app upgrades.
          */
-        fun build(context: Context): BookkeepingDatabase =
-            Room.databaseBuilder(context, BookkeepingDatabase::class.java, DB_NAME)
+        fun build(context: Context, name: String = DB_NAME): BookkeepingDatabase =
+            Room.databaseBuilder(context, BookkeepingDatabase::class.java, name)
                 .addMigrations(
                     MIGRATION_1_2,
                     MIGRATION_2_3,
@@ -64,8 +71,78 @@ abstract class BookkeepingDatabase : RoomDatabase() {
                     MIGRATION_13_14,
                     MIGRATION_14_15,
                     MIGRATION_15_16,
+                    MIGRATION_16_17,
                 )
                 .build()
+
+        /**
+         * Builds the database and forces the upgrade to run now, so a failed
+         * migration surfaces as a readable error on a background path instead
+         * of an unrelated "no such table" later. The file is never deleted:
+         * Room has no destructive fallback, and [DatabaseOpenGuard] only wraps
+         * the failure.
+         */
+        fun openChecked(context: Context, name: String = DB_NAME): BookkeepingDatabase {
+            val database = try {
+                build(context, name)
+            } catch (failure: Exception) {
+                throw DatabaseOpenGuard.readable(failure)
+            }
+            return try {
+                database.openHelper.writableDatabase
+                database
+            } catch (failure: Exception) {
+                runCatching { database.close() }
+                throw DatabaseOpenGuard.readable(failure)
+            }
+        }
+
+        /**
+         * v17: tags + two-level category hierarchy side tables.
+         *
+         * Additive only: `transactions` keeps its id, money, category string,
+         * timestamp and sync columns; no existing row is rewritten. The tag
+         * link is a separate many-to-many table so tagging never changes a
+         * total. Statements are kept as data so JVM tests can run exactly the
+         * same SQL against a real SQLite file.
+         */
+        val MIGRATION_16_17_STATEMENTS = listOf(
+            """
+            CREATE TABLE IF NOT EXISTS `tags` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `name` TEXT NOT NULL COLLATE NOCASE,
+                `colorArgb` INTEGER,
+                `createdAtMs` INTEGER NOT NULL DEFAULT 0,
+                `updatedAtMs` INTEGER NOT NULL DEFAULT 0,
+                `deletedAtMs` INTEGER
+            )
+            """.trimIndent(),
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_tags_name` ON `tags` (`name`)",
+            """
+            CREATE TABLE IF NOT EXISTS `transaction_tags` (
+                `transactionId` INTEGER NOT NULL,
+                `tagId` INTEGER NOT NULL,
+                PRIMARY KEY(`transactionId`, `tagId`),
+                FOREIGN KEY(`transactionId`) REFERENCES `transactions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                FOREIGN KEY(`tagId`) REFERENCES `tags`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+            "CREATE INDEX IF NOT EXISTS `index_transaction_tags_tagId` ON `transaction_tags` (`tagId`)",
+        )
+
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // SQLiteOpenHelper already wraps onUpgrade, but the explicit
+                // transaction keeps direct callers (tests, tooling) atomic too.
+                db.beginTransaction()
+                try {
+                    MIGRATION_16_17_STATEMENTS.forEach { db.execSQL(it) }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+        }
 
         // v16: failure-only OCR geometry evidence chain on the diagnostics table.
         val MIGRATION_15_16 = object : Migration(15, 16) {

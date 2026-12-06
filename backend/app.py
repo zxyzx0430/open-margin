@@ -141,8 +141,12 @@ def _initialize_database(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE browser_sessions ADD COLUMN owner_version TEXT")
     from integration import schema as integration_schema
     from v15_reconciliation import schema as v15_schema
+    from ledger_catalog import schema as catalog_schema
     integration_schema(db)
     v15_schema(db)
+    # Categories/tags are additive and stay inside this transaction. Running
+    # them before sync_schema lets the journal trigger upgrade see tag_revision.
+    catalog_schema(db)
     from sync_v2 import schema as sync_schema
     sync_schema(db)
     from mcp_batch import schema as mcp_batch_schema

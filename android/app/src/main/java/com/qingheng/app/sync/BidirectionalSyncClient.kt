@@ -6,6 +6,7 @@ import com.qingheng.app.data.local.BookkeepingDatabase
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.subscription.SubscriptionFxRatesCalculator
+import com.qingheng.app.data.tag.TagRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -21,8 +22,17 @@ internal class BidirectionalSyncClient(
     private val base:String,
     private val token:String,
     private val installationId:String,
+    /**
+     * Active category key -> parent key. A key absent from this map is a
+     * category the local catalog does not know, so the payload omits the
+     * parent field instead of clearing a hierarchy only another device knows.
+     */
+    private val categoryParents: () -> Map<String, String?> = { emptyMap() },
+    /** Applies a parent learned from the server to the local catalog. */
+    private val onRemoteCategoryParent: (String, String?) -> Unit = { _, _ -> },
 ) {
     private val dao=db.transactionDao()
+    private val tags=TagRepository(db)
     private val diagnostics=TransactionDiagnostics(db.transactionDiagnosticDao())
     private val syncAttemptIds=mutableMapOf<Long,String>()
     private val ownPrefix="android:$installationId:"
@@ -203,6 +213,28 @@ internal class BidirectionalSyncClient(
             (local.syncDeleted || (UploadPayload.v2Record(local) == UploadPayload.v2Record(remote) &&
                 local.remoteReviewStatus == remote.remoteReviewStatus))
 
+    /**
+     * Applies the optional category/tag fields from a pulled record.
+     *
+     * A missing field means "old server": the local value stays untouched.
+     * An empty `tags` array is explicit and clears the local links. None of
+     * this marks the row dirty — the server value is the new baseline.
+     */
+    private suspend fun applyRemoteMetadata(row:TransactionEntity,record:JSONObject?) {
+        if(record==null)return
+        SyncPayloadPolicy.parseTags(record)?.let{ tags.replaceFromSync(row.id,it) }
+        when(val parent=SyncPayloadPolicy.parseParent(record)) {
+            is SyncPayloadPolicy.RemoteParent.Absent -> Unit
+            is SyncPayloadPolicy.RemoteParent.Present ->
+                onRemoteCategoryParent(row.category,parent.parentId)
+        }
+    }
+
+    private suspend fun hasSameTags(row:TransactionEntity,record:JSONObject?):Boolean {
+        val remote=SyncPayloadPolicy.parseTags(record) ?: return true
+        return SyncPayloadPolicy.sameTags(tags.tagsFor(row.id),remote)
+    }
+
     private suspend fun applyChange(change:JSONObject) {
         val id=change.getString("event_id")
         val revision=change.getLong("revision")
@@ -222,8 +254,8 @@ internal class BidirectionalSyncClient(
             recordSync(previous,TransactionDiagnostics.RESULT_WARNING,"Remote change held because the local transaction has unsent edits")
             return
         }
-        val next=serverValue(previous,id,revision,change.getString("action"),
-                             change.optJSONObject("record"))
+        val record=change.optJSONObject("record")
+        val next=serverValue(previous,id,revision,change.getString("action"),record)
         if(next==null){
             recordSyncAttempt(
                 TransactionDiagnostics.RESULT_WARNING,
@@ -232,12 +264,19 @@ internal class BidirectionalSyncClient(
             return
         }
         try {
-            val saved = if(previous==null) {
-                next.copy(id=dao.insert(next))
-            } else {
-                if(!dao.updateIfUnchanged(previous,next)) return
-                next
-            }
+            // Row and tag links commit together: a failure must not leave a
+            // saved revision whose tags were never applied (the next pull
+            // would skip it as already seen).
+            val saved=db.withTransaction {
+                val row=if(previous==null) {
+                    next.copy(id=dao.insert(next))
+                } else {
+                    if(!dao.updateIfUnchanged(previous,next)) return@withTransaction null
+                    next
+                }
+                applyRemoteMetadata(row,record)
+                row
+            } ?: return
             recordSync(saved,TransactionDiagnostics.RESULT_SUCCESS,"Server transaction change applied locally")
         } catch(failure:Exception) {
             recordSync(previous ?: next,TransactionDiagnostics.RESULT_FAILURE,diagnosticError())
@@ -264,7 +303,7 @@ internal class BidirectionalSyncClient(
         return false
     }
 
-    private fun payload(row:TransactionEntity):JSONObject {
+    private suspend fun payload(row:TransactionEntity):JSONObject {
         val record=UploadPayload.v2Record(row)
         return JSONObject().apply {
             put("timestamp_ms",record.timestampMs)
@@ -276,6 +315,14 @@ internal class BidirectionalSyncClient(
             put("merchant",record.merchant)
             record.reviewStatus?.let { put("review_status",it) }
             put("event_time_needs_confirmation",record.eventTimeNeedsConfirmation)
+            // Always send the current set, including an empty one: removing
+            // the last tag must be an explicit clear, not an omitted field.
+            put("tags",SyncPayloadPolicy.tagsJson(tags.tagsFor(row.id)))
+            when(val parent=SyncPayloadPolicy.parentField(record.category,categoryParents())) {
+                is SyncPayloadPolicy.ParentField.Omit -> Unit
+                is SyncPayloadPolicy.ParentField.Value ->
+                    put("category_parent_id",parent.parentId ?: JSONObject.NULL)
+            }
         }
     }
 
@@ -371,9 +418,11 @@ internal class BidirectionalSyncClient(
                         val serverMs=current.optLong("changed_at_ms",0L)
                         val phoneMs=live.syncModifiedMs
                         val serverRevision=current.getLong("revision")
+                        val serverRecord=current.optJSONObject("record")
                         val equivalent = serverValue(live,id,serverRevision,
-                            current.getString("action"),current.optJSONObject("record"))
-                        if(equivalent != null && hasSameBusinessContent(live,equivalent)){
+                            current.getString("action"),serverRecord)
+                        if(equivalent != null && hasSameBusinessContent(live,equivalent) &&
+                            hasSameTags(live,serverRecord)){
                             if (!dao.updateIfUnchanged(live,live.copy(remoteEventId=id,remoteRevision=serverRevision,
                                 syncDirty=false,syncMutationId=null))) continue
                             clearConflictApproval(id)
@@ -425,9 +474,14 @@ internal class BidirectionalSyncClient(
                             }
                         }else if(decision==SyncConflictPolicy.Decision.KEEP_SERVER){
                             val updated=serverValue(live,id,serverRevision,
-                                current.getString("action"),current.optJSONObject("record"))
+                                current.getString("action"),serverRecord)
                             if(updated!=null){
-                                if (!dao.updateIfUnchanged(live,updated)) continue
+                                val applied=db.withTransaction {
+                                    if (!dao.updateIfUnchanged(live,updated)) return@withTransaction false
+                                    applyRemoteMetadata(updated,serverRecord)
+                                    true
+                                }
+                                if(!applied) continue
                                 clearConflictApproval(id)
                                 conflictIds.remove(id)
                                 missingIds.remove(id)
