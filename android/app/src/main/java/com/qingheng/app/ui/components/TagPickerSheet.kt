@@ -250,7 +250,9 @@ fun TagPickerSheet(
                         TagPickerRow(
                             name = name,
                             selected = selected.any { it.equals(name, ignoreCase = true) },
-                            enabled = atLimit && selected.none { it.equals(name, ignoreCase = true) },
+                            // Below the limit every row can be tapped; at the limit
+                            // only selected rows stay tappable so they can be removed.
+                            enabled = !atLimit || selected.any { it.equals(name, ignoreCase = true) },
                             onClick = { onToggle(name) },
                         )
                     }
