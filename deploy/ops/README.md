@@ -40,6 +40,9 @@ systemctl daemon-reload
 systemctl enable --now open-margin-ops-check.timer
 ```
 
-The files under `deploy/ops/systemd/` are the deployed copies of units that also
-live in `/etc/systemd/system` on the VPS; `sha256sum` of a file here and its
-deployed copy must match.
+The files under `deploy/ops/systemd/` are copies of units that live in
+`/etc/systemd/system` on the VPS, kept here so the change is reviewable and
+does not exist only on one machine. `finance-healthcheck.service` uses
+`@APP_DIR@` where the deployed unit has the server's install path: that path is
+deliberately not published, so this copy is byte-identical apart from that one
+substitution.

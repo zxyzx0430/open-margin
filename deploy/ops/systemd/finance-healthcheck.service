@@ -6,7 +6,9 @@ OnFailure=finance-ops-alert@finance-healthcheck.service
 [Service]
 Type=oneshot
 User=root
-ExecStart=/usr/bin/python3 /opt/personal-finance-system/project/deploy/healthcheck.py
+# @APP_DIR@ stands for the install path of this repository on the server. The
+# deployed unit has the real path; it is kept out of the public copy.
+ExecStart=/usr/bin/python3 @APP_DIR@/deploy/healthcheck.py
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
