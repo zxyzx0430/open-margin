@@ -834,8 +834,9 @@ class TransactionViewModel @Inject constructor(
      * 详情页「编辑账单」的全字段保存：金额、收支类型、分类、商户、备注、账户、
      * 来源、发生时间、审核状态一次写完。
      *
-     * 这里只做二次校验和字段复制；syncDirty / syncModifiedMs / syncMutationId
-     * 仍由 TransactionRepository.update 统一写入，同步协议不变。
+     * 账单行与标签走 `TransactionRepository.updateWithTags`，在同一个 Room
+     * 事务里提交；syncDirty / syncModifiedMs / syncMutationId 仍由仓库统一写入，
+     * 同步协议不变。分类学习只在事务成功后执行，失败不影响「已保存」。
      *
      * [tags] 为 null 表示调用方不管标签；非 null 时即使其他字段没变，也会按标签
      * 改动决定是否入队同步。
@@ -860,12 +861,25 @@ class TransactionViewModel @Inject constructor(
         viewModelScope.launch {
             val input = TransactionDiagnosticInput()
             try {
-                if (fieldsChanged) {
-                    repository.update(TransactionEditRules.applyTo(original, fields), input)
+                // 标签是否真的变了只能问库：调用方传的是编辑页当前勾选集合。
+                val normalizedTags = tags?.let { TagNames.normalize(it) }
+                val tagsChanged = if (normalizedTags == null) {
+                    false
+                } else {
+                    !TagNames.sameTags(tagRepository.tagsFor(original.id), normalizedTags)
                 }
-                if (tags != null) {
-                    tagRepository.setTags(original.id, tags)
+                if (!fieldsChanged && !tagsChanged) {
+                    onResult?.invoke(true)
+                    return@launch
                 }
+                // 账单行与标签同一次事务：任何一步失败整笔回滚，界面才报失败。
+                // tags 为 null 表示这次编辑不碰标签；只有标签变了时不覆盖账单行。
+                repository.updateWithTags(
+                    transaction = TransactionEditRules.applyTo(original, fields),
+                    tags = normalizedTags,
+                    writeFields = fieldsChanged,
+                    diagnosticInput = input,
+                )
                 runCatching {
                     // Learning accepts any category key, including custom categories.
                     if (original.category != fields.category &&

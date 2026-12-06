@@ -1373,37 +1373,55 @@ class TransactionRepository @Inject constructor(
         transaction: TransactionEntity,
         diagnosticInput: TransactionDiagnosticInput = TransactionDiagnosticInput(),
         operationStage: String = TransactionDiagnostics.STAGE_EDIT,
-    ) = updateInternal(
-        transaction = transaction,
-        diagnosticInput = diagnosticInput,
-        operationStage = operationStage,
-        requestSyncAfterWrite = true,
+    ) {
+        updateInternal(
+            transaction = transaction,
+            diagnosticInput = diagnosticInput,
+            operationStage = operationStage,
+            requestSyncAfterWrite = true,
+        )
+    }
+
+    private val ledgerTagWrite = LedgerTagWrite(
+        tagDao = tagDao,
+        runner = RoomLedgerTransactionRunner(database),
     )
 
-    private suspend fun updateInternal(
+    /**
+     * 详情页编辑的原子写：账单行和标签在同一个 Room 事务里，先写行再写标签，
+     * 任一步失败整笔回滚，界面才能放心显示「保存失败」。
+     *
+     * - [writeFields] = false 表示只有标签变了：不覆盖账单行内容，标签写仍会把
+     *   该行标记为待同步。
+     * - [tags] = null 表示这次编辑不碰标签。
+     *
+     * 账单行仍走 [updateInternal]（`requestSyncAfterWrite = false`），同步入队
+     * 只在事务提交后发生一次；分类学习不属于数据写入，由调用方在成功后自行
+     * 处理，不进事务。
+     */
+    suspend fun updateWithTags(
         transaction: TransactionEntity,
-        diagnosticInput: TransactionDiagnosticInput,
-        operationStage: String,
-        requestSyncAfterWrite: Boolean,
+        tags: List<String>?,
+        writeFields: Boolean = true,
+        diagnosticInput: TransactionDiagnosticInput = TransactionDiagnosticInput(),
+        operationStage: String = TransactionDiagnostics.STAGE_EDIT,
     ) {
-        val latest = dao.getById(transaction.id)
-        val updated = transaction.copy(
-            remoteEventId = latest?.remoteEventId ?: transaction.remoteEventId,
-            remoteRevision = maxOf(latest?.remoteRevision ?: 0L, transaction.remoteRevision),
-            syncDirty = true,
-            syncModifiedMs = System.currentTimeMillis(),
-            syncMutationId = UUID.randomUUID().toString(),
-        )
-        val callSite = diagnosticInput.callSite ?: "TransactionRepository.update"
+        val callSite = diagnosticInput.callSite ?: "TransactionRepository.updateWithTags"
         val money = DiagnosticSummary.amountWithMerchant(
             amount = DiagnosticSummary.amount(transaction.type, transaction.amountCents, transaction.currency),
             merchant = transaction.merchant,
         )
+        // One STARTED pair for the whole transaction: the row-level SUCCESS
+        // would otherwise be logged before the tag half commits.
         diagnostics.record(
             attemptId = diagnosticInput.attemptId,
             stage = operationStage,
             result = TransactionDiagnostics.RESULT_STARTED,
-            details = "Transaction edit requested",
+            details = when {
+                tags == null -> "Transaction edit requested"
+                writeFields -> "Transaction edit with tags requested"
+                else -> "Tag-only edit requested"
+            },
             transactionId = transaction.id,
             callSite = callSite,
             inputSummary = money,
@@ -1417,7 +1435,42 @@ class TransactionRepository @Inject constructor(
             inputSummary = money,
         )
         try {
-            dao.update(updated)
+            val writeRow: (suspend () -> TransactionEntity)? = if (writeFields) {
+                // Explicit type: a suspend lambda literal cannot be inferred
+                // from the surrounding `if` on its own.
+                val write: suspend () -> TransactionEntity = {
+                    updateInternal(
+                        transaction = transaction,
+                        diagnosticInput = diagnosticInput,
+                        operationStage = operationStage,
+                        requestSyncAfterWrite = false,
+                        // The outer call records one STARTED and one result
+                        // pair for the whole transaction.
+                        recordDiagnostics = false,
+                    )
+                }
+                write
+            } else {
+                null
+            }
+            ledgerTagWrite.execute<TransactionEntity>(
+                transactionId = transaction.id,
+                tags = tags,
+                nowMs = System.currentTimeMillis(),
+                writeRow = writeRow,
+                // 同步排队是提交后的副作用：入队失败只影响上传时机，
+                // 不能再把这次已经落库的编辑报成失败。
+                afterCommit = { committed ->
+                    requestSyncAfterCommit(
+                        diagnosticInput = diagnosticInput,
+                        transactionId = transaction.id,
+                        committed = committed,
+                        fallback = transaction,
+                    )
+                },
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failure: Exception) {
             diagnostics.record(
                 attemptId = diagnosticInput.attemptId,
@@ -1443,7 +1496,7 @@ class TransactionRepository @Inject constructor(
             attemptId = diagnosticInput.attemptId,
             stage = TransactionDiagnostics.STAGE_SAVE,
             result = TransactionDiagnostics.RESULT_SUCCESS,
-            details = "Transaction row updated",
+            details = "Transaction row and tags updated",
             transactionId = transaction.id,
             callSite = callSite,
             inputSummary = money,
@@ -1457,7 +1510,119 @@ class TransactionRepository @Inject constructor(
             callSite = callSite,
             outputSummary = "已更新 #${transaction.id}",
         )
+    }
+
+    /**
+     * 提交后的副作用：数据已经落库，排队失败不能再把整次保存报成失败。
+     * `requestSyncForTransactions` 内部已吞掉入队异常，这里再兜一层偏好读取等
+     * 意外错误，保证「事务已提交」和「界面报失败」不会同时成立。
+     */
+    private suspend fun requestSyncAfterCommit(
+        diagnosticInput: TransactionDiagnosticInput,
+        transactionId: Long,
+        committed: TransactionEntity?,
+        fallback: TransactionEntity,
+    ) {
+        try {
+            // A tags-only edit returns no row; load it so the sync diagnostics
+            // describe the actual stored row rather than the caller's snapshot.
+            val transaction = committed
+                ?: dao.getById(transactionId)
+                ?: fallback
+            requestSync(diagnosticInput, transaction)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // 账本已提交，同步排队失败只影响上传时机，不影响这笔编辑。
+        }
+    }
+
+    private suspend fun updateInternal(
+        transaction: TransactionEntity,
+        diagnosticInput: TransactionDiagnosticInput,
+        operationStage: String,
+        requestSyncAfterWrite: Boolean,
+        recordDiagnostics: Boolean = true,
+    ): TransactionEntity {
+        val latest = dao.getById(transaction.id)
+        val updated = transaction.markedForEdit(
+            latest = latest,
+            nowMs = System.currentTimeMillis(),
+        )
+        val callSite = diagnosticInput.callSite ?: "TransactionRepository.update"
+        val money = DiagnosticSummary.amountWithMerchant(
+            amount = DiagnosticSummary.amount(transaction.type, transaction.amountCents, transaction.currency),
+            merchant = transaction.merchant,
+        )
+        // The atomic edit records its own start/result events around the whole
+        // transaction; a row-level SUCCESS logged before the tag half commits
+        // would be a false record if the edit then rolls back.
+        if (recordDiagnostics) {
+            diagnostics.record(
+                attemptId = diagnosticInput.attemptId,
+                stage = operationStage,
+                result = TransactionDiagnostics.RESULT_STARTED,
+                details = "Transaction edit requested",
+                transactionId = transaction.id,
+                callSite = callSite,
+                inputSummary = money,
+            )
+            diagnostics.record(
+                attemptId = diagnosticInput.attemptId,
+                stage = TransactionDiagnostics.STAGE_SAVE,
+                result = TransactionDiagnostics.RESULT_STARTED,
+                transactionId = transaction.id,
+                callSite = callSite,
+                inputSummary = money,
+            )
+        }
+        try {
+            dao.update(updated)
+        } catch (failure: Exception) {
+            if (recordDiagnostics) {
+                diagnostics.record(
+                    attemptId = diagnosticInput.attemptId,
+                    stage = TransactionDiagnostics.STAGE_SAVE,
+                    result = TransactionDiagnostics.RESULT_FAILURE,
+                    details = diagnosticError(failure),
+                    transactionId = transaction.id,
+                    callSite = callSite,
+                    inputSummary = money,
+                )
+                diagnostics.record(
+                    attemptId = diagnosticInput.attemptId,
+                    stage = operationStage,
+                    result = TransactionDiagnostics.RESULT_FAILURE,
+                    details = diagnosticError(failure),
+                    transactionId = transaction.id,
+                    callSite = callSite,
+                    inputSummary = money,
+                )
+            }
+            throw failure
+        }
+        if (recordDiagnostics) {
+            diagnostics.record(
+                attemptId = diagnosticInput.attemptId,
+                stage = TransactionDiagnostics.STAGE_SAVE,
+                result = TransactionDiagnostics.RESULT_SUCCESS,
+                details = "Transaction row updated",
+                transactionId = transaction.id,
+                callSite = callSite,
+                inputSummary = money,
+                outputSummary = "已更新 #${transaction.id}",
+            )
+            diagnostics.record(
+                attemptId = diagnosticInput.attemptId,
+                stage = operationStage,
+                result = TransactionDiagnostics.RESULT_SUCCESS,
+                transactionId = transaction.id,
+                callSite = callSite,
+                outputSummary = "已更新 #${transaction.id}",
+            )
+        }
         if (requestSyncAfterWrite) requestSync(diagnosticInput, updated)
+        return updated
     }
 
     suspend fun recordDiagnostic(
