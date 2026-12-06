@@ -34,7 +34,12 @@
       "tool": "undo_operation",
       "scope": "finance:read finance:write",
       "success": 1
+    },
+    {
+      "tool": "undo_operation",
+      "scope": "finance:write",
+      "success": 1
     }
   ],
-  "count": 7
+  "count": 8
 }

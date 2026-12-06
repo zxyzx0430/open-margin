@@ -130,6 +130,11 @@ def main() -> int:
                 token_b = oauth.new_tokens(
                     db, "ac13-client-b", "finance:read finance:write", oauth.RESOURCE,
                     "ac13-owner-version")["access_token"]
+                # Same client as A, but without finance:read: it may undo A's
+                # own operation and must not receive the recorded old values.
+                token_write_only = oauth.new_tokens(
+                    db, "ac13-client-a", "finance:write", oauth.RESOURCE,
+                    "ac13-owner-version")["access_token"]
 
             with TestClient(core.app, base_url="http://127.0.0.1:8767") as client:
                 with core.db_connection() as db:
@@ -365,6 +370,48 @@ def main() -> int:
                     and state_before_other["total_cents"] == state_after_other["total_cents"])
                 checks["owner_can_still_undo"] = own_undo.get("ok") is True
 
+                # --- scenario 5: write-only undo response ----------------
+                redact_id = _insert("test:ac13:redact", 2600, "Redacted Merchant")
+                status, redact_update = _tool(client, token_a, "update_transactions", {
+                    "request_id": "ac13-redaction",
+                    "items": [{"id": redact_id, "amount_cents": 3100,
+                               "merchant": "Visible After Update"}]})
+                status, redact_undo = _tool(
+                    client, token_write_only, "undo_operation",
+                    {"operation_id": redact_update.get("operation_id")})
+                with core.db_connection() as db:
+                    redact_row = dict(db.execute(
+                        """SELECT amount_cents,merchant FROM transactions
+                           WHERE id=?""", (redact_id,)).fetchone())
+                redacted_items = redact_undo.get("items") or []
+                body = json.dumps(redact_undo, ensure_ascii=False)
+                _json(output / "write-only.json", {
+                    "scenario": "write-only undo response",
+                    "token_scope": "finance:write",
+                    "update": redact_update,
+                    "undo": redact_undo,
+                    "restored_row": redact_row,
+                    "checks": {
+                        "undo_succeeded": redact_undo.get("ok") is True,
+                        "row_restored": redact_row == {
+                            "amount_cents": 2600, "merchant": "Redacted Merchant"},
+                        "items_have_no_old_or_new": all(
+                            "old" not in item and "new" not in item
+                            for item in redacted_items),
+                        "no_old_values_in_body": (
+                            "Redacted Merchant" not in body
+                            and "Visible After Update" not in body),
+                    },
+                })
+                checks["write_only_undo_hides_old_values"] = (
+                    status == 200 and redact_undo.get("ok") is True
+                    and redact_row == {"amount_cents": 2600,
+                                       "merchant": "Redacted Merchant"}
+                    and redacted_items == [{"id": redact_id, "changed_fields": [
+                        "amount_cents", "merchant"]}]
+                    and "Redacted Merchant" not in body
+                    and "Visible After Update" not in body)
+
                 # --- registry and audit ---------------------------------
                 _, listed = _rpc(client, token_a, {
                     "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
@@ -395,7 +442,8 @@ def main() -> int:
                 })
                 checks["undo_calls_are_audited"] = (
                     len(audit_rows) >= 4
-                    and all(row["scope"] == "finance:read finance:write" for row in audit_rows)
+                    and all("finance:write" in row["scope"].split()
+                            for row in audit_rows)
                     and any(row["success"] == 0 for row in audit_rows))
 
                 # --- ledger identity ------------------------------------

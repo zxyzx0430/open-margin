@@ -19,6 +19,7 @@
     "other_client_cannot_undo": true,
     "other_client_undo_changes_nothing": true,
     "owner_can_still_undo": true,
+    "write_only_undo_hides_old_values": true,
     "undo_operation_registered_write": true,
     "undo_calls_are_audited": true,
     "other_ledger_undo_is_rejected": true,

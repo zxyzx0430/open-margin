@@ -1,0 +1,52 @@
+{
+  "scenario": "write-only undo response",
+  "token_scope": "finance:write",
+  "update": {
+    "ok": true,
+    "applied": true,
+    "written": 1,
+    "request_id": "ac13-redaction",
+    "tool": "update_transactions",
+    "operation_id": "bop_6baff67a4ee03398ea5e484f6c9b6436",
+    "items": [
+      {
+        "index": 0,
+        "ok": true,
+        "written": true,
+        "id": 11,
+        "changed_fields": [
+          "amount_cents",
+          "merchant"
+        ]
+      }
+    ],
+    "idempotent_replay": false
+  },
+  "undo": {
+    "ok": true,
+    "undone": true,
+    "already_undone": false,
+    "operation_id": "bop_6baff67a4ee03398ea5e484f6c9b6436",
+    "kind": "batch_update",
+    "restored": 1,
+    "items": [
+      {
+        "id": 11,
+        "changed_fields": [
+          "amount_cents",
+          "merchant"
+        ]
+      }
+    ]
+  },
+  "restored_row": {
+    "amount_cents": 2600,
+    "merchant": "Redacted Merchant"
+  },
+  "checks": {
+    "undo_succeeded": true,
+    "row_restored": true,
+    "items_have_no_old_or_new": true,
+    "no_old_values_in_body": true
+  }
+}

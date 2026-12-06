@@ -12,14 +12,14 @@
     "merchant": "Come Back",
     "event_time_needs_confirmation": 0,
     "review_status": "confirmed",
-    "created_at": "2026-12-06 08:00:28",
+    "created_at": "2026-12-06 08:22:32",
     "tag_revision": 0
   },
   "deleted": {
     "deleted": true,
     "tx_id": 9,
     "event_id": "test:ac13:delete",
-    "operation_id": "del_21343f22b9084fc58070b3f4f721733d",
+    "operation_id": "del_7bc88d54871c422f8fc956a655b9592a",
     "tombstone_revision": 18,
     "tombstone_action": "delete",
     "subscription_links_removed": 0,
@@ -27,7 +27,7 @@
     "verified": true
   },
   "after_delete": {
-    "server_id": "859271224298470a80ef8b4541d940ab",
+    "server_id": "47cee9f6b6754f5682dd18a00e8161fd",
     "head_revision": 18,
     "items": [
       {
@@ -35,7 +35,7 @@
         "event_id": "test:ac13:delete",
         "action": "delete",
         "record": null,
-        "changed_at_ms": 1796544028518
+        "changed_at_ms": 1796545352794
       }
     ],
     "cursor": 18,
@@ -45,7 +45,7 @@
     "ok": true,
     "undone": true,
     "already_undone": false,
-    "operation_id": "del_21343f22b9084fc58070b3f4f721733d",
+    "operation_id": "del_7bc88d54871c422f8fc956a655b9592a",
     "kind": "delete",
     "restored": true,
     "tx_id": 9,
@@ -69,7 +69,7 @@
     "merchant": "Come Back",
     "event_time_needs_confirmation": 0,
     "review_status": "confirmed",
-    "created_at": "2026-12-06 08:00:28",
+    "created_at": "2026-12-06 08:22:32",
     "tag_revision": 0
   },
   "splits_restored": 1,
@@ -79,7 +79,7 @@
       "event_id": "test:ac13:delete",
       "action": "delete",
       "record": null,
-      "changed_at_ms": 1796544028518
+      "changed_at_ms": 1796545352794
     }
   ],
   "journal_after_undo": [
@@ -88,7 +88,7 @@
       "event_id": "test:ac13:delete",
       "action": "delete",
       "record": null,
-      "changed_at_ms": 1796544028518
+      "changed_at_ms": 1796545352794
     },
     {
       "revision": 19,
@@ -108,7 +108,7 @@
         "tags": [],
         "category_parent_id": null
       },
-      "changed_at_ms": 1796544028591
+      "changed_at_ms": 1796545352914
     }
   ],
   "client_replay": {

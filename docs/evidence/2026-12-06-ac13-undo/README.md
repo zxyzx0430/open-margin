@@ -15,7 +15,7 @@
 | 导入 | 4 行 / 4700 分 → 6 行 / 7100 分 → 4 行 / 4700 分 | 只移除本次导入的 2 行，导入前 4 行不动 | `import.json` |
 | 删除 | id 9 / 4321 分 → 行删除 + 墓碑 revision 18 → 同 id 同字段恢复 + upsert revision 19 | 同 id、同字段，同步版本更高 | `delete.json` |
 
-`summary.json`：`ok: true`，21 项检查全部为 `true`（另含 `all_checks_pass` 汇总位）。
+`summary.json`：`ok: true`，22 项检查全部为 `true`（另含 `all_checks_pass` 汇总位）。
 
 ## 批量创建
 
@@ -46,14 +46,25 @@
            {"id": 5, "changed_fields": ["category"]}]}
 ```
 
-撤销时按记录的旧值/新值逐字段核对，再写回旧值；`after_undo` 与 `before` 完全一致。若批量更新之后又有人改了同一字段，撤销会拒绝整次操作并列出冲突字段（`backend/test_mcp_undo.py` 的 `test_update_batch_undo_refuses_to_overwrite_a_later_edit`），不会覆盖后来的修改。撤销时还会重新检查退款约束：若后来的退款金额高于操作前的金额，拒绝恢复（`test_update_batch_undo_refuses_to_break_a_later_refund_link`）。
+撤销时按记录的旧值/新值逐字段核对，再写回旧值；`after_undo` 与 `before` 完全一致。若批量更新之后又有人改了同一字段，撤销会拒绝整次操作并列出冲突字段（`backend/test_mcp_undo.py` 的 `test_update_batch_undo_refuses_to_overwrite_a_later_edit`），不会覆盖后来的修改。撤销时还会重新检查 `prepare_edit` 的既有约束：若后来的退款金额高于操作前的金额，拒绝恢复（`test_update_batch_undo_refuses_to_break_a_later_refund_link`）；若已关联退款的交易被恢复成 `TRANSFER`，拒绝（`test_update_batch_undo_refuses_to_restore_transfer_with_a_linked_refund`）；若旧分类已被删除，也拒绝恢复（`test_update_batch_undo_refuses_to_restore_a_deleted_category`）。
+
+## 写权限客户端的响应裁剪
+
+只有 `finance:write`、没有 `finance:read` 的客户端，用同一 OAuth client 的写 token 撤销自己的批量更新时，撤销照常执行，但响应不返回记录内容（`write-only.json`）：
+
+```json
+{"ok": true, "undone": true, "kind": "batch_update", "restored": 1,
+ "items": [{"id": 11, "changed_fields": ["amount_cents", "merchant"]}]}
+```
+
+`items` 里没有 `old`/`new`，响应体中也不出现操作前后的金额和商户；冲突响应同样只保留 `id`/`field`/`reason`，`already_undone` 重放按同一规则裁剪。读+写 token 仍能看到完整旧值，用于审计与人工核对。
 
 ## 导入
 
 先导入 1 行作为“导入前已有数据”，再导入 2 行：
 
 ```json
-{"operation_id": "imp_cf405769585c40db82f2e0d464ff8531", "valid": 2}
+{"operation_id": "imp_fbb62eec2d3e48d882a3803a026c2976", "valid": 2}
 ```
 
 撤销只删除 `import_operation_records` 中本次写入的 id 7、8；`import.json` 中 `before` 与 `after_undo` 的 id 集合（1、4、5、6）和总额（4700 分）完全一致，导入前的 `Import Seed` 行仍在。预览用的 `preview_import` 不在撤销范围（只读）。
@@ -64,7 +75,7 @@
 
 ```json
 {"deleted": true, "tx_id": 9, "event_id": "test:ac13:delete",
- "operation_id": "del_21343f22b9084fc58070b3f4f721733d",
+ "operation_id": "del_7bc88d54871c422f8fc956a655b9592a",
  "tombstone_revision": 18, "tombstone_action": "delete", "splits_removed": 1}
 ```
 
@@ -111,7 +122,7 @@
 
 `undo_operation` 已注册为 `finance:write`，`readOnlyHint=false`、`idempotentHint=true`；工具总数 39（16 读 + 23 写），与 `mcp_access.TOOL_SCOPES` 完全一致（`registry.json`）。
 
-7 次 `undo_operation` 调用全部落入 `mcp_audit`，其中 1 次是 client B 的拒绝（`success=0`），其余成功（`audit.json`）。被 403 拒绝的请求仍不写审计（AC-12 证据保持不变）。
+8 次 `undo_operation` 调用全部落入 `mcp_audit`（1 次 `finance:write`、7 次 `finance:read finance:write`），其中 1 次是 client B 的拒绝（`success=0`），其余成功（`audit.json`）。被 403 拒绝的请求仍不写审计（AC-12 证据保持不变）。
 
 ## 复现
 
@@ -127,16 +138,17 @@ python scripts/verify_mcp_undo.py `
 回归测试：
 
 ```text
-python -m unittest test_mcp_undo          # Ran 15 tests, OK
-python -m unittest discover -p 'test_*.py'  # Ran 249 tests, OK
+python -m unittest test_mcp_undo          # Ran 21 tests, OK
+python -m unittest discover -p 'test_*.py'  # Ran 255 tests, OK
 ```
 
-`test_mcp_undo` 覆盖：创建/更新/导入/删除四类撤销、幂等重放、事务回滚（一条已关联退款时整批不删）、后续编辑冲突、退款金额约束、同一行在批次内被更新两次、事件 id 复用拒绝、跨客户端拒绝、跨账本拒绝、升级前 create 批量可撤销、升级前 update 批量明确拒绝、未知操作与 `backup_restore` 拒绝、注册表 scope。
+`test_mcp_undo` 覆盖：创建/更新/导入/删除四类撤销、幂等重放、事务回滚（一条已关联退款时整批不删）、后续编辑冲突、退款金额约束、恢复 `TRANSFER` 与已删除分类的拒绝、同一行在批次内被更新两次、事件 id 复用拒绝、跨客户端拒绝、跨账本拒绝、升级前 create 批量可撤销、升级前 update 批量明确拒绝、未知操作与 `backup_restore` 拒绝、写权限客户端的响应裁剪（成功、冲突、重放、删除标签）、注册表 scope。
 
 ## 设计要点（为什么不会误伤）
 
 - 每个可撤销操作在 `undo_operations` 中记录它**实际触碰的 id**：批量创建/导入记录写入的 id，批量更新记录每个字段的旧值与新值，删除记录整行快照、拆分明细、订阅关联和标签。撤销只读这些记录，不按当前账本状态推断目标。
-- 批量更新撤销先核对“操作后的值”仍是当前值；任一字段被后续修改过就整次拒绝，避免覆盖后来的编辑。
+- 批量更新撤销先核对“操作后的值”仍是当前值；任一字段被后续修改过就整次拒绝，避免覆盖后来的编辑。恢复值还须满足 `prepare_edit` 的约束：退款金额、`TRANSFER` 分类和分类存在性。
+- 只有写权限的客户端撤销时，响应经 `include_read_details` 裁剪后才返回（包括冲突与重放），不会把记录的旧值或当前值泄露给没有 `finance:read` 的 token。
 - 删除撤销在同一事务内以原 `id` 重新插入；`transactions` 的 insert 触发器产生新的 `sync_journal` upsert 版本，高于墓碑的 delete 版本。
 - 所有撤销在单个 `BEGIN IMMEDIATE` 内完成；任一条冲突或 SQL 失败都会回滚。
 - 归属（`client:<client_id>`）与账本身份（`sync_v2_server_id`）在创建时写死，撤销时校验。

@@ -27,6 +27,8 @@ import sqlite3
 import time
 import uuid
 
+import ledger_catalog
+
 KINDS = frozenset({"batch_create", "batch_update", "import", "delete"})
 OWNER_PRINCIPALS = frozenset({"admin", "local-stdio"})
 UPDATABLE_FIELDS = frozenset({"timestamp_ms", "amount_cents", "merchant",
@@ -254,6 +256,20 @@ def _undo_batch_update(db: sqlite3.Connection, record: dict) -> dict:
                 conflicts.append({"id": tx_id, "field": field,
                                   "current": row[field], "expected": expected})
         old = item["old"]
+        if ("category" in old
+                and ledger_catalog.find_category(db, old["category"]) is None):
+            # prepare_edit only stores live category keys; restoring a key that
+            # was deleted after the batch would resurrect an unresolvable one.
+            conflicts.append({"id": tx_id, "field": "category",
+                              "reason": "the pre-operation category no longer exists"})
+        if old.get("category") == "TRANSFER" and db.execute(
+                """SELECT 1 FROM refund_links
+                   WHERE original_tx_id=? OR refund_tx_id=? LIMIT 1""",
+                (tx_id, tx_id)).fetchone():
+            # prepare_edit rejects reclassifying a refund-linked transaction as
+            # TRANSFER; restoring the old category must obey the same rule.
+            conflicts.append({"id": tx_id, "field": "category",
+                              "reason": "a refund is linked; cannot restore TRANSFER"})
         if "amount_cents" in old:
             # The same refund invariants prepare_edit enforces must hold for
             # the restored amount: a refund linked after the batch must not
@@ -356,6 +372,36 @@ _HANDLERS = {
 }
 
 
+_PUBLIC_ITEM_KEYS = ("id", "removed", "skipped", "reason")
+_PUBLIC_CONFLICT_KEYS = ("id", "field", "reason")
+
+
+def _redact(response: dict) -> dict:
+    """Drop stored/current field values for tokens without finance:read."""
+    from mcp_access import include_read_details
+
+    if include_read_details.get():
+        return response
+    public = dict(response)
+    if "items" in public:
+        items = []
+        for item in public["items"] or []:
+            if "old" in item or "new" in item:
+                items.append({"id": item.get("id"),
+                              "changed_fields": sorted((item.get("old") or {}).keys())})
+            else:
+                items.append({key: item[key] for key in _PUBLIC_ITEM_KEYS
+                              if key in item})
+        public["items"] = items
+    if "conflicts" in public:
+        public["conflicts"] = [
+            {key: item[key] for key in _PUBLIC_CONFLICT_KEYS if key in item}
+            for item in public["conflicts"] or []]
+    public.pop("tags_restored", None)
+    public.pop("tags_skipped", None)
+    return public
+
+
 def _undo_in(db: sqlite3.Connection, operation_id: str, principal: str) -> dict:
     record = _load(db, operation_id)
     if record is None:
@@ -398,10 +444,10 @@ def undo(operation_id: str) -> dict:
     try:
         with core.db_connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            return _undo_in(db, operation_id.strip(), token_identity.get())
+            return _redact(_undo_in(db, operation_id.strip(), token_identity.get()))
     except UndoConflict as exc:
-        return {"ok": False, "undone": False, "error": str(exc),
-                "conflicts": exc.conflicts}
+        return _redact({"ok": False, "undone": False, "error": str(exc),
+                        "conflicts": exc.conflicts})
     except (HTTPException, sqlite3.Error, ValueError) as exc:
         detail = getattr(exc, "detail", None)
         return {"ok": False, "undone": False,

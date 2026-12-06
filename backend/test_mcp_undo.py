@@ -23,10 +23,12 @@ class MCPUndoTest(unittest.TestCase):
         core.DB = Path(self.tmp.name) / "transactions.sqlite3"
         core.ADMIN_TOKEN = "undo-test-admin"
         self.identity = mcp_access.token_identity.set("client:test-owner")
+        self.read_details = mcp_access.include_read_details.set(True)
         with core.db_connection() as db:
             pass  # initialize the schema before tests touch tables directly
 
     def tearDown(self):
+        mcp_access.include_read_details.reset(self.read_details)
         mcp_access.token_identity.reset(self.identity)
         core.DB = self.old_db
         core.ADMIN_TOKEN = self.old_admin
@@ -158,6 +160,35 @@ class MCPUndoTest(unittest.TestCase):
         self.assertIn("linked refunds", json.dumps(result["conflicts"]))
         self.assertEqual(self.row(tx_id)["amount_cents"], 3000)
 
+    def test_update_batch_undo_refuses_to_restore_transfer_with_a_linked_refund(self):
+        tx_id = self.insert("test:undo:update:transfer", amount=1000,
+                            category="TRANSFER")
+        updated = mcp_service.update_transactions(
+            "undo-update-transfer", [{"id": tx_id, "category": "FOOD"}])
+        income = self.insert("test:undo:transfer-income", amount=400,
+                             direction="INCOME")
+        with core.db_connection() as db:
+            db.execute("INSERT INTO refund_links VALUES(?,?,?)", (income, tx_id, 400))
+        result = mcp_service.undo_operation(updated["operation_id"])
+        self.assertFalse(result["ok"], result)
+        self.assertIn("TRANSFER", json.dumps(result["conflicts"]))
+        self.assertEqual(self.row(tx_id)["category"], "FOOD")
+        self.assertEqual(self.row(tx_id)["amount_cents"], 1000)
+
+    def test_update_batch_undo_refuses_to_restore_a_deleted_category(self):
+        with core.db_connection() as db:
+            category = ledger_catalog.create_category(db, "撤销临时分类")["category"]
+        tx_id = self.insert("test:undo:update:category", category=category["id"])
+        updated = mcp_service.update_transactions(
+            "undo-update-category", [{"id": tx_id, "category": "FOOD"}])
+        with core.db_connection() as db:
+            ledger_catalog.delete_category(db, category["id"], "OTHER")
+        result = mcp_service.undo_operation(updated["operation_id"])
+        self.assertFalse(result["ok"], result)
+        self.assertIn("no longer exists",
+                      json.dumps(result["conflicts"], ensure_ascii=False))
+        self.assertEqual(self.row(tx_id)["category"], "FOOD")
+
     def test_update_batch_undo_handles_the_same_row_twice(self):
         tx_id = self.insert("test:undo:update:twice", amount=1000, merchant="Original")
         updated = mcp_service.update_transactions(
@@ -249,6 +280,59 @@ class MCPUndoTest(unittest.TestCase):
         self.assertIn("event_id", result["error"])
         self.assertEqual(self.row(tx_id), None)
         self.assertEqual(self.row(newer)["amount_cents"], 999)
+
+    # --- redaction for write-only clients -------------------------------
+
+    def test_write_only_client_does_not_see_old_values_in_undo_response(self):
+        tx_id = self.insert("test:undo:redact", merchant="Secret Merchant")
+        updated = mcp_service.update_transactions(
+            "undo-redact", [{"id": tx_id, "merchant": "Public Value"}])
+        mcp_access.include_read_details.set(False)
+        undone = mcp_service.undo_operation(updated["operation_id"])
+        self.assertTrue(undone["ok"], undone)
+        self.assertEqual(undone["items"],
+                         [{"id": tx_id, "changed_fields": ["merchant"]}])
+        body = json.dumps(undone)
+        self.assertNotIn("Secret Merchant", body)
+        self.assertNotIn("Public Value", body)
+        self.assertEqual(self.row(tx_id)["merchant"], "Secret Merchant")
+
+    def test_write_only_client_does_not_see_conflict_values(self):
+        tx_id = self.insert("test:undo:redact:conflict", merchant="Original")
+        updated = mcp_service.update_transactions(
+            "undo-redact-conflict", [{"id": tx_id, "merchant": "Batch Value"}])
+        mcp_service.edit_record(tx_id, merchant="Later Secret")
+        mcp_access.include_read_details.set(False)
+        result = mcp_service.undo_operation(updated["operation_id"])
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(result["conflicts"], [{"id": tx_id, "field": "merchant"}])
+        body = json.dumps(result)
+        self.assertNotIn("Later Secret", body)
+        self.assertNotIn("Batch Value", body)
+
+    def test_replayed_undo_response_is_redacted_for_write_only_clients(self):
+        tx_id = self.insert("test:undo:redact:replay", merchant="Original Secret")
+        updated = mcp_service.update_transactions(
+            "undo-redact-replay", [{"id": tx_id, "merchant": "Public Value"}])
+        first = mcp_service.undo_operation(updated["operation_id"])
+        self.assertEqual(first["items"][0]["old"]["merchant"], "Original Secret")
+        mcp_access.include_read_details.set(False)
+        replay = mcp_service.undo_operation(updated["operation_id"])
+        self.assertTrue(replay["already_undone"], replay)
+        self.assertEqual(replay["items"],
+                         [{"id": tx_id, "changed_fields": ["merchant"]}])
+        self.assertNotIn("Original Secret", json.dumps(replay))
+
+    def test_write_only_delete_undo_hides_tag_names(self):
+        tx_id = self.insert("test:undo:redact:delete")
+        with core.db_connection() as db:
+            ledger_catalog.set_transaction_tags(db, tx_id, ["secret-tag"])
+        deleted = mcp_service.delete_record(tx_id, confirm=True)
+        mcp_access.include_read_details.set(False)
+        undone = mcp_service.undo_operation(deleted["operation_id"])
+        self.assertTrue(undone["restored"], undone)
+        self.assertNotIn("tags_restored", undone)
+        self.assertNotIn("secret-tag", json.dumps(undone))
 
     # --- ownership and ledger ------------------------------------------
 
