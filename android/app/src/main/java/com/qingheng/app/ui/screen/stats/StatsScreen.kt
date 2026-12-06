@@ -61,6 +61,7 @@ import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -166,6 +167,9 @@ fun StatsScreen(
     val isFinancial = selectedTab != StatsTab.SUBSCRIPTION
     val core = if (isFinancial) viewModel.coreUiState.collectAsState().value else viewModel.coreUiState.value
     val stats = core.categories
+    // 「还没算出来」与「确实没有数据」必须分开：前者显示加载态，后者才允许显示
+    // 「本月还没有支出」。core.isLoaded 与数字来自同一次发射，不会短暂错位。
+    val bodyState = statsBodyState(isLoaded = core.isLoaded, hasCategories = stats.isNotEmpty())
     // 环比拆解要上一期的分类明细；取不到就整张卡不渲染，不编数据。
     val previousCategoryStats = if (isFinancial) {
         viewModel.previousCategoryStats.collectAsState().value
@@ -382,6 +386,7 @@ fun StatsScreen(
                                         comparison = comparison,
                                         type = viewingType,
                                         period = period,
+                                        isLoaded = core.isLoaded,
                                     )
                                 }
                                 // 进度双轨条紧跟汇总卡：先看「花了多少」，再看「相对预算和时间到哪了」，
@@ -392,7 +397,9 @@ fun StatsScreen(
                                         budgetCents = monthlyBudgetCents,
                                     )
                                 }
-                                if (stats.isEmpty()) {
+                                if (bodyState == StatsBodyState.LOADING) {
+                                    StatsLoadingIndicator()
+                                } else if (bodyState == StatsBodyState.EMPTY) {
                                     EmptyStatsCard(
                                         type = viewingType,
                                         period = period,
@@ -474,7 +481,10 @@ fun StatsScreen(
                                     }
                                 }
                             } else {
-                                if (subscriptionStats.activeCount == 0) {
+                                if (!subscriptionStats.isLoaded) {
+                                    // 订阅页同一条首帧规则：没算出来之前不能显示「还没有订阅」。
+                                    StatsLoadingIndicator()
+                                } else if (subscriptionStats.activeCount == 0) {
                                     SubscriptionEmptyGuideCard(
                                         recurringCandidateCount = subscriptionStats.recurringCandidateCount,
                                         onDiscoverClick = { onOpenSubscriptions(false) },
@@ -1732,6 +1742,7 @@ private fun StatsSummaryCard(
     comparison: MonthComparison,
     type: TransactionType,
     period: StatsPeriod,
+    isLoaded: Boolean,
 ) {
     val income = type == TransactionType.INCOME
     val annual = period == StatsPeriod.YEAR
@@ -1758,13 +1769,23 @@ private fun StatsSummaryCard(
         // 也会重新计数，比数字直接跳变更容易让人确认自己看的是新周期。
         // 不传 animationKey：默认 key 就是金额本身，金额没变不重播，
         // 避免每次数据刷新都把用户已经读到的数字抹回 0。
-        AnimatedAmountText(
-            targetCents = totalCents,
-            style = QingTypeTokens.heroAmount,
-            color = totalColor,
-            fontWeight = FontWeight.Bold,
-            startDelayMillis = StatsAmountStartDelayMs,
-        )
+        // 首帧查询未返回时显示「—」：0.00 会被读成「本月没花钱」。
+        if (isLoaded) {
+            AnimatedAmountText(
+                targetCents = totalCents,
+                style = QingTypeTokens.heroAmount,
+                color = totalColor,
+                fontWeight = FontWeight.Bold,
+                startDelayMillis = StatsAmountStartDelayMs,
+            )
+        } else {
+            Text(
+                text = "—",
+                style = QingTypeTokens.heroAmount,
+                color = totalColor,
+                fontWeight = FontWeight.Bold,
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1778,14 +1799,24 @@ private fun StatsSummaryCard(
             ) {
                 // 日均和总金额同为「金额读数」，滚动规则保持一致；字号仍用 titleMedium，
                 // 不抢总金额的层级。
-                AnimatedAmountText(
-                    targetCents = dailyAverageCents,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = qingColors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Start,
-                    startDelayMillis = StatsAmountStartDelayMs,
-                )
+                if (isLoaded) {
+                    AnimatedAmountText(
+                        targetCents = dailyAverageCents,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = qingColors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Start,
+                        startDelayMillis = StatsAmountStartDelayMs,
+                    )
+                } else {
+                    Text(
+                        text = "—",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = qingColors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Start,
+                    )
+                }
             }
             SummaryMetric(
                 label = tr("结余"),
@@ -1794,17 +1825,27 @@ private fun StatsSummaryCard(
                 // 正负号不参与滚动：只把绝对值交给 AnimatedAmountText，符号由 formatter
                 // 按当前结余补回去。否则负数会被逐帧插值（−100 → +50 之类），
                 // 读数会穿过 0，滚动中甚至短暂显示成相反的符号。
-                AnimatedAmountText(
-                    targetCents = abs(balanceCents),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (balanceCents >= 0) QingAmountIncome else QingAmountExpense,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Start,
-                    startDelayMillis = StatsAmountStartDelayMs,
-                    formatter = { cents ->
-                        (if (balanceCents >= 0) "+" else "−") + formatCny(cents)
-                    },
-                )
+                if (isLoaded) {
+                    AnimatedAmountText(
+                        targetCents = abs(balanceCents),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (balanceCents >= 0) QingAmountIncome else QingAmountExpense,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Start,
+                        startDelayMillis = StatsAmountStartDelayMs,
+                        formatter = { cents ->
+                            (if (balanceCents >= 0) "+" else "−") + formatCny(cents)
+                        },
+                    )
+                } else {
+                    Text(
+                        text = "—",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = mutedOnContainer,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Start,
+                    )
+                }
             }
         }
         Row(
@@ -1824,7 +1865,15 @@ private fun StatsSummaryCard(
                 label = if (annual) tr("上一年金额") else tr("上月金额"),
                 modifier = Modifier.weight(1f),
             ) {
-                if (comparison.previousCents > 0L) {
+                if (!isLoaded) {
+                    // 还没算出来时不能写成「上月无数据」：那是查询后的结论。
+                    Text(
+                        text = "—",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = mutedOnContainer,
+                        maxLines = 1,
+                    )
+                } else if (comparison.previousCents > 0L) {
                     // 与上方 KPI 同延迟滚动：同一屏里的金额要么都动、要么都不动，
                     // 只让主数值动而「上月金额」静止，视觉上会显得残缺。
                     AnimatedAmountText(
@@ -2429,6 +2478,20 @@ private fun MonthlyTrendCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun StatsLoadingIndicator() {
+    // 首帧数据未到时占位：不画 0.00，也不画「本月还没有支出」。
+    // 与账本页加载条目保持一致：整行居中一个进度圈。
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(24.dp))
     }
 }
 
