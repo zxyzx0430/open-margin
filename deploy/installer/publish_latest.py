@@ -23,6 +23,14 @@ Usage (on the VPS; nothing secret on the command line):
 environment and fails loudly when either is missing, instead of writing a
 manifest Cloudflare will keep serving the old copy of.
 
+A publish is refused unless the GitHub Release `v<versionName>` is already
+published, not a pre-release, marked Latest, and carries the exact APK being
+published (name, size, and digest when GitHub reports one). That is the
+two-phase release rule: phase 1 publishes the release as a pre-release so the
+owner can install it by direct link without every phone being told an update
+exists; phase 2, only after the owner approves, sets it as Latest and runs
+this script.
+
 Re-verify a published release without writing anything:
 
     python3 deploy/installer/publish_latest.py --verify-only \
@@ -30,7 +38,8 @@ Re-verify a published release without writing anything:
         --base-url https://zxyzx.me/open-margin/installer
 
 `--skip-verify` exists for offline runs and tests; a real release must not use
-it.
+it. `--skip-github-gate` is the same kind of switch for the GitHub Release
+gate; a real release must not use it either.
 """
 
 from __future__ import annotations
@@ -51,6 +60,8 @@ MANIFEST_NAME = "latest.json"
 ALIAS_NAME = "open-margin-latest.apk"
 MAX_NOTES = 5  # SiteUpdatePolicy.MAX_NOTES; the client ignores the rest.
 USER_AGENT = "open-margin-release/1"
+GITHUB_API = "https://api.github.com"
+DEFAULT_GITHUB_REPO = "zxyzx0430/open-margin"
 
 
 class PublishError(RuntimeError):
@@ -234,6 +245,121 @@ def http_sha256(url: str):
     return total, digest.hexdigest()
 
 
+# --------------------------------------------------------------------------- #
+# GitHub Release gate
+# --------------------------------------------------------------------------- #
+
+
+def _github_get(url: str, token: str = ""):
+    """GET a GitHub API URL; a 404 is returned as None, everything else fails."""
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise PublishError(f"{url}: HTTP {error.code}") from error
+    except urllib.error.URLError as error:
+        raise PublishError(f"{url}: {error.reason}") from error
+
+
+def fetch_release_state(repo: str, tag: str, token: str = "") -> dict:
+    """Read the GitHub Release facts the publish gate depends on.
+
+    Two calls: the release behind ``tag`` and the release GitHub currently
+    marks as Latest. A 404 for either is data, not an error -- it means "no
+    such release" or "no stable release yet".
+    """
+    release = _github_get(f"{GITHUB_API}/repos/{repo}/releases/tags/{tag}", token)
+    latest = _github_get(f"{GITHUB_API}/repos/{repo}/releases/latest", token)
+    latest_tag = (latest or {}).get("tag_name")
+    if release is None:
+        return {
+            "tag": tag,
+            "found": False,
+            "draft": False,
+            "prerelease": False,
+            "latest_tag": latest_tag,
+            "assets": [],
+        }
+    assets = [
+        {"name": asset.get("name"), "size": asset.get("size"), "digest": asset.get("digest")}
+        for asset in release.get("assets") or []
+        if isinstance(asset, dict)
+    ]
+    return {
+        "tag": tag,
+        "found": True,
+        "draft": bool(release.get("draft")),
+        "prerelease": bool(release.get("prerelease")),
+        "latest_tag": latest_tag,
+        "assets": assets,
+    }
+
+
+def check_release_gate(
+    state: dict,
+    *,
+    tag: str,
+    expected_asset: str,
+    expected_size: int,
+    expected_sha256: str,
+) -> list:
+    """Problems that forbid publishing the manifest; an empty list allows it.
+
+    Phase 1 publishes the release as a pre-release on purpose. Pushing
+    latest.json while it still is one would offer every installed phone an
+    unapproved build, so the gate demands a published, non-prerelease,
+    Latest release carrying the exact APK being published.
+    """
+    problems = []
+    if not state.get("found"):
+        return [f"GitHub Release {tag} not found (create it as a pre-release first)"]
+    if state.get("draft"):
+        problems.append(f"GitHub Release {tag} is still a draft")
+    if state.get("prerelease"):
+        problems.append(
+            f"GitHub Release {tag} is still marked pre-release; publish latest.json "
+            "only after the owner approves and the release is set as Latest"
+        )
+    if not state.get("draft") and not state.get("prerelease"):
+        latest_tag = state.get("latest_tag")
+        if latest_tag != tag:
+            problems.append(
+                f"GitHub Release {tag} is not marked Latest "
+                f"(GitHub's latest stable release is {latest_tag!r})"
+            )
+
+    assets = {asset.get("name"): asset for asset in state.get("assets") or []}
+    asset = assets.get(expected_asset)
+    if asset is None:
+        names = ", ".join(sorted(str(name) for name in assets)) or "none"
+        problems.append(
+            f"GitHub Release {tag} has no asset named {expected_asset!r} "
+            f"(assets: {names}); upload the signed APK to the release first"
+        )
+    else:
+        size = asset.get("size")
+        if isinstance(size, int) and size != expected_size:
+            problems.append(
+                f"release asset {expected_asset} is {size} bytes, "
+                f"the APK to publish is {expected_size}"
+            )
+        digest = asset.get("digest")
+        if isinstance(digest, str) and digest.lower().startswith("sha256:"):
+            asset_sha = digest.split(":", 1)[1].strip().lower()
+            if asset_sha != expected_sha256.strip().lower():
+                problems.append(
+                    f"release asset {expected_asset} has sha256 {asset_sha[:12]}…, "
+                    f"the APK to publish has {expected_sha256[:12]}…"
+                )
+    return problems
+
+
 def verify_published(manifest: dict, base_url: str, download: bool) -> list:
     """Read back what the public sees; every mismatch is a problem string."""
     problems = []
@@ -339,6 +465,34 @@ def publish(args) -> int:
                 f"(new: {args.version_code}); pass --allow-downgrade to replace it"
             )
 
+    # The gate runs before anything is written: a refused publish must leave
+    # the installer directory exactly as it was.
+    gate_tag = args.github_tag or f"v{args.version_name}"
+    if args.skip_github_gate:
+        print("github_release=SKIPPED (offline run; not valid for a release)")
+    else:
+        state = fetch_release_state(
+            args.github_repo, gate_tag, token=os.environ.get("GITHUB_TOKEN", "")
+        )
+        gate_problems = check_release_gate(
+            state,
+            tag=gate_tag,
+            expected_asset=apk_file_name,
+            expected_size=size,
+            expected_sha256=sha256,
+        )
+        if gate_problems:
+            raise PublishError(
+                "GitHub Release gate refused the publish: "
+                + "; ".join(gate_problems)
+                + ". Keep the release as pre-release until the owner approves, then "
+                "set it as Latest and rerun the same command."
+            )
+        print(
+            f"github_release=OK tag={gate_tag} prerelease=false latest=true "
+            f"asset={apk_file_name}"
+        )
+
     installed = install_apk(apk, installer_dir, apk_file_name)
     if sha256_file(installed) != sha256:
         raise PublishError(f"{installed}: copy does not hash to {sha256}")
@@ -410,6 +564,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--notes-file")
     parser.add_argument("--published-at", help="ISO-8601; defaults to now")
     parser.add_argument("--allow-downgrade", action="store_true")
+    parser.add_argument(
+        "--github-repo",
+        default=DEFAULT_GITHUB_REPO,
+        help=f"owner/repo whose GitHub Release gates the publish (default: {DEFAULT_GITHUB_REPO})",
+    )
+    parser.add_argument("--github-tag", help="release tag; defaults to v<version-name>")
+    parser.add_argument(
+        "--skip-github-gate",
+        action="store_true",
+        help="offline/test runs only: do not check the GitHub Release state",
+    )
     parser.add_argument("--purge", action="store_true", help="purge manifest, APK and alias through Cloudflare")
     parser.add_argument("--skip-verify", action="store_true", help="offline: no HTTP read-back")
     parser.add_argument("--no-download", action="store_true", help="skip downloading the APK to hash it")
