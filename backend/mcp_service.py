@@ -865,3 +865,97 @@ def export_transactions_csv() -> dict:
         return {"error": _error_detail(exc)}
 
 
+@mcp.tool(annotations=READ_ONLY)
+def export_backup() -> dict:
+    """Export a verified SQLite backup archive as base64.
+
+    The archive is the deploy backup layout: transactions.sqlite3, optional
+    wallos.sqlite3 / oauth.sqlite3, and manifest.json. Snapshots use SQLite's
+    online backup API and are integrity-checked before being packed. The
+    response contains the archive SHA-256, size, manifest and the per-database
+    ledger digest. No live database content is modified.
+    """
+    import base64, tempfile
+    import backup_snapshot
+    try:
+        with tempfile.TemporaryDirectory(prefix="openmargin-export-") as tmp:
+            from pathlib import Path
+            path = Path(tmp) / "backup.zip"
+            info = _create_backup_archive(path)
+            data = path.read_bytes()
+        if len(data) > _MAX_ARCHIVE_BYTES:
+            raise ValueError("Backup archive is larger than the MCP transfer limit")
+        return {**info, "size_bytes": len(data),
+                "archive_base64": base64.b64encode(data).decode("ascii")}
+    except (ValueError, OSError, RuntimeError) as exc:
+        return {"error": _error_detail(exc)}
+
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def restore_backup(archive_base64:str, confirm:bool=False,
+                   archive_sha256:str|None=None) -> dict:
+    """Restore the finance ledger from a backup archive. Requires confirm=true.
+
+    Without confirm=true this returns an error and changes nothing. The
+    archive is fully verified (zip bounds, manifest, per-database SHA-256,
+    SQLite integrity_check, required columns) before any write. Restore then
+    replaces table data inside one BEGIN IMMEDIATE transaction; any failure
+    rolls back to the exact prior state. A pre-restore safety archive is
+    written first. Only the finance ledger is restored; Wallos and OAuth
+    databases in the archive are not applied. Restart the backend afterwards
+    so the sync identity is rotated.
+    """
+    import base64, hashlib, time
+    import app as core
+    import backup_snapshot
+    import import_operations
+    if confirm is not True:
+        return {"error": "confirm=true is required for backup restore",
+                "restored": False}
+    try:
+        data = _decode_base64(archive_base64, _MAX_ARCHIVE_BYTES)
+        if archive_sha256 and hashlib.sha256(data).hexdigest() != archive_sha256:
+            raise ValueError("archive_sha256 does not match the supplied archive")
+        manifest, entries = backup_snapshot.read_archive(data)
+        entry = next((item for item in manifest["databases"]
+                      if item.get("name") == "transactions"), None)
+        if entry is None:
+            raise ValueError("Backup archive does not contain the finance ledger")
+        snapshot_bytes = entries[entry["file"]]
+        backup_snapshot.BACKUP_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        safety = backup_snapshot.BACKUP_DIR / (
+            "pre-restore-" + time.strftime("%Y%m%d-%H%M%S") + "-"
+            + import_operations.new_operation_id("safety") + ".zip")
+        _create_backup_archive(safety)
+        result = backup_snapshot.restore_finance(core.DB, snapshot_bytes)
+        operation_id = import_operations.new_operation_id("rst")
+        record_error = None
+        try:
+            with core.db_connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                import_operations.create(
+                    db, operation_id=operation_id, kind="backup_restore",
+                    created_at_ms=int(time.time() * 1000),
+                    source_name=entry.get("file", "transactions.sqlite3"),
+                    total_rows=result["before"]["transactions"],
+                    written_rows=result["after"]["transactions"],
+                    details={"backup_created_at": manifest.get("created_at"),
+                             "before_sha256": result["before"]["sha256"],
+                             "after_sha256": result["after"]["sha256"]})
+        except Exception as exc:  # restore already committed; never report it as failed
+            operation_id = None
+            record_error = _error_detail(exc)
+        response = {"restored": True, "operation_id": operation_id,
+                    "backup_created_at": manifest.get("created_at"),
+                    "backup_ledger": entry.get("ledger"),
+                    "before": result["before"], "after": result["after"],
+                    "tables": result["tables"], "safety_archive": str(safety),
+                    "warning": "Restart the backend to rotate the sync identity; "
+                               "clients must resync after a restore."}
+        if record_error:
+            response["operation_record_error"] = record_error
+        return response
+    except (ValueError, OSError, RuntimeError) as exc:
+        return {"error": _error_detail(exc), "restored": False}
+
+

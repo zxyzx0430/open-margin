@@ -27,6 +27,7 @@ READ_TOOLS = frozenset({
     "list_merchant_rules",
     "preview_import",
     "export_transactions_csv",
+    "export_backup",
 })
 WRITE_TOOLS = frozenset({
     "create_transactions",
@@ -49,6 +50,7 @@ WRITE_TOOLS = frozenset({
     "hide_category",
     "restore_category",
     "execute_import",
+    "restore_backup",
 })
 TOOL_SCOPES = {
     **{name: "finance:read" for name in READ_TOOLS},
