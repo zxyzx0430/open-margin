@@ -2590,7 +2590,7 @@ private fun CategoryDetailDialog(
                     it.category == categoryKey &&
                     it.currency == "CNY" &&
                     it.duplicateOfId == null &&
-                    it.remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_STATS,
+                    it.remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_STATS
             }
             .sortedByDescending { it.timestamp }
     }
@@ -2760,7 +2760,7 @@ private fun DayDetailDialog(
                     it.type == type.name &&
                     it.currency == "CNY" &&
                     it.duplicateOfId == null &&
-                    it.remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_STATS,
+                    it.remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_STATS
             }
             .sortedByDescending { it.timestamp }
     }
