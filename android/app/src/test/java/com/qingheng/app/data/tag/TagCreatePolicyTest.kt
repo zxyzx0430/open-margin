@@ -53,7 +53,7 @@ class TagCreatePolicyTest {
             TagCreatePolicy.plan("Coffee", existingTags = listOf("Coffee"), selected = selected),
         )
         // One slot left: creation is still allowed and existing tags are selectable.
-        val oneSlotLeft = selected.dropLast(1).toSet()
+        val oneSlotLeft = selected - "tag-${TagNames.MAX_TAGS_PER_TRANSACTION}"
         assertEquals(
             TagCreatePlan.Create("新标签"),
             TagCreatePolicy.plan("新标签", existingTags = emptyList(), selected = oneSlotLeft),
