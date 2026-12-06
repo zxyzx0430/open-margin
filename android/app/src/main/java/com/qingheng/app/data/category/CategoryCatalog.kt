@@ -116,6 +116,12 @@ object CategoryPresets {
 class CategoryCatalogStore(
     private val loadRaw: () -> String? = { null },
     private val saveRaw: (String) -> Unit = {},
+    /**
+     * Notifies the sync queue that these categories' hierarchy changed
+     * locally. Sync-applied parents never call this: the server is already
+     * the source of that value and marking rows dirty would echo it back.
+     */
+    private val onHierarchyChanged: (Set<String>) -> Unit = {},
 ) {
     private val lock = Any()
     private val _categories = MutableStateFlow(buildAll(loadState()))
@@ -197,6 +203,7 @@ class CategoryCatalogStore(
         )
         val next = state.copy(custom = state.custom.filterNot { it.id == name } + created)
         persist(next)
+        if (resolvedParent != null) onHierarchyChanged(setOf(created.id))
         Result.success(created)
     }
 
@@ -223,11 +230,13 @@ class CategoryCatalogStore(
                 if (target.parentId == parent.id) return Result.success(target)
                 val updated = target.copy(parentId = parent.id)
                 persist(state.copy(custom = state.custom.map { if (it.id == id) updated else it }))
+                onHierarchyChanged(setOf(id))
                 return Result.success(updated)
             }
             if (target.parentId == null) return Result.success(target)
             val updated = target.copy(parentId = null)
             persist(state.copy(custom = state.custom.map { if (it.id == id) updated else it }))
+            onHierarchyChanged(setOf(id))
             Result.success(updated)
         }
 
@@ -299,6 +308,7 @@ class CategoryCatalogStore(
             // exists and the hierarchy would silently flatten.
             parentId = existing.parentId,
         )
+        val reparentedChildren = state.custom.filter { it.parentId == id }.map { it.id }.toSet()
         val next = state.copy(
             custom = state.custom.map { item ->
                 when {
@@ -309,6 +319,7 @@ class CategoryCatalogStore(
             },
         )
         persist(next)
+        if (reparentedChildren.isNotEmpty()) onHierarchyChanged(reparentedChildren)
         Result.success(updated)
     }
 
@@ -359,8 +370,14 @@ class CategoryCatalogStore(
         } else {
             current.deletedBuiltIns
         }
+        val beforeParents = current.custom.associate { it.id to it.parentId }
+        val changed = mergedCustom
+            .filter { beforeParents[it.id] != it.parentId }
+            .map { it.id }
+            .toSet()
         val next = PersistedState(custom = mergedCustom, deletedBuiltIns = mergedDeleted)
         persist(next)
+        if (changed.isNotEmpty()) onHierarchyChanged(changed)
         incoming.custom.size
     }
 
@@ -488,6 +505,14 @@ object CategoryCatalog {
     @Volatile
     private var store: CategoryCatalogStore? = null
 
+    /**
+     * Installed by the application: turns a local hierarchy edit into queued
+     * ledger rows. Kept as a callback so this catalog stays a pure JVM store
+     * and sync-applied parents can bypass it.
+     */
+    @Volatile
+    var onHierarchyChanged: ((Set<String>) -> Unit)? = null
+
     fun get(context: Context): CategoryCatalogStore {
         store?.let { return it }
         return synchronized(this) {
@@ -500,6 +525,7 @@ object CategoryCatalog {
         return CategoryCatalogStore(
             loadRaw = { prefs.getString(KEY_JSON, null) },
             saveRaw = { json -> prefs.edit().putString(KEY_JSON, json).apply() },
+            onHierarchyChanged = { keys -> CategoryCatalog.onHierarchyChanged?.invoke(keys) },
         )
     }
 

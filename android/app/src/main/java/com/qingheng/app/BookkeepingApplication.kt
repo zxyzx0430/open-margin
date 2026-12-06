@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticRetentionWorker
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
@@ -61,6 +62,12 @@ class BookkeepingApplication : Application() {
             summary = "应用进程冷启动",
         )
         installVoiceAsr()
+        // A local hierarchy edit must reach the server even when no ledger row
+        // changed; queue that category's rows off the main thread. Sync-applied
+        // parents do not call this, so they never echo back as local edits.
+        CategoryCatalog.onHierarchyChanged = { categories ->
+            applicationScope.launch { queueCategoryHierarchyChange(categories) }
+        }
         applicationScope.launch {
             // Open the ledger once, off the main thread. A failed schema
             // upgrade must leave a readable message (and the original file)
@@ -108,6 +115,24 @@ class BookkeepingApplication : Application() {
                 .putLong(TransactionSyncWorker.LAST_RESULT_MS, System.currentTimeMillis())
                 .commit()
         }
+    }
+
+    /**
+     * Queues one category's ledger rows after a local hierarchy edit.
+     *
+     * Category parents travel inside transaction payloads, so an edit that
+     * touches no money fields would otherwise stay on this device forever.
+     * Failures are only logged: the startup guard already surfaces a broken
+     * database, and the next successful sync attempt retries the same rows.
+     */
+    private suspend fun queueCategoryHierarchyChange(categories: Set<String>) {
+        if (categories.isEmpty()) return
+        runCatching {
+            val now = System.currentTimeMillis()
+            categories.forEach { category ->
+                database.tagDao().markTransactionsDirtyForCategory(category, now)
+            }
+        }.onFailure { Log.w(TAG, "无法把分类层级变更加入同步队列", it) }
     }
 
     /** 截图副本 / OCR 候选 / 诊断的 7 天清理，进程重启后仍然生效。 */

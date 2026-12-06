@@ -82,10 +82,11 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
         }
         try {
             val catalog = CategoryCatalog.get(applicationContext)
-            val categoryParents = catalog.allParentLinks()
             val sync=BidirectionalSyncClient(
                 db,prefs,base,token,installation,
-                categoryParents={ categoryParents },
+                // Read the catalog at payload time: the pull that runs before
+                // the push may have applied a new parent from the server.
+                categoryParents={ catalog.allParentLinks() },
                 onRemoteCategoryParent={ key,parentId ->
                     catalog.applySyncedParent(key,parentId)
                 },

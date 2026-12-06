@@ -132,6 +132,38 @@ class CategoryHierarchyTest {
     }
 
     @Test
+    fun `local hierarchy edits notify the sync queue and sync-applied parents do not`() {
+        val events = mutableListOf<Set<String>>()
+        var stored: String? = null
+        val store = CategoryCatalogStore(
+            loadRaw = { stored },
+            saveRaw = { stored = it },
+            onHierarchyChanged = { events += it },
+        )
+        store.addCustomCategory("咖啡", "cafe", 0xFF8C6D3F).getOrThrow()
+        assertTrue("a top-level category has no hierarchy to publish", events.isEmpty())
+
+        store.addCustomCategory("拿铁", "cafe", 0xFF2F9E44, parentId = "咖啡").getOrThrow()
+        assertEquals(listOf(setOf("拿铁")), events.toList())
+
+        store.setCategoryParent("拿铁", null)
+        assertEquals(setOf("拿铁"), events.last())
+
+        assertTrue(store.applySyncedParent("拿铁", "咖啡"))
+        assertEquals("a server-provided parent must not queue a local edit", 2, events.size)
+
+        store.updateCustomCategory("咖啡", "咖啡饮品", "cafe", 0xFF8C6D3F).getOrThrow()
+        assertEquals("the child's parent key changed with the rename", setOf("拿铁"), events.last())
+
+        val imported = """{"custom":[
+            {"id":"交通","name":"交通","iconKey":"car","colorArgb":1},
+            {"id":"地铁","name":"地铁","iconKey":"car","colorArgb":1,"parentId":"交通"}
+        ],"deletedBuiltIns":[]}"""
+        store.importMerge(imported, overwrite = true)
+        assertEquals("only the imported category whose parent appeared is queued", setOf("地铁"), events.last())
+    }
+
+    @Test
     fun `parent links include built-ins and every active custom category`() {
         val (store, _) = store()
         store.addCustomCategory("咖啡", "cafe", 0xFF8C6D3F).getOrThrow()

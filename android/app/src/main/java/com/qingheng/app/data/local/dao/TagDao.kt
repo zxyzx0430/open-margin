@@ -70,4 +70,18 @@ interface TagDao {
            WHERE id = :transactionId AND syncDeleted = 0""",
     )
     suspend fun markTransactionDirty(transactionId: Long, nowMs: Long): Int
+
+    /**
+     * Queues every ledger row of one category after a local hierarchy edit.
+     *
+     * Category parent changes travel piggybacked on transaction payloads, so a
+     * re-parented category with no other edits would otherwise never reach the
+     * server. This only flips sync bookkeeping; money columns are untouched.
+     */
+    @Query(
+        """UPDATE transactions
+           SET syncDirty = 1, syncModifiedMs = :nowMs, syncMutationId = NULL
+           WHERE category = :category AND syncDeleted = 0""",
+    )
+    suspend fun markTransactionsDirtyForCategory(category: String, nowMs: Long): Int
 }
