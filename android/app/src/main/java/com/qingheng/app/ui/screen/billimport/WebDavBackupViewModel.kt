@@ -13,6 +13,8 @@ import com.qingheng.app.backup.webdav.WebDavBackupWorker
 import com.qingheng.app.backup.webdav.WebDavConfig
 import com.qingheng.app.backup.webdav.WebDavPrefs
 import com.qingheng.app.backup.webdav.WebDavPreset
+import com.qingheng.app.backup.webdav.WebDavSecretException
+import com.qingheng.app.i18n.tr
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +59,12 @@ class WebDavBackupViewModel @Inject constructor(
         val restoreResult: BackupRestoreResult? = null,
         val feedback: String? = null,
         val error: String? = null,
+        /** 加密失败时贴在密码输入框下方的错误，确保用户不用滚动就能看到。 */
+        val passwordError: String? = null,
+        /** 用户本次打开界面后是否动过密码框。 */
+        val passwordEdited: Boolean = false,
+        /** 本地有密文但解不开；此时密码框为空，保存时不能把旧密文覆盖掉。 */
+        val passwordDecryptFailed: Boolean = false,
     ) {
         val isBusy: Boolean get() = testing || backingUp || loadingRemote || restoring
     }
@@ -75,6 +83,7 @@ class WebDavBackupViewModel @Inject constructor(
             wifiOnly = snap.wifiOnly,
             lastBackupMs = snap.lastBackupMs,
             lastBackupStatus = snap.lastBackupStatus,
+            passwordDecryptFailed = snap.passwordDecryptFailed,
         )
     }
 
@@ -108,40 +117,77 @@ class WebDavBackupViewModel @Inject constructor(
     }
 
     fun updatePassword(value: String) {
-        _state.update { it.copy(password = value, feedback = null, error = null) }
+        _state.update {
+            it.copy(
+                password = value,
+                passwordEdited = true,
+                passwordDecryptFailed = false,
+                passwordError = null,
+                feedback = null,
+                error = null,
+            )
+        }
     }
 
     fun setAutoEnabled(enabled: Boolean) {
+        val next = _state.value.copy(autoEnabled = enabled)
+        if (!saveConfigInternal(next)) return
         _state.update { it.copy(autoEnabled = enabled) }
-        saveConfigInternal()
     }
 
     fun setWifiOnly(wifiOnly: Boolean) {
+        val next = _state.value.copy(wifiOnly = wifiOnly)
+        if (!saveConfigInternal(next)) return
         _state.update { it.copy(wifiOnly = wifiOnly) }
-        saveConfigInternal()
     }
 
-    fun saveConfigInternal() {
-        val cur = _state.value
-        prefs.saveConfig(
-            preset = cur.preset,
-            serverUrl = cur.serverUrl,
-            username = cur.username,
-            password = cur.password,
-            autoEnabled = cur.autoEnabled,
-            wifiOnly = cur.wifiOnly,
-        )
-        WebDavBackupWorker.syncSchedule(
-            context = context,
-            enabled = cur.autoEnabled && cur.serverUrl.startsWith("http") && cur.username.isNotBlank() && cur.password.isNotBlank(),
-            wifiOnly = cur.wifiOnly,
-        )
+    /**
+     * 保存配置。[config] 用于开关这类「先改字段再保存」的调用：保存失败时界面保持原状。
+     * @return false 表示加密失败，错误已写入 [UiState.passwordError]，调用方不得继续后续动作。
+     */
+    fun saveConfigInternal(config: UiState = _state.value): Boolean {
+        val passwordArg = if (config.passwordDecryptFailed && !config.passwordEdited) {
+            // 旧密文解不开只是暂时性故障（如 Keystore 密钥暂不可用），不要用空串覆盖。
+            null
+        } else {
+            config.password
+        }
+        return try {
+            prefs.saveConfig(
+                preset = config.preset,
+                serverUrl = config.serverUrl,
+                username = config.username,
+                password = passwordArg,
+                autoEnabled = config.autoEnabled,
+                wifiOnly = config.wifiOnly,
+            )
+            WebDavBackupWorker.syncSchedule(
+                context = context,
+                enabled = config.autoEnabled && config.serverUrl.startsWith("http") &&
+                    config.username.isNotBlank() &&
+                    // 密文保留（解不开）时仍保持调度：Keystore 恢复后 worker 可自行继续。
+                    (config.password.isNotBlank() || passwordArg == null),
+                wifiOnly = config.wifiOnly,
+            )
+            if (_state.value.passwordError != null) {
+                _state.update { it.copy(passwordError = null) }
+            }
+            true
+        } catch (_: WebDavSecretException) {
+            _state.update {
+                it.copy(
+                    error = null,
+                    passwordError = tr("应用密码加密失败，配置未保存，请重试"),
+                )
+            }
+            false
+        }
     }
 
     fun testConnection() {
         val cur = _state.value
         if (cur.isBusy) return
-        saveConfigInternal()
+        if (!saveConfigInternal()) return
         _state.update { it.copy(testing = true, feedback = null, error = null) }
         viewModelScope.launch {
             val res = runCatching {
@@ -170,7 +216,7 @@ class WebDavBackupViewModel @Inject constructor(
     fun backupNow() {
         val cur = _state.value
         if (cur.isBusy) return
-        saveConfigInternal()
+        if (!saveConfigInternal()) return
         _state.update { it.copy(backingUp = true, feedback = null, error = null) }
         viewModelScope.launch {
             val res = runCatching {
@@ -202,7 +248,7 @@ class WebDavBackupViewModel @Inject constructor(
     fun loadRemoteBackups() {
         val cur = _state.value
         if (cur.isBusy) return
-        saveConfigInternal()
+        if (!saveConfigInternal()) return
         _state.update { it.copy(loadingRemote = true, feedback = null, error = null) }
         viewModelScope.launch {
             val res = runCatching {

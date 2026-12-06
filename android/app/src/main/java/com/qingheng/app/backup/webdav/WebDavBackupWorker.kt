@@ -9,6 +9,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.qingheng.app.backup.AndroidBackupStorage
+import com.qingheng.app.i18n.tr
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -29,6 +30,14 @@ class WebDavBackupWorker(
     override suspend fun doWork(): Result {
         val prefs = WebDavPrefs(applicationContext)
         val snap = prefs.read()
+        if (snap.autoEnabled && snap.passwordDecryptFailed) {
+            // 不能把「密码解不开」当成未配置后静默返回成功；留下可见状态，等用户重填密码。
+            prefs.recordBackupOutcome(
+                timeMs = 0L,
+                status = tr("已保存的密码无法读取，请重新填写"),
+            )
+            return Result.success()
+        }
         if (!snap.autoEnabled || !snap.isConfigured) return Result.success()
 
         val storage = EntryPointAccessors.fromApplication(

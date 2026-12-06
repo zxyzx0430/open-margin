@@ -1,16 +1,7 @@
 package com.qingheng.app.backup.webdav
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
-import java.nio.ByteBuffer
-import java.nio.charset.StandardCharsets
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
+import android.content.SharedPreferences
 
 enum class WebDavPreset(
     val label: String,
@@ -49,47 +40,77 @@ data class WebDavSettingsSnapshot(
     val lastBackupMs: Long = 0L,
     val lastBackupStatus: String = "",
     val lastBackupWatermark: String = "",
+    /** 本地存有密文但解密失败（如换机恢复、系统重置、Keystore 密钥失效）。 */
+    val passwordDecryptFailed: Boolean = false,
 ) {
     val isConfigured: Boolean
         get() = serverUrl.trim().startsWith("http") && username.isNotBlank() && password.isNotBlank()
 }
 
-class WebDavPrefs(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+class WebDavPrefs internal constructor(
+    private val prefs: SharedPreferences,
+    private val cipher: WebDavPasswordCipher,
+) {
+    constructor(context: Context) : this(
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+        AndroidKeystorePasswordCipher(),
+    )
 
     fun read(): WebDavSettingsSnapshot {
         val presetName = prefs.getString(KEY_PRESET, WebDavPreset.JIANGUOYUN.name)
         val preset = WebDavPreset.entries.firstOrNull { it.name == presetName } ?: WebDavPreset.JIANGUOYUN
         val encryptedPwd = prefs.getString(KEY_PASSWORD_ENC, "").orEmpty()
+        var decryptFailed = false
+        val password = if (encryptedPwd.isNotBlank()) {
+            try {
+                cipher.decrypt(encryptedPwd)
+            } catch (_: Exception) {
+                // 解密失败不能当成「用户没设密码」静默略过，快照里带上标记让界面提示重填。
+                decryptFailed = true
+                ""
+            }
+        } else {
+            ""
+        }
         return WebDavSettingsSnapshot(
             preset = preset,
             serverUrl = prefs.getString(KEY_URL, preset.defaultUrl).orEmpty(),
             username = prefs.getString(KEY_USERNAME, "").orEmpty(),
-            password = if (encryptedPwd.isNotBlank()) decrypt(encryptedPwd) else "",
+            password = password,
             autoEnabled = prefs.getBoolean(KEY_AUTO_ENABLED, false),
             wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, false),
             lastBackupMs = prefs.getLong(KEY_LAST_BACKUP_MS, 0L),
             lastBackupStatus = prefs.getString(KEY_LAST_STATUS, "").orEmpty(),
             lastBackupWatermark = prefs.getString(KEY_LAST_WATERMARK, "").orEmpty(),
+            passwordDecryptFailed = decryptFailed,
         )
     }
 
+    /**
+     * @param password 明文密码；传 null 表示保持已存密文不动（解密失败的密文可能只是密钥临时
+     *   不可用，不能因为界面里密码框为空就把它抹掉）。空串表示用户主动清空密码。
+     * @throws WebDavSecretException 加密失败。此时不会写入任何字段，配置保持原状。
+     */
     fun saveConfig(
         preset: WebDavPreset,
         serverUrl: String,
         username: String,
-        password: String,
+        password: String?,
         autoEnabled: Boolean,
         wifiOnly: Boolean,
     ) {
-        prefs.edit()
-            .putString(KEY_PRESET, preset.name)
-            .putString(KEY_URL, serverUrl.trim())
-            .putString(KEY_USERNAME, username.trim())
-            .putString(KEY_PASSWORD_ENC, if (password.isNotEmpty()) encrypt(password) else "")
-            .putBoolean(KEY_AUTO_ENABLED, autoEnabled)
-            .putBoolean(KEY_WIFI_ONLY, wifiOnly)
-            .apply()
+        // 先加密再写：失败时 edit() 尚未提交，配置保持原状，绝不落空串。
+        val encrypted = password?.let { plain ->
+            if (plain.isEmpty()) "" else cipher.encrypt(plain)
+        }
+        prefs.edit().apply {
+            putString(KEY_PRESET, preset.name)
+            putString(KEY_URL, serverUrl.trim())
+            putString(KEY_USERNAME, username.trim())
+            if (encrypted != null) putString(KEY_PASSWORD_ENC, encrypted)
+            putBoolean(KEY_AUTO_ENABLED, autoEnabled)
+            putBoolean(KEY_WIFI_ONLY, wifiOnly)
+        }.apply()
     }
 
     fun recordBackupOutcome(timeMs: Long, status: String, watermark: String? = null) {
@@ -99,50 +120,6 @@ class WebDavPrefs(context: Context) {
             if (watermark != null) putString(KEY_LAST_WATERMARK, watermark)
         }.apply()
     }
-
-    private fun getOrCreateSecretKey(): SecretKey {
-        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-        keyGen.init(
-            KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build(),
-        )
-        return keyGen.generateKey()
-    }
-
-    private fun encrypt(plain: String): String = runCatching {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-        val iv = cipher.iv
-        val ct = cipher.doFinal(plain.toByteArray(StandardCharsets.UTF_8))
-        val buf = ByteBuffer.allocate(4 + iv.size + ct.size)
-            .putInt(iv.size)
-            .put(iv)
-            .put(ct)
-            .array()
-        Base64.encodeToString(buf, Base64.NO_WRAP)
-    }.getOrDefault("")
-
-    private fun decrypt(encoded: String): String = runCatching {
-        val raw = Base64.decode(encoded, Base64.NO_WRAP)
-        val buf = ByteBuffer.wrap(raw)
-        val ivLen = buf.getInt()
-        if (ivLen !in 12..32) return ""
-        val iv = ByteArray(ivLen)
-        buf.get(iv)
-        val ct = ByteArray(buf.remaining())
-        buf.get(ct)
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(128, iv))
-        String(cipher.doFinal(ct), StandardCharsets.UTF_8)
-    }.getOrDefault("")
 
     companion object {
         private const val PREFS_NAME = "webdav_backup_prefs"
@@ -155,9 +132,5 @@ class WebDavPrefs(context: Context) {
         private const val KEY_LAST_BACKUP_MS = "last_backup_ms"
         private const val KEY_LAST_STATUS = "last_backup_status"
         private const val KEY_LAST_WATERMARK = "last_backup_watermark"
-
-        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-        private const val KEY_ALIAS = "open_margin_webdav_key"
-        private const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }

@@ -129,6 +129,21 @@ fun WebDavBackupSheet(
                 }
             }
 
+            if (state.passwordDecryptFailed && !state.passwordEdited) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Text(
+                        text = tr("已保存的应用密码无法解密（可能更换过设备或系统重置），请重新输入应用密码"),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+
             Text(
                 text = tr("选择网盘"),
                 style = MaterialTheme.typography.labelMedium,
@@ -177,7 +192,10 @@ fun WebDavBackupSheet(
                 value = state.password,
                 onValueChange = viewModel::updatePassword,
                 label = { Text(tr("应用密码")) },
-                supportingText = { Text(tr(state.preset.passwordHint)) },
+                supportingText = {
+                    Text(state.passwordError ?: tr(state.preset.passwordHint))
+                },
+                isError = state.passwordError != null,
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
