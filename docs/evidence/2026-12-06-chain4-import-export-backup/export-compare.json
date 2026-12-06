@@ -1,0 +1,36 @@
+{
+  "generated_at": "2026-12-06T14:44:44+08:00",
+  "note": "The App reference is produced by the real Android BillExport.kt through scripts/app_export_reference. Account and note are empty because the sync protocol never uploads those device-local fields.",
+  "mcp_export": {
+    "path": "mcp-export.csv",
+    "sha256": "3a9e6a3ec737567ab3ffd0f2b4317c0b1dc1b9ffc3e7e17b938eb54f07eab9c5",
+    "row_count": 8,
+    "columns": [
+      "时间",
+      "类型",
+      "金额（元）",
+      "分类",
+      "商户",
+      "账户",
+      "来源",
+      "备注"
+    ],
+    "timezone": "Asia/Shanghai"
+  },
+  "app_export": {
+    "path": "app-export.csv",
+    "sha256": "3a9e6a3ec737567ab3ffd0f2b4317c0b1dc1b9ffc3e7e17b938eb54f07eab9c5",
+    "row_count": 8,
+    "command": {
+      "command": "java -cp .tmp-appexport;C:\\Users\\zxyzx\\.gradle\\caches\\modules-2\\files-2.1\\org.jetbrains.kotlin\\kotlin-stdlib\\2.0.21\\618b539767b4899b4660a83006e052b63f1db551\\kotlin-stdlib-2.0.21.jar com.qingheng.app.billexport.AppExportMainKt docs\\evidence\\2026-12-06-chain4-import-export-backup\\app-export-input.tsv docs\\evidence\\2026-12-06-chain4-import-export-backup\\app-export.csv",
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "checks": {
+    "http_200": true,
+    "byte_identical": true,
+    "row_count_matches": true
+  }
+}

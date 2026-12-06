@@ -1,7 +1,6 @@
 """Subscription tracking and candidate discovery; no external transfers or charges."""
 import calendar
 import csv
-import hashlib
 import io
 import re
 from collections import defaultdict
@@ -94,60 +93,29 @@ def attach(api, core):
 
     @api.post("/api/v1/import/standard-csv",dependencies=[Depends(core.admin_auth)])
     async def import_standard_csv(file:UploadFile=File(...)):
-        """Explicitly imports a standard normalized CSV, never attempts brittle guessing on bank exports."""
+        """Explicitly imports a standard normalized CSV, never attempts brittle guessing on bank exports.
+
+        Row classification is shared with the MCP preview/execute tools so an
+        HTTP import and an MCP import accept and reject exactly the same rows.
+        """
+        import transaction_import
         data=await file.read(3_000_001)
         if len(data)>3_000_000:raise HTTPException(413,"CSV too large")
+        filename = file.filename or "import.csv"
         try:
-            txt=data.decode("utf-8-sig")
-            rows=csv.DictReader(io.StringIO(txt))
-            required={"timestamp_ms","amount_cents","currency","direction","merchant","source"}
-            if not required.issubset(set(rows.fieldnames or [])):
-                raise HTTPException(422,"Missing required columns: "+",".join(sorted(required)))
-            inserted=0
-            rejected=0
-            skipped_deleted=0
-            duplicates=0
-            occurrences=defaultdict(int)
+            rows, file_format = transaction_import.decode_rows(data, filename)
             with core.db_connection() as db:
                 db.execute("BEGIN IMMEDIATE")
-                from sync_v2 import latest
-                for i,row in enumerate(rows):
-                    if i>=10000:raise HTTPException(413,"Too many rows")
-                    try:
-                        timestamp=int(row["timestamp_ms"])
-                        amount=int(row["amount_cents"])
-                        source=row["source"]
-                        direction=row["direction"]
-                        if timestamp<=946684800000 or timestamp>=4102444800000 or amount<0 or amount>100_000_000_000:raise ValueError()
-                        if source not in ("WECHAT","ALIPAY","BANK_SMS","MANUAL","OTHER") or direction not in ("EXPENSE","INCOME"):raise ValueError()
-                        currency=row["currency"].upper()
-                        if not re.fullmatch(r"[A-Z]{3}",currency):raise ValueError()
-                        merchant=(row.get("merchant") or "")[:140]
-                        cat=(row.get("category") or "OTHER")[:45]
-                        external_id = (row.get("external_id") or "").strip()
-                        if external_id:
-                            identity = f"external:{source}:{external_id}"
-                        else:
-                            identity = "|".join([str(timestamp),str(amount),currency,direction,source,merchant])
-                        dedup = "csv:" + hashlib.sha256(identity.encode()).hexdigest()
-                        occurrences[dedup] += 1
-                        if not external_id and occurrences[dedup] > 1:
-                            dedup += f":{occurrences[dedup]}"
-                        previous = latest(db, dedup)
-                        if previous is not None and previous["action"] == "delete":
-                            skipped_deleted += 1
-                            continue
-                        count = db.execute("""INSERT OR IGNORE INTO transactions
-                          (event_id,timestamp_ms,amount_cents,currency,direction,source,category,merchant,review_status)
-                          VALUES (?,?,?,?,?,?,?,?,?)""",
-                          (dedup,timestamp,amount,currency,direction,source,cat,merchant,"unverified")).rowcount
-                        inserted += count
-                        duplicates += 1 - count
-                    except (ValueError,TypeError,KeyError):rejected+=1
-            return {"inserted":inserted,"invalid_rows":rejected,"duplicates":duplicates,"skipped_deleted":skipped_deleted,
-                    "notice":"Imports are not reconciled automatically against notifications; review possible duplicates."}
-        except UnicodeDecodeError:
-            raise HTTPException(422,"Only UTF-8/UTF-8-BOM CSV supported")
+                result = transaction_import.import_parsed_rows(
+                    db, rows, file_format=file_format, filename=filename)
+        except transaction_import.ImportTooLarge as exc:
+            raise HTTPException(413, str(exc))
+        except transaction_import.ImportRejected as exc:
+            raise HTTPException(422, str(exc))
+        return {"inserted":result["valid"],"invalid_rows":result["invalid_rows"],
+                "duplicates":result["duplicates"],"skipped_deleted":result["skipped_deleted"],
+                "operation_id":result["operation_id"],
+                "notice":"Imports are not reconciled automatically against notifications; review possible duplicates."}
 
     @api.get("/api/v1/dashboard",dependencies=[Depends(core.admin_auth)])
     def dashboard():

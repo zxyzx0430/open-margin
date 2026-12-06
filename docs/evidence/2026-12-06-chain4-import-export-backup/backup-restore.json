@@ -1,0 +1,130 @@
+{
+  "no_confirm": {
+    "request": {
+      "tool": "restore_backup",
+      "arguments": {
+        "archive_base64": "not-a-real-archive",
+        "confirm": false
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"error\": \"confirm=true is required for backup restore\",\n  \"restored\": false\n}"
+            }
+          ],
+          "isError": false
+        }
+      }
+    },
+    "record_count_before": 8,
+    "record_count_after": 8,
+    "ledger_sha256_before": "0abb00c341a1abe1bb26feb11af8c19e9daf22b0cf65e68d77bd14897440fd0a",
+    "ledger_sha256_after": "0abb00c341a1abe1bb26feb11af8c19e9daf22b0cf65e68d77bd14897440fd0a",
+    "database_unchanged": true
+  },
+  "export": {
+    "manifest": {
+      "format": "open-margin-backend-backup",
+      "schema_version": 1,
+      "created_at": "2026-12-06T06:44:45.025247+00:00",
+      "databases": [
+        {
+          "name": "transactions",
+          "file": "transactions.sqlite3",
+          "sha256": "bc1adbc99095b9d2ff8e58943dc1fccc45dc3140c7caf84913c5ce1f2c4fbb56",
+          "size_bytes": 221184,
+          "ledger": {
+            "transactions": 8,
+            "sha256": "0abb00c341a1abe1bb26feb11af8c19e9daf22b0cf65e68d77bd14897440fd0a"
+          }
+        },
+        {
+          "name": "oauth",
+          "file": "oauth.sqlite3",
+          "sha256": "0682174653a2ceb6011f929cdc32da1df5bc5422325d25dc15be4f65308f081f",
+          "size_bytes": 45056
+        }
+      ]
+    },
+    "archive_sha256": "8cdb6e28ef8e59e8ee91cefd9bcbcad3dcec8ee1b523d156ff16b813a415e89c"
+  },
+  "changed_before_restore": {
+    "transactions": 8,
+    "sha256": "9be4fd715e07db04fe47b40c669158a4fa884bdb7376b07a24b3d879b8969b92"
+  },
+  "confirmed_restore": {
+    "request": {
+      "tool": "restore_backup",
+      "arguments": {
+        "confirm": true,
+        "archive_sha256": "8cdb6e28ef8e59e8ee91cefd9bcbcad3dcec8ee1b523d156ff16b813a415e89c",
+        "archive_base64": "<base64 of backup.zip>"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "restored": true,
+        "operation_id": "rst_52cab63523c943f7a937d9e925b1fb3f",
+        "backup_created_at": "2026-12-06T06:44:45.025247+00:00",
+        "backup_ledger": {
+          "transactions": 8,
+          "sha256": "0abb00c341a1abe1bb26feb11af8c19e9daf22b0cf65e68d77bd14897440fd0a"
+        },
+        "before": {
+          "transactions": 8,
+          "sha256": "9be4fd715e07db04fe47b40c669158a4fa884bdb7376b07a24b3d879b8969b92"
+        },
+        "after": {
+          "transactions": 8,
+          "sha256": "0abb00c341a1abe1bb26feb11af8c19e9daf22b0cf65e68d77bd14897440fd0a"
+        },
+        "tables": {
+          "browser_sessions": 0,
+          "categories": 16,
+          "expense_budgets": 0,
+          "import_operation_records": 3,
+          "import_operations": 1,
+          "imported_statements": 0,
+          "ledger_settings": 3,
+          "mcp_audit": 4,
+          "mcp_batch_operations": 0,
+          "merchant_aliases": 0,
+          "merchant_rules": 0,
+          "refund_links": 0,
+          "statement_rows": 0,
+          "subscription_sync_meta": 0,
+          "sync_journal": 8,
+          "sync_mutations": 0,
+          "tags": 0,
+          "transaction_edits": 0,
+          "transaction_splits": 0,
+          "transaction_tags": 0,
+          "transactions": 8,
+          "tx_subscription_links": 0
+        },
+        "safety_archive": "E:\\tmp\\openmargin-chain4-8kds1dpr\\backups\\pre-restore-20261206-144445-safety_00b2c0cd941948489eaacddfde440691.zip",
+        "warning": "Restart the backend to rotate the sync identity; clients must resync after a restore."
+      }
+    }
+  },
+  "after_restore": {
+    "transactions": 8,
+    "sha256": "0abb00c341a1abe1bb26feb11af8c19e9daf22b0cf65e68d77bd14897440fd0a"
+  },
+  "restore_requires_new_sync_id": "1",
+  "checks": {
+    "no_confirm_rejected": true,
+    "no_confirm_left_db_unchanged": true,
+    "confirmed_restore_ok": true,
+    "after_matches_backup": true,
+    "sync_identity_marked": true
+  }
+}

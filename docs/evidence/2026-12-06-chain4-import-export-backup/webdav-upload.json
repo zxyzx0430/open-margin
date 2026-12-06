@@ -1,0 +1,22 @@
+{
+  "request": {
+    "tool": "webdav_upload_backup",
+    "arguments": {}
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"uploaded\": true,\n  \"name\": \"open-margin-backup-20261206-064445.zip\",\n  \"size_bytes\": 12607,\n  \"sha256\": \"8d893e29c07a5cb63150ef20a56ce89e2c5c6ede6c9dbd4b398ed5a032c77799\",\n  \"manifest\": {\n    \"format\": \"open-margin-backend-backup\",\n    \"schema_version\": 1,\n    \"created_at\": \"2026-12-06T06:44:45.604689+00:00\",\n    \"databases\": [\n      {\n        \"name\": \"transactions\",\n        \"file\": \"transactions.sqlite3\",\n        \"sha256\": \"89b3587ac339f676e0bd269fa02104358d813ae940d6ffa21ef3860955ca1037\",\n        \"size_bytes\": 221184,\n        \"ledger\": {\n          \"transactions\": 8,\n          \"sha256\": \"0abb00c341a1abe1bb26feb11af8c19e9daf22b0cf65e68d77bd14897440fd0a\"\n        }\n      },\n      {\n        \"name\": \"oauth\",\n        \"file\": \"oauth.sqlite3\",\n        \"sha256\": \"0682174653a2ceb6011f929cdc32da1df5bc5422325d25dc15be4f65308f081f\",\n        \"size_bytes\": 45056\n      }\n    ]\n  },\n  \"pruned\": 0\n}"
+          }
+        ],
+        "isError": false
+      }
+    }
+  }
+}

@@ -153,6 +153,8 @@ def _initialize_database(db: sqlite3.Connection) -> None:
     mcp_batch_schema(db)
     from mcp_audit import schema as mcp_audit_schema
     mcp_audit_schema(db)
+    from import_operations import schema as import_operations_schema
+    import_operations_schema(db)
     db.commit()
 
 
@@ -408,7 +410,9 @@ app.include_router(integration_router)
 # The MCP surface requires the same administrator token and runs a read-only-by-default toolset.
 from contextlib import asynccontextmanager
 from fastapi import Request
-from mcp_service import mcp
+from mcp_service import MAX_MCP_REQUEST_BYTES, mcp
+# Same limit as the FastMCP transport; the middleware must not be stricter.
+MCP_MAX_BODY_BYTES = MAX_MCP_REQUEST_BYTES
 from mcp_access import (
     InvalidMCPCall, required_scope, include_read_details, current_scope,
 )
@@ -525,7 +529,7 @@ async def mcp_authentication(scope, receive, send):
 
     if request.method == "POST":
         try:
-            body = await read_bounded_body(request, 4 * 1024 * 1024)
+            body = await read_bounded_body(request, MCP_MAX_BODY_BYTES)
         except HTTPException as exc:
             return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
         try:

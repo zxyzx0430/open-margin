@@ -1,7 +1,10 @@
 """Regression tests for online/atomic finance and Wallos SQLite backups."""
 from datetime import datetime,timezone,timedelta
 import importlib.util
+import shutil
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
@@ -20,6 +23,17 @@ class BackupRegressionTests(unittest.TestCase):
         self.root=Path(self.tmp.name)
     def tearDown(self):
         self.tmp.cleanup()
+    def test_container_layout_imports_the_shared_snapshot_module(self):
+        """compose mounts backup.py and backup_snapshot.py side by side."""
+        scripts=self.root/"scripts"
+        scripts.mkdir()
+        shutil.copy2(BACKUP_CODE,scripts/"backup.py")
+        shutil.copy2(BACKUP_CODE.parent.parent/"backend/backup_snapshot.py",
+                     scripts/"backup_snapshot.py")
+        result=subprocess.run([sys.executable,str(scripts/"backup.py"),"--help"],
+                              cwd=self.root,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("usage",result.stdout.lower())
     def test_snapshot_integrity_and_missing_source(self):
         src=self.root/"finance.sqlite3"
         out=self.root/"archive.sqlite3"

@@ -69,9 +69,9 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         tool_names = {tool["name"] for tool in r.json()["result"]["tools"]}
         self.assertEqual(tool_names, set(mcp_access.TOOL_SCOPES))
-        self.assertEqual(len(tool_names), 30)
-        self.assertEqual(len(mcp_access.READ_TOOLS), 11)
-        self.assertEqual(len(mcp_access.WRITE_TOOLS), 19)
+        self.assertEqual(len(tool_names), 38)
+        self.assertEqual(len(mcp_access.READ_TOOLS), 16)
+        self.assertEqual(len(mcp_access.WRITE_TOOLS), 22)
 
     def test_tool_annotations_match_read_write_scopes(self):
         """ChatGPT must not classify pure queries as write actions."""
@@ -129,6 +129,17 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertIn("WWW-Authenticate", r.headers)
         self.assertEqual(self.post("wrong-token", payload).status_code, 401)
         self.assertEqual(self.client.get("/mcp/").status_code, 401)
+
+    def test_large_mcp_request_body_reaches_the_tool(self):
+        """A 64 MiB archive is ~85 MiB as base64 inside the JSON-RPC body."""
+        self.assertGreaterEqual(core.MCP_MAX_BODY_BYTES,
+                                (64 * 1024 * 1024 * 4) // 3 + 1024)
+        payload = self.call("preview_import", filename="bill.csv",
+                            content_base64="A" * (5 * 1024 * 1024))
+        response = self.post(self.read, payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = json.loads(response.json()["result"]["content"][0]["text"])
+        self.assertIn("larger than the allowed size", body["error"])
 
     def test_only_explicit_read_scope_can_query_and_only_write_scope_can_mutate(self):
         read = self.call("list_recent_transactions", limit=2)

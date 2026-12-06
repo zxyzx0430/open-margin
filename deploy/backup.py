@@ -13,8 +13,24 @@ import json
 import os
 import shutil
 import sqlite3
+import sys
 import tempfile
 import uuid
+
+# Snapshot mechanics are shared with the MCP backup tools so there is only one
+# backup format and one integrity-check implementation. The compose maintenance
+# container mounts this script and backup_snapshot.py side by side under
+# /scripts; a source checkout keeps backup_snapshot.py under backend/.
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_BACKEND_DIR = _SCRIPT_DIR.parent / "backend"
+for _import_dir in (_SCRIPT_DIR, _BACKEND_DIR):
+    if str(_import_dir) not in sys.path:
+        sys.path.insert(0, str(_import_dir))
+from backup_snapshot import (  # noqa: E402
+    clear_calendar_authorizations,
+    mark_for_restore,
+    snapshot_one,
+)
 
 BACKUPS=Path(os.getenv("FINANCE_BACKUP_DIR", "/data/backups"))
 SOURCES={
@@ -31,40 +47,6 @@ def sources_for_backup() -> dict[str,Path]:
         sources["oauth"]=OAUTH_DB
     return sources
 
-def snapshot_one(src:Path,dest:Path, *, mark_finance_restore=False, clear_calendar_feeds=False):
-    if not src.is_file():
-        raise FileNotFoundError("Required finance database missing: "+str(src))
-    tmp=dest.with_name(dest.name+".partial")
-    # The live source can be in WAL mode. An online SQLite backup copies its
-    # journal-mode header; convert ONLY the isolated backup to DELETE so the
-    # archived snapshot is a portable standalone database file. Otherwise,
-    # read-only verification creates .partial-wal / .partial-shm orphans.
-    temp_files=[tmp,tmp.with_name(tmp.name+"-wal"),tmp.with_name(tmp.name+"-shm")]
-    for part in temp_files:
-        part.unlink(missing_ok=True)
-    try:
-        with closing(sqlite3.connect(src.resolve().as_uri()+"?mode=ro",uri=True,timeout=20)) as live:
-            with closing(sqlite3.connect(tmp,timeout=20)) as snapshot:
-                live.backup(snapshot, pages=100, sleep=0.05)
-                mode=snapshot.execute("PRAGMA journal_mode=DELETE").fetchone()
-                if not mode or mode[0].lower()!="delete":
-                    raise RuntimeError("Unable to finalize a standalone SQLite snapshot")
-                if mark_finance_restore:
-                    mark_for_restore(snapshot)
-                if clear_calendar_feeds:
-                    clear_calendar_authorizations(snapshot)
-                if mark_finance_restore or clear_calendar_feeds:
-                    snapshot.commit()
-        with closing(sqlite3.connect(tmp.resolve().as_uri()+"?mode=ro",uri=True)) as verify:
-            result=verify.execute("PRAGMA integrity_check").fetchone()
-            if not result or result[0]!="ok":
-                raise RuntimeError(f"SQLite integrity check failed: {src.name}")
-        os.chmod(tmp,0o600)
-        os.replace(tmp,dest)
-    finally:
-        for part in temp_files:
-            part.unlink(missing_ok=True)
-
 def retention(name:str,now:datetime,folder:Path):
     files=sorted(folder.glob(f"{name}-*.sqlite3"),reverse=True)
     keep=set(files[:3]) # last few explicit/manual snapshots
@@ -78,17 +60,6 @@ def retention(name:str,now:datetime,folder:Path):
     for f in files:
         if f not in keep:
             f.unlink(missing_ok=True)
-
-def mark_for_restore(db):
-    if db.execute("SELECT 1 FROM sqlite_master WHERE name='ledger_settings'").fetchone():
-        db.execute("""INSERT INTO ledger_settings(key,value) VALUES('restore_requires_new_sync_id','1')
-            ON CONFLICT(key) DO UPDATE SET value='1'""")
-
-
-def clear_calendar_authorizations(db):
-    if db.execute("SELECT 1 FROM sqlite_master WHERE name='open_margin_calendar_feeds'").fetchone():
-        db.execute("DELETE FROM open_margin_calendar_feeds")
-
 
 def retention_batches(now:datetime, folder:Path):
     batches = sorted((path for path in folder.glob("snapshot-*")

@@ -1,0 +1,6 @@
+MKCOL /backups/
+PUT /backups/open-margin-backup-20261206-064445.zip.tmp
+MOVE /backups/open-margin-backup-20261206-064445.zip.tmp -> /backups/open-margin-backup-20261206-064445.zip
+PROPFIND /backups/
+PROPFIND /backups/
+GET /backups/open-margin-backup-20261206-064445.zip

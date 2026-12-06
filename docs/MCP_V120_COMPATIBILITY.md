@@ -1,6 +1,6 @@
 # 清衡 v1.2.0 · MCP 兼容性和权限验收
 
-适用范围：已有 MCP 连接、30 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
+适用范围：已有 MCP 连接、38 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
 
 ## 当前 MCP 接口
 
@@ -11,7 +11,7 @@
 - 旧的、已经签发的令牌不因本次变更被自动提权、降权或重新签发。令牌到期后的权限随原授权范围续期。
 - 管理员令牌的原有授权方式保持兼容（仅用于可信后端客户端）。
 
-### 30 个工具（11 只读 / 19 写入；原有 18 个名称和参数不变，新增查询工具 `list_transactions`、上下文工具 `get_bookkeeping_context`、批量写入工具 `create_transactions` / `update_transactions`，以及分类与商户规则工具）
+### 38 个工具（16 只读 / 22 写入；原有 18 个名称和参数不变，新增查询、上下文、批量写入、分类与商户规则、导入导出、备份恢复与 WebDAV 工具）
 
 | finance:read | finance:write |
 | --- | --- |
@@ -26,14 +26,17 @@
 | finance_duplicate_review | exclude_record |
 | get_monthly_budget | delete_record |
 | list_merchant_rules | delete_subscription |
-| | set_monthly_budget |
-| | create_transactions |
-| | update_transactions |
-| | create_category |
-| | rename_category |
+| preview_import | set_monthly_budget |
+| export_transactions_csv | create_transactions |
+| export_backup | update_transactions |
+| webdav_list_backups | create_category |
+| webdav_download_backup | rename_category |
 | | delete_category |
 | | hide_category |
 | | restore_category |
+| | execute_import |
+| | restore_backup |
+| | webdav_upload_backup |
 
 `edit_subscription` 早已在源码中注册并属于 `finance:write`；此前文档写成 11 个工具（漏列该工具）是文档口径错误，不是服务端未暴露。若 ChatGPT 仍只看到旧工具，先确认部署的是当前 commit，再重新连接/重新授权以刷新客户端缓存的 `tools/list`。
 
@@ -99,6 +102,48 @@
 - `delete_merchant_rule(rule_id)`：删除规则本身，不改写任何历史交易。
 - 规则只在写入 `OTHER` 交易时参与自动分类（`resolve_category`），不会回改已有账目。`merchant_aliases` 是对账用的商户别名表（无分类列），与这里的商户分类规则不是同一张表。
 
+### 导入预览 / 执行 `preview_import` / `execute_import`（2026-12）
+
+两者都接受 `content_base64`（文件字节的 base64，CSV 或 XLSX）与 `filename`，使用与 HTTP `POST /api/v1/import/standard-csv` 完全相同的归一化列：`timestamp_ms`、`amount_cents`、`currency`、`direction`、`source`、`merchant` 必填，`category`、`external_id` 可选。
+
+- `preview_import` 只读：逐行返回 `valid` / `duplicate` / `error`，错误行带具体原因（如 `amount_cents must be an integer`），并给出 `valid`、`duplicates`、`skipped_deleted`、`invalid_rows` 计数。**任何情况下都不写库**。
+- `execute_import` 在 `BEGIN IMMEDIATE` 内重新走同一套分类并只写入 `valid` 行，返回 `operation_id`；插入的 `transaction_id` 逐条记录到 `import_operation_records`，供后续撤销使用。同一文件重试不会重复入账（相同 event id 被忽略）。
+- `duplicate` 的口径是“账本里已有相同 event id”，包括被 `sync_v2` 删除墓碑保护、不会再次导入的行（后者另计入 `skipped_deleted`）；带 `external_id` 的行在同一文件内重复时，只有第一行算 `valid`，后续行按 `duplicate external_id in this file` 计为 `duplicate`，预览与执行结果一致。没有 `external_id` 的两笔完全相同的真实消费仍按原有语义视为两笔，不做合并。
+- `skipped_deleted` 不计入 `duplicates`，与旧 HTTP 响应保持兼容；三态总数用 `valid + duplicates + skipped_deleted + invalid_rows`。
+- XLSX 由 `backend/xlsx_reader.py` 用标准库读取（首个工作表、共享字符串、内联字符串、公式缓存值），不接受宏或外部链接；单文件上限 3 MB、10,000 行。
+- 这是**归一化账本 CSV/XLSX** 导入，不是微信/支付宝原始账单解析器；原始账单仍需 App 的 `BillImportParser` 解析。
+
+### App 同格式导出 `export_transactions_csv`（2026-12）
+
+只读，返回 `csv` 文本、`row_count`、`sha256`（对 UTF-8 字节，含 BOM）、`columns` 与 `timezone`。列名、列序、中文标签、金额两位小数、RFC 4180 引号、UTF-8 BOM、CRLF 和“按时间倒序”与 Android `BillExport.kt` 一致：`时间,类型,金额（元）,分类,商户,账户,来源,备注`。
+
+- 后端 `transactions` 没有 `account` / `note` 列（同步协议从不上传本地备注），所以这两列固定为空；其余列来自同一账本行。
+- 不按审核状态、重复标记或来源过滤，与 App“导出全部账单”一致。
+- 单次最多 100,000 行；超过时返回错误，不会截断。
+
+### 备份导出 / 恢复 `export_backup` / `restore_backup`（2026-12）
+
+`export_backup` 只读，生成与 `deploy/backup.py` 相同布局的 zip：`transactions.sqlite3`、存在时的 `wallos.sqlite3` / `oauth.sqlite3`、`manifest.json`。快照使用 SQLite 在线备份 API，转换为独立 DELETE journal，执行 `integrity_check`，并在 manifest 中记录每个库的 SHA-256、大小和账本摘要（行数 + 规范行 SHA-256）。响应含 `archive_base64`、`sha256`、`size_bytes`、`manifest`；单次上限 64 MiB。
+
+`restore_backup(archive_base64, confirm, archive_sha256?)`：
+
+- 归档以 base64 放在 JSON-RPC 请求体里；`/mcp/` 的认证请求体上限与 FastMCP transport 的 `max_request_body_size` 同为 96 MiB（64 MiB 归档 base64 后约 85 MiB；MCP SDK 默认只有 4 MiB，已显式提高）。反向代理（Caddy / nginx）的请求体上限需要至少同样大，否则请求在到达应用前就被拒绝。
+
+- **必须 `confirm=true`**；否则返回 `{"restored": false, "error": "confirm=true is required for backup restore"}`，不创建安全备份、不写库。
+- 写库前完成全部校验：zip 路径/大小、manifest 格式、每个库 SHA-256、SQLite `integrity_check`、`transactions` 必需列、目标库表集合；任一不满足直接拒绝。
+- 校验通过后先在 `FINANCE_BACKUP_DIR` 写一份 `pre-restore-*.zip` 安全备份，再在**单个 `BEGIN IMMEDIATE` 事务**里逐表删除/回灌；触发器临时移除后原样恢复，`foreign_key_check` 失败即 `ROLLBACK`。任何失败都回到操作前状态，不会出现半恢复。`FINANCE_BACKUP_DIR` 未设置时默认是账本同目录下的 `backups/`（Docker 为 `/data/finance/backups`），因此 finance-api 容器无需额外挂载即可写安全备份。
+- 只恢复 Finance 账本；归档里的 Wallos / OAuth 库只校验、不落盘。恢复后写入 `restore_requires_new_sync_id` 标记，**重启后端**后轮换同步身份，客户端需要重新同步。
+- 恢复不是“合并”：归档中存在的表会被整体替换；归档中不存在的表保持原样。
+
+### WebDAV 备份 `webdav_list_backups` / `webdav_upload_backup` / `webdav_download_backup`（2026-12）
+
+凭据只从环境变量读取：`FINANCE_WEBDAV_URL`、`FINANCE_WEBDAV_USERNAME`、`FINANCE_WEBDAV_PASSWORD`；不接受工具参数传入，不出现在响应、错误或日志中。URL 含用户名/密码、查询串或片段会被拒绝；默认要求 HTTPS，回环地址或显式 `FINANCE_WEBDAV_ALLOW_HTTP=1` 才允许 HTTP。
+
+- `webdav_list_backups`：`PROPFIND Depth: 1`，只列 `open-margin-backup-YYYYMMDD-HHMMSS.zip`，返回名称、大小、修改时间，最新在前。
+- `webdav_upload_backup`：生成与 `export_backup` 相同的归档，先 PUT `.tmp` 再 MOVE 到最终名（服务器不支持 MOVE 时回退直接 PUT 并清理临时文件），成功后最多保留 10 份远端备份。
+- `webdav_download_backup(name)`：按精确文件名下载并校验归档，返回 base64、SHA-256、大小和 manifest；单文件上限 64 MiB。
+- 跨主机重定向会被拒绝，避免 Basic Authorization 头被转发到其他源。
+
 ### 调用审计 `mcp_audit`（2026-12）
 
 每个 HTTP MCP `tools/call` 在 `mcp_audit` 写一行：`at_ms`、`tool`、`scope`、`success`、`duration_ms`、`token_id`。`token_id` 是 token 的 SHA-256 前缀（`admin:` / `oauth:`），不保存原始 token。写入失败只记 warning，不影响工具调用本身。
@@ -115,9 +160,9 @@ python -m unittest test_mcp_protocol test_oauth -v
 python -m unittest discover -p 'test_*.py' -v
 ```
 
-`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 30 个工具，包括十九个写工具。它验证：
+`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 38 个工具，包括二十二个写工具。它验证：
 
-1. 30 个工具全部在权限表中。
+1. 38 个工具全部在权限表中。
 2. 匿名请求及错误令牌返回 401，读令牌调用写工具和写令牌调用读工具返回 403。
 3. 未知工具、异常参数、无效 JSON 与批量请求 fail-closed。
 4. 读写工具可按现有 JSON-RPC 接口执行，返回值可用，模拟账本状态正确。

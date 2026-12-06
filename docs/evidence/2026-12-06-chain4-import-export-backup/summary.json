@@ -1,0 +1,17 @@
+{
+  "generated_at": "2026-12-06T14:44:48+08:00",
+  "checks": {
+    "ac8_preview_no_write": true,
+    "ac8_three_states": true,
+    "ac8_execute": true,
+    "ac9_export_matches_app": true,
+    "ac10_confirm_gate": true,
+    "ac10_restore": true,
+    "ac11_upload": true,
+    "ac11_list": true,
+    "ac11_download": true,
+    "ac17_audit_covers_new_tools": true,
+    "ac11_no_credentials_in_evidence": true
+  },
+  "ok": true
+}

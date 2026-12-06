@@ -93,6 +93,7 @@ services:
       FINANCE_BACKUP_DIR: /data/backups
     volumes:
       - ./deploy/backup.py:/scripts/backup.py:ro
+      - ./backend/backup_snapshot.py:/scripts/backup_snapshot.py:ro
       # SQLite WAL may need to create a -shm file while performing an online
       # backup. The Python source connection itself uses mode=ro.
       - finance-data:/data/finance

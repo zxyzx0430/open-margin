@@ -1,0 +1,29 @@
+StreamableHTTP session manager started
+Processing request of type CallToolRequest
+HTTP Request: POST http://127.0.0.1:8767/mcp/ "HTTP/1.1 200 OK"
+Terminating session: None
+Processing request of type CallToolRequest
+HTTP Request: POST http://127.0.0.1:8767/mcp/ "HTTP/1.1 200 OK"
+Terminating session: None
+Processing request of type CallToolRequest
+HTTP Request: POST http://127.0.0.1:8767/mcp/ "HTTP/1.1 200 OK"
+Terminating session: None
+Processing request of type CallToolRequest
+HTTP Request: POST http://127.0.0.1:8767/mcp/ "HTTP/1.1 200 OK"
+Terminating session: None
+Processing request of type CallToolRequest
+HTTP Request: POST http://127.0.0.1:8767/mcp/ "HTTP/1.1 200 OK"
+Terminating session: None
+Processing request of type CallToolRequest
+HTTP Request: POST http://127.0.0.1:8767/mcp/ "HTTP/1.1 200 OK"
+Terminating session: None
+Processing request of type CallToolRequest
+HTTP Request: POST http://127.0.0.1:8767/mcp/ "HTTP/1.1 200 OK"
+Terminating session: None
+Processing request of type CallToolRequest
+HTTP Request: POST http://127.0.0.1:8767/mcp/ "HTTP/1.1 200 OK"
+Terminating session: None
+Processing request of type CallToolRequest
+HTTP Request: POST http://127.0.0.1:8767/mcp/ "HTTP/1.1 200 OK"
+Terminating session: None
+StreamableHTTP session manager shutting down

@@ -25,6 +25,11 @@ READ_TOOLS = frozenset({
     "finance_duplicate_review",
     "get_monthly_budget",
     "list_merchant_rules",
+    "preview_import",
+    "export_transactions_csv",
+    "export_backup",
+    "webdav_list_backups",
+    "webdav_download_backup",
 })
 WRITE_TOOLS = frozenset({
     "create_transactions",
@@ -46,6 +51,9 @@ WRITE_TOOLS = frozenset({
     "delete_category",
     "hide_category",
     "restore_category",
+    "execute_import",
+    "restore_backup",
+    "webdav_upload_backup",
 })
 TOOL_SCOPES = {
     **{name: "finance:read" for name in READ_TOOLS},
