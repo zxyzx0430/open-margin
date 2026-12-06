@@ -104,7 +104,7 @@ cmp: identical
 
 - 归档格式 `open-margin-backend-backup` v1，包含 `transactions.sqlite3`、`oauth.sqlite3`、`manifest.json`
 - 账本摘要：8 条记录，SHA-256 `0abb00c3...`
-- 归档 SHA-256 `eb51dbc92628765c9e47382bae6e3e181d4c30982a18ca3d4c1f33f0350a56df`
+- 归档 SHA-256 `61930b6206b465416eaaeefdf6075f6833ec90c3bfbcfc0a449ee6e4dd20f35b`
 
 `backup-restore.json`：
 
@@ -125,24 +125,27 @@ cmp: identical
 
 `webdav-upload.json`、`webdav-list.json`、`webdav-download.json`：
 
-- 上传：`uploaded: true`，文件名 `open-margin-backup-20261206-053849.zip`，SHA-256 `fed0b6fc...`
+- 上传：`uploaded: true`，文件名 `open-margin-backup-20261206-054821.zip`，SHA-256 `0722f959...`
 - 列出：`count: 1`，名称、大小、修改时间与上传一致
-- 下载：SHA-256 `fed0b6fc...`，与上传一致；manifest 中的账本摘要仍为 8 条 / `0abb00c3...`
+- 下载：SHA-256 `0722f959...`，与上传一致；manifest 中的账本摘要仍为 8 条 / `0abb00c3...`
 
 凭据只通过环境变量 `FINANCE_WEBDAV_URL` / `FINANCE_WEBDAV_USERNAME` /
-`FINANCE_WEBDAV_PASSWORD` 注入，不进入工具参数。证据里使用的密码是固定 canary
-`CANARY-webdav-evidence-7d2f4c91`。对证据目录和后端日志 grep：
+`FINANCE_WEBDAV_PASSWORD` 注入，不进入工具参数。证据脚本内定义固定 canary
+（`scripts/verify_mcp_import_export_backup.py` 的 `WEBDAV_PASSWORD`），不写入任何响应或日志。
+下面从脚本读取该值后对日志 grep：
 
 ```text
-$ grep -rn "CANARY-webdav-evidence-7d2f4c91" \
-    docs/evidence/2026-12-06-chain4-import-export-backup/ backend/ 2>/dev/null
+$ CANARY=$(sed -n 's/^WEBDAV_PASSWORD = "\(.*\)"/\1/p' \
+    scripts/verify_mcp_import_export_backup.py)
+$ grep -rn "$CANARY" docs/evidence/2026-12-06-chain4-import-export-backup/webdav-log.txt \
+    backend/ 2>/dev/null
 $ echo "grep exit=$? (1 = zero matches)"
 grep exit=1 (1 = zero matches)
 ```
 
 `webdav-log.txt` 只包含 MCP 请求日志；`webdav-server-requests.log` 只记录方法 + 路径，
-不记录 Authorization 头。脚本还会在生成后自检所有证据文本文件，确认 canary 零出现
-（`summary.json` 的 `ac11_no_credentials_in_evidence`）。
+不记录 Authorization 头。脚本还会在生成后自检所有证据 JSON / 日志 / CSV 文本文件，
+确认 canary 零出现（`summary.json` 的 `ac11_no_credentials_in_evidence`）。
 
 本次使用本地回环 HTTP WebDAV 测试服务器（`FINANCE_WEBDAV_ALLOW_HTTP` 未设置，回环地址按设计允许 HTTP）。真实第三方 WebDAV 服务与 HTTPS 链路未在本次验收中连测。
 
@@ -162,7 +165,7 @@ grep exit=1 (1 = zero matches)
 新增测试：
 
 ```text
-Ran 21 tests in 8.943s
+Ran 21 tests in 7.238s
 OK
 ```
 
@@ -172,7 +175,12 @@ OK
 - `test_mcp_backup`：manifest/摘要、无 confirm 拒绝、事务恢复、损坏归档、表结构不匹配、约束失败回滚、operation 关联
 - `test_mcp_webdav`：上传/列出/下载、凭据不出现在错误与日志、非法文件名、未配置、保留 10 份
 
-全量后端测试结果见 PR 说明（运行 `python -m unittest discover -p 'test_*.py'`）。
+全量后端测试（rebase 到 `origin/main` 后）：
+
+```text
+Ran 209 tests in 65.736s
+OK
+```
 
 ## 未验证 / 风险
 

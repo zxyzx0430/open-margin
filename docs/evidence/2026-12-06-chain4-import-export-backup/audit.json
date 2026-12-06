@@ -5,36 +5,36 @@
       "tool": "preview_import",
       "scope": "finance:read",
       "success": 1,
-      "duration_ms": 85,
-      "token_id": "oauth:c2e34b91b40894c1"
+      "duration_ms": 60,
+      "token_id": "oauth:c9d1f0c2f763f5b4"
     },
     {
       "tool": "execute_import",
       "scope": "finance:write",
       "success": 1,
       "duration_ms": 29,
-      "token_id": "oauth:26e671d3ab576184"
+      "token_id": "oauth:939256162bb7b0ef"
     },
     {
       "tool": "export_transactions_csv",
       "scope": "finance:read",
       "success": 1,
-      "duration_ms": 17,
-      "token_id": "oauth:c2e34b91b40894c1"
+      "duration_ms": 21,
+      "token_id": "oauth:c9d1f0c2f763f5b4"
     },
     {
       "tool": "restore_backup",
       "scope": "finance:write",
       "success": 0,
-      "duration_ms": 17,
-      "token_id": "oauth:26e671d3ab576184"
+      "duration_ms": 14,
+      "token_id": "oauth:939256162bb7b0ef"
     },
     {
       "tool": "export_backup",
       "scope": "finance:read",
       "success": 1,
-      "duration_ms": 146,
-      "token_id": "oauth:c2e34b91b40894c1"
+      "duration_ms": 120,
+      "token_id": "oauth:c9d1f0c2f763f5b4"
     }
   ],
   "after_restore": [
@@ -42,57 +42,57 @@
       "tool": "preview_import",
       "scope": "finance:read",
       "success": 1,
-      "duration_ms": 85,
-      "token_id": "oauth:c2e34b91b40894c1"
+      "duration_ms": 60,
+      "token_id": "oauth:c9d1f0c2f763f5b4"
     },
     {
       "tool": "execute_import",
       "scope": "finance:write",
       "success": 1,
       "duration_ms": 29,
-      "token_id": "oauth:26e671d3ab576184"
+      "token_id": "oauth:939256162bb7b0ef"
     },
     {
       "tool": "export_transactions_csv",
       "scope": "finance:read",
       "success": 1,
-      "duration_ms": 17,
-      "token_id": "oauth:c2e34b91b40894c1"
+      "duration_ms": 21,
+      "token_id": "oauth:c9d1f0c2f763f5b4"
     },
     {
       "tool": "restore_backup",
       "scope": "finance:write",
       "success": 0,
-      "duration_ms": 17,
-      "token_id": "oauth:26e671d3ab576184"
+      "duration_ms": 14,
+      "token_id": "oauth:939256162bb7b0ef"
     },
     {
       "tool": "restore_backup",
       "scope": "finance:write",
       "success": 1,
-      "duration_ms": 199,
-      "token_id": "oauth:26e671d3ab576184"
+      "duration_ms": 164,
+      "token_id": "oauth:939256162bb7b0ef"
     },
     {
       "tool": "webdav_upload_backup",
       "scope": "finance:write",
       "success": 1,
-      "duration_ms": 2351,
-      "token_id": "oauth:26e671d3ab576184"
+      "duration_ms": 874,
+      "token_id": "oauth:939256162bb7b0ef"
     },
     {
       "tool": "webdav_list_backups",
       "scope": "finance:read",
       "success": 1,
-      "duration_ms": 257,
-      "token_id": "oauth:c2e34b91b40894c1"
+      "duration_ms": 220,
+      "token_id": "oauth:c9d1f0c2f763f5b4"
     },
     {
       "tool": "webdav_download_backup",
       "scope": "finance:read",
       "success": 1,
-      "duration_ms": 330,
-      "token_id": "oauth:c2e34b91b40894c1"
+      "duration_ms": 202,
+      "token_id": "oauth:c9d1f0c2f763f5b4"
     }
   ],
   "audited_tools": [

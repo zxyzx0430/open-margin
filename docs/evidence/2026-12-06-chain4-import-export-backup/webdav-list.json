@@ -12,7 +12,7 @@
         "content": [
           {
             "type": "text",
-            "text": "{\n  \"items\": [\n    {\n      \"name\": \"open-margin-backup-20261206-053849.zip\",\n      \"size_bytes\": 9633,\n      \"modified_ms\": 1796601600000\n    }\n  ],\n  \"count\": 1\n}"
+            "text": "{\n  \"items\": [\n    {\n      \"name\": \"open-margin-backup-20261206-054821.zip\",\n      \"size_bytes\": 12600,\n      \"modified_ms\": 1796601600000\n    }\n  ],\n  \"count\": 1\n}"
           }
         ],
         "isError": false

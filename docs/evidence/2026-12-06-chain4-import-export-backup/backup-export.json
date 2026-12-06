@@ -9,13 +9,13 @@
       "manifest": {
         "format": "open-margin-backend-backup",
         "schema_version": 1,
-        "created_at": "2026-12-06T05:38:48.380560+00:00",
+        "created_at": "2026-12-06T05:48:20.737730+00:00",
         "databases": [
           {
             "name": "transactions",
             "file": "transactions.sqlite3",
-            "sha256": "e1db4766566ae652e9814a54ef114e6920e0226dbf04e3f0f3b970f31fce14e6",
-            "size_bytes": 180224,
+            "sha256": "80346541ed42f0a21ee32b2057bfc221169b0aeda6b17a9c9976804acef23b52",
+            "size_bytes": 221184,
             "ledger": {
               "transactions": 8,
               "sha256": "0abb00c341a1abe1bb26feb11af8c19e9daf22b0cf65e68d77bd14897440fd0a"
@@ -24,18 +24,18 @@
           {
             "name": "oauth",
             "file": "oauth.sqlite3",
-            "sha256": "a8bb07dee7c3ff4e81603a5740bd89d6faef730c80ea01a5333cd67cd27471be",
+            "sha256": "98e38d011198a5023ac56b46b0ac0d92a8fcc94b61cf2e68d9b7622e5106d756",
             "size_bytes": 45056
           }
         ]
       },
-      "sha256": "eb51dbc92628765c9e47382bae6e3e181d4c30982a18ca3d4c1f33f0350a56df",
-      "size_bytes": 9264
+      "sha256": "61930b6206b465416eaaeefdf6075f6833ec90c3bfbcfc0a449ee6e4dd20f35b",
+      "size_bytes": 11919
     }
   },
   "archive": {
     "path": "backup.zip",
-    "sha256": "eb51dbc92628765c9e47382bae6e3e181d4c30982a18ca3d4c1f33f0350a56df",
-    "size_bytes": 9264
+    "sha256": "61930b6206b465416eaaeefdf6075f6833ec90c3bfbcfc0a449ee6e4dd20f35b",
+    "size_bytes": 11919
   }
 }
