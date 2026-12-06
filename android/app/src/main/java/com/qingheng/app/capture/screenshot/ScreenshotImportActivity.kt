@@ -210,7 +210,7 @@ class ScreenshotImportActivity : ComponentActivity() {
                         },
                         onBack = { selectedTransactionId.value = null },
                         onDeleted = { selectedTransactionId.value = null },
-                        onSave = { current, fields -> saveEditedTransaction(current, fields) },
+                        onSave = { current, fields, _ -> saveEditedTransaction(current, fields) },
                         onToggleExclude = { current -> toggleExcludeTransaction(current) },
                         onSaveMerchantRule = { merchant, category ->
                             saveMerchantRule(merchant, category)

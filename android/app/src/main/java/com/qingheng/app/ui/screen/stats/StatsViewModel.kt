@@ -24,6 +24,9 @@ import com.qingheng.app.data.subscription.SubscriptionFxRatesCalculator
 import com.qingheng.app.data.subscription.SubscriptionProjection
 import com.qingheng.app.data.subscription.SubscriptionRepository
 import com.qingheng.app.data.subscription.TwelveMonthForecast
+import com.qingheng.app.data.tag.TagRepository
+import com.qingheng.app.data.tag.TagSummaryPolicy
+import com.qingheng.app.data.tag.TagSummaryRow
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import android.content.Context
@@ -420,6 +423,7 @@ class StatsViewModel @Inject constructor(
     private val subscriptionRepository: SubscriptionRepository,
     private val fxRatesStore: SubscriptionFxRates,
     private val budgetPreferences: BudgetPreferences,
+    private val tagRepository: TagRepository,
     @ApplicationContext appContext: Context,
 ) : ViewModel() {
 
@@ -618,6 +622,22 @@ class StatsViewModel @Inject constructor(
 
     // 分类下钻使用：当前选中统计范围内的全部交易。
     val periodTransactions: StateFlow<List<TransactionEntity>> = currentRangeRows
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
+
+    /**
+     * 按标签汇总。标签与分类是两个正交维度：这里只读标签关系和交易行，
+     * 不会改变 [StatsAggregation.categoryStats] 的任何分桶。
+     */
+    val tagStats: StateFlow<List<TagSummaryRow>> = combine(
+        currentRangeRows,
+        _viewingType,
+        tagRepository.observeLinks().map { links ->
+            links.groupBy({ it.transactionId }, { it.name })
+                .mapValues { (_, names) -> names.toSet() }
+        },
+    ) { rows, type, tagNames ->
+        TagSummaryPolicy.summarize(rows, type, tagNames, StatsTransactionPolicy::matches)
+    }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
 
     val previousComparison: StateFlow<MonthComparison> = combine(

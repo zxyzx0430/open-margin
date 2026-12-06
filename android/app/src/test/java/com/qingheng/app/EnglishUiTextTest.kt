@@ -74,6 +74,30 @@ class EnglishUiTextTest {
     }
 
     @Test
+    fun tagLabelsTranslate() {
+        val expected = mapOf(
+            "标签" to "Tags",
+            "标签管理" to "Manage tags",
+            "新建标签" to "New tag",
+            "重命名标签" to "Rename tag",
+            "标签名称不能为空" to "Tag name cannot be empty",
+            "标签名称最多 24 个字" to "Tag name can be up to 24 characters",
+            "标签名称已存在" to "A tag with this name already exists",
+            "一笔交易最多 20 个标签" to "A transaction can have up to 20 tags",
+            "选择标签" to "Select tags",
+            "标签筛选" to "Filter by tag",
+            "没有匹配的标签" to "No matching tags",
+            "删除标签「%s」？" to "Delete tag “%s”?",
+            "没有账目使用这个标签，删除不会影响现有流水。" to
+                "No transactions use this tag. Deleting it will not affect existing entries.",
+            "本月标签支出" to "Tag spending this month",
+            "人民币支出，排除已排除、疑似重复、重复和外币账目；一笔账有多个标签时分别计入。" to
+                "CNY spending only. Excludes excluded, possible-duplicate, duplicate, and foreign-currency transactions. A transaction with several tags counts in each.",
+        )
+        expected.forEach { (key, value) -> assertEquals(value, EnglishUiText.translate(key)) }
+    }
+
+    @Test
     fun notificationReplayDiagnosticNamesThePlatformOrderIdIdentity() {
         val summary = "该支付平台的相同订单号已记录，重复通知已跳过"
         val detail = "Exact order ID already recorded for the same payment platform; notification replay skipped"

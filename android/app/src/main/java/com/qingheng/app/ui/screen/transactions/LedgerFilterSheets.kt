@@ -44,6 +44,7 @@ import com.qingheng.app.i18n.CalendarDateText
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.ui.components.LedgerDateTimePickerDialog
 import com.qingheng.app.ui.components.QingGestureSheet
+import com.qingheng.app.ui.components.TagPickerSheet
 import com.qingheng.app.ui.theme.QingOutline
 import com.qingheng.app.ui.theme.QingPrimary
 import com.qingheng.app.ui.theme.QingSurface
@@ -317,6 +318,28 @@ internal fun LedgerMerchantFilterSheet(
             }
         }
     }
+}
+
+/**
+ * Tag dimension. It stacks with the other filters; selecting several tags keeps
+ * a row when it carries any one of them.
+ */
+@Composable
+internal fun LedgerTagFilterSheet(
+    selected: Set<String>,
+    tags: List<String>,
+    onToggle: (String) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    TagPickerSheet(
+        selected = selected,
+        tags = tags,
+        onToggle = onToggle,
+        onClear = onClear,
+        onDismiss = onDismiss,
+        title = tr("标签筛选"),
+    )
 }
 
 @Composable

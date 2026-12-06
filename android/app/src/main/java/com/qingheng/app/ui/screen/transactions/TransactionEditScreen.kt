@@ -45,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,10 +67,13 @@ import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
 import com.qingheng.app.data.local.entity.TransactionType
+import com.qingheng.app.data.tag.TagNames
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.ui.components.DateTimePickerTab
 import com.qingheng.app.ui.components.LedgerDateTimePickerDialog
 import com.qingheng.app.ui.components.MerchantHistorySuggestions
+import com.qingheng.app.ui.components.TagPickerSheet
+import com.qingheng.app.ui.components.TagSelectionField
 import com.qingheng.app.ui.screen.capture.CaptureImagePreview
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -87,7 +91,9 @@ fun TransactionEditScreen(
     initial: TransactionEntity,
     onCancel: () -> Unit,
     onDelete: () -> Unit,
-    onSave: (TransactionEditFields) -> Unit,
+    onSave: (TransactionEditFields, List<String>) -> Unit,
+    initialTags: List<String> = emptyList(),
+    availableTags: List<String> = emptyList(),
 ) {
     // 状态都以 initial.id 为 key：同步把新行刷进来时不会覆盖用户正在编辑的内容。
     var amountText by remember(initial.id) {
@@ -116,6 +122,14 @@ fun TransactionEditScreen(
     var note by remember(initial.id) { mutableStateOf(initial.note) }
     var account by remember(initial.id) { mutableStateOf(initial.account ?: "") }
     var timestamp by remember(initial.id) { mutableLongStateOf(initial.timestamp) }
+    var selectedTags by remember(initial.id) { mutableStateOf(initialTags) }
+    var tagsTouched by remember(initial.id) { mutableStateOf(false) }
+    var showTagPicker by remember { mutableStateOf(false) }
+    // The tag flow can arrive after the edit page opens; adopt it until the user
+    // touches the tag field, then never overwrite their selection.
+    LaunchedEffect(initialTags) {
+        if (!tagsTouched) selectedTags = initialTags
+    }
 
     val storedReviewStatus = initial.remoteReviewStatus
     var selectedReviewStatus by remember(initial.id) {
@@ -157,8 +171,9 @@ fun TransactionEditScreen(
     val errors = fields?.let {
         TransactionEditRules.errorsOf(it, System.currentTimeMillis())
     } ?: TransactionEditErrors(amount = amountError ?: "请输入有效金额")
+    val tagsChanged = !TagNames.sameTags(initialTags, selectedTags)
     val canSave = fields != null && amountError == null && errors.isValid &&
-        TransactionEditRules.hasChanges(initial, fields)
+        (TransactionEditRules.hasChanges(initial, fields) || tagsChanged)
 
     BackHandler(onBack = onCancel)
 
@@ -222,7 +237,7 @@ fun TransactionEditScreen(
                             Text(tr("取消"), color = qingColors.textSecondary, maxLines = 1)
                         }
                         Button(
-                            onClick = { fields?.let(onSave) },
+                            onClick = { fields?.let { onSave(it, selectedTags) } },
                             enabled = canSave,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.height(44.dp),
@@ -365,6 +380,15 @@ fun TransactionEditScreen(
                 }
             }
 
+            TagSelectionField(
+                selected = selectedTags,
+                onAdd = { showTagPicker = true },
+                onRemove = { removed ->
+                    selectedTags = selectedTags.filterNot { it.equals(removed, ignoreCase = true) }
+                    tagsTouched = true
+                },
+            )
+
             ChoiceField(
                 label = tr("来源"),
                 selected = selectedSource,
@@ -498,6 +522,29 @@ fun TransactionEditScreen(
                 showDatePicker = false
                 showTimePicker = false
             },
+        )
+    }
+
+    if (showTagPicker) {
+        TagPickerSheet(
+            selected = selectedTags.toSet(),
+            tags = availableTags,
+            onToggle = { name ->
+                tagsTouched = true
+                val existing = selectedTags.firstOrNull { it.equals(name, ignoreCase = true) }
+                selectedTags = if (existing != null) {
+                    selectedTags - existing
+                } else if (selectedTags.size < TagNames.MAX_TAGS_PER_TRANSACTION) {
+                    selectedTags + name
+                } else {
+                    selectedTags
+                }
+            },
+            onClear = {
+                tagsTouched = true
+                selectedTags = emptyList()
+            },
+            onDismiss = { showTagPicker = false },
         )
     }
 

@@ -26,6 +26,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,6 +90,7 @@ import com.qingheng.app.capture.screenshot.ReceiptEvidenceStore
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
+import com.qingheng.app.data.tag.TagNames
 import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.ui.components.CategoryIcon
@@ -97,6 +99,7 @@ import com.qingheng.app.ui.components.LedgerDateTimePickerDialog
 import com.qingheng.app.ui.components.MerchantRuleDialog
 import com.qingheng.app.ui.components.StatusChip
 import com.qingheng.app.ui.components.StatusTone
+import com.qingheng.app.ui.components.TagPickerSheet
 import com.qingheng.app.ui.components.formatCny
 import com.qingheng.app.ui.screen.capture.CaptureImagePreview
 import com.qingheng.app.ui.theme.LocalQingSemanticColors
@@ -123,16 +126,21 @@ fun TransactionDetailScreen(
     initialEntry: TransactionEntity? = null,
 ) {
     val transaction by detailViewModel.transaction.collectAsState()
+    val tagNamesByTransaction by transactionViewModel.tagNamesByTransaction.collectAsState()
+    val availableTags by transactionViewModel.activeTagNames.collectAsState()
     val displayedEntry = if (transaction.loaded) transaction.entry else initialEntry
     TransactionDetailScreenContent(
         entry = displayedEntry,
         onBack = onBack,
         onDeleted = onDeleted,
+        initialTags = displayedEntry?.id?.let { tagNamesByTransaction[it]?.toList() }.orEmpty(),
+        availableTags = availableTags,
         historyProvider = transactionViewModel::freshRuleHistory,
         animateReceipt = initialEntry != null,
         loadingEntry = !transaction.loaded && initialEntry == null,
         onSaveMerchantRuleWithHistory = { merchant, category, update -> transactionViewModel.saveMerchantRule(merchant, category, update) },
-        onSave = { current, fields -> transactionViewModel.saveTransaction(current, fields) },
+        onSave = { current, fields, tags -> transactionViewModel.saveTransaction(current, fields, tags) },
+        onSaveTags = { current, tags -> transactionViewModel.updateTags(current, tags) },
         onToggleExclude = { current ->
             transactionViewModel.setReviewStatus(
                 current,
@@ -167,7 +175,7 @@ fun TransactionDetailScreenContent(
     entry: TransactionEntity?,
     onBack: () -> Unit,
     onDeleted: () -> Unit,
-    onSave: (TransactionEntity, TransactionEditFields) -> Unit,
+    onSave: (TransactionEntity, TransactionEditFields, List<String>) -> Unit,
     onToggleExclude: (TransactionEntity) -> Unit,
     onSaveMerchantRule: (String, TransactionCategory) -> Unit,
     onDelete: (TransactionEntity) -> Unit,
@@ -181,6 +189,9 @@ fun TransactionDetailScreenContent(
     inBottomSheet: Boolean = false,
     onEditingChanged: (Boolean) -> Unit = {},
     onApplyMerchantIcon: ((TransactionEntity, String?, String?, Boolean) -> Unit)? = null,
+    initialTags: List<String> = emptyList(),
+    availableTags: List<String> = emptyList(),
+    onSaveTags: ((TransactionEntity, List<String>) -> Unit)? = null,
 ) {
     // Room 的 Flow 首帧是 null。详情页现在是同一帧切过来（没有转场遮挡），
     // 直接渲染「这笔记录已不存在」会闪一下错误文案，所以先留一帧缓冲；
@@ -203,6 +214,11 @@ fun TransactionDetailScreenContent(
     var addingRule by remember { mutableStateOf(false) }
     var pickingIcon by remember { mutableStateOf(false) }
     var previewEvidencePath by remember { mutableStateOf<String?>(null) }
+    var editingTags by remember { mutableStateOf(false) }
+    var draftTags by remember(entry?.id) { mutableStateOf(initialTags) }
+    LaunchedEffect(initialTags) {
+        if (!editingTags) draftTags = initialTags
+    }
 
     if (editing && entry != null) {
         // 全屏编辑页替换详情页；保存/取消都回到这里，删除复用同一个二次确认。
@@ -211,10 +227,12 @@ fun TransactionDetailScreenContent(
         ) {
             TransactionEditScreen(
                 initial = entry,
+                initialTags = initialTags,
+                availableTags = availableTags,
                 onCancel = { editing = false },
                 onDelete = { confirmingDelete = true },
-                onSave = { fields ->
-                    onSave(entry, fields)
+                onSave = { fields, tags ->
+                    onSave(entry, fields, tags)
                     editing = false
                 },
             )
@@ -265,6 +283,13 @@ fun TransactionDetailScreenContent(
                 DetailContent(
                     entry = entry,
                     animateReceipt = animateReceipt,
+                    tags = initialTags,
+                    onEditTags = onSaveTags?.let {
+                        {
+                            draftTags = initialTags
+                            editingTags = true
+                        }
+                    },
                     onEditTime = { editingTimeInline = true },
                     onConfirmEventTime = { onConfirmEventTime(entry) },
                     onPreviewEvidence = { path -> previewEvidencePath = path },
@@ -328,6 +353,13 @@ fun TransactionDetailScreenContent(
                 DetailContent(
                     entry = entry,
                     animateReceipt = animateReceipt,
+                    tags = initialTags,
+                    onEditTags = onSaveTags?.let {
+                        {
+                            draftTags = initialTags
+                            editingTags = true
+                        }
+                    },
                     onEditTime = { editingTimeInline = true },
                     onConfirmEventTime = { onConfirmEventTime(entry) },
                     onPreviewEvidence = { path -> previewEvidencePath = path },
@@ -340,6 +372,28 @@ fun TransactionDetailScreenContent(
                 )
             }
         }
+    }
+
+    if (editingTags && entry != null && onSaveTags != null) {
+        TagPickerSheet(
+            selected = draftTags.toSet(),
+            tags = availableTags,
+            onToggle = { name ->
+                val existing = draftTags.firstOrNull { it.equals(name, ignoreCase = true) }
+                draftTags = if (existing != null) {
+                    draftTags - existing
+                } else if (draftTags.size < TagNames.MAX_TAGS_PER_TRANSACTION) {
+                    draftTags + name
+                } else {
+                    draftTags
+                }
+            },
+            onClear = { draftTags = emptyList() },
+            onDismiss = {
+                onSaveTags(entry, draftTags)
+                editingTags = false
+            },
+        )
     }
 
     if (pickingIcon && entry != null && onApplyMerchantIcon != null) {
@@ -491,6 +545,8 @@ private fun DetailContent(
     modifier: Modifier = Modifier,
     animateReceipt: Boolean = false,
     onAvatarClick: (() -> Unit)? = null,
+    tags: List<String> = emptyList(),
+    onEditTags: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val category = runCatching { TransactionCategory.valueOf(entry.category) }
@@ -526,6 +582,9 @@ private fun DetailContent(
             onConfirmEventTime = onConfirmEventTime,
             onEditTime = onEditTime,
         )
+        if (onEditTags != null || tags.isNotEmpty()) {
+            TagsCard(tags = tags, onEdit = onEditTags)
+        }
         if (evidencePath != null) {
             EvidenceImageCard(
                 path = evidencePath,
@@ -744,6 +803,78 @@ private fun FieldCard(
                     Text(tr("备注"), fontSize = 14.sp, color = qingColors.textSecondary)
                     Spacer(Modifier.height(6.dp))
                     Text(note, fontSize = 15.sp, color = qingColors.textPrimary)
+                }
+            }
+        }
+    }
+}
+
+/** Tag strip on the detail page; the whole card is the edit affordance. */
+@Composable
+private fun TagsCard(tags: List<String>, onEdit: (() -> Unit)?) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onEdit != null) {
+                    Modifier.clickable(role = Role.Button, onClick = onEdit)
+                } else {
+                    Modifier
+                },
+            ),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = tr("标签"),
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onEdit != null) {
+                    Text(
+                        text = if (tags.isEmpty()) tr("添加标签") else tr("编辑标签"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            if (tags.isEmpty()) {
+                Text(
+                    text = tr("未添加标签"),
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    tags.forEach { name ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Text(
+                                text = "#$name",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
