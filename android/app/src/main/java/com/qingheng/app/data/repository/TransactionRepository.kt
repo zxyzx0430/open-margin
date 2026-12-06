@@ -785,8 +785,8 @@ class TransactionRepository @Inject constructor(
             return LedgerInsertResult.Merged(merged.id)
         }
 
-        val similar = try {
-            dao.findRecentSimilar(
+        val recentSameShape = try {
+            dao.findRecentByAmount(
                 amountCents = transaction.amountCents,
                 type = transaction.type,
                 currency = transaction.currency,
@@ -805,9 +805,12 @@ class TransactionRepository @Inject constructor(
         // Amount, merchant and a short interval do not identify an event.
         // The exact order and notification-event gates above already handle
         // proven replays. Keep weak same-source bursts as reviewable rows.
-        val candidate = if (DuplicateReviewPolicy.shouldFlag(similar, transaction)) {
+        // The new row points at the group root, not at the previous row in a
+        // chain: merging an intermediate row must not strand later captures.
+        val reviewAnchor = DuplicateReviewPolicy.findReviewAnchor(recentSameShape, transaction)
+        val candidate = if (reviewAnchor != null) {
             transaction.copy(
-                duplicateOfId = similar!!.id,
+                duplicateOfId = reviewAnchor.id,
                 remoteReviewStatus = "possible_duplicate",
             )
         } else {
@@ -1760,7 +1763,11 @@ class TransactionRepository @Inject constructor(
     }
 
     companion object {
-        const val POSSIBLE_DUPLICATE_WINDOW_MS: Long = DuplicateReviewPolicy.WINDOW_MS
+        /**
+         * 复核分组的粗筛窗口。组根必须在这个窗口内取到，才能保证
+         * `duplicateOfId` 指向一条仍在账本里的原记录。
+         */
+        const val POSSIBLE_DUPLICATE_WINDOW_MS: Long = DuplicateReviewPolicy.GROUP_WINDOW_MS
     }
 }
 /**

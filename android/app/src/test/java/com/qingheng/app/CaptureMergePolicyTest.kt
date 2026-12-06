@@ -268,6 +268,12 @@ class CaptureMergePolicyTest {
         assertFalse(CaptureMergePolicy.hasMerchantInfo("   "))
         assertFalse(CaptureMergePolicy.hasMerchantInfo("未知商户"))
         assertFalse(CaptureMergePolicy.hasMerchantInfo("微信支付"))
+        // OCR 偶尔把页面导航文字当成商户名：它不是「哪家店」的证据。
+        assertFalse(CaptureMergePolicy.hasMerchantInfo("回首页"))
+        assertFalse(CaptureMergePolicy.hasMerchantInfo("返回首页"))
+        assertFalse(CaptureMergePolicy.hasMerchantInfo("首页"))
+        // 只是以导航词开头、后面还有真实店名的，仍然是有效商户。
+        assertTrue(CaptureMergePolicy.hasMerchantInfo("首页烧烤"))
         assertTrue(CaptureMergePolicy.hasMerchantInfo("禧迎迎生鲜超市(岭南店)"))
 
         val placeholder = entity(id = 1, merchant = "微信支付", category = TransactionCategory.OTHER.name)
@@ -275,6 +281,10 @@ class CaptureMergePolicyTest {
         val merged = CaptureMergePolicy.mergeInto(placeholder, real)
         assertEquals("禧迎迎生鲜超市(岭南店)", merged.merchant)
         assertEquals(TransactionCategory.FOOD.name, merged.category)
+
+        val navigation = entity(id = 2, merchant = "回首页", category = TransactionCategory.OTHER.name)
+        val upgraded = CaptureMergePolicy.mergeInto(navigation, real)
+        assertEquals("禧迎迎生鲜超市(岭南店)", upgraded.merchant)
     }
 
     @Test
