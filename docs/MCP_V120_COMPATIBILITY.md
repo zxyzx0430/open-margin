@@ -127,7 +127,7 @@
 
 `restore_backup(archive_base64, confirm, archive_sha256?)`：
 
-- 归档以 base64 放在 JSON-RPC 请求体里；`/mcp/` 的认证请求体上限是 96 MiB（64 MiB 归档 base64 后约 85 MiB）。反向代理（Caddy / nginx）的请求体上限需要至少同样大，否则请求在到达应用前就被拒绝。
+- 归档以 base64 放在 JSON-RPC 请求体里；`/mcp/` 的认证请求体上限与 FastMCP transport 的 `max_request_body_size` 同为 96 MiB（64 MiB 归档 base64 后约 85 MiB；MCP SDK 默认只有 4 MiB，已显式提高）。反向代理（Caddy / nginx）的请求体上限需要至少同样大，否则请求在到达应用前就被拒绝。
 
 - **必须 `confirm=true`**；否则返回 `{"restored": false, "error": "confirm=true is required for backup restore"}`，不创建安全备份、不写库。
 - 写库前完成全部校验：zip 路径/大小、manifest 格式、每个库 SHA-256、SQLite `integrity_check`、`transactions` 必需列、目标库表集合；任一不满足直接拒绝。

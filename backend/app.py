@@ -23,10 +23,6 @@ from device_status import DEVICE_SYNC_PATHS, is_device_user_agent, read_device_s
 from wallos_ledger import ACTUAL_LEDGER_ROW
 DEVICE_TOKEN = os.getenv("FINANCE_DEVICE_TOKEN", "")
 ADMIN_TOKEN = os.getenv("FINANCE_ADMIN_TOKEN", "")
-# A 64 MiB backup archive is about 85 MiB as base64 inside the JSON-RPC
-# request. Keep the authenticated MCP body limit above that so a backup
-# exported by one MCP call can be restored by another over the same transport.
-MCP_MAX_BODY_BYTES = 96 * 1024 * 1024
 app = FastAPI(title="Personal Finance API", version="1.5.0", docs_url=None, redoc_url=None)
 
 
@@ -414,7 +410,9 @@ app.include_router(integration_router)
 # The MCP surface requires the same administrator token and runs a read-only-by-default toolset.
 from contextlib import asynccontextmanager
 from fastapi import Request
-from mcp_service import mcp
+from mcp_service import MAX_MCP_REQUEST_BYTES, mcp
+# Same limit as the FastMCP transport; the middleware must not be stricter.
+MCP_MAX_BODY_BYTES = MAX_MCP_REQUEST_BYTES
 from mcp_access import (
     InvalidMCPCall, required_scope, include_read_details, current_scope,
 )

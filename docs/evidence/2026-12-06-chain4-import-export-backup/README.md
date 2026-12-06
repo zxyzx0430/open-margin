@@ -20,7 +20,7 @@
 
 ## 复现
 
-环境：Windows 10、Python 3.13、Java 17、Kotlin 2.0.21（Gradle 缓存内已有，不联网下载）。
+环境：Windows 10、Python 3.13、Java 17、Kotlin 2.0.21（Gradle 缓存内已有，不联网下载）。依赖按 `backend/requirements.txt` 安装（`fastapi 0.165.0`、`starlette 1.10.0`、`mcp 1.30.0`），与 CI 和部署一致。
 
 ```powershell
 # 1. 真实 Android BillExport.kt + 证据 harness
@@ -61,14 +61,14 @@ python -m unittest discover -p 'test_*.py'
 
 `import-execute.json`：
 
-- HTTP 200，`operation_id: imp_986580ebe02b436f86d85ad06867f262`
+- HTTP 200，`operation_id: imp_037a3a30b68842749a9a69e6ae014cc4`
 - `valid: 3`、`duplicates: 1`、`invalid_rows: 2`
 - 逐行 `(row, status)` 分组与 preview 完全一致
 - 执行前 5 条，执行后 8 条
 - `import_operations` 记录 `written_rows: 3`、`duplicate_rows: 1`、`error_rows: 2`
 - `import_operation_records` 有 3 条 `transaction` 关联，供 AC-13 撤销使用
 
-重复判定基于 event id（`csv:<sha256(identity)>`）；同一文件内两笔完全相同的真实消费仍按两笔处理，不做合并。墓碑记录另计入 `skipped_deleted`，不计入 `duplicates`，与旧 HTTP 响应口径一致。
+重复判定基于 event id（`csv:<sha256(identity)>`）；带 `external_id` 的行在同一文件内重复时，只有第一行算 `valid`，后续行按 `duplicate external_id in this file` 计为 `duplicate`，预览与执行一致；没有 `external_id` 的两笔完全相同的真实消费仍按两笔处理，不做合并。墓碑记录另计入 `skipped_deleted`，不计入 `duplicates`，与旧 HTTP 响应口径一致。
 
 ## AC-9：`export_transactions_csv`
 
@@ -104,7 +104,7 @@ cmp: identical
 
 - 归档格式 `open-margin-backend-backup` v1，包含 `transactions.sqlite3`、`oauth.sqlite3`、`manifest.json`
 - 账本摘要：8 条记录，SHA-256 `0abb00c3...`
-- 归档 SHA-256 `61930b6206b465416eaaeefdf6075f6833ec90c3bfbcfc0a449ee6e4dd20f35b`
+- 归档 SHA-256 `dee353697a2f1d0375deb55c42004ca1bd13a373b66f594acb45b0bf5121643a`
 
 `backup-restore.json`：
 
@@ -125,9 +125,9 @@ cmp: identical
 
 `webdav-upload.json`、`webdav-list.json`、`webdav-download.json`：
 
-- 上传：`uploaded: true`，文件名 `open-margin-backup-20261206-054821.zip`，SHA-256 `0722f959...`
+- 上传：`uploaded: true`，文件名 `open-margin-backup-20261206-062608.zip`，SHA-256 `fe590365...`
 - 列出：`count: 1`，名称、大小、修改时间与上传一致
-- 下载：SHA-256 `0722f959...`，与上传一致；manifest 中的账本摘要仍为 8 条 / `0abb00c3...`
+- 下载：SHA-256 `fe590365...`，与上传一致；manifest 中的账本摘要仍为 8 条 / `0abb00c3...`
 
 凭据只通过环境变量 `FINANCE_WEBDAV_URL` / `FINANCE_WEBDAV_USERNAME` /
 `FINANCE_WEBDAV_PASSWORD` 注入，不进入工具参数。证据脚本内定义固定 canary
@@ -165,7 +165,7 @@ grep exit=1 (1 = zero matches)
 新增测试：
 
 ```text
-Ran 25 tests in 7.770s
+Ran 25 tests in 7.911s
 OK
 ```
 
@@ -179,7 +179,7 @@ OK
 全量后端测试（rebase 到 `origin/main` 后）：
 
 ```text
-Ran 215 tests in 67.299s
+Ran 215 tests in 58.802s
 OK
 ```
 

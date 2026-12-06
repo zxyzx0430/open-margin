@@ -7,7 +7,15 @@ from config import PUBLIC_HOST, PUBLIC_ORIGIN, LOCAL_TIMEZONE
 from mcp_access import include_read_details
 from wallos_ledger import ACTUAL_LEDGER_ROW
 
+# Shared by the FastMCP transport and the /mcp/ authentication middleware so
+# restoration payloads are not rejected by a smaller inner limit.
+MAX_MCP_REQUEST_BYTES = 96 * 1024 * 1024
+
 mcp = FastMCP("Personal Finance", stateless_http=True, json_response=True, streamable_http_path="/",
+    # mcp 1.30 caps HTTP request bodies at 4 MiB on the transport itself. A
+    # 64 MiB backup archive is about 85 MiB as base64 inside a tools/call
+    # request, so raise the transport limit together with the API middleware.
+    max_request_body_size=MAX_MCP_REQUEST_BYTES,
     transport_security=TransportSecuritySettings(
         allowed_hosts=[PUBLIC_HOST, f"{PUBLIC_HOST}:*", "127.0.0.1:*", "localhost:*", "finance-api:*"],
         allowed_origins=[PUBLIC_ORIGIN, "http://127.0.0.1:*", "http://localhost:*"]))
