@@ -17,7 +17,7 @@ class BudgetMonthPolicyTest {
 
         val before = BudgetMonthPolicy.settingsWithLegacyFallback(prefs, "2026-11", "2026-11")
         assertEquals(100_000L, before.monthlyTotalCents)
-        assertEquals(25_000L, before.perCategory[TransactionCategory.FOOD])
+        assertEquals(25_000L, before.perCategory["FOOD"])
 
         prefs[BudgetMonthPolicy.MIGRATED] = true
         val after = BudgetMonthPolicy.settingsWithLegacyFallback(prefs, "2026-11", "2026-11")
@@ -34,11 +34,22 @@ class BudgetMonthPolicyTest {
 
         val nov = BudgetMonthPolicy.settings(prefs, "2026-11")
         assertEquals(120_000L, nov.monthlyTotalCents)
-        assertEquals(30_000L, nov.perCategory[TransactionCategory.FOOD])
+        assertEquals(30_000L, nov.perCategory["FOOD"])
 
         val dec = BudgetMonthPolicy.settings(prefs, "2026-12")
         assertEquals(220_000L, dec.monthlyTotalCents)
         assertTrue(dec.perCategory.isEmpty())
+    }
+
+    @Test fun customCategoryBudgetKeysAreStoredAndScanned() {
+        val prefs = mutablePreferencesOf()
+        prefs[BudgetMonthPolicy.categoryKey("2026-11", "咖啡")] = 12_000L
+        prefs[BudgetMonthPolicy.MIGRATED] = true
+
+        val settings = BudgetMonthPolicy.settings(prefs, "2026-11")
+
+        assertEquals(12_000L, settings.perCategory["咖啡"])
+        assertTrue(BudgetMonthPolicy.hasScopedValues(prefs, "2026-11"))
     }
 
     @Test fun migrationCopiesLegacyValuesWithoutSalary() {

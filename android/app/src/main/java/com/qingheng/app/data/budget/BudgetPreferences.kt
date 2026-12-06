@@ -43,15 +43,19 @@ class BudgetPreferences @Inject constructor(
         setMonthlyTotal(BudgetMonth.currentKey(), cents)
     }
 
-    suspend fun setCategoryBudget(month: String, category: TransactionCategory, cents: Long) {
+    suspend fun setCategoryBudget(month: String, categoryKey: String, cents: Long) {
         context.budgetDataStore.edit { prefs ->
-            val key = BudgetMonthPolicy.categoryKey(month, category)
+            val key = BudgetMonthPolicy.categoryKey(month, categoryKey)
             if (cents > 0L) prefs[key] = cents else prefs.remove(key)
         }
     }
 
+    suspend fun setCategoryBudget(month: String, category: TransactionCategory, cents: Long) {
+        setCategoryBudget(month, category.name, cents)
+    }
+
     suspend fun setCategoryBudget(category: TransactionCategory, cents: Long) {
-        setCategoryBudget(BudgetMonth.currentKey(), category, cents)
+        setCategoryBudget(BudgetMonth.currentKey(), category.name, cents)
     }
 
     private suspend fun migrateLegacyIfNeeded() {

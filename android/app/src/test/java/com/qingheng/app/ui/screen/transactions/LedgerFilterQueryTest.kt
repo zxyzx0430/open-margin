@@ -1,6 +1,5 @@
 package com.qingheng.app.ui.screen.transactions
 
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,7 +23,7 @@ class LedgerFilterQueryTest {
         val spec = ledgerQuerySpec(
             searchQuery = "",
             type = null,
-            category = null,
+            categoryKeys = null,
             merchantQuery = null,
             periodRange = null,
             dateRange = null,
@@ -35,7 +34,7 @@ class LedgerFilterQueryTest {
         assertEquals("", spec.query)
         assertEquals("", spec.merchantQuery)
         assertNull(spec.type)
-        assertNull(spec.category)
+        assertTrue(spec.categories.isEmpty())
         assertNull(spec.startMs)
         assertNull(spec.endMs)
     }
@@ -45,7 +44,7 @@ class LedgerFilterQueryTest {
         val spec = ledgerQuerySpec(
             searchQuery = "",
             type = TransactionType.EXPENSE,
-            category = TransactionCategory.FOOD,
+            categoryKeys = setOf("FOOD"),
             merchantQuery = "  星巴克 ",
             periodRange = null,
             dateRange = null,
@@ -54,7 +53,7 @@ class LedgerFilterQueryTest {
 
         assertFalse(spec.isUnfiltered)
         assertEquals("EXPENSE", spec.type)
-        assertEquals("FOOD", spec.category)
+        assertEquals(listOf("FOOD"), spec.categories)
         assertEquals("星巴克", spec.merchantQuery)
     }
 
@@ -63,7 +62,7 @@ class LedgerFilterQueryTest {
         val spec = ledgerQuerySpec(
             searchQuery = "",
             type = null,
-            category = null,
+            categoryKeys = null,
             merchantQuery = null,
             periodRange = null,
             dateRange = LedgerDateRange(
@@ -82,7 +81,7 @@ class LedgerFilterQueryTest {
         val spec = ledgerQuerySpec(
             searchQuery = "",
             type = null,
-            category = null,
+            categoryKeys = null,
             merchantQuery = null,
             periodRange = at(2026, 7, 1) to at(2026, 8, 1),
             dateRange = LedgerDateRange(start = LedgerDay(2026, 7, 10)),
@@ -98,7 +97,7 @@ class LedgerFilterQueryTest {
         val spec = ledgerQuerySpec(
             searchQuery = "",
             type = null,
-            category = null,
+            categoryKeys = null,
             merchantQuery = "100%_\\",
             periodRange = null,
             dateRange = null,
@@ -113,7 +112,7 @@ class LedgerFilterQueryTest {
         val wildcardOnly = ledgerQuerySpec(
             searchQuery = "",
             type = null,
-            category = null,
+            categoryKeys = null,
             merchantQuery = "%",
             periodRange = null,
             dateRange = null,
@@ -127,7 +126,7 @@ class LedgerFilterQueryTest {
         val spec = ledgerQuerySpec(
             searchQuery = "12.34",
             type = null,
-            category = null,
+            categoryKeys = null,
             merchantQuery = null,
             periodRange = null,
             dateRange = null,

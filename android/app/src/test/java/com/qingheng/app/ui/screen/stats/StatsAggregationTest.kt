@@ -1,6 +1,7 @@
 package com.qingheng.app.ui.screen.stats
 
 import com.qingheng.app.data.budget.BudgetMonth
+import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
@@ -94,11 +95,11 @@ class StatsAggregationTest {
         val stats = StatsAggregation.categoryStats(transactions, TransactionType.INCOME)
         assertEquals(
             listOf(
-                TransactionCategory.GIFT,
-                TransactionCategory.TRANSFER,
-                TransactionCategory.SALARY,
+                "GIFT",
+                "TRANSFER",
+                "SALARY",
             ),
-            stats.map { it.category },
+            stats.map { it.categoryKey },
         )
         assertEquals(1.0, stats.sumOf { it.percentage.toDouble() }, 0.0001)
     }
@@ -318,6 +319,57 @@ class StatsAggregationTest {
         assertEquals(0L, StatsAggregation.averagePerDay(0L, 2026))
     }
 
+    @Test
+    fun parentStatsRollChildSpendingUpAndSubdivisionPartsAddToParent() {
+        val catalog = listOf(
+            category("FOOD"),
+            category("COFFEE", parentId = "FOOD"),
+            category("DINING", parentId = "FOOD"),
+            category("TRANSPORT"),
+        )
+        val transactions = listOf(
+            keyedTransaction("FOOD", 1_000L),
+            keyedTransaction("COFFEE", 300L),
+            keyedTransaction("DINING", 200L),
+            keyedTransaction("TRANSPORT", 500L),
+        )
+
+        val stats = StatsAggregation.categoryStats(
+            transactions,
+            TransactionType.EXPENSE,
+            catalog,
+        )
+        assertEquals(listOf("FOOD", "TRANSPORT"), stats.map { it.categoryKey })
+        assertEquals(1_500L, stats[0].totalCents)
+        assertEquals(3, stats[0].count)
+        assertEquals(0.75f, stats[0].percentage, 0.0001f)
+
+        val subdivision = StatsAggregation.subdivisionStats(
+            transactions,
+            TransactionType.EXPENSE,
+            "FOOD",
+            listOf("COFFEE", "DINING"),
+        )
+        assertEquals(
+            listOf("FOOD", "COFFEE", "DINING"),
+            subdivision.map { it.categoryKey },
+        )
+        assertEquals(1_500L, subdivision.sumOf { it.totalCents })
+        assertEquals(1.0, subdivision.sumOf { it.percentage.toDouble() }, 0.0001)
+    }
+
+    @Test
+    fun emptyCatalogKeepsEveryKeyAsItsOwnBucket() {
+        val transactions = listOf(
+            keyedTransaction("FOOD", 1_000L),
+            keyedTransaction("COFFEE", 300L),
+        )
+
+        val stats = StatsAggregation.categoryStats(transactions, TransactionType.EXPENSE)
+
+        assertEquals(listOf("FOOD", "COFFEE"), stats.map { it.categoryKey })
+    }
+
     private fun transaction(
         amountCents: Long,
         type: TransactionType,
@@ -335,6 +387,27 @@ class StatsAggregationTest {
         currency = currency,
         remoteReviewStatus = status,
         duplicateOfId = duplicateOfId,
+    )
+
+    /** Transactions whose category is a catalog key rather than an enum. */
+    private fun keyedTransaction(categoryKey: String, amountCents: Long): TransactionEntity =
+        TransactionEntity(
+            amountCents = amountCents,
+            type = TransactionType.EXPENSE.name,
+            category = categoryKey,
+            source = TransactionSource.MANUAL.name,
+            timestamp = at(2026, 11, 1),
+            currency = "CNY",
+            remoteReviewStatus = "confirmed",
+        )
+
+    private fun category(id: String, parentId: String? = null) = CategoryDefinition(
+        id = id,
+        name = id,
+        iconKey = "more",
+        colorArgb = 0L,
+        isBuiltIn = false,
+        parentId = parentId,
     )
 
     private fun at(

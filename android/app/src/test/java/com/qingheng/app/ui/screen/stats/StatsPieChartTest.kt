@@ -15,7 +15,7 @@ import org.junit.Test
 class StatsPieChartTest {
 
     private fun stat(category: TransactionCategory, cents: Long, total: Long) = CategoryStat(
-        category = category,
+        categoryKey = category.name,
         totalCents = cents,
         count = 1,
         percentage = cents.toFloat() / total.toFloat(),
@@ -46,7 +46,7 @@ class StatsPieChartTest {
 
         val slices = pieSlices(stats, 10_000L)
 
-        assertEquals(listOf(TransactionCategory.FOOD), slices.map { it.stat.category })
+        assertEquals(listOf("FOOD"), slices.map { it.stat.categoryKey })
         assertEquals(360f, slices[0].sweepAngle, 0.001f)
     }
 

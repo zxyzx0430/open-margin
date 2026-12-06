@@ -91,7 +91,7 @@ class FullBackupManagerTest {
             )
             budgets["2026-11"] = BudgetSettings(
                 monthlyTotalCents = 500_000L,
-                perCategory = mapOf(TransactionCategory.FOOD to 150_000L),
+                perCategory = mapOf("FOOD" to 150_000L),
             )
             merchantRules = MerchantRulesBackup(
                 rules = mapOf("瑞幸咖啡" to TransactionCategory.FOOD.name),
@@ -182,7 +182,7 @@ class FullBackupManagerTest {
         assertEquals(1999L, restoredSub.amountCents)
 
         assertEquals(500_000L, targetStorage.budgets["2026-11"]?.monthlyTotalCents)
-        assertEquals(150_000L, targetStorage.budgets["2026-11"]?.perCategory?.get(TransactionCategory.FOOD))
+        assertEquals(150_000L, targetStorage.budgets["2026-11"]?.perCategory?.get("FOOD"))
         assertEquals(TransactionCategory.FOOD.name, targetStorage.merchantRules.rules["瑞幸咖啡"])
         assertEquals(true, targetStorage.settings[FullBackupManager.SETTING_KEEP_ALIVE])
         assertTrue(File(targetEvidenceDir, evidenceName).isFile)
@@ -355,8 +355,8 @@ class FullBackupManagerTest {
             budgets["2026-11"] = BudgetSettings(
                 monthlyTotalCents = 999_900L,
                 perCategory = mapOf(
-                    TransactionCategory.FOOD to 88_800L,
-                    TransactionCategory.TRANSPORT to 30_000L,
+                    "FOOD" to 88_800L,
+                    "TRANSPORT" to 30_000L,
                 ),
             )
             merchantRules = MerchantRulesBackup(
@@ -433,7 +433,7 @@ class FullBackupManagerTest {
             )
             budgets["2026-11"] = BudgetSettings(
                 monthlyTotalCents = 400_000L,
-                perCategory = mapOf(TransactionCategory.FOOD to 100_000L),
+                perCategory = mapOf("FOOD" to 100_000L),
             )
             merchantRules = MerchantRulesBackup(
                 rules = mapOf("肯德基" to TransactionCategory.FOOD.name),
@@ -471,8 +471,8 @@ class FullBackupManagerTest {
         // Non-destructive budget merge: kept 400_000 total & 100_000 food, filled missing 30_000 transport
         val mergedBudget = targetStorage.budgets["2026-11"]!!
         assertEquals(400_000L, mergedBudget.monthlyTotalCents)
-        assertEquals(100_000L, mergedBudget.perCategory[TransactionCategory.FOOD])
-        assertEquals(30_000L, mergedBudget.perCategory[TransactionCategory.TRANSPORT])
+        assertEquals(100_000L, mergedBudget.perCategory["FOOD"])
+        assertEquals(30_000L, mergedBudget.perCategory["TRANSPORT"])
 
         // Non-destructive merchant rule merge: kept KFC=FOOD, added Starbucks=FOOD
         assertEquals(TransactionCategory.FOOD.name, targetStorage.merchantRules.rules["肯德基"])
@@ -655,7 +655,7 @@ class FullBackupManagerTest {
                 BudgetMonthBackup(
                     month = month,
                     monthlyTotalCents = s.monthlyTotalCents,
-                    perCategory = s.perCategory.mapKeys { it.key.name },
+                    perCategory = s.perCategory,
                 )
             }
 

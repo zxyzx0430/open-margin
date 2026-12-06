@@ -10,6 +10,9 @@ import com.qingheng.app.data.budget.BudgetCalculations
 import com.qingheng.app.data.budget.BudgetMonth
 import com.qingheng.app.data.budget.BudgetPreferences
 import com.qingheng.app.data.budget.MonthComparison
+import com.qingheng.app.data.category.CategoryCatalog
+import com.qingheng.app.data.category.CategoryDefinition
+import com.qingheng.app.data.category.CategoryHierarchy
 import com.qingheng.app.data.local.entity.SubscriptionEntity
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
@@ -22,6 +25,8 @@ import com.qingheng.app.data.subscription.SubscriptionProjection
 import com.qingheng.app.data.subscription.SubscriptionRepository
 import com.qingheng.app.data.subscription.TwelveMonthForecast
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import android.content.Context
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -101,7 +106,8 @@ data class StatsLedgerDrilldown(
     val year: Int,
     val month: Int,
     val day: Int? = null,
-    val category: TransactionCategory? = null,
+    /** Catalog category key (built-in enum name or custom category name). */
+    val category: String? = null,
     val type: TransactionType,
     val account: String? = null,
 )
@@ -149,22 +155,56 @@ internal object StatsAggregation {
         StatsTransactionPolicy.filter(transactions, TransactionType.EXPENSE).size +
             StatsTransactionPolicy.filter(transactions, TransactionType.INCOME).size
 
+    /**
+     * Aggregates by top-level category: a child's rows roll into its parent,
+     * so the donut's default layer is the same "whole branch" the ledger
+     * filter and the budget row use. Pass an empty catalog to keep every key
+     * as its own bucket (pure tests and callers that have no hierarchy).
+     */
     fun categoryStats(
         transactions: List<TransactionEntity>,
         type: TransactionType,
+        categories: List<CategoryDefinition> = emptyList(),
     ): List<CategoryStat> {
         val filtered = StatsTransactionPolicy.filter(transactions, type)
         if (filtered.isEmpty()) return emptyList()
         val total = filtered.sumOf { it.amountCents }
         return filtered
-            .groupBy {
-                runCatching { TransactionCategory.valueOf(it.category) }
-                    .getOrDefault(TransactionCategory.OTHER)
-            }
-            .map { (category, list) ->
+            .groupBy { CategoryHierarchy.topLevelKeyOf(categories, it.category) }
+            .map { (categoryKey, list) ->
                 val categoryTotal = list.sumOf { it.amountCents }
                 CategoryStat(
-                    category = category,
+                    categoryKey = categoryKey,
+                    totalCents = categoryTotal,
+                    count = list.size,
+                    percentage = if (total > 0) categoryTotal.toFloat() / total else 0f,
+                )
+            }
+            .sortedByDescending { it.totalCents }
+    }
+
+    /**
+     * Child breakdown for one parent bucket. The parent's directly assigned
+     * rows become their own bucket under [parentKey], so the parts still add
+     * up to the parent total instead of leaving an unexplained gap.
+     */
+    fun subdivisionStats(
+        transactions: List<TransactionEntity>,
+        type: TransactionType,
+        parentKey: String,
+        childKeys: List<String>,
+    ): List<CategoryStat> {
+        val accepted = childKeys.toSet() + parentKey
+        val filtered = StatsTransactionPolicy.filter(transactions, type)
+            .filter { it.category in accepted }
+        if (filtered.isEmpty()) return emptyList()
+        val total = filtered.sumOf { it.amountCents }
+        return filtered
+            .groupBy { it.category }
+            .map { (categoryKey, list) ->
+                val categoryTotal = list.sumOf { it.amountCents }
+                CategoryStat(
+                    categoryKey = categoryKey,
                     totalCents = categoryTotal,
                     count = list.size,
                     percentage = if (total > 0) categoryTotal.toFloat() / total else 0f,
@@ -380,7 +420,16 @@ class StatsViewModel @Inject constructor(
     private val subscriptionRepository: SubscriptionRepository,
     private val fxRatesStore: SubscriptionFxRates,
     private val budgetPreferences: BudgetPreferences,
+    @ApplicationContext appContext: Context,
 ) : ViewModel() {
+
+    /**
+     * Category hierarchy source. Collecting it here makes the donut re-aggregate
+     * when a parent/child link changes, instead of keeping stale parent buckets
+     * until the period changes.
+     */
+    private val catalogCategories: StateFlow<List<CategoryDefinition>> =
+        CategoryCatalog.get(appContext).categories
 
     init {
         viewModelScope.launch {
@@ -426,12 +475,12 @@ class StatsViewModel @Inject constructor(
         SharingStarted.WhileSubscribed(30_000, replayExpirationMillis = 0), replay = 1)
 
     internal val coreUiState: StateFlow<StatsCoreUiState> =
-        combine(currentRangeRows, _viewingType) { rows, type ->
-            val categories = StatsAggregation.categoryStats(rows, type)
+        combine(currentRangeRows, _viewingType, catalogCategories) { rows, type, categories ->
+            val categoryStats = StatsAggregation.categoryStats(rows, type, categories)
             StatsCoreUiState(
                 rows = rows,
-                categories = categories,
-                totalCents = categories.sumOf { it.totalCents },
+                categories = categoryStats,
+                totalCents = categoryStats.sumOf { it.totalCents },
                 balanceCents = StatsAggregation.totalCents(rows, TransactionType.INCOME) -
                     StatsAggregation.totalCents(rows, TransactionType.EXPENSE),
                 accounts = AccountAggregation.accountStats(rows, type),
@@ -610,8 +659,9 @@ class StatsViewModel @Inject constructor(
                 combine(
                     repository.observeBetween(range.first, range.second),
                     _viewingType,
-                ) { transactions, type ->
-                    StatsAggregation.categoryStats(transactions, type)
+                    catalogCategories,
+                ) { transactions, type, categories ->
+                    StatsAggregation.categoryStats(transactions, type, categories)
                 }
             }
             .flowOn(Dispatchers.Default)

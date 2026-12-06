@@ -104,7 +104,7 @@ fun computeMonthPace(
  * 餐饮 +450、购物 -150」——用户才知道该收哪个口子。
  */
 data class CategoryShift(
-    /** 分类枚举名（"FOOD" / "TRANSPORT" / ...），稳定 key；UI 可用 TransactionCategory.valueOf 取中文名。 */
+    /** 分类目录键（内置枚举名如 "FOOD"，或自定义分类名）；UI 用 categoryDisplayName 取显示名。 */
     val category: String,
     /** 本期该分类金额（分）。 */
     val currentCents: Long,
@@ -146,9 +146,9 @@ fun computeCategoryShifts(
     minDeltaCents: Long = 1_000L,
 ): List<CategoryShift> {
     // 用 groupBy 求和而不是 associateBy：同一分类万一出现多条（例如上游没合并），也不会丢金额。
-    val currentByCategory = current.groupBy { it.category.name }
+    val currentByCategory = current.groupBy { it.categoryKey }
         .mapValues { (_, stats) -> stats.sumOf { it.totalCents } }
-    val previousByCategory = previous.groupBy { it.category.name }
+    val previousByCategory = previous.groupBy { it.categoryKey }
         .mapValues { (_, stats) -> stats.sumOf { it.totalCents } }
 
     val categories = currentByCategory.keys + previousByCategory.keys
@@ -300,12 +300,17 @@ fun computeYoY(
  * 让用户看到「餐饮 +600、交通 -120」，才知道该收哪个口子。
  */
 data class WaterfallRow(
-    /** 分类稳定枚举名（TransactionCategory.name）；合计行用 [WATERFALL_REST_CATEGORY]。 */
+    /** 分类目录键（内置枚举名或自定义分类名）；合计行用 [WATERFALL_REST_CATEGORY] 作标签。 */
     val category: String,
     /** 该分类的净变化（分）。正 = 本期比上期多花，负 = 少花。 */
     val deltaCents: Long,
     /** 这一行代表多少个被合并的分类；普通行 = 1，合计行 = 剩余分类个数。 */
     val mergedCount: Int = 1,
+    /**
+     * 合计行标记。不能用 `category == WATERFALL_REST_CATEGORY` 判断：
+     * 自定义分类的名字来自用户，理论上可以正好叫 "__REST__"。
+     */
+    val isRest: Boolean = false,
 )
 
 /**
@@ -362,9 +367,9 @@ fun buildWaterfall(
     minRowCents: Long = 500L,
 ): WaterfallBreakdown {
     // groupBy + sumOf：与 computeCategoryShifts 同口径，防御上游把同一分类拆成多条时丢金额。
-    val currentByCategory = current.groupBy { it.category.name }
+    val currentByCategory = current.groupBy { it.categoryKey }
         .mapValues { (_, stats) -> stats.sumOf { it.totalCents } }
-    val previousByCategory = previous.groupBy { it.category.name }
+    val previousByCategory = previous.groupBy { it.categoryKey }
         .mapValues { (_, stats) -> stats.sumOf { it.totalCents } }
 
     val currentTotalCents = currentByCategory.values.sum()
@@ -409,11 +414,12 @@ fun buildWaterfall(
             category = WATERFALL_REST_CATEGORY,
             deltaCents = restDeltaCents,
             mergedCount = mergedRows.size,
+            isRest = true,
         )
     } else if (restDeltaCents != 0L) {
         // 理论上到不了这里：mergedRows 为空时，restDeltaCents 必然是 0。
         // 真出现说明有分类没被分进任何一组，仍然补一行把总额兑平——图对不上标题比多一行更难解释。
-        rows += WaterfallRow(WATERFALL_REST_CATEGORY, restDeltaCents, mergedCount = 1)
+        rows += WaterfallRow(WATERFALL_REST_CATEGORY, restDeltaCents, mergedCount = 1, isRest = true)
     }
 
     return WaterfallBreakdown(
@@ -424,7 +430,7 @@ fun buildWaterfall(
         rows = rows.toList(), // 对外只读，避免调用方拿到可变列表改坏已算好的结果
         // 空图时给 1 而不是 0：UI 拿它当分母算柱高，0 会直接除零。
         maxAbsDeltaCents = rows.maxOfOrNull { abs(it.deltaCents) }?.coerceAtLeast(1L) ?: 1L,
-        hasRest = rows.any { it.category == WATERFALL_REST_CATEGORY },
+        hasRest = rows.any { it.isRest },
     )
 }
 

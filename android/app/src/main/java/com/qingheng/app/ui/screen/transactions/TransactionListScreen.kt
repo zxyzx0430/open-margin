@@ -125,6 +125,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.qingheng.app.data.category.CategoryCatalog
+import com.qingheng.app.data.category.CategoryHierarchy
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
@@ -143,6 +145,7 @@ import com.qingheng.app.sync.readPendingCounts
 import com.qingheng.app.ui.components.AutomationSetupPrompt
 import com.qingheng.app.ui.components.CategoryFilterSheet
 import com.qingheng.app.ui.components.CategoryFilterTotal
+import com.qingheng.app.ui.components.categoryDisplayName
 import com.qingheng.app.ui.components.LedgerEmptyState
 import com.qingheng.app.ui.components.LedgerFilterChip
 import com.qingheng.app.ui.components.LedgerFilterRow
@@ -466,23 +469,42 @@ fun TransactionListScreen(
         dateRangeFilter == null &&
         timeFilter == LedgerTimeFilter.ALL
     val filterActive = !noChips || exactDateFilter != null
-    val categoryTotals = if (showCategorySheet) remember(periodTransactions, typeFilter) {
-        periodTransactions
+    // Category filter sheet is two-level: parent totals include their children,
+    // exactly like the stats donut and a parent selection in the ledger.
+    val categoryCatalog = remember(context) { CategoryCatalog.get(context) }
+    val allCatalogCategories by categoryCatalog.categories.collectAsState()
+    val activeCatalogCategories = remember(allCatalogCategories) {
+        allCatalogCategories.filter { !it.isDeleted }
+    }
+    LaunchedEffect(activeCatalogCategories, categoryFilter) {
+        val selected = categoryFilter ?: return@LaunchedEffect
+        if (activeCatalogCategories.none { it.id == selected }) {
+            viewModel.setCategoryFilter(null)
+        }
+    }
+    val categoryTotals = if (showCategorySheet) remember(periodTransactions, typeFilter, activeCatalogCategories) {
+        val ownTotals = periodTransactions
             .filter { transaction ->
                 transaction.isLedgerTotalsCandidate() &&
                     (typeFilter == null || transaction.type == typeFilter!!.name) &&
                     (typeFilter != TransactionType.EXPENSE || transaction.category != "TRANSFER")
             }
-            .groupBy {
-                runCatching { TransactionCategory.valueOf(it.category) }
-                    .getOrDefault(TransactionCategory.OTHER)
-            }
+            .groupBy { it.category }
             .mapValues { (_, list) ->
                 CategoryFilterTotal(
                     count = list.size,
                     amountCents = list.sumOf { it.amountCents },
                 )
             }
+        ownTotals + CategoryHierarchy.topLevel(activeCatalogCategories).associate { parent ->
+            val children = CategoryHierarchy.childrenOf(activeCatalogCategories, parent.id)
+            val own = ownTotals[parent.id]
+            val childTotals = children.mapNotNull { ownTotals[it.id] }
+            parent.id to CategoryFilterTotal(
+                count = (own?.count ?: 0) + childTotals.sumOf { it.count },
+                amountCents = (own?.amountCents ?: 0L) + childTotals.sumOf { it.amountCents },
+            )
+        }
     } else emptyMap()
     val periodLabel = activeDrilldown?.let(::drilldownPeriodLabel) ?: tr("全部账单")
     val exactDateTransactions = remember(periodTransactions, exactDateFilter) {
@@ -836,7 +858,7 @@ fun TransactionListScreen(
                                 )
                             }
                             LedgerFilterChip(
-                                label = categoryFilter?.let { tr(it.displayName) } ?: tr("分类"),
+                                label = categoryFilter?.let { tr(categoryDisplayName(it)) } ?: tr("分类"),
                                 selected = categoryFilter != null,
                                 onClick = { showCategorySheet = true },
                                 modifier = Modifier.weight(1f),
@@ -1114,6 +1136,7 @@ fun TransactionListScreen(
     if (showCategorySheet) {
         CategoryFilterSheet(
             selected = categoryFilter,
+            categories = activeCatalogCategories,
             totals = categoryTotals,
             onSelect = { category ->
                 viewModel.setCategoryFilter(category)
@@ -1570,7 +1593,7 @@ private fun drilldownPeriodLabel(request: StatsLedgerDrilldown): String {
             SimpleDateFormat(pattern, locale).format(date.time)
         }
     }
-    val category = request.category?.let { " · " + tr(it.displayName) } ?: ""
+    val category = request.category?.let { " · " + tr(categoryDisplayName(it)) } ?: ""
     val account = request.account?.let { " · " + accountFilterLabel(it) } ?: ""
     val recordsLabel = (if (english) " " else "") + tr("账单")
     return range + category + account + recordsLabel

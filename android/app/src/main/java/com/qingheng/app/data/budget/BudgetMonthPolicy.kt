@@ -9,7 +9,14 @@ import com.qingheng.app.data.local.entity.TransactionCategory
 object BudgetMonthPolicy {
     val MIGRATED = booleanPreferencesKey("month_scope_migrated_v1")
 
-    private val budgetCategories: List<TransactionCategory> =
+    private const val CATEGORY_PREFIX = "cat_"
+
+    /**
+     * Built-in expense categories that existed when legacy (unscoped) budget
+     * keys were written. Custom categories never had legacy keys because the
+     * old picker only listed the enum.
+     */
+    private val legacyBudgetCategories: List<TransactionCategory> =
         TransactionCategory.entries.filter {
             it != TransactionCategory.SALARY &&
                 it != TransactionCategory.BONUS &&
@@ -18,26 +25,60 @@ object BudgetMonthPolicy {
         }
 
     fun totalKey(month: String) = longPreferencesKey("monthly_total_$month")
+
+    /**
+     * Category id is the catalog key (built-in enum name or custom category
+     * name), so the preference spelling is unchanged for every existing
+     * built-in row: `cat_FOOD_2026-11`.
+     */
+    fun categoryKey(month: String, categoryKey: String) =
+        longPreferencesKey("$CATEGORY_PREFIX${categoryKey}_$month")
+
     fun categoryKey(month: String, category: TransactionCategory) =
-        longPreferencesKey("cat_${category.name}_$month")
+        categoryKey(month, category.name)
 
     fun legacyTotalKey() = longPreferencesKey("monthly_total")
-    fun legacyCategoryKey(category: TransactionCategory) = longPreferencesKey("cat_${category.name}")
+
+    fun legacyCategoryKey(categoryKey: String) =
+        longPreferencesKey("$CATEGORY_PREFIX$categoryKey")
+
+    fun legacyCategoryKey(category: TransactionCategory) =
+        legacyCategoryKey(category.name)
+
+    /**
+     * Category keys with any stored preference for [month]. Scanning the key
+     * space is what lets a custom parent category hold a budget: the set is
+     * no longer limited to the enum. Values are read through [categoryKey],
+     * so a key with a malformed/zero value is simply absent from settings.
+     */
+    fun storedCategoryKeys(prefs: Preferences, month: String): List<String> {
+        val suffix = "_$month"
+        return prefs.asMap().keys.mapNotNull { key ->
+            val name = key.name
+            if (!name.startsWith(CATEGORY_PREFIX) || !name.endsWith(suffix)) {
+                null
+            } else {
+                name.removePrefix(CATEGORY_PREFIX)
+                    .removeSuffix(suffix)
+                    .takeIf { it.isNotEmpty() }
+            }
+        }.distinct()
+    }
 
     fun settings(prefs: Preferences, month: String): BudgetSettings {
         val total = (prefs[totalKey(month)] ?: 0L).coerceAtLeast(0L)
-        val perCategory = budgetCategories.mapNotNull { category ->
-            val value = prefs[categoryKey(month, category)] ?: 0L
-            if (value > 0L) category to value else null
+        val perCategory = storedCategoryKeys(prefs, month).mapNotNull { categoryKey ->
+            val value = prefs[categoryKey(month, categoryKey)] ?: 0L
+            if (value > 0L) categoryKey to value else null
         }.toMap()
         return BudgetSettings(monthlyTotalCents = total, perCategory = perCategory)
     }
 
     fun legacySettings(prefs: Preferences): BudgetSettings {
         val total = (prefs[legacyTotalKey()] ?: 0L).coerceAtLeast(0L)
-        val perCategory = budgetCategories.mapNotNull { category ->
+        val perCategory = legacyBudgetCategories.mapNotNull { category ->
             val value = prefs[legacyCategoryKey(category)] ?: 0L
-            if (value > 0L) category to value else null
+            if (value > 0L) category.name to value else null
         }.toMap()
         return BudgetSettings(monthlyTotalCents = total, perCategory = perCategory)
     }
@@ -60,8 +101,7 @@ object BudgetMonthPolicy {
 
     /** Distinguishes "never set" from an intentional clear (key present with 0). */
     fun hasScopedValues(prefs: Preferences, month: String): Boolean =
-        prefs[totalKey(month)] != null ||
-            budgetCategories.any { prefs[categoryKey(month, it)] != null }
+        prefs[totalKey(month)] != null || storedCategoryKeys(prefs, month).isNotEmpty()
 
     /** Values to copy into the current month; legacy keys are intentionally kept. */
     fun migratedValues(prefs: Preferences, currentMonth: String): Map<Preferences.Key<Long>, Long> {
@@ -71,7 +111,7 @@ object BudgetMonthPolicy {
         if (total > 0L && prefs[totalKey(currentMonth)] == null) {
             out[totalKey(currentMonth)] = total
         }
-        budgetCategories.forEach { category ->
+        legacyBudgetCategories.forEach { category ->
             val value = prefs[legacyCategoryKey(category)] ?: 0L
             if (value > 0L && prefs[categoryKey(currentMonth, category)] == null) {
                 out[categoryKey(currentMonth, category)] = value

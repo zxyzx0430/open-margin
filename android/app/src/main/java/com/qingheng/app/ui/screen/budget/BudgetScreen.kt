@@ -81,6 +81,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -91,6 +92,9 @@ import com.qingheng.app.data.budget.BudgetCalculations
 import com.qingheng.app.data.budget.BudgetMonth
 import com.qingheng.app.data.budget.BudgetStatus
 import com.qingheng.app.data.budget.BudgetSummary
+import com.qingheng.app.data.category.CategoryCatalog
+import com.qingheng.app.data.category.CategoryDefinition
+import com.qingheng.app.data.category.CategoryHierarchy
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.ui.screen.stats.StatsLedgerDrilldown
@@ -103,6 +107,7 @@ import com.qingheng.app.ui.components.MonthPickerDialog
 import com.qingheng.app.ui.components.SectionHeader
 import com.qingheng.app.ui.components.SoftBadge
 import com.qingheng.app.ui.components.StatusTone
+import com.qingheng.app.ui.components.categoryDisplayName
 import com.qingheng.app.ui.components.formatCny
 import com.qingheng.app.ui.components.monthLabel
 import com.qingheng.app.ui.theme.QingErrorContainer
@@ -144,8 +149,21 @@ fun BudgetScreen(
     var suggestedTotalYuan by remember { mutableStateOf<Double?>(null) }
     var showAddCategory by remember { mutableStateOf(false) }
     var showMonthPicker by remember { mutableStateOf(false) }
-    var editingCategory by remember { mutableStateOf<TransactionCategory?>(null) }
-    var pendingRemoveCategory by remember { mutableStateOf<TransactionCategory?>(null) }
+    var editingCategory by remember { mutableStateOf<String?>(null) }
+    var pendingRemoveCategory by remember { mutableStateOf<String?>(null) }
+
+    val context = LocalContext.current
+    val categoryCatalog = remember(context) { CategoryCatalog.get(context) }
+    val allCatalogCategories by categoryCatalog.categories.collectAsStateWithLifecycle()
+    val activeCatalogCategories = remember(allCatalogCategories) {
+        allCatalogCategories.filter { !it.isDeleted }
+    }
+    // Budgets only hang on parents. Income-like built-ins keep the old
+    // behaviour of not being offered in the picker.
+    val budgetCategoryOptions = remember(activeCatalogCategories) {
+        CategoryHierarchy.topLevel(activeCatalogCategories)
+            .filter { it.id !in BUDGET_EXCLUDED_BUILT_INS }
+    }
 
     LaunchedEffect(selectedMonth) {
         suggestedTotalYuan = null
@@ -217,25 +235,32 @@ fun BudgetScreen(
             }
 
             item(key = "category_header") {
-                SectionHeader(
-                    text = tr("分类预算"),
-                    action = {
-                        TextButton(onClick = { showAddCategory = true }) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                tr("添加分类"),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SectionHeader(
+                        text = tr("分类预算"),
+                        action = {
+                            TextButton(onClick = { showAddCategory = true }) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    tr("添加分类"),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        },
+                    )
+                    Text(
+                        text = tr("分类预算只挂父分类；子分类的花费会汇总到父分类。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = QingTextSecondary,
+                    )
+                }
             }
 
             item(key = "category_list") {
-                val rows = TransactionCategory.entries.filter { it in budget.perCategory }
+                val rows = budgetCategoryOptions.filter { it.id in budget.perCategory }
                 if (!monthReady) {
                     Text(tr("正在加载预算…"), color = QingTextSecondary)
                 } else if (rows.isEmpty()) {
@@ -253,10 +278,10 @@ fun BudgetScreen(
                         Column {
                             rows.forEachIndexed { index, category ->
                                 CategoryBudgetRow(
-                                    category = category,
-                                    budgetCents = budget.perCategory.getValue(category),
-                                    spentCents = expenseByCategory[category] ?: 0L,
-                                    onEdit = { editingCategory = category },
+                                    categoryKey = category.id,
+                                    budgetCents = budget.perCategory.getValue(category.id),
+                                    spentCents = expenseByCategory[category.id] ?: 0L,
+                                    onEdit = { editingCategory = category.id },
                                     onViewLedger = {
                                         BudgetMonth.parse(selectedMonth)?.let { month ->
                                             onOpenLedger(
@@ -264,13 +289,13 @@ fun BudgetScreen(
                                                     period = StatsPeriod.MONTH,
                                                     year = month.year,
                                                     month = month.month,
-                                                    category = category,
+                                                    category = category.id,
                                                     type = TransactionType.EXPENSE,
                                                 ),
                                             )
                                         }
                                     },
-                                    onRemove = { pendingRemoveCategory = category },
+                                    onRemove = { pendingRemoveCategory = category.id },
                                 )
                                 if (index != rows.lastIndex) {
                                     HorizontalDivider(
@@ -298,14 +323,14 @@ fun BudgetScreen(
         )
     }
 
-    pendingRemoveCategory?.let { category ->
+    pendingRemoveCategory?.let { categoryKey ->
         QingConfirmationSheet(
             onDismissRequest = { pendingRemoveCategory = null },
             title = { Text(tr("删除分类预算？")) },
-            text = { Text("${tr(category.displayName)}${tr("的预算将被清除，已产生的支出记录不会删除。")}") },
+            text = { Text("${tr(categoryDisplayName(categoryKey))}${tr("的预算将被清除，已产生的支出记录不会删除。")}") },
             confirmButton = {
                 TextButton(onClick = {
-                    viewModel.removeCategoryBudget(category)
+                    viewModel.removeCategoryBudget(categoryKey)
                     pendingRemoveCategory = null
                 }) {
                     Text(tr("删除"), color = MaterialTheme.colorScheme.error)
@@ -335,24 +360,25 @@ fun BudgetScreen(
         EditBudgetDialog(
             title = tr("添加分类预算"),
             pickCategory = true,
-            excludeCategories = budget.perCategory.keys,
+            categoryOptions = budgetCategoryOptions,
+            excludeCategoryKeys = budget.perCategory.keys,
             onDismiss = { showAddCategory = false },
-            onConfirm = { category, yuan ->
-                if (category != null) viewModel.setCategoryBudget(category, yuan)
+            onConfirm = { categoryKey, yuan ->
+                if (categoryKey != null) viewModel.setCategoryBudget(categoryKey, yuan)
                 showAddCategory = false
             },
         )
     }
 
-    editingCategory?.let { category ->
+    editingCategory?.let { categoryKey ->
         EditBudgetDialog(
-            title = "${tr(category.displayName)} ${tr("预算")}",
-            initialYuan = (budget.perCategory[category] ?: 0L) / 100.0,
+            title = "${tr(categoryDisplayName(categoryKey))} ${tr("预算")}",
+            initialYuan = (budget.perCategory[categoryKey] ?: 0L) / 100.0,
             pickCategory = false,
-            initialCategory = category,
+            initialCategoryKey = categoryKey,
             onDismiss = { editingCategory = null },
             onConfirm = { _, yuan ->
-                viewModel.setCategoryBudget(category, yuan)
+                viewModel.setCategoryBudget(categoryKey, yuan)
                 editingCategory = null
             },
         )
@@ -561,7 +587,7 @@ private fun BudgetSummaryCard(
 
 @Composable
 private fun CategoryBudgetRow(
-    category: TransactionCategory,
+    categoryKey: String,
     budgetCents: Long,
     spentCents: Long,
     onEdit: () -> Unit,
@@ -581,12 +607,12 @@ private fun CategoryBudgetRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            CategoryIcon(category = category, size = 42.dp)
+            CategoryIcon(categoryKey = categoryKey, size = 42.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = tr(category.displayName),
+                        text = tr(categoryDisplayName(categoryKey)),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         softWrap = true,
@@ -683,3 +709,11 @@ private fun nextMonth(key: String): String {
     val month = if (parts.month == 12) 1 else parts.month + 1
     return BudgetMonth.keyOf(year, month)
 }
+
+/** Built-in categories that are income/transfers and therefore never offered as an expense budget. */
+private val BUDGET_EXCLUDED_BUILT_INS = setOf(
+    TransactionCategory.SALARY.name,
+    TransactionCategory.BONUS.name,
+    TransactionCategory.GIFT.name,
+    TransactionCategory.TRANSFER.name,
+)

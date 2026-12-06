@@ -1,6 +1,7 @@
 package com.qingheng.app.ui.screen.transactions
 
-import com.qingheng.app.data.local.entity.TransactionCategory
+import com.qingheng.app.data.category.CategoryDefinition
+import com.qingheng.app.data.category.CategoryHierarchy
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import org.junit.Assert.assertEquals
@@ -45,9 +46,9 @@ class LedgerFilterTest {
 
     @Test fun filtersTypeCategoryAndTimeRange() {
         val row = tx(timestamp = 2_000L)
-        assertTrue(LedgerFilter.matches(row, "", TransactionType.EXPENSE, TransactionCategory.FOOD, 1_000L, 3_000L))
+        assertTrue(LedgerFilter.matches(row, "", TransactionType.EXPENSE, setOf("FOOD"), 1_000L, 3_000L))
         assertFalse(LedgerFilter.matches(row, "", TransactionType.INCOME, null, null, null))
-        assertFalse(LedgerFilter.matches(row, "", null, TransactionCategory.TRANSPORT, null, null))
+        assertFalse(LedgerFilter.matches(row, "", null, setOf("TRANSPORT"), null, null))
         assertFalse(LedgerFilter.matches(row, "", null, null, 3_000L, 4_000L))
         assertFalse(LedgerFilter.matches(row, "", null, null, null, 2_000L))
     }
@@ -77,29 +78,38 @@ class LedgerFilterTest {
         )
         assertTrue(
             LedgerFilter.matches(
-                row, "", TransactionType.EXPENSE, TransactionCategory.FOOD, 1_000L, 3_000L,
+                row, "", TransactionType.EXPENSE, setOf("FOOD"), 1_000L, 3_000L,
                 merchantQuery = "星巴克",
             )
         )
         assertFalse(
             LedgerFilter.matches(
-                row, "", TransactionType.INCOME, TransactionCategory.FOOD, 1_000L, 3_000L,
+                row, "", TransactionType.INCOME, setOf("FOOD"), 1_000L, 3_000L,
                 merchantQuery = "星巴克",
             )
         )
         assertFalse(
             LedgerFilter.matches(
-                row, "", TransactionType.EXPENSE, TransactionCategory.TRANSPORT, 1_000L, 3_000L,
+                row, "", TransactionType.EXPENSE, setOf("TRANSPORT"), 1_000L, 3_000L,
                 merchantQuery = "星巴克",
             )
         )
         assertFalse(
             LedgerFilter.matches(
-                row, "", TransactionType.EXPENSE, TransactionCategory.FOOD, 3_000L, 4_000L,
+                row, "", TransactionType.EXPENSE, setOf("FOOD"), 3_000L, 4_000L,
                 merchantQuery = "星巴克",
             )
         )
     }
+
+    private fun category(id: String, parentId: String? = null) = CategoryDefinition(
+        id = id,
+        name = id,
+        iconKey = "more",
+        colorArgb = 0L,
+        isBuiltIn = false,
+        parentId = parentId,
+    )
 
     @Test fun clearedFiltersMatchEveryRow() {
         // Clearing every dimension must leave the full ledger visible.
@@ -112,6 +122,27 @@ class LedgerFilterTest {
             assertTrue(LedgerFilter.matches(row, "", null, null, null, null))
             assertTrue(LedgerFilter.matchesDisplayed(row, "", null, null, null, null))
         }
+    }
+
+    @Test fun parentFilterCoversChildrenButChildFilterStaysExact() {
+        val categories = listOf(
+            category("FOOD"),
+            category("COFFEE", parentId = "FOOD"),
+            category("DINING", parentId = "FOOD"),
+        )
+        val parentOnly = tx(category = "FOOD")
+        val coffee = tx(category = "COFFEE")
+        val dining = tx(category = "DINING")
+        val parentKeys = CategoryHierarchy.filterKeysFor(categories, "FOOD")
+        val childKeys = CategoryHierarchy.filterKeysFor(categories, "COFFEE")
+
+        assertTrue(LedgerFilter.matches(parentOnly, "", null, parentKeys, null, null))
+        assertTrue(LedgerFilter.matches(coffee, "", null, parentKeys, null, null))
+        assertTrue(LedgerFilter.matches(dining, "", null, parentKeys, null, null))
+
+        assertTrue(LedgerFilter.matches(coffee, "", null, childKeys, null, null))
+        assertFalse(LedgerFilter.matches(parentOnly, "", null, childKeys, null, null))
+        assertFalse(LedgerFilter.matches(dining, "", null, childKeys, null, null))
     }
 
     @Test fun merchantFilterAlsoAppliesToDisplayedRows() {
