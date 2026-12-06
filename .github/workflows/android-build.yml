@@ -132,3 +132,121 @@ jobs:
         working-directory: android
         run: |
           ./gradlew --no-daemon --max-workers=2 --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -PopenMarginPerformancePreview=true -PopenMarginBenchmarks=true -PopenMarginScreenshotWatcher=true :benchmark:assembleDebug
+
+  # QA-only. One manual dispatch builds the two debug APKs the screenshot
+  # acceptance checklist needs: watcher on and watcher off. They differ only in
+  # -PopenMarginScreenshotWatcher, share applicationId/signing, and both carry
+  # arm64-v8a (OCR through the emulator's ARM translation) plus x86_64.
+  # Push/PR CI skips this job, so its cost and its arm64-v8a-only payload are
+  # unchanged.
+  qa-debug-variants:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          test -n "$SDKMANAGER"
+          "$SDKMANAGER" --install 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Restore on-device ASR model cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/app/src/main/assets/asr
+            android/app/libs
+            ~/.cache/open-margin-asr
+          key: asr-zipformer-medium-ctc-chunk16-7cb84949b8d4f40d72df137e2e3529a1aadfc897e5257460f720bb73c99f10f1-e2f16836a4c712a9a01a1656f4610f66093fe283159883ee66b73ebb6e80364b
+          restore-keys: |
+            asr-zipformer-medium-ctc-chunk16-
+      - name: Prepare on-device ASR model
+        working-directory: android
+        run: |
+          chmod +x app/download-asr-model.sh
+          bash app/download-asr-model.sh
+          bash app/download-asr-model.sh --check
+      - name: Build watcher debug APK
+        working-directory: android
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --max-workers=2 --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" \
+            -PopenMarginScreenshotWatcher=true \
+            -PopenMarginBuildStamp="${GITHUB_SHA::7}" \
+            -PopenMarginQaDebugX86_64=true \
+            assembleDebug
+          # Prove the switch reached the generated BuildConfig that this APK
+          # was compiled from, before the next build overwrites it.
+          BUILD_CONFIG=$(find app/build/generated -path '*/buildConfig/debug/com/qingheng/app/BuildConfig.java' -print -quit)
+          test -n "$BUILD_CONFIG"
+          grep -q 'SCREENSHOT_WATCHER_AVAILABLE = true;' "$BUILD_CONFIG"
+          grep -q "BUILD_STAMP = \"${GITHUB_SHA::7}\";" "$BUILD_CONFIG"
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/open-margin-debug-watcher.apk
+      - name: Build control debug APK without the watcher property
+        working-directory: android
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --max-workers=2 --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" \
+            -PopenMarginBuildStamp="${GITHUB_SHA::7}" \
+            -PopenMarginQaDebugX86_64=true \
+            assembleDebug
+          BUILD_CONFIG=$(find app/build/generated -path '*/buildConfig/debug/com/qingheng/app/BuildConfig.java' -print -quit)
+          test -n "$BUILD_CONFIG"
+          grep -q 'SCREENSHOT_WATCHER_AVAILABLE = false;' "$BUILD_CONFIG"
+          grep -q "BUILD_STAMP = \"${GITHUB_SHA::7}\";" "$BUILD_CONFIG"
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/open-margin-debug-nowatcher.apk
+      - name: Verify the QA APK pair
+        working-directory: android
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          WATCHER=app/build/outputs/apk/debug/open-margin-debug-watcher.apk
+          CONTROL=app/build/outputs/apk/debug/open-margin-debug-nowatcher.apk
+          for apk in "$WATCHER" "$CONTROL"; do
+            test -s "$apk"
+            LIST=$(unzip -l "$apk")
+            grep -q 'lib/arm64-v8a/' <<< "$LIST"
+            grep -q 'lib/x86_64/' <<< "$LIST"
+            echo "--- $apk"
+            grep -o 'lib/[^/]*/' <<< "$LIST" | sort -u
+            "$BUILD_TOOLS/aapt" dump badging "$apk" > "$apk.badging"
+            grep -m 1 -F "package: name='com.qingheng.app.sync3'" "$apk.badging"
+            test "$(unzip -p "$apk" 'classes*.dex' | grep -acF "${GITHUB_SHA::7}" || true)" -ge 1
+            "$BUILD_TOOLS/apksigner" verify --print-certs "$apk" > "$apk.certs"
+            grep -m 1 'Signer #1 certificate SHA-256 digest:' "$apk.certs"
+          done
+          # Both packages must expose the same package name and version so QA
+          # can install one over the other and keep data.
+          PKG_WATCHER=$(grep -m 1 '^package:' "$WATCHER.badging")
+          PKG_CONTROL=$(grep -m 1 '^package:' "$CONTROL.badging")
+          echo "watcher: $PKG_WATCHER"
+          echo "control: $PKG_CONTROL"
+          test "$PKG_WATCHER" = "$PKG_CONTROL"
+          # Same debug keystore: both builds ran in this job. Compare the
+          # signer certificate digests instead of trusting that assumption.
+          test "$(grep -m 1 -o '[0-9a-f]\{64\}' "$WATCHER.certs")" = "$(grep -m 1 -o '[0-9a-f]\{64\}' "$CONTROL.certs")"
+          if cmp -s "$WATCHER" "$CONTROL"; then
+            echo "watcher and control APKs are identical; the watcher flag did not reach the APK" >&2
+            exit 1
+          fi
+          sha256sum "$WATCHER" "$CONTROL"
+      - name: Upload watcher debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-watcher
+          path: android/app/build/outputs/apk/debug/open-margin-debug-watcher.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload control debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-nowatcher
+          path: android/app/build/outputs/apk/debug/open-margin-debug-nowatcher.apk
+          if-no-files-found: error
+          retention-days: 14
