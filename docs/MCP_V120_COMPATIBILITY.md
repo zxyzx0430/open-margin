@@ -1,6 +1,6 @@
 # 清衡 v1.2.0 · MCP 兼容性和权限验收
 
-适用范围：已有 MCP 连接、18 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
+适用范围：已有 MCP 连接、19 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
 
 ## 当前 MCP 接口
 
@@ -11,19 +11,19 @@
 - 旧的、已经签发的令牌不因本次变更被自动提权、降权或重新签发。令牌到期后的权限随原授权范围续期。
 - 管理员令牌的原有授权方式保持兼容（仅用于可信后端客户端）。
 
-### 18 个工具（原有 12 个名称和参数不变，新增 6 个财务管理工具）
+### 19 个工具（9 只读 / 10 写入；原有 18 个名称和参数不变，新增查询工具 `list_transactions`）
 
 | finance:read | finance:write |
 | --- | --- |
-| list_recent_transactions | add_subscription |
-| spending_summary | edit_subscription |
-| get_subscription_list | edit_record |
-| get_recurring_expense_candidates | register_merchant_rule |
-| personal_finance_long_term_trends | link_refund |
-| finance_reconciliation_queue | add_record |
-| finance_duplicate_review | exclude_record |
-| get_monthly_budget | delete_record |
-| | delete_subscription |
+| list_transactions | add_subscription |
+| list_recent_transactions | edit_subscription |
+| spending_summary | edit_record |
+| get_subscription_list | register_merchant_rule |
+| get_recurring_expense_candidates | link_refund |
+| personal_finance_long_term_trends | add_record |
+| finance_reconciliation_queue | exclude_record |
+| finance_duplicate_review | delete_record |
+| get_monthly_budget | delete_subscription |
 | | set_monthly_budget |
 
 `edit_subscription` 早已在源码中注册并属于 `finance:write`；此前文档写成 11 个工具（漏列该工具）是文档口径错误，不是服务端未暴露。若 ChatGPT 仍只看到旧工具，先确认部署的是当前 commit，再重新连接/重新授权以刷新客户端缓存的 `tools/list`。
@@ -31,6 +31,24 @@
 任何新增 MCP 工具必须先加入 `backend/mcp_access.py` 中的显式权限表，否则 OAuth 请求会被拒绝；不能将未知工具默认为只读。读取工具需要 `finance:read`；写入工具需要 `finance:write`。无效 JSON-RPC、未知工具名和批量调用一律拒绝。
 
 **MCP 工具执行一次可导致真实持久化变更。** 不要仅凭工具注册列表认为某项写操作已经由用户确认；在聊天代理层发起写操作前仍需用户授权。此版本不会通过 MCP 执行真实支付。
+
+### 查询工具 `list_transactions`（2026-12）
+
+`list_transactions` 与 HTTP `GET /api/v1/transactions` 共用 `backend/transaction_query.py` 的同一套参数解析与 SQL 构造，参数名和语义完全一致：
+
+| 参数 | 语义 |
+| --- | --- |
+| `date_from` / `date_to` | 闭区间日历日期 `YYYY-MM-DD`，按账本时区（`FINANCE_TIMEZONE`，默认 Asia/Shanghai）；`date_to` 含当天 23:59:59.999 |
+| `category` | 分类名精确匹配，ASCII 大小写不敏感 |
+| `merchant` | 商户名子串匹配，大小写不敏感；`%` / `_` 按字面量处理，不是通配符 |
+| `direction` | `EXPENSE` 或 `INCOME`，大小写不敏感 |
+| `amount_min` / `amount_max` | 闭区间，整数分 |
+| `limit` | 1..500，默认 50 |
+| `cursor` | 上一页响应里的 `next_cursor`，不透明值 |
+
+所有条件取交集；无命中返回 `{"items": []}` 而不是错误；非法参数返回 `{"error": "<原因>"}`（HTTP 对应 422 + `detail`）。排序为 `timestamp_ms DESC, id DESC`，同一毫秒的多笔记录也不会在翻页时重复或遗漏。响应含 `items`、`has_more`、`next_cursor`。
+
+`list_recent_transactions` 保留为兼容别名（仅 `limit`，仍只返回 `items`），内部调用同一查询构造器。`GET /api/v1/transactions` 的旧 `before_ms` 参数继续接受，等价于 `timestamp_ms < before_ms`。
 
 ## 可重现测试（必须使用隔离临时数据）
 
@@ -42,9 +60,9 @@ python -m unittest test_mcp_protocol test_oauth -v
 python -m unittest discover -p 'test_*.py' -v
 ```
 
-`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 18 个工具，包括十个写工具。它验证：
+`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 19 个工具，包括十个写工具。它验证：
 
-1. 18 个工具全部在权限表中。
+1. 19 个工具全部在权限表中。
 2. 匿名请求及错误令牌返回 401，读令牌调用写工具和写令牌调用读工具返回 403。
 3. 未知工具、异常参数、无效 JSON 与批量请求 fail-closed。
 4. 读写工具可按现有 JSON-RPC 接口执行，返回值可用，模拟账本状态正确。

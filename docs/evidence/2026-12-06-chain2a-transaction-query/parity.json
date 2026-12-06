@@ -1,0 +1,1095 @@
+{
+  "generated_at": "2026-12-06T11:08:50.871353+08:00",
+  "ledger_timezone": "Asia/Shanghai",
+  "dataset": [
+    {
+      "event_id": "verify:q:1",
+      "timestamp_ms": 1796086800000,
+      "amount_cents": 2500,
+      "category": "FOOD",
+      "merchant": "Starbucks Coffee",
+      "direction": "EXPENSE"
+    },
+    {
+      "event_id": "verify:q:2",
+      "timestamp_ms": 1796184000000,
+      "amount_cents": 1800,
+      "category": "FOOD",
+      "merchant": "McDonald's",
+      "direction": "EXPENSE"
+    },
+    {
+      "event_id": "verify:q:3",
+      "timestamp_ms": 1796184000000,
+      "amount_cents": 3200,
+      "category": "FOOD",
+      "merchant": "Coffee Bean",
+      "direction": "EXPENSE"
+    },
+    {
+      "event_id": "verify:q:4",
+      "timestamp_ms": 1796205600000,
+      "amount_cents": 500,
+      "category": "TRANSPORT",
+      "merchant": "Metro",
+      "direction": "EXPENSE"
+    },
+    {
+      "event_id": "verify:q:5",
+      "timestamp_ms": 1796281200000,
+      "amount_cents": 29900,
+      "category": "SHOPPING",
+      "merchant": "Uniqlo",
+      "direction": "EXPENSE"
+    },
+    {
+      "event_id": "verify:q:6",
+      "timestamp_ms": 1796436000000,
+      "amount_cents": 1500000,
+      "category": "SALARY",
+      "merchant": "Acme Payroll",
+      "direction": "INCOME"
+    },
+    {
+      "event_id": "verify:q:7",
+      "timestamp_ms": 1796054340000,
+      "amount_cents": 900,
+      "category": "FOOD",
+      "merchant": "Night Cafe",
+      "direction": "EXPENSE"
+    }
+  ],
+  "scenarios": {
+    "single_condition_category_food": {
+      "arguments": {
+        "category": "FOOD"
+      },
+      "mcp": {
+        "request": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "category": "FOOD"
+            }
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 3,\n      \"event_id\": \"verify:q:3\",\n      \"timestamp_ms\": 1796184000000,\n      \"amount_cents\": 3200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Coffee Bean\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 2,\n      \"event_id\": \"verify:q:2\",\n      \"timestamp_ms\": 1796184000000,\n      \"amount_cents\": 1800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"McDonald's\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 1,\n      \"event_id\": \"verify:q:1\",\n      \"timestamp_ms\": 1796086800000,\n      \"amount_cents\": 2500,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Starbucks Coffee\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 7,\n      \"event_id\": \"verify:q:7\",\n      \"timestamp_ms\": 1796054340000,\n      \"amount_cents\": 900,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Night Cafe\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        },
+        "tool_result": {
+          "items": [
+            {
+              "id": 3,
+              "event_id": "verify:q:3",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 3200,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Coffee Bean",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 2,
+              "event_id": "verify:q:2",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 1800,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "McDonald's",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 1,
+              "event_id": "verify:q:1",
+              "timestamp_ms": 1796086800000,
+              "amount_cents": 2500,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Starbucks Coffee",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 7,
+              "event_id": "verify:q:7",
+              "timestamp_ms": 1796054340000,
+              "amount_cents": 900,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Night Cafe",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            }
+          ],
+          "has_more": false,
+          "next_cursor": null
+        },
+        "is_error": false
+      },
+      "http": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/transactions",
+          "params": {
+            "category": "FOOD"
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "items": [
+            {
+              "id": 3,
+              "event_id": "verify:q:3",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 3200,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Coffee Bean",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 2,
+              "event_id": "verify:q:2",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 1800,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "McDonald's",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 1,
+              "event_id": "verify:q:1",
+              "timestamp_ms": 1796086800000,
+              "amount_cents": 2500,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Starbucks Coffee",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 7,
+              "event_id": "verify:q:7",
+              "timestamp_ms": 1796054340000,
+              "amount_cents": 900,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Night Cafe",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            }
+          ],
+          "has_more": false,
+          "next_cursor": null
+        }
+      },
+      "mcp_ids": [
+        3,
+        2,
+        1,
+        7
+      ],
+      "http_ids": [
+        3,
+        2,
+        1,
+        7
+      ],
+      "id_sets_equal": true,
+      "responses_identical": true
+    },
+    "three_condition_intersection": {
+      "arguments": {
+        "date_from": "2026-12-02",
+        "date_to": "2026-12-02",
+        "category": "FOOD",
+        "amount_min": 2000
+      },
+      "mcp": {
+        "request": {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "date_from": "2026-12-02",
+              "date_to": "2026-12-02",
+              "category": "FOOD",
+              "amount_min": 2000
+            }
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 3,\n      \"event_id\": \"verify:q:3\",\n      \"timestamp_ms\": 1796184000000,\n      \"amount_cents\": 3200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Coffee Bean\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        },
+        "tool_result": {
+          "items": [
+            {
+              "id": 3,
+              "event_id": "verify:q:3",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 3200,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Coffee Bean",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            }
+          ],
+          "has_more": false,
+          "next_cursor": null
+        },
+        "is_error": false
+      },
+      "http": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/transactions",
+          "params": {
+            "date_from": "2026-12-02",
+            "date_to": "2026-12-02",
+            "category": "FOOD",
+            "amount_min": "2000"
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "items": [
+            {
+              "id": 3,
+              "event_id": "verify:q:3",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 3200,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Coffee Bean",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            }
+          ],
+          "has_more": false,
+          "next_cursor": null
+        }
+      },
+      "mcp_ids": [
+        3
+      ],
+      "http_ids": [
+        3
+      ],
+      "id_sets_equal": true,
+      "responses_identical": true
+    },
+    "unpaginated_baseline": {
+      "arguments": {
+        "limit": 500
+      },
+      "mcp": {
+        "request": {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "limit": 500
+            }
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 6,\n      \"event_id\": \"verify:q:6\",\n      \"timestamp_ms\": 1796436000000,\n      \"amount_cents\": 1500000,\n      \"currency\": \"CNY\",\n      \"direction\": \"INCOME\",\n      \"source\": \"MANUAL\",\n      \"category\": \"SALARY\",\n      \"merchant\": \"Acme Payroll\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 5,\n      \"event_id\": \"verify:q:5\",\n      \"timestamp_ms\": 1796281200000,\n      \"amount_cents\": 29900,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"SHOPPING\",\n      \"merchant\": \"Uniqlo\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 4,\n      \"event_id\": \"verify:q:4\",\n      \"timestamp_ms\": 1796205600000,\n      \"amount_cents\": 500,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"TRANSPORT\",\n      \"merchant\": \"Metro\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 3,\n      \"event_id\": \"verify:q:3\",\n      \"timestamp_ms\": 1796184000000,\n      \"amount_cents\": 3200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Coffee Bean\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 2,\n      \"event_id\": \"verify:q:2\",\n      \"timestamp_ms\": 1796184000000,\n      \"amount_cents\": 1800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"McDonald's\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 1,\n      \"event_id\": \"verify:q:1\",\n      \"timestamp_ms\": 1796086800000,\n      \"amount_cents\": 2500,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Starbucks Coffee\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 7,\n      \"event_id\": \"verify:q:7\",\n      \"timestamp_ms\": 1796054340000,\n      \"amount_cents\": 900,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Night Cafe\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        },
+        "tool_result": {
+          "items": [
+            {
+              "id": 6,
+              "event_id": "verify:q:6",
+              "timestamp_ms": 1796436000000,
+              "amount_cents": 1500000,
+              "currency": "CNY",
+              "direction": "INCOME",
+              "source": "MANUAL",
+              "category": "SALARY",
+              "merchant": "Acme Payroll",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 5,
+              "event_id": "verify:q:5",
+              "timestamp_ms": 1796281200000,
+              "amount_cents": 29900,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "SHOPPING",
+              "merchant": "Uniqlo",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 4,
+              "event_id": "verify:q:4",
+              "timestamp_ms": 1796205600000,
+              "amount_cents": 500,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "TRANSPORT",
+              "merchant": "Metro",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 3,
+              "event_id": "verify:q:3",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 3200,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Coffee Bean",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 2,
+              "event_id": "verify:q:2",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 1800,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "McDonald's",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 1,
+              "event_id": "verify:q:1",
+              "timestamp_ms": 1796086800000,
+              "amount_cents": 2500,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Starbucks Coffee",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 7,
+              "event_id": "verify:q:7",
+              "timestamp_ms": 1796054340000,
+              "amount_cents": 900,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Night Cafe",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            }
+          ],
+          "has_more": false,
+          "next_cursor": null
+        },
+        "is_error": false
+      },
+      "http": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/transactions",
+          "params": {
+            "limit": "500"
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "items": [
+            {
+              "id": 6,
+              "event_id": "verify:q:6",
+              "timestamp_ms": 1796436000000,
+              "amount_cents": 1500000,
+              "currency": "CNY",
+              "direction": "INCOME",
+              "source": "MANUAL",
+              "category": "SALARY",
+              "merchant": "Acme Payroll",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 5,
+              "event_id": "verify:q:5",
+              "timestamp_ms": 1796281200000,
+              "amount_cents": 29900,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "SHOPPING",
+              "merchant": "Uniqlo",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 4,
+              "event_id": "verify:q:4",
+              "timestamp_ms": 1796205600000,
+              "amount_cents": 500,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "TRANSPORT",
+              "merchant": "Metro",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 3,
+              "event_id": "verify:q:3",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 3200,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Coffee Bean",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 2,
+              "event_id": "verify:q:2",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 1800,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "McDonald's",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 1,
+              "event_id": "verify:q:1",
+              "timestamp_ms": 1796086800000,
+              "amount_cents": 2500,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Starbucks Coffee",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 7,
+              "event_id": "verify:q:7",
+              "timestamp_ms": 1796054340000,
+              "amount_cents": 900,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Night Cafe",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            }
+          ],
+          "has_more": false,
+          "next_cursor": null
+        }
+      },
+      "mcp_ids": [
+        6,
+        5,
+        4,
+        3,
+        2,
+        1,
+        7
+      ],
+      "http_ids": [
+        6,
+        5,
+        4,
+        3,
+        2,
+        1,
+        7
+      ],
+      "id_sets_equal": true,
+      "responses_identical": true
+    },
+    "cursor_page_one": {
+      "arguments": {
+        "limit": 4
+      },
+      "mcp": {
+        "request": {
+          "jsonrpc": "2.0",
+          "id": 4,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "limit": 4
+            }
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 4,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 6,\n      \"event_id\": \"verify:q:6\",\n      \"timestamp_ms\": 1796436000000,\n      \"amount_cents\": 1500000,\n      \"currency\": \"CNY\",\n      \"direction\": \"INCOME\",\n      \"source\": \"MANUAL\",\n      \"category\": \"SALARY\",\n      \"merchant\": \"Acme Payroll\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 5,\n      \"event_id\": \"verify:q:5\",\n      \"timestamp_ms\": 1796281200000,\n      \"amount_cents\": 29900,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"SHOPPING\",\n      \"merchant\": \"Uniqlo\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 4,\n      \"event_id\": \"verify:q:4\",\n      \"timestamp_ms\": 1796205600000,\n      \"amount_cents\": 500,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"TRANSPORT\",\n      \"merchant\": \"Metro\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 3,\n      \"event_id\": \"verify:q:3\",\n      \"timestamp_ms\": 1796184000000,\n      \"amount_cents\": 3200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Coffee Bean\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    }\n  ],\n  \"has_more\": true,\n  \"next_cursor\": \"MTc5NjE4NDAwMDAwMDoz\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        },
+        "tool_result": {
+          "items": [
+            {
+              "id": 6,
+              "event_id": "verify:q:6",
+              "timestamp_ms": 1796436000000,
+              "amount_cents": 1500000,
+              "currency": "CNY",
+              "direction": "INCOME",
+              "source": "MANUAL",
+              "category": "SALARY",
+              "merchant": "Acme Payroll",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 5,
+              "event_id": "verify:q:5",
+              "timestamp_ms": 1796281200000,
+              "amount_cents": 29900,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "SHOPPING",
+              "merchant": "Uniqlo",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 4,
+              "event_id": "verify:q:4",
+              "timestamp_ms": 1796205600000,
+              "amount_cents": 500,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "TRANSPORT",
+              "merchant": "Metro",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 3,
+              "event_id": "verify:q:3",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 3200,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Coffee Bean",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            }
+          ],
+          "has_more": true,
+          "next_cursor": "MTc5NjE4NDAwMDAwMDoz"
+        },
+        "is_error": false
+      },
+      "http": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/transactions",
+          "params": {
+            "limit": "4"
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "items": [
+            {
+              "id": 6,
+              "event_id": "verify:q:6",
+              "timestamp_ms": 1796436000000,
+              "amount_cents": 1500000,
+              "currency": "CNY",
+              "direction": "INCOME",
+              "source": "MANUAL",
+              "category": "SALARY",
+              "merchant": "Acme Payroll",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 5,
+              "event_id": "verify:q:5",
+              "timestamp_ms": 1796281200000,
+              "amount_cents": 29900,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "SHOPPING",
+              "merchant": "Uniqlo",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 4,
+              "event_id": "verify:q:4",
+              "timestamp_ms": 1796205600000,
+              "amount_cents": 500,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "TRANSPORT",
+              "merchant": "Metro",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 3,
+              "event_id": "verify:q:3",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 3200,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Coffee Bean",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            }
+          ],
+          "has_more": true,
+          "next_cursor": "MTc5NjE4NDAwMDAwMDoz"
+        }
+      },
+      "mcp_ids": [
+        6,
+        5,
+        4,
+        3
+      ],
+      "http_ids": [
+        6,
+        5,
+        4,
+        3
+      ],
+      "id_sets_equal": true,
+      "responses_identical": true
+    },
+    "cursor_page_two": {
+      "arguments": {
+        "limit": 4,
+        "cursor": "MTc5NjE4NDAwMDAwMDoz"
+      },
+      "mcp": {
+        "request": {
+          "jsonrpc": "2.0",
+          "id": 5,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "limit": 4,
+              "cursor": "MTc5NjE4NDAwMDAwMDoz"
+            }
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 5,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 2,\n      \"event_id\": \"verify:q:2\",\n      \"timestamp_ms\": 1796184000000,\n      \"amount_cents\": 1800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"McDonald's\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 1,\n      \"event_id\": \"verify:q:1\",\n      \"timestamp_ms\": 1796086800000,\n      \"amount_cents\": 2500,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Starbucks Coffee\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    },\n    {\n      \"id\": 7,\n      \"event_id\": \"verify:q:7\",\n      \"timestamp_ms\": 1796054340000,\n      \"amount_cents\": 900,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Night Cafe\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 03:08:50\"\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        },
+        "tool_result": {
+          "items": [
+            {
+              "id": 2,
+              "event_id": "verify:q:2",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 1800,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "McDonald's",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 1,
+              "event_id": "verify:q:1",
+              "timestamp_ms": 1796086800000,
+              "amount_cents": 2500,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Starbucks Coffee",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 7,
+              "event_id": "verify:q:7",
+              "timestamp_ms": 1796054340000,
+              "amount_cents": 900,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Night Cafe",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            }
+          ],
+          "has_more": false,
+          "next_cursor": null
+        },
+        "is_error": false
+      },
+      "http": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/transactions",
+          "params": {
+            "limit": "4",
+            "cursor": "MTc5NjE4NDAwMDAwMDoz"
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "items": [
+            {
+              "id": 2,
+              "event_id": "verify:q:2",
+              "timestamp_ms": 1796184000000,
+              "amount_cents": 1800,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "McDonald's",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 1,
+              "event_id": "verify:q:1",
+              "timestamp_ms": 1796086800000,
+              "amount_cents": 2500,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Starbucks Coffee",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            },
+            {
+              "id": 7,
+              "event_id": "verify:q:7",
+              "timestamp_ms": 1796054340000,
+              "amount_cents": 900,
+              "currency": "CNY",
+              "direction": "EXPENSE",
+              "source": "MANUAL",
+              "category": "FOOD",
+              "merchant": "Night Cafe",
+              "event_time_needs_confirmation": false,
+              "review_status": "confirmed",
+              "created_at": "2026-12-06 03:08:50"
+            }
+          ],
+          "has_more": false,
+          "next_cursor": null
+        }
+      },
+      "mcp_ids": [
+        2,
+        1,
+        7
+      ],
+      "http_ids": [
+        2,
+        1,
+        7
+      ],
+      "id_sets_equal": true,
+      "responses_identical": true
+    },
+    "empty_result_health": {
+      "arguments": {
+        "category": "HEALTH"
+      },
+      "mcp": {
+        "request": {
+          "jsonrpc": "2.0",
+          "id": 6,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "category": "HEALTH"
+            }
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 6,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"items\": [],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+              }
+            ],
+            "isError": false
+          }
+        },
+        "tool_result": {
+          "items": [],
+          "has_more": false,
+          "next_cursor": null
+        },
+        "is_error": false
+      },
+      "http": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/transactions",
+          "params": {
+            "category": "HEALTH"
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "items": [],
+          "has_more": false,
+          "next_cursor": null
+        }
+      },
+      "mcp_ids": [],
+      "http_ids": [],
+      "id_sets_equal": true,
+      "responses_identical": true
+    }
+  },
+  "checks": {
+    "cursor_paging": {
+      "cursor_used": "MTc5NjE4NDAwMDAwMDoz",
+      "page_one_ids": [
+        6,
+        5,
+        4,
+        3
+      ],
+      "page_two_ids": [
+        2,
+        1,
+        7
+      ],
+      "unpaginated_ids": [
+        6,
+        5,
+        4,
+        3,
+        2,
+        1,
+        7
+      ],
+      "union_equals_unpaginated": true,
+      "intersection_is_empty": true,
+      "next_cursor_after_page_two": null
+    },
+    "empty_result": {
+      "ok": true,
+      "http_status": 200,
+      "body": {
+        "items": [],
+        "has_more": false,
+        "next_cursor": null
+      }
+    },
+    "invalid_arguments": {
+      "ok": true,
+      "http": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/transactions",
+          "params": {
+            "date_from": "2026-13-01"
+          }
+        },
+        "http_status": 422,
+        "response": {
+          "detail": "date_from must be a valid YYYY-MM-DD date"
+        }
+      },
+      "mcp": {
+        "request": {
+          "jsonrpc": "2.0",
+          "id": 7,
+          "method": "tools/call",
+          "params": {
+            "name": "list_transactions",
+            "arguments": {
+              "direction": "SIDEWAYS"
+            }
+          }
+        },
+        "http_status": 200,
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 7,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"error\": \"direction must be EXPENSE or INCOME\"\n}"
+              }
+            ],
+            "isError": false
+          }
+        },
+        "tool_result": {
+          "error": "direction must be EXPENSE or INCOME"
+        },
+        "is_error": false
+      }
+    },
+    "parity_all_scenarios": true
+  },
+  "ok": true,
+  "failures": []
+}

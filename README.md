@@ -53,19 +53,19 @@
 AI 读写的是你自己的同一份账本，权限按需授权（只读 / 写入分离），账本控制权始终在你手里。
 
 <details>
-<summary>查看全部 18 个 MCP 工具（8 只读 / 10 写入）</summary>
+<summary>查看全部 19 个 MCP 工具（9 只读 / 10 写入）</summary>
 
 | 只读工具 | 写入工具 |
 |---|---|
-| `list_recent_transactions` | `add_record` |
-| `spending_summary` | `edit_record` |
-| `personal_finance_long_term_trends` | `exclude_record` |
-| `get_subscription_list` | `delete_record` |
-| `get_recurring_expense_candidates` | `register_merchant_rule` |
-| `get_monthly_budget` | `link_refund` |
-| `finance_reconciliation_queue` | `add_subscription` |
-| `finance_duplicate_review` | `edit_subscription` |
-| | `delete_subscription` |
+| `list_transactions` | `add_record` |
+| `list_recent_transactions`（兼容别名） | `edit_record` |
+| `spending_summary` | `exclude_record` |
+| `personal_finance_long_term_trends` | `delete_record` |
+| `get_subscription_list` | `register_merchant_rule` |
+| `get_recurring_expense_candidates` | `link_refund` |
+| `get_monthly_budget` | `add_subscription` |
+| `finance_reconciliation_queue` | `edit_subscription` |
+| `finance_duplicate_review` | `delete_subscription` |
 | | `set_monthly_budget` |
 
 </details>
