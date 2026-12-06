@@ -57,7 +57,7 @@ def export_csv(db: sqlite3.Connection, timezone_name: str = LOCAL_TIMEZONE) -> d
                          ORDER BY timestamp_ms DESC, id DESC
                          LIMIT ?""", (MAX_ROWS + 1,)).fetchall()
     if len(rows) > MAX_ROWS:
-        raise ValueError(f"Ledger exceeds {MAX_ROWS} rows; export it over HTTP instead")
+        raise ValueError(f"Ledger exceeds the {MAX_ROWS}-row MCP export limit")
     zone = ZoneInfo(timezone_name)
     lines = ["﻿" + _join(HEADERS)]
     for row in rows:

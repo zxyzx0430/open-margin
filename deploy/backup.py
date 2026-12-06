@@ -18,10 +18,14 @@ import tempfile
 import uuid
 
 # Snapshot mechanics are shared with the MCP backup tools so there is only one
-# backup format and one integrity-check implementation.
-_BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
-if str(_BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(_BACKEND_DIR))
+# backup format and one integrity-check implementation. The compose maintenance
+# container mounts this script and backup_snapshot.py side by side under
+# /scripts; a source checkout keeps backup_snapshot.py under backend/.
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_BACKEND_DIR = _SCRIPT_DIR.parent / "backend"
+for _import_dir in (_SCRIPT_DIR, _BACKEND_DIR):
+    if str(_import_dir) not in sys.path:
+        sys.path.insert(0, str(_import_dir))
 from backup_snapshot import (  # noqa: E402
     clear_calendar_authorizations,
     mark_for_restore,

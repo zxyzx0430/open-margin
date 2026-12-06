@@ -22,9 +22,16 @@ from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-BACKUP_DIR = Path(os.getenv("FINANCE_BACKUP_DIR", "/data/backups"))
+_DEFAULT_FINANCE_DB = Path(os.getenv(
+    "FINANCE_DB",
+    str(Path(os.getenv("FINANCE_DATA_DIR", "/data/finance")) / "finance.sqlite3")))
+# Safety archives must be writable by the finance API. The default therefore
+# lives beside the ledger on the finance data volume rather than at the
+# deploy-backup path, which the API container does not mount.
+BACKUP_DIR = Path(os.getenv("FINANCE_BACKUP_DIR",
+                            str(_DEFAULT_FINANCE_DB.parent / "backups")))
 SOURCES = {
-    "transactions": Path(os.getenv("FINANCE_DB", "/data/finance/finance.sqlite3")),
+    "transactions": _DEFAULT_FINANCE_DB,
     "wallos": Path(os.getenv("FINANCE_WALLOS_DB", "/data/wallos/wallos.db")),
 }
 OAUTH_DB = Path(os.getenv("FINANCE_OAUTH_DB", "/data/finance/oauth.sqlite3"))
@@ -122,9 +129,9 @@ def create_archive(destination: Path, sources: dict[str, Path], *,
             for name in ("transactions", "wallos"):
                 if name not in sources:
                     continue
-                guard = locks.enter_context(closing(sqlite3.connect(
-                    sources[name].resolve().as_uri() + "?mode=rw", uri=True, timeout=20)))
-                guard.execute("BEGIN IMMEDIATE")
+                guard = _lock_source(sources[name], name)
+                if guard is not None:
+                    locks.enter_context(closing(guard))
             for name, src in sources.items():
                 snapshot_one(src, stage / f"{name}.sqlite3",
                              mark_finance_restore=name == "transactions",
@@ -309,6 +316,36 @@ def restore_finance(live_path: Path, snapshot_bytes: bytes) -> dict:
                 db.execute("DETACH DATABASE backup")
                 db.execute("PRAGMA foreign_keys=ON")
     return {"before": before, "after": after, "tables": counts}
+
+
+def _lock_source(path: Path, name: str) -> sqlite3.Connection | None:
+    """Take a write lock so the snapshot sees one stable point.
+
+    The finance API mounts the Wallos database read-only, so the lock can be
+    refused there. SQLite's online backup API still produces a consistent
+    snapshot (it restarts if the source changes), so a read-only Wallos source
+    is allowed to continue without the extra guard.
+    """
+    try:
+        guard = sqlite3.connect(path.resolve().as_uri() + "?mode=rw",
+                                uri=True, timeout=20)
+    except sqlite3.OperationalError as exc:
+        if name == "wallos" and _is_read_only(exc):
+            return None
+        raise
+    try:
+        guard.execute("BEGIN IMMEDIATE")
+        return guard
+    except sqlite3.OperationalError as exc:
+        guard.close()
+        if name == "wallos" and _is_read_only(exc):
+            return None
+        raise
+
+
+def _is_read_only(exc: sqlite3.OperationalError) -> bool:
+    message = str(exc).lower()
+    return "readonly" in message or "read-only" in message
 
 
 def _tables(db: sqlite3.Connection, schema: str) -> list[str]:

@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import app as core
 import backup_snapshot
@@ -49,6 +50,34 @@ class MCPBackupTest(unittest.TestCase):
         path = self.root / "source.zip"
         info = backup_snapshot.create_archive(path, {"transactions": core.DB})
         return path.read_bytes(), info
+
+    def test_read_only_wallos_source_skips_the_optional_lock(self):
+        class FakeConnection:
+            def __init__(self, message):
+                self.message = message
+                self.closed = False
+
+            def execute(self, _sql):
+                raise sqlite3.OperationalError(self.message)
+
+            def close(self):
+                self.closed = True
+
+        readonly = FakeConnection("attempt to write a readonly database")
+        with patch.object(backup_snapshot.sqlite3, "connect", return_value=readonly):
+            self.assertIsNone(backup_snapshot._lock_source(
+                self.root / "wallos.db", "wallos"))
+        self.assertTrue(readonly.closed)
+
+        locked = FakeConnection("database is locked")
+        with patch.object(backup_snapshot.sqlite3, "connect", return_value=locked):
+            with self.assertRaises(sqlite3.OperationalError):
+                backup_snapshot._lock_source(self.root / "wallos.db", "wallos")
+
+        finance = FakeConnection("attempt to write a readonly database")
+        with patch.object(backup_snapshot.sqlite3, "connect", return_value=finance):
+            with self.assertRaises(sqlite3.OperationalError):
+                backup_snapshot._lock_source(self.root / "finance.sqlite3", "transactions")
 
     def test_export_archive_has_manifest_and_ledger_digest(self):
         result = mcp_service.export_backup()
