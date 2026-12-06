@@ -164,7 +164,7 @@ gh run list --workflow=android-build.yml --limit 5 --json databaseId,headSha,eve
 3. 没有 `--build-tools` 时，从显式工具所在目录补；
 4. 再没有就扫 `ANDROID_HOME` / `ANDROID_SDK_ROOT` 下的 `build-tools/<版本>`（取最高版本）。
 
-`zipalign` 独立解析：找不到就失败，不会因为传了 `--aapt/--apksigner` 就跳过对齐检查；`--no-zipalign` 只用于离线测试，正式发布不许带。三段都找不到时脚本报错退出。CI 使用的版本是 build-tools **35.0.0**；VPS 上先确认：
+`zipalign` 独立解析：找不到就失败，不会因为传了 `--aapt/--apksigner` 就跳过对齐检查；`--no-zipalign` 只用于离线测试，正式发布不许带。以上都找不到时脚本报错退出。CI 使用的版本是 build-tools **35.0.0**；VPS 上先确认：
 
 ```bash
 BT="${ANDROID_HOME:?set ANDROID_HOME to the Android SDK root}/build-tools/35.0.0"
@@ -273,7 +273,7 @@ Release 正文必须**单独一行**写组件范围；1.49.4 同时包含 Androi
   as Latest. ...
   ```
 
-  闸在写任何文件之前执行，installer 目录保持原样（见 7.3）。
+  闸在写任何文件之前执行，installer 目录保持原样（见 7.1）。
 
 ### 5.1 给 owner 的直链
 
@@ -427,7 +427,7 @@ curl -fsSL https://zxyzx.me/open-margin/installer/open-margin-latest.apk | sha25
 - 需要回滚 manifest 时，恢复该备份，然后再次 purge 三个 URL（manifest、当前 APK、`open-margin-latest.apk`）。
 - 不要用 `publish_latest.py` 发布旧版本来回滚：GitHub Release 闸会因旧版本没有被标为 Latest 而拒绝。恢复备份是唯一受支持的回滚路径；`--skip-github-gate` 不能用于发布。
 - 回滚 manifest 只阻止后续更新提示，**不会把已经升到 1.49.4 的手机降级**。
-- `--allow-downgrade` 只用于有意回退 manifest；正常发布不要带。
+- `--allow-downgrade` 只解除本地 `versionCode` 检查；GitHub Release 闸仍会拒绝旧版本（它不是 Latest），所以回滚不要走 publish，恢复备份才是受支持路径。
 - GitHub Release 是转回 pre-release / draft、标记 prerelease 还是删除，由 owner 决定；本 runbook 不替你执行。
 
 ## 10. 本轮实测 / 只能出包时验证

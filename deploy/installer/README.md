@@ -38,7 +38,10 @@ What it does, in order:
 
 1. hashes the APK and derives `open-margin-<versionName>-<sha8>.apk`;
 2. refuses to publish if the manifest already in place has the same or a newer
-   `versionCode` (pass `--allow-downgrade` only for a deliberate rollback);
+   `versionCode`. `--allow-downgrade` only lifts that local check: the GitHub
+   gate still requires the release to be marked Latest, so a rollback is done
+   by restoring the `latest.json.bak-*` backup, not by republishing an older
+   release;
 3. refuses to publish unless the GitHub Release `v<versionName>` is published,
    not a pre-release, marked Latest, and carries the exact APK being published
    (asset name, size, and digest when GitHub reports one). Nothing is written
