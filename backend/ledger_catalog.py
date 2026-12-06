@@ -606,6 +606,278 @@ def tag_names(db: sqlite3.Connection, tx_id: int) -> list[str]:
     ]
 
 
+def find_tag(db: sqlite3.Connection, raw_identifier: str):
+    """Resolve one active tag by its display name (case-insensitive)."""
+    name = normalize_tag_name(raw_identifier)
+    return db.execute(
+        "SELECT * FROM tags WHERE name=? COLLATE NOCASE AND deleted_at_ms IS NULL",
+        (name,),
+    ).fetchone()
+
+
+def _tag_payload(row) -> dict:
+    return {
+        "id": int(row["id"]),
+        "name": row["name"],
+        "color_argb": row["color_argb"],
+        "created_at_ms": int(row["created_at_ms"]),
+        "updated_at_ms": int(row["updated_at_ms"]),
+    }
+
+
+def tag_transaction_count(db: sqlite3.Connection, tag_id: int) -> int:
+    """Number of distinct ledger rows linked to one tag."""
+    return int(db.execute(
+        "SELECT COUNT(DISTINCT tx_id) FROM transaction_tags WHERE tag_id=?",
+        (int(tag_id),),
+    ).fetchone()[0])
+
+
+def _bump_tag_revision(db: sqlite3.Connection, tag_id: int) -> int:
+    """Make a tag-only change visible to already-synced devices.
+
+    Tag names are joined into the journal at read time, so a rename changes no
+    transaction column and the ordinary journal trigger would stay silent.
+    Bumping tag_revision emits one upsert per linked row and the next pull
+    carries the new name, exactly like a link change already does.
+    """
+    return db.execute(
+        """UPDATE transactions SET tag_revision=tag_revision+1
+           WHERE id IN (SELECT tx_id FROM transaction_tags WHERE tag_id=?)""",
+        (int(tag_id),),
+    ).rowcount
+
+
+def _validate_tag_color(color_argb) -> int | None:
+    if color_argb is None:
+        return None
+    if isinstance(color_argb, bool) or not isinstance(color_argb, int):
+        raise CatalogError("color_argb must be a 32-bit ARGB integer")
+    if not -(2**31) <= color_argb <= 2**32 - 1:
+        raise CatalogError("color_argb must be a 32-bit ARGB integer")
+    return color_argb
+
+
+def create_tag(
+    db: sqlite3.Connection,
+    raw_name: str,
+    *,
+    color_argb: int | None = None,
+    now_ms: int | None = None,
+) -> dict:
+    """Create a tag, or revive the tombstone of a tag with the same name.
+
+    The name is the sync identity, matching the Android catalog. A live
+    duplicate is rejected; a tombstoned row is reused so the ledger never keeps
+    two definitions with the same case-insensitive name (``ensure_tag`` uses
+    the same revival rule when a client sends the name again).
+    """
+    name = normalize_tag_name(raw_name)
+    color = _validate_tag_color(color_argb)
+    row = db.execute(
+        "SELECT * FROM tags WHERE name=? COLLATE NOCASE", (name,)
+    ).fetchone()
+    stamp = _now_ms(now_ms)
+    if row is not None and row["deleted_at_ms"] is None:
+        raise CatalogError("a tag with this name already exists")
+    if row is not None:
+        db.execute(
+            """UPDATE tags SET name=?,color_argb=?,deleted_at_ms=NULL,
+               updated_at_ms=? WHERE id=?""",
+            (name, color if color is not None else row["color_argb"], stamp,
+             row["id"]),
+        )
+        return {"created": True, "revived": True,
+                "tag": _tag_payload(db.execute(
+                    "SELECT * FROM tags WHERE id=?", (row["id"],)).fetchone())}
+    cursor = db.execute(
+        """INSERT INTO tags(name,color_argb,created_at_ms,updated_at_ms)
+           VALUES(?,?,?,?)""",
+        (name, color, stamp, stamp),
+    )
+    return {"created": True, "revived": False,
+            "tag": _tag_payload(db.execute(
+                "SELECT * FROM tags WHERE id=?", (cursor.lastrowid,)).fetchone())}
+
+
+def rename_tag(
+    db: sqlite3.Connection,
+    raw_identifier: str,
+    raw_new_name: str,
+    *,
+    now_ms: int | None = None,
+) -> dict:
+    """Rename a tag's display name, keeping every existing link.
+
+    Tag identity is the case-insensitive name; links use the numeric id, so a
+    rename never re-tags a transaction. Linked rows get a tag_revision bump so
+    a device that already synced pulls the new name from the journal.
+    """
+    row = find_tag(db, raw_identifier)
+    if row is None:
+        raise CatalogError("tag not found")
+    new_name = normalize_tag_name(raw_new_name)
+    if new_name == row["name"]:
+        return {"renamed": False, "unchanged": True,
+                "tag": _tag_payload(row), "transactions_updated": 0}
+    duplicate = db.execute(
+        """SELECT id FROM tags
+           WHERE deleted_at_ms IS NULL AND name=? COLLATE NOCASE AND id<>?""",
+        (new_name, row["id"]),
+    ).fetchone()
+    if duplicate is not None:
+        raise CatalogError("a tag with this name already exists")
+    db.execute(
+        "UPDATE tags SET name=?,updated_at_ms=? WHERE id=?",
+        (new_name, _now_ms(now_ms), row["id"]),
+    )
+    bumped = _bump_tag_revision(db, row["id"])
+    return {"renamed": True, "unchanged": False,
+            "tag": _tag_payload(db.execute(
+                "SELECT * FROM tags WHERE id=?", (row["id"],)).fetchone()),
+            "transactions_updated": bumped}
+
+
+def delete_tag(
+    db: sqlite3.Connection,
+    raw_identifier: str,
+    *,
+    now_ms: int | None = None,
+) -> dict:
+    """Tombstone a tag and detach it from every ledger row.
+
+    This mirrors the Android ``TagRepository.deleteTag``: links are removed so
+    no transaction keeps a dangling association, and the tag row keeps a
+    ``deleted_at_ms`` tombstone so a new client can distinguish "deleted" from
+    "never existed". Link deletion fires the existing tag_revision triggers,
+    which publish the new tag set to devices. Money, category and timestamp
+    columns are never touched.
+    """
+    row = find_tag(db, raw_identifier)
+    if row is None:
+        raise CatalogError("tag not found")
+    affected = tag_transaction_count(db, row["id"])
+    links = db.execute(
+        "DELETE FROM transaction_tags WHERE tag_id=?", (row["id"],)
+    ).rowcount
+    stamp = _now_ms(now_ms)
+    db.execute(
+        "UPDATE tags SET deleted_at_ms=?,updated_at_ms=? WHERE id=?",
+        (stamp, stamp, row["id"]),
+    )
+    return {
+        "deleted": True,
+        "tag": row["name"],
+        "tag_id": int(row["id"]),
+        "detached_transactions": affected,
+        "links_removed": links,
+    }
+
+
+def normalize_tag_names(raw_names, field: str) -> list[str]:
+    if not isinstance(raw_names, (list, tuple)):
+        raise CatalogError(f"{field} must be an array of tag names")
+    names: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_names:
+        name = normalize_tag_name(raw)
+        key = name.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        names.append(name)
+    if len(names) > MAX_TAGS_PER_TRANSACTION:
+        raise CatalogError(
+            f"a transaction is limited to {MAX_TAGS_PER_TRANSACTION} tags"
+        )
+    return names
+
+
+def update_transaction_tags(
+    db: sqlite3.Connection,
+    tx_id: int,
+    add_tags: Iterable[str] = (),
+    remove_tags: Iterable[str] = (),
+    *,
+    now_ms: int | None = None,
+) -> dict:
+    """Attach and/or detach tags on one ledger row without touching money.
+
+    Only real link changes are written, so repeating the same request emits no
+    extra sync revision. Both lists are normalized like every other tag write;
+    a name cannot appear in both lists. The resulting tag count is checked
+    against ``MAX_TAGS_PER_TRANSACTION`` before anything is written, so a
+    failure cannot leave the row half-tagged.
+    """
+    if isinstance(tx_id, bool) or not isinstance(tx_id, int) or tx_id < 1:
+        raise CatalogError("bad transaction ID")
+    if db.execute("SELECT 1 FROM transactions WHERE id=?", (tx_id,)).fetchone() is None:
+        raise CatalogError("transaction not found")
+    additions = normalize_tag_names(add_tags, "add_tags")
+    removals = normalize_tag_names(remove_tags, "remove_tags")
+    overlap = ({name.casefold() for name in additions}
+               & {name.casefold() for name in removals})
+    if overlap:
+        raise CatalogError("a tag cannot be added and removed in the same request")
+
+    current = db.execute(
+        """SELECT t.id AS id,t.name AS name FROM transaction_tags tt
+           JOIN tags t ON t.id=tt.tag_id
+           WHERE tt.tx_id=? AND t.deleted_at_ms IS NULL""",
+        (tx_id,),
+    ).fetchall()
+    current_ids = {int(row["id"]) for row in current}
+    current_keys = {row["name"].casefold() for row in current}
+
+    removed_ids: set[int] = set()
+    for name in removals:
+        found = db.execute(
+            "SELECT id FROM tags WHERE name=? COLLATE NOCASE", (name,)
+        ).fetchone()
+        if found is not None:
+            removed_ids.add(int(found["id"]))
+    projected = current_ids - removed_ids
+    for name in additions:
+        found = db.execute(
+            "SELECT id FROM tags WHERE name=? COLLATE NOCASE", (name,)
+        ).fetchone()
+        if found is not None:
+            projected.add(int(found["id"]))
+        else:
+            # ensure_tag will insert a new row; a sentinel keeps the pre-write
+            # bound check honest without creating anything yet.
+            projected.add(-len(projected) - 1)
+    if len(projected) > MAX_TAGS_PER_TRANSACTION:
+        raise CatalogError(
+            f"a transaction is limited to {MAX_TAGS_PER_TRANSACTION} tags"
+        )
+
+    for tag_id in removed_ids & current_ids:
+        db.execute(
+            "DELETE FROM transaction_tags WHERE tx_id=? AND tag_id=?",
+            (tx_id, tag_id),
+        )
+    for name in additions:
+        tag_id = ensure_tag(db, name, now_ms=now_ms)
+        if tag_id not in current_ids:
+            db.execute(
+                "INSERT OR IGNORE INTO transaction_tags(tx_id,tag_id) VALUES(?,?)",
+                (tx_id, tag_id),
+            )
+
+    final = tag_names(db, tx_id)
+    final_keys = {name.casefold() for name in final}
+    return {
+        "tags": final,
+        "added": [name for name in additions if name.casefold() not in current_keys],
+        "removed": [name for name in removals if name.casefold() in current_keys],
+        "changed": any(
+            name.casefold() not in current_keys for name in additions
+        ) or any(name.casefold() in current_keys for name in removals),
+        "tag_count": len(final_keys),
+    }
+
+
 def set_transaction_tags(
     db: sqlite3.Connection,
     tx_id: int,

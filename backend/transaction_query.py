@@ -13,11 +13,16 @@ Contract:
   wildcards).
 - ``direction``: ``EXPENSE`` or ``INCOME``, case-insensitive.
 - ``amount_min`` / ``amount_max``: inclusive integer cents.
+- ``tags``: array of tag names. A row must carry **every** supplied tag
+  (intersection, case-insensitive) — the same AND rule as every other filter.
+  Tag names are compared with SQLite ``NOCASE``, matching the tag table's
+  unique identity. An unknown or deleted tag simply matches nothing.
 - ``limit``: 1..500, default 50.
 - ``cursor``: opaque value from the previous response's ``next_cursor``.
 - All supplied filters combine with AND (intersection).
 - Results are ordered by ``timestamp_ms DESC, id DESC`` so keyset paging is
   stable even when several rows share a timestamp.
+- Each returned item includes ``tags``, the row's current visible tag names.
 """
 from __future__ import annotations
 
@@ -56,6 +61,7 @@ class TransactionQuery:
     direction: str | None = None
     amount_min: int | None = None
     amount_max: int | None = None
+    tags: tuple[str, ...] | None = None
     limit: int = DEFAULT_LIMIT
     cursor: tuple[int, int] | None = None
     before_ms: int | None = None  # deprecated HTTP-only bound
@@ -145,9 +151,46 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _tag_filter(value) -> tuple[str, ...] | None:
+    """Normalize the multi-tag filter, preserving the caller's spelling.
+
+    A single string is one tag: tag names may legally contain commas, so the
+    HTTP surface uses repeated ``tags=`` parameters instead of a comma list.
+    Duplicates are removed case-insensitively, matching the tag table identity.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, (list, tuple)):
+        values = list(value)
+    else:
+        raise QueryValidationError("tags must be an array of tag names")
+    from ledger_catalog import (MAX_TAGS_PER_TRANSACTION, CatalogError,
+                                normalize_tag_name)
+    names: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        try:
+            name = normalize_tag_name(raw)
+        except CatalogError as exc:
+            raise QueryValidationError(f"tags: {exc}") from None
+        key = name.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        names.append(name)
+    if not names:
+        return None
+    if len(names) > MAX_TAGS_PER_TRANSACTION:
+        raise QueryValidationError(
+            f"tags must contain at most {MAX_TAGS_PER_TRANSACTION} names")
+    return tuple(names)
+
+
 def parse_transaction_query(*, date_from=None, date_to=None, category=None,
                             merchant=None, direction=None, amount_min=None,
-                            amount_max=None, limit=None, cursor=None,
+                            amount_max=None, tags=None, limit=None, cursor=None,
                             before_ms=None) -> TransactionQuery:
     """Validate and normalize one set of query arguments.
 
@@ -186,6 +229,7 @@ def parse_transaction_query(*, date_from=None, date_to=None, category=None,
         direction=direction,
         amount_min=amount_min,
         amount_max=amount_max,
+        tags=_tag_filter(tags),
         limit=parsed_limit,
         cursor=_decode_cursor(cursor),
         before_ms=_integer(before_ms, "before_ms", minimum=0, maximum=SQLITE_MAX_INT),
@@ -221,6 +265,17 @@ def build_transaction_sql(query: TransactionQuery) -> tuple[str, list]:
     if query.amount_max is not None:
         clauses.append("amount_cents <= ?")
         params.append(query.amount_max)
+    for tag in query.tags or ():
+        # One EXISTS per tag, so multiple tags intersect (AND). The tag table's
+        # NOCASE collation is the same identity used by the tags UNIQUE index.
+        clauses.append(
+            """EXISTS (SELECT 1 FROM transaction_tags tt
+                       JOIN tags t ON t.id=tt.tag_id
+                       WHERE tt.tx_id=transactions.id
+                         AND t.name=? COLLATE NOCASE
+                         AND t.deleted_at_ms IS NULL)"""
+        )
+        params.append(tag)
     if query.cursor is not None:
         cursor_ms, cursor_id = query.cursor
         clauses.append("(timestamp_ms < ? OR (timestamp_ms = ? AND id < ?))")
@@ -233,18 +288,37 @@ def build_transaction_sql(query: TransactionQuery) -> tuple[str, list]:
     return sql, params
 
 
+def _tags_by_transaction(db: sqlite3.Connection, ids: list[int]) -> dict[int, list[str]]:
+    tags: dict[int, list[str]] = {}
+    if not ids:
+        return tags
+    placeholders = ",".join("?" for _ in ids)
+    for row in db.execute(
+        f"""SELECT tt.tx_id AS tx_id,t.name AS name
+            FROM transaction_tags tt
+            JOIN tags t ON t.id=tt.tag_id
+            WHERE tt.tx_id IN ({placeholders}) AND t.deleted_at_ms IS NULL
+            ORDER BY t.name""",
+        ids,
+    ):
+        tags.setdefault(int(row["tx_id"]), []).append(row["name"])
+    return tags
+
+
 def execute_transaction_query(db: sqlite3.Connection, query: TransactionQuery) -> dict:
     """Run one parsed query and return items plus keyset paging metadata."""
     sql, params = build_transaction_sql(query)
     rows = db.execute(sql, params).fetchall()
     has_more = len(rows) > query.limit
     page = rows[:query.limit]
+    tags_by_tx = _tags_by_transaction(db, [int(row["id"]) for row in page])
     next_cursor = None
     if has_more and page:
         next_cursor = encode_cursor(page[-1]["timestamp_ms"], page[-1]["id"])
     return {
         "items": [{**dict(row),
-                   "event_time_needs_confirmation": bool(row["event_time_needs_confirmation"])}
+                   "event_time_needs_confirmation": bool(row["event_time_needs_confirmation"]),
+                   "tags": tags_by_tx.get(int(row["id"]), [])}
                   for row in page],
         "has_more": has_more,
         "next_cursor": next_cursor,

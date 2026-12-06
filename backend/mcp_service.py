@@ -51,18 +51,21 @@ def _error_detail(exc) -> str:
 def list_transactions(date_from:str|None=None, date_to:str|None=None,
                       category:str|None=None, merchant:str|None=None,
                       direction:str|None=None, amount_min:int|None=None,
-                      amount_max:int|None=None, limit:int|None=None,
-                      cursor:str|None=None) -> dict:
+                      amount_max:int|None=None, tags:list[str]|None=None,
+                      limit:int|None=None, cursor:str|None=None) -> dict:
     """List recorded payment events, newest first, with optional filters.
 
     All supplied filters combine with AND (intersection). Values are integer
     cents. date_from/date_to are inclusive calendar dates (YYYY-MM-DD) in the
     ledger timezone. category is an exact category name (case-insensitive);
     merchant is a literal case-insensitive substring; direction is EXPENSE or
-    INCOME. limit is 1..500 (default 50). Pass the previous response's
+    INCOME. tags is an array of tag names and requires the row to carry every
+    one of them (AND, case-insensitive); a deleted or unknown tag matches
+    nothing. limit is 1..500 (default 50). Pass the previous response's
     next_cursor back as cursor to page without duplicates or gaps; has_more
-    says whether another page exists. No matches returns {"items": []}, not
-    an error. Invalid arguments return {"error": "<reason>"}.
+    says whether another page exists. Each item includes its current tags.
+    No matches returns {"items": []}, not an error. Invalid arguments return
+    {"error": "<reason>"}.
     """
     import app as core
     from transaction_query import (QueryValidationError, execute_transaction_query,
@@ -70,7 +73,8 @@ def list_transactions(date_from:str|None=None, date_to:str|None=None,
     try:
         query=parse_transaction_query(date_from=date_from,date_to=date_to,
             category=category,merchant=merchant,direction=direction,
-            amount_min=amount_min,amount_max=amount_max,limit=limit,cursor=cursor)
+            amount_min=amount_min,amount_max=amount_max,tags=tags,
+            limit=limit,cursor=cursor)
     except QueryValidationError as exc:
         return {"error":str(exc)}
     with core.db_connection() as db:
@@ -279,6 +283,193 @@ def restore_category(category:str) -> dict:
             return _restore_category(db, category)
     except (CatalogError, sqlite3.IntegrityError) as exc:
         return {"error": _error_detail(exc)}
+
+
+# --- Tags ------------------------------------------------------------------
+
+def _tag_argument(value, field: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(f"{field} must be an array of tag names")
+    return value
+
+
+@mcp.tool(annotations=READ_ONLY)
+def list_tags() -> dict:
+    """List the tag catalog with each tag's current transaction count.
+
+    Only live tags are returned, ordered by name (case-insensitive). A tag
+    deleted through delete_tag is a tombstone: it disappears from this list and
+    from every transaction's tags. transaction_count is the number of ledger
+    rows currently linked to the tag; tag names are the sync identity.
+    """
+    import app as core
+    with core.db_connection() as db:
+        rows = db.execute(
+            """SELECT t.id AS id,t.name AS name,t.color_argb AS color_argb,
+                      t.created_at_ms AS created_at_ms,
+                      t.updated_at_ms AS updated_at_ms,
+                      (SELECT COUNT(*) FROM transaction_tags tt
+                       WHERE tt.tag_id=t.id) AS transaction_count
+               FROM tags t
+               WHERE t.deleted_at_ms IS NULL
+               ORDER BY t.name COLLATE NOCASE"""
+        ).fetchall()
+    return {"items": [dict(row) for row in rows], "count": len(rows)}
+
+
+@mcp.tool(annotations=READ_ONLY)
+def tag_summary(start_ms:int,end_ms:int) -> dict:
+    """Summarize tagged spending/income per tag and currency in an epoch-ms range.
+
+    Groups carry tag, currency, direction, count and total_cents. The exclusion
+    rules are the same as /api/v1/summary and spending_summary (excluded,
+    transfer, refund and possible-duplicate rows are omitted). Currencies are
+    never combined and no FX rate is assumed. untagged reports the rows with no
+    live tag. A transaction carrying several tags appears in each of its tag
+    groups, so totals must not be added across tags; combine groups only after
+    selecting one tag.
+    """
+    import app as core
+    if end_ms<=start_ms or end_ms-start_ms>366*86400000: return {"error":"invalid time range"}
+    with core.db_connection() as db:
+        groups=db.execute(f"""SELECT t.name AS tag,x.currency AS currency,
+                  x.direction AS direction,COUNT(*) AS count,
+                  SUM(x.amount_cents) AS total_cents
+                  FROM transactions x
+                  JOIN transaction_tags tt ON tt.tx_id=x.id
+                  JOIN tags t ON t.id=tt.tag_id
+                  WHERE x.timestamp_ms>=? AND x.timestamp_ms<? AND {ACTUAL_LEDGER_ROW}
+                    AND t.deleted_at_ms IS NULL
+                  GROUP BY t.name,x.currency,x.direction
+                  ORDER BY t.name,x.currency,x.direction""",(start_ms,end_ms)).fetchall()
+        untagged=db.execute(f"""SELECT x.currency AS currency,x.direction AS direction,
+                  COUNT(*) AS count,SUM(x.amount_cents) AS total_cents
+                  FROM transactions x
+                  WHERE x.timestamp_ms>=? AND x.timestamp_ms<?
+                    AND {ACTUAL_LEDGER_ROW}
+                    AND NOT EXISTS (
+                      SELECT 1 FROM transaction_tags tt
+                      JOIN tags t ON t.id=tt.tag_id
+                      WHERE tt.tx_id=x.id AND t.deleted_at_ms IS NULL)
+                  GROUP BY x.currency,x.direction
+                  ORDER BY x.currency,x.direction""",(start_ms,end_ms)).fetchall()
+    return {"start_ms":start_ms,"end_ms":end_ms,
+            "groups":[dict(row) for row in groups],
+            "untagged":[dict(row) for row in untagged],
+            "note":("Currencies are never added together. Tagged rows with several "
+                    "tags appear in several groups; pick one tag before summing. "
+                    "untagged never overlaps the tag groups.")}
+
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def create_tag(name:str, color_argb:int|None=None) -> dict:
+    """Create a tag; the name is its sync identity (case-insensitive).
+
+    A live tag with the same name is rejected. Re-creating a previously
+    deleted tag name revives the tombstone (revived=true) so the ledger never
+    keeps two definitions of one name. color_argb is an optional 32-bit ARGB
+    value shown by clients. Creating a tag touches no transaction.
+    """
+    import sqlite3
+    import app as core
+    from ledger_catalog import CatalogError, create_tag as _create_tag
+    try:
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return _create_tag(db, name, color_argb=color_argb)
+    except (CatalogError, sqlite3.IntegrityError) as exc:
+        return {"error": _error_detail(exc)}
+
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def rename_tag(tag:str, new_name:str) -> dict:
+    """Rename a tag's display name; existing transaction links are kept.
+
+    Tag identity is the case-insensitive name, so a rename looks like a new
+    name to devices; linked ledger rows get a sync revision so they pull the
+    new name. Money, category and timestamp columns are never touched. The new
+    name must not collide with another live tag.
+    """
+    import sqlite3
+    import app as core
+    from ledger_catalog import CatalogError, rename_tag as _rename_tag
+    try:
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return _rename_tag(db, tag, new_name)
+    except (CatalogError, sqlite3.IntegrityError) as exc:
+        return {"error": _error_detail(exc)}
+
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def delete_tag(tag:str, confirm:bool=False) -> dict:
+    """Permanently delete a tag and detach it from every tagged ledger row.
+
+    Requires confirm=true. The tag row becomes a tombstone and all of its
+    transaction links are removed, matching the Android delete-tag behavior;
+    detached_transactions and links_removed report the impact. Money, category
+    and timestamp columns are never touched, so category totals do not change.
+    Re-creating the same name later revives the tag with no old links.
+    """
+    import sqlite3
+    import app as core
+    from ledger_catalog import CatalogError, delete_tag as _delete_tag
+    if confirm is not True:
+        return {"error":"confirm=true is required for tag deletion"}
+    try:
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return _delete_tag(db, tag)
+    except (CatalogError, sqlite3.IntegrityError) as exc:
+        return {"error": _error_detail(exc)}
+
+
+@mcp.tool(annotations=MUTATES_IDEMPOTENT)
+def tag_record(tx_id:int, add_tags:list[str]|None=None,
+               remove_tags:list[str]|None=None) -> dict:
+    """Attach and/or detach tags on one ledger record.
+
+    Only the tag links change: amount, currency, direction, category, merchant
+    and timestamp are untouched, so category totals are unaffected. Tag names
+    are normalized and deduplicated case-insensitively; a name cannot appear in
+    both lists. Repeating the same call is a no-op (added/removed report the
+    real delta) and a transaction is limited to 20 tags.
+    """
+    import sqlite3
+    import app as core
+    from ledger_catalog import CatalogError, update_transaction_tags
+    try:
+        if not isinstance(tx_id,int) or isinstance(tx_id,bool) or tx_id<1:
+            raise ValueError("bad transaction ID")
+        additions=_tag_argument(add_tags,"add_tags")
+        removals=_tag_argument(remove_tags,"remove_tags")
+        if not additions and not removals:
+            raise ValueError("add_tags or remove_tags is required")
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            outcome=update_transaction_tags(db,tx_id,
+                add_tags=additions,remove_tags=removals)
+        return {"ok":True,"tx_id":tx_id,**outcome}
+    except (CatalogError,ValueError,sqlite3.Error) as exc:
+        return {"error": _error_detail(exc)}
+
+
+@mcp.tool(annotations=MUTATES_IDEMPOTENT)
+def tag_transactions(request_id:str, items:list[dict]) -> dict:
+    """Attach/detach tags on 1..100 ledger records in one all-or-nothing batch.
+
+    Each item requires id (transaction id) and accepts add_tags and/or
+    remove_tags, both arrays of tag names; at least one must be non-empty and a
+    name cannot be in both. If any item fails validation or writing, nothing is
+    written; per-item results carry ok/written, the resulting tags and the real
+    added/removed deltas. Idempotent by request_id with the same replay rules
+    as create_transactions. Tag-only writes never change money, category or
+    timestamp columns, so category totals are unaffected.
+    """
+    from mcp_batch import tag_transactions as run_batch
+    return run_batch(request_id, items)
 
 
 @mcp.tool(annotations=READ_ONLY)

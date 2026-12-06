@@ -558,6 +558,26 @@ class SyncCatalogCompatibilityTests(unittest.TestCase):
             ]
         self.assertEqual(before_rows, after_rows)
 
+    def test_tag_rename_and_delete_reach_devices_that_already_synced(self):
+        """A tag-only change must mint a journal revision per linked row."""
+        self.push("tag-visibility-01", self.record(tags=["旅行"]))
+        head = self.changes()["head_revision"]
+
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.rename_tag(db, "旅行", "出差")
+        renamed = self.changes(since=head)
+        self.assertEqual({item["event_id"] for item in renamed["items"]},
+                         {self.event["event_id"]})
+        self.assertEqual(renamed["items"][-1]["record"]["tags"], ["出差"])
+
+        head = self.changes()["head_revision"]
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.delete_tag(db, "出差")
+        cleared = self.changes(since=head)
+        self.assertEqual(cleared["items"][-1]["record"]["tags"], [])
+
     def latest_record_revision(self):
         items = self.changes()["items"]
         return items[-1]["revision"]
@@ -888,6 +908,135 @@ class CatalogCrudTests(unittest.TestCase):
                            (plain,)).fetchone()[0],
                 "TRANSFER",
             )
+
+    def test_tag_lifecycle_never_changes_business_columns(self):
+        """AC-20261206-14: tag CRUD/detach only writes the link tables.
+
+        The strongest available proof is a column-level comparison: every
+        business column that feeds category totals is byte-identical before
+        and after create/attach/detach/rename/delete.
+        """
+        business = ("id,event_id,timestamp_ms,amount_cents,currency,direction,"
+                    "source,category,merchant,review_status,"
+                    "event_time_needs_confirmation")
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+
+            def add_transaction(event_id, category, amount):
+                return db.execute(
+                    """INSERT INTO transactions
+                       (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                        category,merchant,review_status)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (event_id, 1791756000000, amount, "CNY", "EXPENSE",
+                     "MANUAL", category, "synthetic tag shop", "confirmed"),
+                ).lastrowid
+
+            first = add_transaction("test:tags:first", "FOOD", 1200)
+            second = add_transaction("test:tags:second", "SHOPPING", 800)
+
+            def rows():
+                return [dict(row) for row in db.execute(
+                    f"SELECT {business} FROM transactions ORDER BY id")]
+
+            def totals():
+                return [dict(row) for row in db.execute(
+                    """SELECT currency,direction,category,COUNT(*) AS tx_count,
+                              SUM(amount_cents) AS total_cents
+                       FROM transactions GROUP BY currency,direction,category
+                       ORDER BY currency,direction,category""")]
+
+            def head():
+                return db.execute(
+                    "SELECT COALESCE(MAX(revision),0) FROM sync_journal").fetchone()[0]
+
+            before_rows, before_totals = rows(), totals()
+
+            created = ledger_catalog.create_tag(db, " 旅行 ", color_argb=0xFF112233)
+            self.assertEqual(created["tag"]["name"], "旅行")
+            self.assertEqual(created["tag"]["color_argb"], 0xFF112233)
+            self.assertFalse(created["revived"])
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "already exists"):
+                ledger_catalog.create_tag(db, "旅行")
+            ledger_catalog.create_tag(db, "出差")
+
+            attached = ledger_catalog.update_transaction_tags(
+                db, first, add_tags=["旅行", "出差"])
+            self.assertEqual(attached["tags"], ["出差", "旅行"])
+            self.assertEqual(sorted(attached["added"]), ["出差", "旅行"])
+            self.assertTrue(attached["changed"])
+            self.assertEqual(attached["tag_count"], 2)
+
+            # Repeating an attach is a true no-op: no new sync revision.
+            stable_head = head()
+            repeated = ledger_catalog.update_transaction_tags(
+                db, first, add_tags=["旅行"])
+            self.assertFalse(repeated["changed"])
+            self.assertEqual(repeated["added"], [])
+            self.assertEqual(head(), stable_head)
+
+            ledger_catalog.update_transaction_tags(db, second, add_tags=["旅行"])
+            links = db.execute(
+                "SELECT COUNT(*) FROM transaction_tags").fetchone()[0]
+            self.assertEqual(links, 3)
+
+            # Rename keeps every link and publishes one revision per linked row
+            # so an already-synced device pulls the new name.
+            rename_head = head()
+            renamed = ledger_catalog.rename_tag(db, "旅行", "旅行出差")
+            self.assertTrue(renamed["renamed"])
+            self.assertEqual(renamed["transactions_updated"], 2)
+            self.assertEqual(head() - rename_head, 2)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM transaction_tags").fetchone()[0], 3)
+            self.assertEqual(
+                ledger_catalog.tag_names(db, second), ["旅行出差"])
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "already exists"):
+                ledger_catalog.rename_tag(db, "旅行出差", "出差")
+
+            # Delete detaches every row, reports the impact and leaves a
+            # tombstone that create_tag can revive without old links.
+            detached = ledger_catalog.delete_tag(db, "旅行出差")
+            self.assertTrue(detached["deleted"])
+            self.assertEqual(detached["detached_transactions"], 2)
+            self.assertEqual(detached["links_removed"], 2)
+            self.assertIsNone(ledger_catalog.find_tag(db, "旅行出差"))
+            self.assertEqual(ledger_catalog.tag_names(db, first), ["出差"])
+            self.assertIsNotNone(db.execute(
+                "SELECT deleted_at_ms FROM tags WHERE id=?",
+                (detached["tag_id"],)).fetchone()[0])
+            revived = ledger_catalog.create_tag(db, "旅行出差")
+            self.assertTrue(revived["revived"])
+            self.assertEqual(ledger_catalog.tag_transaction_count(
+                db, revived["tag"]["id"]), 0)
+
+            # A tag cannot be added and removed in one request; the 20-tag cap
+            # is enforced before any write.
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "same request"):
+                ledger_catalog.update_transaction_tags(
+                    db, second, add_tags=["出差"], remove_tags=["出差"])
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "20"):
+                ledger_catalog.update_transaction_tags(
+                    db, second, add_tags=[f"tag-{index}" for index in range(21)])
+
+            self.assertEqual(rows(), before_rows)
+            self.assertEqual(totals(), before_totals)
+
+    def test_tag_delete_is_case_insensitive_and_requires_a_live_tag(self):
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            tag = ledger_catalog.create_tag(db, "Coffee")
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "already exists"):
+                ledger_catalog.create_tag(db, "coffee")
+            renamed = ledger_catalog.rename_tag(db, "COFFEE", "Coffee Time")
+            self.assertTrue(renamed["renamed"])
+            deleted = ledger_catalog.delete_tag(db, "coffee time")
+            self.assertEqual(deleted["detached_transactions"], 0)
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "not found"):
+                ledger_catalog.delete_tag(db, "Coffee Time")
+            with self.assertRaisesRegex(ledger_catalog.CatalogError, "not found"):
+                ledger_catalog.rename_tag(db, "Coffee Time", "Other")
+            self.assertEqual(tag["tag"]["id"], deleted["tag_id"])
 
 
 if __name__ == "__main__":

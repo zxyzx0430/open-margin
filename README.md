@@ -44,7 +44,7 @@
 直接打一句人话或者说一句话，金额、分类、账户、日期和收支方向都会自动填好。语音识别完全在手机本地离线完成，音频不会上传。
 
 ### 4. 通过 MCP 接入 AI，像聊天一样查账和管账
-清衡内置了 38 个 MCP 工具，支持通过 OAuth 2.1 接入 ChatGPT、Claude 以及各类支持 MCP 的 Agent 客户端。连上之后你可以直接对 AI 说：
+清衡内置了 45 个 MCP 工具，支持通过 OAuth 2.1 接入 ChatGPT、Claude 以及各类支持 MCP 的 Agent 客户端。连上之后你可以直接对 AI 说：
 
 - “帮我看看这个月的钱主要花在哪些地方了，和上个月比怎么样？”
 - “刚才在楼下买咖啡花了 22 块，微信付的，帮我记一下”
@@ -54,29 +54,34 @@
 AI 读写的是你自己的同一份账本，权限按需授权（只读 / 写入分离），账本控制权始终在你手里。导入执行、备份恢复和 WebDAV 上传属于 `finance:write`；预览、导出与列表属于 `finance:read`。
 
 <details>
-<summary>查看全部 38 个 MCP 工具（16 只读 / 22 写入）</summary>
+<summary>查看全部 45 个 MCP 工具（18 只读 / 27 写入）</summary>
 
 | 只读工具 | 写入工具 |
 |---|---|
 | `get_bookkeeping_context` | `create_transactions`（批量） |
-| `list_transactions` | `update_transactions`（批量） |
+| `list_transactions`（含标签筛选） | `update_transactions`（批量） |
 | `list_recent_transactions`（兼容别名） | `add_record` |
 | `spending_summary` | `edit_record` |
-| `personal_finance_long_term_trends` | `exclude_record` |
-| `get_subscription_list` | `delete_record` |
-| `get_recurring_expense_candidates` | `register_merchant_rule` |
-| `get_monthly_budget` | `update_merchant_rule` |
-| `finance_reconciliation_queue` | `delete_merchant_rule` |
-| `finance_duplicate_review` | `link_refund` |
-| `list_merchant_rules` | `add_subscription` |
-| `preview_import`（CSV/XLSX 预览） | `edit_subscription` |
-| `export_transactions_csv`（App 同格式） | `delete_subscription` |
-| `export_backup`（SQLite 备份） | `set_monthly_budget` |
-| `webdav_list_backups` | `create_category` |
-| `webdav_download_backup` | `rename_category` |
-| | `delete_category` |
-| | `hide_category` |
+| `tag_summary`（按标签汇总） | `exclude_record` |
+| `personal_finance_long_term_trends` | `delete_record` |
+| `get_subscription_list` | `register_merchant_rule` |
+| `get_recurring_expense_candidates` | `update_merchant_rule` |
+| `get_monthly_budget` | `delete_merchant_rule` |
+| `finance_reconciliation_queue` | `link_refund` |
+| `finance_duplicate_review` | `add_subscription` |
+| `list_merchant_rules` | `edit_subscription` |
+| `list_tags` | `delete_subscription` |
+| `preview_import`（CSV/XLSX 预览） | `set_monthly_budget` |
+| `export_transactions_csv`（App 同格式） | `create_category` |
+| `export_backup`（SQLite 备份） | `rename_category` |
+| `webdav_list_backups` | `delete_category` |
+| `webdav_download_backup` | `hide_category` |
 | | `restore_category` |
+| | `create_tag` |
+| | `rename_tag` |
+| | `delete_tag` |
+| | `tag_record`（单条打标/去标） |
+| | `tag_transactions`（批量打标/去标） |
 | | `execute_import` |
 | | `restore_backup`（需 `confirm=true`） |
 | | `webdav_upload_backup` |

@@ -69,9 +69,9 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         tool_names = {tool["name"] for tool in r.json()["result"]["tools"]}
         self.assertEqual(tool_names, set(mcp_access.TOOL_SCOPES))
-        self.assertEqual(len(tool_names), 38)
-        self.assertEqual(len(mcp_access.READ_TOOLS), 16)
-        self.assertEqual(len(mcp_access.WRITE_TOOLS), 22)
+        self.assertEqual(len(tool_names), 45)
+        self.assertEqual(len(mcp_access.READ_TOOLS), 18)
+        self.assertEqual(len(mcp_access.WRITE_TOOLS), 27)
 
     def test_tool_annotations_match_read_write_scopes(self):
         """ChatGPT must not classify pure queries as write actions."""
@@ -94,12 +94,14 @@ class MCPProtocolTest(unittest.TestCase):
                 annotations = tools[name]["annotations"]
                 self.assertIs(annotations["readOnlyHint"], False)
                 self.assertIs(annotations["destructiveHint"], True)
-                # add_record/exclude_record/set_monthly_budget and the batch
-                # tools are explicitly idempotent; permanent deletes are not
-                # advertised as retry-safe.
+                # add_record/exclude_record/set_monthly_budget, the batch
+                # tools and the set-based tag writes are explicitly
+                # idempotent; permanent deletes are not advertised as
+                # retry-safe.
                 self.assertIs(annotations["idempotentHint"],
                               name in {"add_record", "exclude_record", "set_monthly_budget",
-                                       "create_transactions", "update_transactions"})
+                                       "create_transactions", "update_transactions",
+                                       "tag_record", "tag_transactions"})
                 self.assertIs(annotations["openWorldHint"], False)
 
     def test_edit_subscription_is_write_scoped(self):
@@ -222,6 +224,7 @@ class MCPProtocolTest(unittest.TestCase):
             self.call("list_transactions", limit=1),
             self.call("list_recent_transactions", limit=1),
             self.call("spending_summary", start_ms=1791750000000, end_ms=1791760000000),
+            self.call("tag_summary", start_ms=1791750000000, end_ms=1791760000000),
             self.call("get_subscription_list"),
             self.call("get_recurring_expense_candidates"),
             self.call("personal_finance_long_term_trends", months=2),
@@ -229,6 +232,7 @@ class MCPProtocolTest(unittest.TestCase):
             self.call("finance_duplicate_review", limit=1),
             self.call("get_monthly_budget", month="2026-11"),
             self.call("list_merchant_rules"),
+            self.call("list_tags"),
         ]
         with patch("wallos_api.get_all", return_value=[]):
             for call in calls:
@@ -648,6 +652,12 @@ class MCPProtocolTest(unittest.TestCase):
                                 "confirm": True},
             "hide_category": {"category": "矩阵隐藏"},
             "restore_category": {"category": "矩阵隐藏"},
+            "create_tag": {"name": "矩阵标签"},
+            "rename_tag": {"tag": "矩阵标签", "new_name": "矩阵标签改"},
+            "delete_tag": {"tag": "矩阵标签", "confirm": True},
+            "tag_record": {"tx_id": expense, "add_tags": ["矩阵"]},
+            "tag_transactions": {"request_id": str(uuid.uuid4()),
+                                 "items": [{"id": expense, "add_tags": ["矩阵"]}]},
             "execute_import": {"content_base64": __import__("base64").b64encode(bill).decode(),
                                "filename": "scope.csv"},
             "restore_backup": {"archive_base64": exported["archive_base64"],
@@ -658,7 +668,8 @@ class MCPProtocolTest(unittest.TestCase):
 
         tables = ("transactions", "categories", "merchant_rules", "refund_links",
                   "expense_budgets", "import_operations", "import_operation_records",
-                  "transaction_splits", "sync_journal", "mcp_audit")
+                  "transaction_splits", "sync_journal", "mcp_audit",
+                  "tags", "transaction_tags", "mcp_batch_operations")
 
         def table_counts():
             with core.db_connection() as db:
@@ -714,6 +725,302 @@ class MCPProtocolTest(unittest.TestCase):
             self.assertIn(name, calls)
         for name in mcp_access.READ_TOOLS:
             self.assertIs(tools[name]["annotations"]["readOnlyHint"], True)
+
+    def _business_rows(self):
+        """Ledger columns a tag operation must never change."""
+        columns = ("id,event_id,timestamp_ms,amount_cents,currency,direction,"
+                   "source,category,merchant,review_status,"
+                   "event_time_needs_confirmation")
+        with core.db_connection() as db:
+            return [dict(row) for row in db.execute(
+                f"SELECT {columns} FROM transactions ORDER BY id")]
+
+    def _category_totals(self):
+        with core.db_connection() as db:
+            return [dict(row) for row in db.execute(
+                """SELECT currency,direction,category,COUNT(*) AS tx_count,
+                          SUM(amount_cents) AS total_cents
+                   FROM transactions GROUP BY currency,direction,category
+                   ORDER BY currency,direction,category""")]
+
+    def _seed_tag_transactions(self):
+        rows = [
+            ("test:tag:1", 1791756000000, 1200, "CNY", "EXPENSE", "FOOD"),
+            ("test:tag:2", 1791757000000, 800, "CNY", "EXPENSE", "FOOD"),
+            ("test:tag:3", 1791758000000, 5000, "CNY", "INCOME", "SALARY"),
+            ("test:tag:excluded", 1791759000000, 9999, "CNY", "EXPENSE", "FOOD"),
+        ]
+        ids = {}
+        with core.db_connection() as db:
+            for event_id, stamp, amount, currency, direction, category in rows:
+                status = "excluded" if event_id.endswith("excluded") else "confirmed"
+                ids[event_id] = db.execute(
+                    """INSERT INTO transactions
+                       (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                        category,merchant,review_status)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (event_id, stamp, amount, currency, direction, "MANUAL",
+                     category, "synthetic tag merchant", status)).lastrowid
+        return ids
+
+    def test_tag_crud_tagging_filtering_and_category_totals(self):
+        """AC-14: tag CRUD, attach/detach, filtering and stable category sums."""
+        ids = self._seed_tag_transactions()
+        before_rows = self._business_rows()
+        before_totals = self._category_totals()
+
+        # Scope gate: tag writes need finance:write, reads need finance:read.
+        self.assertEqual(self.post(self.read, self.call(
+            "create_tag", name="旅行")).status_code, 403)
+        self.assertEqual(self.post(self.write, self.call("list_tags")).status_code, 403)
+        self.assertEqual(self.post(self.write, self.call(
+            "list_transactions", tags=["旅行"])).status_code, 403)
+
+        travel = self.result(self.post(self.write, self.call("create_tag", name="旅行")))
+        self.assertTrue(travel["created"])
+        self.assertFalse(travel["revived"])
+        trip = self.result(self.post(self.write, self.call(
+            "create_tag", name="出差", color_argb=0xFF3366CC)))
+        self.assertEqual(trip["tag"]["color_argb"], 0xFF3366CC)
+        duplicate = self.result(self.post(self.write, self.call(
+            "create_tag", name="旅行")))
+        self.assertIn("already exists", duplicate["error"])
+
+        # Single-record tagging: both tags, then detach one.
+        tagged = self.result(self.post(self.write, self.call(
+            "tag_record", tx_id=ids["test:tag:1"], add_tags=["旅行", "出差"])))
+        self.assertTrue(tagged["ok"])
+        self.assertEqual(tagged["tags"], ["出差", "旅行"])
+        self.assertEqual(sorted(tagged["added"]), ["出差", "旅行"])
+        self.assertEqual(tagged["removed"], [])
+        self.assertTrue(tagged["changed"])
+        repeat = self.result(self.post(self.write, self.call(
+            "tag_record", tx_id=ids["test:tag:1"], add_tags=["旅行"])))
+        self.assertFalse(repeat["changed"])
+        self.assertEqual(repeat["added"], [])
+        missing = self.result(self.post(self.write, self.call(
+            "tag_record", tx_id=999999, add_tags=["旅行"])))
+        self.assertIn("not found", missing["error"])
+        same_tag = self.result(self.post(self.write, self.call(
+            "tag_record", tx_id=ids["test:tag:1"],
+            add_tags=["旅行"], remove_tags=["旅行"])))
+        self.assertIn("same request", same_tag["error"])
+        too_many = self.result(self.post(self.write, self.call(
+            "tag_record", tx_id=ids["test:tag:1"],
+            add_tags=[f"tag-{index}" for index in range(21)])))
+        self.assertIn("20", too_many["error"])
+
+        self.result(self.post(self.write, self.call(
+            "tag_record", tx_id=ids["test:tag:2"], add_tags=["旅行"])))
+        self.result(self.post(self.write, self.call(
+            "tag_record", tx_id=ids["test:tag:3"], add_tags=["出差"])))
+        self.result(self.post(self.write, self.call(
+            "tag_record", tx_id=ids["test:tag:excluded"], add_tags=["出差"])))
+        # Detaching is the mirror operation and reports the real delta.
+        detached = self.result(self.post(self.write, self.call(
+            "tag_record", tx_id=ids["test:tag:3"], remove_tags=["出差"])))
+        self.assertEqual(detached["tags"], [])
+        self.assertEqual(detached["removed"], ["出差"])
+        self.assertTrue(detached["changed"])
+        self.result(self.post(self.write, self.call(
+            "tag_record", tx_id=ids["test:tag:3"], add_tags=["出差"])))
+
+        # Multi-tag filter is AND, not OR: only tag:1 carries both.
+        both = self.result(self.post(self.read, self.call(
+            "list_transactions", tags=["旅行", "出差"])))
+        self.assertEqual([item["id"] for item in both["items"]],
+                         [ids["test:tag:1"]])
+        travel_only = self.result(self.post(self.read, self.call(
+            "list_transactions", tags=["旅行"])))
+        self.assertEqual([item["id"] for item in travel_only["items"]],
+                         [ids["test:tag:2"], ids["test:tag:1"]])
+        self.assertEqual(travel_only["items"][0]["tags"], ["旅行"])
+        unknown = self.result(self.post(self.read, self.call(
+            "list_transactions", tags=["不存在"])))
+        self.assertEqual(unknown["items"], [])
+
+        catalog = self.result(self.post(self.read, self.call("list_tags")))
+        counts = {item["name"]: item["transaction_count"]
+                  for item in catalog["items"]}
+        self.assertEqual(counts, {"出差": 3, "旅行": 2})
+        self.assertEqual(catalog["count"], 2)
+
+        # Summary is tag-dimension, per currency, with the same exclusions as
+        # the ledger totals: the excluded row is absent, and a row is counted
+        # once per tag it carries.
+        summary = self.result(self.post(self.read, self.call(
+            "tag_summary", start_ms=1791750000000, end_ms=1791765000000)))
+        groups = {(item["tag"], item["currency"], item["direction"]):
+                  (item["count"], item["total_cents"])
+                  for item in summary["groups"]}
+        self.assertEqual(groups[("旅行", "CNY", "EXPENSE")], (2, 2000))
+        self.assertEqual(groups[("出差", "CNY", "EXPENSE")], (1, 1200))
+        self.assertEqual(groups[("出差", "CNY", "INCOME")], (1, 5000))
+        self.assertEqual(summary["untagged"], [])
+
+        # A rename keeps every link and is visible through the filter.
+        renamed = self.result(self.post(self.write, self.call(
+            "rename_tag", tag="旅行", new_name="旅行出差")))
+        self.assertTrue(renamed["renamed"])
+        self.assertEqual(renamed["tag"]["name"], "旅行出差")
+        self.assertEqual(renamed["transactions_updated"], 2)
+        self.assertEqual(len(self.result(self.post(self.read, self.call(
+            "list_transactions", tags=["旅行出差"])))["items"]), 2)
+        self.assertEqual(self.result(self.post(self.read, self.call(
+            "list_transactions", tags=["旅行"])))["items"], [])
+        collision = self.result(self.post(self.write, self.call(
+            "rename_tag", tag="旅行出差", new_name="出差")))
+        self.assertIn("already exists", collision["error"])
+
+        # Deleting requires confirmation and reports the real impact.
+        unconfirmed = self.result(self.post(self.write, self.call(
+            "delete_tag", tag="旅行出差")))
+        self.assertIn("confirm=true", unconfirmed["error"])
+        deleted = self.result(self.post(self.write, self.call(
+            "delete_tag", tag="旅行出差", confirm=True)))
+        self.assertTrue(deleted["deleted"])
+        self.assertEqual(deleted["detached_transactions"], 2)
+        self.assertEqual(deleted["links_removed"], 2)
+        for tx_id in (ids["test:tag:1"], ids["test:tag:2"]):
+            row = self.result(self.post(self.read, self.call(
+                "list_transactions", tags=["旅行出差"])))
+            self.assertNotIn(tx_id, {item["id"] for item in row["items"]})
+        catalog = self.result(self.post(self.read, self.call("list_tags")))
+        self.assertEqual([item["name"] for item in catalog["items"]], ["出差"])
+        listed = self.result(self.post(self.read, self.call(
+            "list_transactions", limit=10)))
+        by_id = {item["id"]: item["tags"] for item in listed["items"]}
+        self.assertEqual(by_id[ids["test:tag:1"]], ["出差"])
+        self.assertEqual(by_id[ids["test:tag:2"]], [])
+        revived = self.result(self.post(self.write, self.call(
+            "create_tag", name="旅行出差")))
+        self.assertTrue(revived["revived"])
+        # Revival is a fresh definition: old links are not resurrected.
+        self.assertEqual(self.result(self.post(self.read, self.call(
+            "list_transactions", tags=["旅行出差"])))["items"], [])
+
+        # The core AC-14 proof: no tag write touched money/category/time.
+        self.assertEqual(self._business_rows(), before_rows)
+        self.assertEqual(self._category_totals(), before_totals)
+
+    def test_tag_summary_keeps_currencies_separate_and_excludes_review_rows(self):
+        rows = [
+            ("test:tag:sum-cny", 1791756000000, 1200, "CNY", "EXPENSE", "confirmed"),
+            ("test:tag:sum-usd", 1791757000000, 500, "USD", "EXPENSE", "confirmed"),
+            ("test:tag:sum-excluded", 1791758000000, 9999, "CNY", "EXPENSE", "excluded"),
+            ("test:tag:sum-untagged", 1791759000000, 7000, "CNY", "INCOME", "confirmed"),
+        ]
+        with core.db_connection() as db:
+            for event_id, stamp, amount, currency, direction, status in rows:
+                db.execute("""INSERT INTO transactions
+                    (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                     category,merchant,review_status)
+                    VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (event_id, stamp, amount, currency, direction, "MANUAL",
+                     "FOOD", "synthetic summary", status))
+        self.result(self.post(self.write, self.call("create_tag", name="汇总")))
+        tagged_ids = self.result(self.post(self.read, self.call(
+            "list_transactions", limit=10)))["items"]
+        for item in tagged_ids:
+            if item["event_id"] != "test:tag:sum-untagged":
+                self.result(self.post(self.write, self.call(
+                    "tag_record", tx_id=item["id"], add_tags=["汇总"])))
+        summary = self.result(self.post(self.read, self.call(
+            "tag_summary", start_ms=1791750000000, end_ms=1791765000000)))
+        groups = {(item["currency"], item["direction"]):
+                  (item["count"], item["total_cents"])
+                  for item in summary["groups"] if item["tag"] == "汇总"}
+        # Currencies are never combined; the excluded row is not counted.
+        self.assertEqual(groups[("CNY", "EXPENSE")], (1, 1200))
+        self.assertEqual(groups[("USD", "EXPENSE")], (1, 500))
+        untagged = {(item["currency"], item["direction"]):
+                    (item["count"], item["total_cents"])
+                    for item in summary["untagged"]}
+        self.assertEqual(untagged, {("CNY", "INCOME"): (1, 7000)})
+
+    def test_tag_batch_is_atomic_idempotent_and_replay_safe(self):
+        ids = self._seed_tag_transactions()
+        before_rows = self._business_rows()
+        request_id = "tag-batch-0001"
+        payload = self.call(
+            "tag_transactions", request_id=request_id,
+            items=[{"id": ids["test:tag:1"], "add_tags": ["旅行", "出差"]},
+                   {"id": ids["test:tag:2"], "add_tags": ["旅行"]}])
+        self.assertEqual(self.post(self.read, payload).status_code, 403)
+        applied = self.result(self.post(self.write, payload))
+        self.assertTrue(applied["applied"])
+        self.assertEqual(applied["written"], 2)
+        self.assertEqual(applied["items"][0]["tags"], ["出差", "旅行"])
+        replay = self.result(self.post(self.write, payload))
+        self.assertTrue(replay["idempotent_replay"])
+        self.assertEqual(replay["written"], 2)
+        with core.db_connection() as db:
+            links = db.execute("SELECT COUNT(*) FROM transaction_tags").fetchone()[0]
+        self.assertEqual(links, 3)
+        reused = self.result(self.post(self.write, self.call(
+            "tag_transactions", request_id=request_id,
+            items=[{"id": ids["test:tag:3"], "add_tags": ["出差"]}])))
+        self.assertIn("different items", reused["error"])
+
+        # One bad item rejects the whole batch: the valid item's tag is not
+        # written either.
+        failed = self.result(self.post(self.write, self.call(
+            "tag_transactions", request_id="tag-batch-bad-01",
+            items=[{"id": ids["test:tag:3"], "add_tags": ["出差"]},
+                   {"id": 999999, "add_tags": ["出差"]}])))
+        self.assertFalse(failed["applied"])
+        self.assertFalse(failed["ok"])
+        self.assertEqual(failed["written"], 0)
+        self.assertIn("not found", {item["index"]: item for item in failed["items"]}[1]["error"])
+        with core.db_connection() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM transaction_tags WHERE tx_id=?",
+                (ids["test:tag:3"],)).fetchone()[0], 0)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM transaction_tags").fetchone()[0], 3)
+
+        unknown_field = self.result(self.post(self.write, self.call(
+            "tag_transactions", request_id="tag-batch-bad-02",
+            items=[{"id": ids["test:tag:3"], "tags": ["出差"]}])))
+        self.assertFalse(unknown_field["applied"])
+        self.assertIn("unknown fields", unknown_field["items"][0]["error"])
+        conflicting = self.result(self.post(self.write, self.call(
+            "tag_transactions", request_id="tag-batch-bad-03",
+            items=[{"id": ids["test:tag:3"], "add_tags": ["出差"],
+                    "remove_tags": ["出差"]}])))
+        self.assertFalse(conflicting["applied"])
+
+        # Batch detach is also all-or-nothing and reports real deltas.
+        removed = self.result(self.post(self.write, self.call(
+            "tag_transactions", request_id="tag-batch-0002",
+            items=[{"id": ids["test:tag:1"], "remove_tags": ["出差"]}])))
+        self.assertTrue(removed["applied"])
+        self.assertEqual(removed["items"][0]["removed"], ["出差"])
+        self.assertEqual(removed["items"][0]["tags"], ["旅行"])
+
+        # A failure during the write pass (not only validation) must roll back
+        # items that already succeeded. Fill tx3 to the 20-tag cap, then send a
+        # batch whose first item writes and whose second exceeds the cap.
+        self.result(self.post(self.write, self.call(
+            "tag_record", tx_id=ids["test:tag:3"],
+            add_tags=[f"cap-{index}" for index in range(20)])))
+        overflow = self.result(self.post(self.write, self.call(
+            "tag_transactions", request_id="tag-batch-overflow-01",
+            items=[{"id": ids["test:tag:2"], "add_tags": ["overflow-ok"]},
+                   {"id": ids["test:tag:3"], "add_tags": ["cap-extra"]}])))
+        self.assertFalse(overflow["applied"])
+        self.assertEqual(overflow["written"], 0)
+        self.assertIn("20", overflow["items"][1]["error"])
+        with core.db_connection() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM transaction_tags WHERE tx_id=?",
+                (ids["test:tag:2"],)).fetchone()[0], 1)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM transaction_tags WHERE tx_id=?",
+                (ids["test:tag:3"],)).fetchone()[0], 20)
+
+        # The batch path never touches business columns either.
+        self.assertEqual(self._business_rows(), before_rows)
 
     def result(self, response):
         self.assertEqual(response.status_code, 200, response.text)
