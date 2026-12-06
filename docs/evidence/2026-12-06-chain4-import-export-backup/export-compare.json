@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-06T14:26:07+08:00",
+  "generated_at": "2026-12-06T14:44:44+08:00",
   "note": "The App reference is produced by the real Android BillExport.kt through scripts/app_export_reference. Account and note are empty because the sync protocol never uploads those device-local fields.",
   "mcp_export": {
     "path": "mcp-export.csv",

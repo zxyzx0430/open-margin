@@ -98,7 +98,7 @@ Calendar range totals, category breakdown, seven-day trend, monthly budget, reco
 | Open Margin app (local ledger) | Android phone | Finance API, HTTPS two-way sync |
 | Finance API (SQLite ledger) | Your server | phone, Wallos, MCP |
 | Wallos UI (subscriptions & reports) | Your server | Finance API; you open it in a desktop browser |
-| MCP service (30 tools) | Your server | Finance API; ChatGPT and other clients connect over OAuth 2.1 |
+| MCP service (38 tools) | Your server | Finance API; ChatGPT and other clients connect over OAuth 2.1 |
 
 The phone talks only to the API, the browser only to Wallos, the AI only to MCP. All three share one ledger.
 

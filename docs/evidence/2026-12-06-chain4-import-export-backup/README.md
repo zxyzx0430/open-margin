@@ -1,7 +1,7 @@
 # 链 4 上半 · MCP 导入 / 导出 / 备份 / WebDAV 证据
 
 日期：2026-12-06
-分支：`zxyzx0430/chain4-import-export-backup`（基于 `832bafdd`）
+分支：`zxyzx0430/chain4-import-export-backup`（rebase 到 `910566b6`，含 #71 / #73）
 范围：AC-20261206-8 / 9 / 10 / 11，以及 AC-17 对新工具的自动审计覆盖。
 
 所有数据均为脚本生成的合成账本，写入临时 SQLite；没有接触生产账本、真实账单或真实 WebDAV 服务。
@@ -61,7 +61,7 @@ python -m unittest discover -p 'test_*.py'
 
 `import-execute.json`：
 
-- HTTP 200，`operation_id: imp_037a3a30b68842749a9a69e6ae014cc4`
+- HTTP 200，`operation_id: imp_828c76f6035646b3af157734b7032604`
 - `valid: 3`、`duplicates: 1`、`invalid_rows: 2`
 - 逐行 `(row, status)` 分组与 preview 完全一致
 - 执行前 5 条，执行后 8 条
@@ -104,7 +104,7 @@ cmp: identical
 
 - 归档格式 `open-margin-backend-backup` v1，包含 `transactions.sqlite3`、`oauth.sqlite3`、`manifest.json`
 - 账本摘要：8 条记录，SHA-256 `0abb00c3...`
-- 归档 SHA-256 `dee353697a2f1d0375deb55c42004ca1bd13a373b66f594acb45b0bf5121643a`
+- 归档 SHA-256 `8cdb6e28ef8e59e8ee91cefd9bcbcad3dcec8ee1b523d156ff16b813a415e89c`
 
 `backup-restore.json`：
 
@@ -125,9 +125,9 @@ cmp: identical
 
 `webdav-upload.json`、`webdav-list.json`、`webdav-download.json`：
 
-- 上传：`uploaded: true`，文件名 `open-margin-backup-20261206-062608.zip`，SHA-256 `fe590365...`
+- 上传：`uploaded: true`，文件名 `open-margin-backup-20261206-064445.zip`，SHA-256 `8d893e29...`
 - 列出：`count: 1`，名称、大小、修改时间与上传一致
-- 下载：SHA-256 `fe590365...`，与上传一致；manifest 中的账本摘要仍为 8 条 / `0abb00c3...`
+- 下载：SHA-256 `8d893e29...`，与上传一致；manifest 中的账本摘要仍为 8 条 / `0abb00c3...`
 
 凭据只通过环境变量 `FINANCE_WEBDAV_URL` / `FINANCE_WEBDAV_USERNAME` /
 `FINANCE_WEBDAV_PASSWORD` 注入，不进入工具参数。证据脚本内定义固定 canary
@@ -165,7 +165,7 @@ grep exit=1 (1 = zero matches)
 新增测试：
 
 ```text
-Ran 25 tests in 7.911s
+Ran 25 tests in 9.515s
 OK
 ```
 
@@ -179,7 +179,7 @@ OK
 全量后端测试（rebase 到 `origin/main` 后）：
 
 ```text
-Ran 215 tests in 58.802s
+Ran 219 tests in 65.172s
 OK
 ```
 

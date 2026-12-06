@@ -15,7 +15,7 @@
         "content": [
           {
             "type": "text",
-            "text": "{\n  \"dry_run\": false,\n  \"operation_id\": \"imp_037a3a30b68842749a9a69e6ae014cc4\",\n  \"format\": \"csv\",\n  \"total_rows\": 6,\n  \"valid\": 3,\n  \"duplicates\": 1,\n  \"skipped_deleted\": 0,\n  \"duplicate_total\": 1,\n  \"invalid_rows\": 2,\n  \"rows\": [\n    {\n      \"row\": 2,\n      \"status\": \"valid\",\n      \"event_id\": \"csv:324f2ebeb9988079b648ef3af843d7e1ca8af8a577a4675a366402817862d586\",\n      \"transaction_id\": 6\n    },\n    {\n      \"row\": 3,\n      \"status\": \"duplicate\",\n      \"event_id\": \"csv:87fe4232570c1286c1c3578e9ca6dcd27d48b3f1850d84ecd393b5da52143f3c\",\n      \"reason\": \"already exists\"\n    },\n    {\n      \"row\": 4,\n      \"status\": \"error\",\n      \"reason\": \"amount_cents must be an integer\"\n    },\n    {\n      \"row\": 5,\n      \"status\": \"valid\",\n      \"event_id\": \"csv:76e86ebc8e71f8201e46756ddea4f9fbf26b399ec36d90375c345695a806c505\",\n      \"transaction_id\": 8\n    },\n    {\n      \"row\": 6,\n      \"status\": \"error\",\n      \"reason\": \"source must be one of ALIPAY, BANK_SMS, MANUAL, OTHER, WECHAT\"\n    },\n    {\n      \"row\": 7,\n      \"status\": \"valid\",\n      \"event_id\": \"csv:6f250a21ea2424f7b988fca926ca2adc61099204e342855b1e175a6d5266b1c9\",\n      \"transaction_id\": 9\n    }\n  ]\n}"
+            "text": "{\n  \"dry_run\": false,\n  \"operation_id\": \"imp_828c76f6035646b3af157734b7032604\",\n  \"format\": \"csv\",\n  \"total_rows\": 6,\n  \"valid\": 3,\n  \"duplicates\": 1,\n  \"skipped_deleted\": 0,\n  \"duplicate_total\": 1,\n  \"invalid_rows\": 2,\n  \"rows\": [\n    {\n      \"row\": 2,\n      \"status\": \"valid\",\n      \"event_id\": \"csv:324f2ebeb9988079b648ef3af843d7e1ca8af8a577a4675a366402817862d586\",\n      \"transaction_id\": 6\n    },\n    {\n      \"row\": 3,\n      \"status\": \"duplicate\",\n      \"event_id\": \"csv:87fe4232570c1286c1c3578e9ca6dcd27d48b3f1850d84ecd393b5da52143f3c\",\n      \"reason\": \"already exists\"\n    },\n    {\n      \"row\": 4,\n      \"status\": \"error\",\n      \"reason\": \"amount_cents must be an integer\"\n    },\n    {\n      \"row\": 5,\n      \"status\": \"valid\",\n      \"event_id\": \"csv:76e86ebc8e71f8201e46756ddea4f9fbf26b399ec36d90375c345695a806c505\",\n      \"transaction_id\": 8\n    },\n    {\n      \"row\": 6,\n      \"status\": \"error\",\n      \"reason\": \"source must be one of ALIPAY, BANK_SMS, MANUAL, OTHER, WECHAT\"\n    },\n    {\n      \"row\": 7,\n      \"status\": \"valid\",\n      \"event_id\": \"csv:6f250a21ea2424f7b988fca926ca2adc61099204e342855b1e175a6d5266b1c9\",\n      \"transaction_id\": 9\n    }\n  ]\n}"
           }
         ],
         "isError": false
@@ -25,7 +25,7 @@
   "record_count_before": 5,
   "record_count_after": 8,
   "operation": {
-    "operation_id": "imp_037a3a30b68842749a9a69e6ae014cc4",
+    "operation_id": "imp_828c76f6035646b3af157734b7032604",
     "kind": "transaction_import",
     "source_name": "synthetic-bill.csv",
     "total_rows": 6,

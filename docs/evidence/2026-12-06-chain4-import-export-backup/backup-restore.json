@@ -33,12 +33,12 @@
     "manifest": {
       "format": "open-margin-backend-backup",
       "schema_version": 1,
-      "created_at": "2026-12-06T06:26:07.896848+00:00",
+      "created_at": "2026-12-06T06:44:45.025247+00:00",
       "databases": [
         {
           "name": "transactions",
           "file": "transactions.sqlite3",
-          "sha256": "547f19843e00199c3231d6d20a405c06204d05102e76827eb5bf2822d348a3fd",
+          "sha256": "bc1adbc99095b9d2ff8e58943dc1fccc45dc3140c7caf84913c5ce1f2c4fbb56",
           "size_bytes": 221184,
           "ledger": {
             "transactions": 8,
@@ -48,12 +48,12 @@
         {
           "name": "oauth",
           "file": "oauth.sqlite3",
-          "sha256": "db69afa11ec55b7c95fda9d33c79714d13178fefe5324183da433c7f10a31d2b",
+          "sha256": "0682174653a2ceb6011f929cdc32da1df5bc5422325d25dc15be4f65308f081f",
           "size_bytes": 45056
         }
       ]
     },
-    "archive_sha256": "dee353697a2f1d0375deb55c42004ca1bd13a373b66f594acb45b0bf5121643a"
+    "archive_sha256": "8cdb6e28ef8e59e8ee91cefd9bcbcad3dcec8ee1b523d156ff16b813a415e89c"
   },
   "changed_before_restore": {
     "transactions": 8,
@@ -64,7 +64,7 @@
       "tool": "restore_backup",
       "arguments": {
         "confirm": true,
-        "archive_sha256": "dee353697a2f1d0375deb55c42004ca1bd13a373b66f594acb45b0bf5121643a",
+        "archive_sha256": "8cdb6e28ef8e59e8ee91cefd9bcbcad3dcec8ee1b523d156ff16b813a415e89c",
         "archive_base64": "<base64 of backup.zip>"
       }
     },
@@ -72,8 +72,8 @@
       "status": 200,
       "body": {
         "restored": true,
-        "operation_id": "rst_2dcea2b6e28249f6ab22cdcd5843a3ae",
-        "backup_created_at": "2026-12-06T06:26:07.896848+00:00",
+        "operation_id": "rst_52cab63523c943f7a937d9e925b1fb3f",
+        "backup_created_at": "2026-12-06T06:44:45.025247+00:00",
         "backup_ledger": {
           "transactions": 8,
           "sha256": "0abb00c341a1abe1bb26feb11af8c19e9daf22b0cf65e68d77bd14897440fd0a"
@@ -110,7 +110,7 @@
           "transactions": 8,
           "tx_subscription_links": 0
         },
-        "safety_archive": "E:\\tmp\\openmargin-chain4-0tr8lmvb\\backups\\pre-restore-20261206-142608-safety_3a1a078b68c84690b1044f75bff128c8.zip",
+        "safety_archive": "E:\\tmp\\openmargin-chain4-8kds1dpr\\backups\\pre-restore-20261206-144445-safety_00b2c0cd941948489eaacddfde440691.zip",
         "warning": "Restart the backend to rotate the sync identity; clients must resync after a restore."
       }
     }
