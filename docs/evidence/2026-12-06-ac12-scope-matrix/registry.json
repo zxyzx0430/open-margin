@@ -1,0 +1,161 @@
+{
+  "note": "Registry audit. A write tool registered as finance:read would appear as misregistered here.",
+  "registered_tools": {
+    "list_transactions": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "list_recent_transactions": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "get_bookkeeping_context": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "create_category": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "rename_category": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "delete_category": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "hide_category": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "restore_category": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "spending_summary": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "get_subscription_list": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "get_recurring_expense_candidates": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "add_subscription": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "edit_subscription": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "delete_subscription": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "personal_finance_long_term_trends": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "edit_record": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "add_record": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "create_transactions": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "update_transactions": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "exclude_record": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "delete_record": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "list_merchant_rules": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "update_merchant_rule": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "delete_merchant_rule": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "register_merchant_rule": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "link_refund": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "finance_reconciliation_queue": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "finance_duplicate_review": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "get_monthly_budget": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "set_monthly_budget": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "preview_import": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "execute_import": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "export_transactions_csv": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "export_backup": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "restore_backup": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "webdav_list_backups": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    },
+    "webdav_upload_backup": {
+      "read_only_hint": false,
+      "scope": "finance:write"
+    },
+    "webdav_download_backup": {
+      "read_only_hint": true,
+      "scope": "finance:read"
+    }
+  },
+  "read_count": 16,
+  "write_count": 22,
+  "misregistered": [],
+  "fixes_applied": []
+}

@@ -1,0 +1,89 @@
+{
+  "note": "Performed with a finance:write token to prove the tools and payloads are valid before the read-only matrix runs.",
+  "calls": [
+    {
+      "tool": "create_category",
+      "arguments": {
+        "name": "矩阵分类"
+      },
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"created\": true,\n  \"category\": {\n    \"id\": \"矩阵分类\",\n    \"name\": \"矩阵分类\",\n    \"parent_id\": null,\n    \"builtin\": false,\n    \"hidden\": false\n  }\n}"
+            }
+          ],
+          "isError": false
+        }
+      }
+    },
+    {
+      "tool": "create_category",
+      "arguments": {
+        "name": "矩阵删除"
+      },
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"created\": true,\n  \"category\": {\n    \"id\": \"矩阵删除\",\n    \"name\": \"矩阵删除\",\n    \"parent_id\": null,\n    \"builtin\": false,\n    \"hidden\": false\n  }\n}"
+            }
+          ],
+          "isError": false
+        }
+      }
+    },
+    {
+      "tool": "create_category",
+      "arguments": {
+        "name": "矩阵隐藏"
+      },
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"created\": true,\n  \"category\": {\n    \"id\": \"矩阵隐藏\",\n    \"name\": \"矩阵隐藏\",\n    \"parent_id\": null,\n    \"builtin\": false,\n    \"hidden\": false\n  }\n}"
+            }
+          ],
+          "isError": false
+        }
+      }
+    },
+    {
+      "tool": "register_merchant_rule",
+      "arguments": {
+        "needle": "matrix merchant",
+        "category": "FOOD"
+      },
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"ok\": true\n}"
+            }
+          ],
+          "isError": false
+        }
+      }
+    }
+  ],
+  "checks": {
+    "all_control_writes_ok": true
+  }
+}

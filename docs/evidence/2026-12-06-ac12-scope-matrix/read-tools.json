@@ -1,0 +1,70 @@
+{
+  "token_scope": "finance:read",
+  "calls": [
+    {
+      "tool": "get_bookkeeping_context",
+      "arguments": {},
+      "response": {
+        "status": 200,
+        "categories": 19,
+        "currencies": [
+          "CNY"
+        ]
+      }
+    },
+    {
+      "tool": "list_transactions",
+      "arguments": {
+        "limit": 1
+      },
+      "response": {
+        "status": 200,
+        "items": 1
+      }
+    },
+    {
+      "tool": "list_merchant_rules",
+      "arguments": {},
+      "response": {
+        "status": 200,
+        "items": 1
+      }
+    },
+    {
+      "tool": "preview_import",
+      "arguments": {
+        "content_base64": "<base64 payload>",
+        "filename": "scope.csv"
+      },
+      "response": {
+        "status": 200,
+        "dry_run": true,
+        "valid": 1,
+        "duplicates": 0,
+        "invalid_rows": 0
+      }
+    },
+    {
+      "tool": "export_transactions_csv",
+      "arguments": {},
+      "response": {
+        "status": 200,
+        "row_count": 2,
+        "sha256": "de10e87b1efcfed389f8ecc440169a09950fee9d2b4d4a273121b0b752f66c69"
+      }
+    },
+    {
+      "tool": "export_backup",
+      "arguments": {},
+      "response": {
+        "status": 200,
+        "size_bytes": 10453,
+        "sha256": "799b04c50a9b2a6fb35dfc9d86f27d99a104425332f87289c72e56125e300a21"
+      }
+    }
+  ],
+  "checks": {
+    "all_read_tools_http_200": true,
+    "at_least_three_read_tools": true
+  }
+}

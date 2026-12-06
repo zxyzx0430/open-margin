@@ -585,6 +585,136 @@ class MCPProtocolTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM merchant_rules").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT count(*) FROM refund_links").fetchone()[0], 1)
 
+    def test_read_only_scope_is_denied_for_every_write_tool_with_zero_side_effects(self):
+        """AC-20261206-12: finance:read cannot reach any write tool."""
+        ts = 1791756000000
+        # Prepare real targets with the write token first: this proves the same
+        # endpoint accepts these operations when finance:write is present, so a
+        # 403 below is the scope gate and not an invalid payload.
+        self.result(self.post(self.write, self.call("create_category", name="矩阵分类")))
+        self.result(self.post(self.write, self.call("create_category", name="矩阵删除")))
+        self.result(self.post(self.write, self.call("create_category", name="矩阵隐藏")))
+        self.result(self.post(self.write, self.call(
+            "register_merchant_rule", needle="matrix merchant", category="FOOD")))
+        rule_id = self.result(self.post(
+            self.read, self.call("list_merchant_rules")))["items"][0]["id"]
+        with core.db_connection() as db:
+            expense = db.execute("""INSERT INTO transactions
+                (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                 category,merchant,review_status)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("test:scope:expense", ts, 1000, "CNY", "EXPENSE", "MANUAL",
+                 "OTHER", "scope expense", "confirmed")).lastrowid
+            refund = db.execute("""INSERT INTO transactions
+                (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                 category,merchant,review_status)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("test:scope:refund", ts + 1000, 500, "CNY", "INCOME", "MANUAL",
+                 "OTHER", "scope refund", "unverified")).lastrowid
+
+        bill = (b"timestamp_ms,amount_cents,currency,direction,merchant,source\n"
+                + f"{ts + 2000},700,CNY,EXPENSE,Scope Shop,WECHAT\n".encode())
+        # A valid archive makes restore_backup a real restore attempt, not a
+        # malformed payload that would be rejected later anyway.
+        exported = self.result(self.post(self.read, self.call("export_backup")))
+
+        calls = {
+            "create_transactions": {"request_id": str(uuid.uuid4()), "items": [{
+                "timestamp_ms": ts + 3000, "amount_cents": 700, "direction": "EXPENSE",
+                "currency": "CNY", "category": "OTHER", "merchant": "scope batch"}]},
+            "update_transactions": {"request_id": str(uuid.uuid4()), "items": [
+                {"id": expense, "amount_cents": 1200}]},
+            "add_record": {"request_id": str(uuid.uuid4()), "timestamp_ms": ts + 4000,
+                           "amount_cents": 800, "direction": "EXPENSE",
+                           "currency": "CNY", "category": "OTHER",
+                           "merchant": "scope add"},
+            "edit_record": {"tx_id": expense, "amount_cents": 1300},
+            "exclude_record": {"tx_id": expense},
+            "delete_record": {"tx_id": expense, "confirm": True},
+            "link_refund": {"original_tx_id": expense, "refund_tx_id": refund,
+                            "amount_cents": 500},
+            "register_merchant_rule": {"needle": "scope rule", "category": "FOOD"},
+            "update_merchant_rule": {"rule_id": rule_id, "category": "SHOPPING"},
+            "delete_merchant_rule": {"rule_id": rule_id},
+            "add_subscription": {"name": "scope sub", "amount_cents": 300,
+                                 "currency": "CNY", "cadence": "monthly",
+                                 "next_due_ms": ts + 86400000},
+            "edit_subscription": {"subscription_id": 1, "amount_cents": 400},
+            "delete_subscription": {"subscription_id": 1, "confirm": True},
+            "set_monthly_budget": {"month": "2026-12", "amount_cents": 50000},
+            "create_category": {"name": "矩阵越权"},
+            "rename_category": {"category": "矩阵分类", "new_name": "矩阵改名"},
+            "delete_category": {"category": "矩阵删除", "reassign_to": "OTHER",
+                                "confirm": True},
+            "hide_category": {"category": "矩阵隐藏"},
+            "restore_category": {"category": "矩阵隐藏"},
+            "execute_import": {"content_base64": __import__("base64").b64encode(bill).decode(),
+                               "filename": "scope.csv"},
+            "restore_backup": {"archive_base64": exported["archive_base64"],
+                               "confirm": True, "archive_sha256": exported["sha256"]},
+            "webdav_upload_backup": {},
+        }
+        self.assertEqual(set(calls), set(mcp_access.WRITE_TOOLS))
+
+        tables = ("transactions", "categories", "merchant_rules", "refund_links",
+                  "expense_budgets", "import_operations", "import_operation_records",
+                  "transaction_splits", "sync_journal", "mcp_audit")
+
+        def table_counts():
+            with core.db_connection() as db:
+                return {name: db.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
+                        for name in tables}
+
+        before = table_counts()
+        with core.db_connection() as db:
+            audit_baseline = db.execute(
+                "SELECT COALESCE(MAX(rowid), 0) FROM mcp_audit").fetchone()[0]
+        for name, arguments in calls.items():
+            with self.subTest(tool=name):
+                response = self.post(self.read, self.call(name, **arguments))
+                self.assertEqual(response.status_code, 403, name)
+                self.assertEqual(response.json(),
+                                 {"detail": "finance:write scope required"})
+        self.assertEqual(table_counts(), before)
+
+        with core.db_connection() as db:
+            placeholders = ",".join("?" * len(calls))
+            audited = db.execute(
+                f"SELECT COUNT(*) FROM mcp_audit WHERE rowid > ? AND tool IN ({placeholders})",
+                (audit_baseline, *calls)).fetchone()[0]
+        self.assertEqual(audited, 0, "denied calls must not write audit rows")
+
+        # The same read token still reaches read tools, including the dry-run
+        # import that must stay available to finance:read.
+        allowed = [
+            self.call("get_bookkeeping_context"),
+            self.call("list_transactions", limit=1),
+            self.call("list_merchant_rules"),
+            self.call("preview_import",
+                      content_base64=__import__("base64").b64encode(bill).decode(),
+                      filename="scope.csv"),
+            self.call("export_transactions_csv"),
+        ]
+        for call in allowed:
+            with self.subTest(allowed=call["params"]["name"]):
+                response = self.post(self.read, call)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertFalse(response.json()["result"].get("isError"), response.text)
+        preview = self.result(self.post(self.read, allowed[-2]))
+        self.assertTrue(preview["dry_run"])
+        self.assertEqual(preview["valid"], 1)
+
+        listed = self.post(self.read, {
+            "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        tools = {tool["name"]: tool for tool in listed.json()["result"]["tools"]}
+        self.assertEqual(set(tools), set(mcp_access.TOOL_SCOPES))
+        for name in mcp_access.WRITE_TOOLS:
+            self.assertNotIn(name, mcp_access.READ_TOOLS)
+            self.assertIs(tools[name]["annotations"]["readOnlyHint"], False)
+            self.assertIn(name, calls)
+        for name in mcp_access.READ_TOOLS:
+            self.assertIs(tools[name]["annotations"]["readOnlyHint"], True)
+
     def result(self, response):
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()["result"]

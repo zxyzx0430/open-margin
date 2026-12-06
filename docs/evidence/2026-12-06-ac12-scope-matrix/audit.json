@@ -1,0 +1,7 @@
+{
+  "baseline_max_rowid": 11,
+  "rows_after_matrix": [],
+  "rows_after_matrix_count": 0,
+  "denied_tool_rows": [],
+  "note": "Only dispatched calls are audited. The 403 requests are rejected before tool dispatch, so they add no row."
+}
