@@ -1,6 +1,6 @@
 # 清衡 v1.2.0 · MCP 兼容性和权限验收
 
-适用范围：已有 MCP 连接、46 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
+适用范围：已有 MCP 连接、47 个已注册工具、OAuth 授权、FastAPI/Wallos 交易与订阅功能。此工作**不增加 v1.3.0 的对账、待处理中心、诊断或分类学习工具**。
 
 ## 当前 MCP 接口
 
@@ -11,7 +11,7 @@
 - 旧的、已经签发的令牌不因本次变更被自动提权、降权或重新签发。令牌到期后的权限随原授权范围续期。
 - 管理员令牌的原有授权方式保持兼容（仅用于可信后端客户端）。
 
-### 46 个工具（18 只读 / 28 写入；原有 18 个名称和参数不变，新增查询、上下文、批量写入、分类、标签与商户规则、导入导出、备份恢复、WebDAV 与撤销工具）
+### 47 个工具（18 只读 / 29 写入；原有 18 个名称和参数不变，新增查询、上下文、批量写入、分类、标签与商户规则、导入导出、备份恢复、WebDAV 与撤销工具）
 
 | finance:read | finance:write |
 | --- | --- |
@@ -34,6 +34,7 @@
 | webdav_list_backups | delete_category |
 | webdav_download_backup | hide_category |
 | | restore_category |
+| | set_category_parent |
 | | create_tag |
 | | rename_tag |
 | | delete_tag |
@@ -57,7 +58,7 @@
 | 参数 | 语义 |
 | --- | --- |
 | `date_from` / `date_to` | 闭区间日历日期 `YYYY-MM-DD`，按账本时区（`FINANCE_TIMEZONE`，默认 Asia/Shanghai）；`date_to` 含当天 23:59:59.999 |
-| `category` | 分类名精确匹配，ASCII 大小写不敏感 |
+| `category` | 分类键或显示名，ASCII 大小写不敏感。与 App `CategoryHierarchy.filterKeysFor` 对齐：选一级分类时命中「该分类 + 全部未删除子分类」，选子分类时只命中该子分类。分类目录不认识的 key（旧数据里的字符串或已删除分类）不展开，只按原字符串精确匹配，通常返回空 |
 | `merchant` | 商户名子串匹配，大小写不敏感；`%` / `_` 按字面量处理，不是通配符 |
 | `direction` | `EXPENSE` 或 `INCOME`，大小写不敏感 |
 | `amount_min` / `amount_max` | 闭区间，整数分 |
@@ -102,15 +103,16 @@
 - **幂等重放优先**：同一 `request_id` 的重放先返回已存记录，即使分类之后被改名或删除；响应中的 `category` 是当前存储值。批量写入的重放同样优先返回首次存储的响应。
 - 该语义同时适用于 HTTP `POST /api/v1/wallos-ledger/manual` 与 `PATCH /api/v1/wallos-ledger/integration/transaction/{id}`，因为 MCP 与 HTTP 共用同一校验函数。
 
-### 分类工具 `create_category` / `rename_category` / `delete_category` / `hide_category` / `restore_category`（2026-12）
+### 分类工具 `create_category` / `rename_category` / `delete_category` / `hide_category` / `restore_category` / `set_category_parent`（2026-12）
 
-五个工具都需要 `finance:write`，直接复用 `backend/ledger_catalog.py` 的两级分类校验与 `categories` 表，不另建存储：
+六个工具都需要 `finance:write`，直接复用 `backend/ledger_catalog.py` 的两级分类校验与 `categories` 表，不另建存储：
 
 - `create_category(name, parent_id=None)`：创建自定义分类；`parent_id` 指向现有的、未隐藏的一级分类，否则按两级约束拒绝。分类名同时是稳定键，不能与现有分类的键或名称重复，也不能占用内置键。
 - `rename_category(category, new_name)`：只改自定义分类的显示名，**稳定键不变**（历史交易的 `transactions.category`、商户规则和同步日志都存键）；内置分类不能改名。
 - `delete_category(category, reassign_to="OTHER", confirm=false)`：仅自定义分类；必须显式传 `confirm=true`。有子分类时拒绝，需先移动或删除子分类。该分类引用的交易、拆分明细和商户规则先迁移到 `reassign_to`（默认「其他」），再把分类行写 `deleted_at_ms` 墓碑，与 App 删除分类时的「转移并删除」一致；内置分类不能删除，改用隐藏。若受影响交易存在退款关联，则拒绝迁移到 `TRANSFER`，与编辑/同步路径「先解绑退款再改为转账」的既有约束一致；迁移到普通分类不受影响。
 - `hide_category(category)`：写 `is_hidden=1`，从可用清单移除但保留全部历史；内置分类不能删除，隐藏是它们的主要移除路径，自定义分类也可临时隐藏。有子分类时要求先移动或删除子分类。`OTHER` / `TRANSFER` 是保底分类，不能隐藏。隐藏后不出现在 `get_bookkeeping_context` 的默认可用清单里，历史交易仍保留分类键并按名称显示。
 - `restore_category(category)`：清除 `is_hidden`，把隐藏分类恢复到可用清单；重复调用返回 `already_available=true`。
+- `set_category_parent(category, parent_id=None)`：把分类移到一级父分类下，`parent_id=None` 提升为一级。`category` / `parent_id` 均接受稳定键或显示名；父分类必须存在、未隐藏且本身是一级分类。校验复用 `ensure_category`：不能自指、不能形成三级（父不能是子分类）、有未删除子分类的分类不能变子、内置分类不能有父。无变化（已经是该父分类、或一级分类再提升为一级）返回 `{"category": <稳定键>, "parent_id": <父键或 null>, "updated": false}`，不报错；真实变更返回 `updated=true`，并按既有机制递增受影响交易行的 `tag_revision`，让已同步设备拉到新的层级。
 
 ### 标签工具 `list_tags` / `create_tag` / `rename_tag` / `delete_tag` / `tag_record` / `tag_transactions` / `tag_summary`（2026-12）
 
@@ -132,6 +134,21 @@
 - 币种永不合并、不做汇率换算；每个币种单独成组。
 - 一笔账目带 N 个标签会出现在 N 个标签组里，因此**不能跨标签相加**；要得到总额必须先选定一个标签。`untagged` 与标签组不重叠。
 - 时间范围与 `spending_summary` 相同：`end_ms > start_ms` 且不超过 366 天。
+
+### 分类汇总的 `parent_id`（2026-12）
+
+四个按分类分组的汇总响应保持**原有分组与数值完全不变**，只在每行追加 `parent_id`：
+
+- MCP `spending_summary.groups`；
+- HTTP `GET /api/v1/summary.groups`；
+- HTTP `GET /api/v1/wallos-ledger/month.totals`；
+- 已停用路由背后的 `integration.snapshot().category_totals`（仍供内部调用）。
+
+`parent_id` 是该行 `category` 在分类表中的父分类键；一级分类和分类表不认识的旧字符串为 `null`。服务端**不折叠**子分类：父分类行只包含直接记在父键上的账目，父分类合计 = 父行 + 各子行，由调用方按需相加。这样现有调用方和 App 的对账口径不变，新增字段对旧客户端向后兼容；`list_transactions` / `GET /api/v1/transactions` 的 `category` 筛选则按上一节展开父分类。
+
+### Wallos 月视图的分类筛选（2026-12）
+
+`GET /api/v1/wallos-ledger/month` 的 `category` 与账本写入走同一条解析（`writable_category_key`）：内置键/中文标签、自定义分类（含子分类）的稳定键或显示名都接受；未知、已删除或格式非法的分类仍返回 422 `Invalid category`。一级分类筛选展开为该分类加全部未删除子分类，子分类只匹配自身；`totals` 仍是整月汇总，不受 `category` / `day` / `q` 筛选影响。
 
 **分类总额不变的反证**：`backend/test_mcp_protocol.py::test_tag_crud_tagging_filtering_and_category_totals` 在全部标签写操作前后对比每一条账目的业务列（金额、币种、方向、分类、商户、时间、审核状态）以及 `GROUP BY currency,direction,category` 的 `COUNT`/`SUM`，两者逐字节相等；`backend/test_ledger_catalog.py::test_tag_lifecycle_never_changes_business_columns` 在数据层做同样对比；`test_tags_do_not_change_category_totals` 覆盖同步写入路径。
 
@@ -218,9 +235,9 @@ python -m unittest test_mcp_protocol test_oauth -v
 python -m unittest discover -p 'test_*.py' -v
 ```
 
-`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 46 个工具，包括二十八个写工具。它验证：
+`test_mcp_protocol` 使用独立临时 OAuth/交易 SQLite，只以合成交易与模拟 Wallos API 验证所有 47 个工具，包括二十九个写工具。它验证：
 
-1. 46 个工具全部在权限表中。
+1. 47 个工具全部在权限表中。
 2. 匿名请求及错误令牌返回 401，读令牌调用写工具和写令牌调用读工具返回 403。
 3. 未知工具、异常参数、无效 JSON 与批量请求 fail-closed。
 4. 读写工具可按现有 JSON-RPC 接口执行，返回值可用，模拟账本状态正确。

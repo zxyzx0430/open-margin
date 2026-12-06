@@ -8,7 +8,12 @@ Contract:
 - ``date_from`` / ``date_to``: inclusive calendar dates, ``YYYY-MM-DD`` in the
   ledger timezone (``FINANCE_TIMEZONE``, Asia/Shanghai by default). The query
   covers from 00:00 of ``date_from`` through 23:59:59.999 of ``date_to``.
-- ``category``: exact category name, ASCII case-insensitive.
+- ``category``: category key or display name, ASCII case-insensitive.
+  Selecting a top-level category covers the parent and all of its active
+  children (the App's ``filterKeysFor`` rule); selecting a child covers only
+  that child. A key the catalog does not know — a legacy category string or a
+  tombstoned key — is not expanded and matches only rows literally stored
+  under that string, which usually returns nothing.
 - ``merchant``: literal case-insensitive substring (``%`` and ``_`` are not
   wildcards).
 - ``direction``: ``EXPENSE`` or ``INCOME``, case-insensitive.
@@ -236,8 +241,13 @@ def parse_transaction_query(*, date_from=None, date_to=None, category=None,
     )
 
 
-def build_transaction_sql(query: TransactionQuery) -> tuple[str, list]:
-    """Return the SELECT and parameters for one parsed query."""
+def build_transaction_sql(query: TransactionQuery,
+                          category_keys: tuple[str, ...] | None = None) -> tuple[str, list]:
+    """Return the SELECT and parameters for one parsed query.
+
+    ``category_keys`` is the already-expanded set of stored keys for the
+    ``category`` filter; omitted, the filter matches only the literal value.
+    """
     clauses: list[str] = []
     params: list = []
     if query.date_from_ms is not None:
@@ -251,8 +261,14 @@ def build_transaction_sql(query: TransactionQuery) -> tuple[str, list]:
         clauses.append("timestamp_ms < ?")
         params.append(query.before_ms)
     if query.category is not None:
-        clauses.append("category = ? COLLATE NOCASE")
-        params.append(query.category)
+        keys = (query.category,) if category_keys is None else tuple(category_keys)
+        if keys:
+            placeholders = ",".join("?" for _ in keys)
+            clauses.append(f"category COLLATE NOCASE IN ({placeholders})")
+            params.extend(keys)
+        else:
+            # An empty selection can never match a row.
+            clauses.append("0")
     if query.merchant is not None:
         clauses.append("merchant LIKE ? ESCAPE '\\'")
         params.append(f"%{_escape_like(query.merchant)}%")
@@ -307,7 +323,11 @@ def _tags_by_transaction(db: sqlite3.Connection, ids: list[int]) -> dict[int, li
 
 def execute_transaction_query(db: sqlite3.Connection, query: TransactionQuery) -> dict:
     """Run one parsed query and return items plus keyset paging metadata."""
-    sql, params = build_transaction_sql(query)
+    category_keys = None
+    if query.category is not None:
+        from ledger_catalog import category_filter_keys
+        category_keys = category_filter_keys(db, query.category)
+    sql, params = build_transaction_sql(query, category_keys=category_keys)
     rows = db.execute(sql, params).fetchall()
     has_more = len(rows) > query.limit
     page = rows[:query.limit]

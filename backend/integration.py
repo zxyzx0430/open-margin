@@ -171,6 +171,8 @@ def snapshot(month:str):
         schedule=forecast(db,month,subs)
         rows=db.execute(f"""SELECT currency,direction,category,amount_cents FROM transactions
             WHERE timestamp_ms>=? AND timestamp_ms<? AND {VALID}""",(a,b)).fetchall()
+        parents={row["id"]:row["parent_id"] for row in db.execute(
+            "SELECT id,parent_id FROM categories")}
         totals=defaultdict(int); categories=defaultdict(int)
         for row in rows:
             totals[(row["currency"],row["direction"])]+=row["amount_cents"]
@@ -234,7 +236,8 @@ def snapshot(month:str):
         return {"month":month,"subscriptions":schedule,"suggestions":matches,
          "alerts":alerts,"total_subscriptions":len(subs),"active_subscriptions":sum(s["active"] for s in subs),
          "actual_totals":[{"currency":c,"direction":d,"amount_cents":v} for (c,d),v in totals.items()],
-         "category_totals":[{"currency":c,"category":cat,"amount_cents":v} for (c,cat),v in categories.items()],
+         "category_totals":[{"currency":c,"category":cat,"amount_cents":v,
+                             "parent_id":parents.get(cat)} for (c,cat),v in categories.items()],
          "linked_count":len(paid),"pending_count":len(pending),"refunds_cents_by_currency":refund_map,
          "refund_links":refund_records,
          "budget_cny_cents":budget,"net_actual_spend_cny_cents":net_cny,

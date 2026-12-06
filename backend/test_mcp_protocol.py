@@ -69,9 +69,9 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         tool_names = {tool["name"] for tool in r.json()["result"]["tools"]}
         self.assertEqual(tool_names, set(mcp_access.TOOL_SCOPES))
-        self.assertEqual(len(tool_names), 46)
+        self.assertEqual(len(tool_names), 47)
         self.assertEqual(len(mcp_access.READ_TOOLS), 18)
-        self.assertEqual(len(mcp_access.WRITE_TOOLS), 28)
+        self.assertEqual(len(mcp_access.WRITE_TOOLS), 29)
 
     def test_tool_annotations_match_read_write_scopes(self):
         """ChatGPT must not classify pure queries as write actions."""
@@ -102,7 +102,7 @@ class MCPProtocolTest(unittest.TestCase):
                               name in {"add_record", "exclude_record", "set_monthly_budget",
                                        "create_transactions", "update_transactions",
                                        "tag_record", "tag_transactions",
-                                       "undo_operation"})
+                                       "set_category_parent", "undo_operation"})
                 self.assertIs(annotations["openWorldHint"], False)
 
     def test_edit_subscription_is_write_scoped(self):
@@ -400,6 +400,79 @@ class MCPProtocolTest(unittest.TestCase):
             "delete_category", category="FOOD", confirm=True)))
         self.assertIn("built-in", builtin_delete["error"])
 
+    def test_set_category_parent_moves_promotes_and_rejects_invalid_hierarchy(self):
+        """AC-20261206-C4-04: re-parent/promote under the two-level rules."""
+        denied = self.post(self.read, self.call(
+            "set_category_parent", category="饮品", parent_id="FOOD"))
+        self.assertEqual(denied.status_code, 403)
+        self.result(self.post(self.write, self.call("create_category", name="饮品")))
+        self.result(self.post(self.write, self.call("create_category", name="咖啡")))
+        self.result(self.post(self.write, self.call("create_category", name="奶茶")))
+
+        moved = self.result(self.post(self.write, self.call(
+            "set_category_parent", category="咖啡", parent_id="饮品")))
+        self.assertEqual(moved, {"category": "咖啡", "parent_id": "饮品",
+                                 "updated": True})
+        with core.db_connection() as db:
+            self.assertEqual(db.execute(
+                "SELECT parent_id FROM categories WHERE id='咖啡'").fetchone()[0],
+                "饮品")
+        # Repeating the same parent is a no-op, not an error.
+        same = self.result(self.post(self.write, self.call(
+            "set_category_parent", category="咖啡", parent_id="饮品")))
+        self.assertEqual(same, {"category": "咖啡", "parent_id": "饮品",
+                                "updated": False})
+        # None promotes a child back to level one; repeating that is also a no-op.
+        promoted = self.result(self.post(self.write, self.call(
+            "set_category_parent", category="咖啡", parent_id=None)))
+        self.assertEqual(promoted, {"category": "咖啡", "parent_id": None,
+                                    "updated": True})
+        self.assertEqual(self.result(self.post(self.write, self.call(
+            "set_category_parent", category="咖啡", parent_id=None))),
+            {"category": "咖啡", "parent_id": None, "updated": False})
+        self.result(self.post(self.write, self.call(
+            "set_category_parent", category="咖啡", parent_id="饮品")))
+
+        # Three levels: the parent itself must be top-level.
+        third = self.result(self.post(self.write, self.call(
+            "set_category_parent", category="饮品", parent_id="咖啡")))
+        self.assertIn("two levels", third["error"])
+        # A parent with active children cannot become a child.
+        has_children = self.result(self.post(self.write, self.call(
+            "set_category_parent", category="饮品", parent_id="FOOD")))
+        self.assertIn("children", has_children["error"])
+        # No self-parenting through either a key or a display name.
+        self.assertIn("own parent", self.result(self.post(self.write, self.call(
+            "set_category_parent", category="饮品", parent_id="饮品")))["error"])
+        # Built-ins must stay top-level.
+        builtin = self.result(self.post(self.write, self.call(
+            "set_category_parent", category="FOOD", parent_id="饮品")))
+        self.assertIn("built-in", builtin["error"])
+        # Unknown targets are rejected instead of being auto-created.
+        unknown_parent = self.result(self.post(self.write, self.call(
+            "set_category_parent", category="奶茶", parent_id="不存在")))
+        self.assertIn("parent category not found", unknown_parent["error"])
+        unknown_category = self.result(self.post(self.write, self.call(
+            "set_category_parent", category="不存在", parent_id="饮品")))
+        self.assertIn("category not found", unknown_category["error"])
+        # Hidden categories cannot act as parents.
+        self.result(self.post(self.write, self.call(
+            "create_category", name="临时父")))
+        self.result(self.post(self.write, self.call(
+            "hide_category", category="临时父")))
+        hidden = self.result(self.post(self.write, self.call(
+            "set_category_parent", category="奶茶", parent_id="临时父")))
+        self.assertIn("hidden", hidden["error"])
+        self.result(self.post(self.write, self.call(
+            "restore_category", category="临时父")))
+        # Display names resolve to stable keys on both sides.
+        self.result(self.post(self.write, self.call(
+            "rename_category", category="饮品", new_name="饮品酒水")))
+        by_name = self.result(self.post(self.write, self.call(
+            "set_category_parent", category="奶茶", parent_id="饮品酒水")))
+        self.assertEqual(by_name, {"category": "奶茶", "parent_id": "饮品",
+                                   "updated": True})
+
     def test_merchant_rules_list_update_delete(self):
         """AC-20261206-7: add -> list -> update -> delete -> list."""
         self.assertEqual(self.post(self.read, self.call(
@@ -653,6 +726,7 @@ class MCPProtocolTest(unittest.TestCase):
                                 "confirm": True},
             "hide_category": {"category": "矩阵隐藏"},
             "restore_category": {"category": "矩阵隐藏"},
+            "set_category_parent": {"category": "矩阵分类", "parent_id": None},
             "create_tag": {"name": "矩阵标签"},
             "rename_tag": {"tag": "矩阵标签", "new_name": "矩阵标签改"},
             "delete_tag": {"tag": "矩阵标签", "confirm": True},

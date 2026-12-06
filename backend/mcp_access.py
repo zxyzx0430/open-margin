@@ -53,6 +53,7 @@ WRITE_TOOLS = frozenset({
     "delete_category",
     "hide_category",
     "restore_category",
+    "set_category_parent",
     "create_tag",
     "rename_tag",
     "delete_tag",

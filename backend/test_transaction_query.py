@@ -256,6 +256,108 @@ class TransactionQueryTest(unittest.TestCase):
         self.assertIn("error", body)
         self.assertIn("cursor", body["error"])
 
+    def test_category_filter_expands_a_parent_branch(self):
+        """AC-20261206-C4-03: a parent selection covers its whole branch."""
+        import ledger_catalog
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.create_category(db, "饮品")
+            ledger_catalog.create_category(db, "咖啡", parent_id="饮品")
+            ledger_catalog.create_category(db, "奶茶", parent_id="饮品")
+            ledger_catalog.create_category(db, "拿铁")
+            ledger_catalog.create_category(db, "Drinks")
+            ledger_catalog.create_category(db, "Latte", parent_id="Drinks")
+        rows = [
+            ("test:q:branch-parent", "饮品", 500),
+            ("test:q:branch-child", "咖啡", 300),
+            ("test:q:branch-child2", "奶茶", 200),
+            ("test:q:branch-other", "拿铁", 100),
+            ("test:q:branch-ascii-parent", "Drinks", 700),
+            ("test:q:branch-ascii-child", "Latte", 600),
+        ]
+        ids = {}
+        with core.db_connection() as db:
+            for index, (event_id, category, amount) in enumerate(rows):
+                ids[event_id] = db.execute("""INSERT INTO transactions
+                    (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                     category,merchant,review_status)
+                    VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (event_id, ms("2026-12-04 10:00") + index, amount, "CNY",
+                     "EXPENSE", "MANUAL", category, "branch", "confirmed")).lastrowid
+
+        def selected(body):
+            return [item["id"] for item in body["items"]]
+
+        expected_branch = [ids["test:q:branch-child2"], ids["test:q:branch-child"],
+                           ids["test:q:branch-parent"]]
+        body = self.http(category="饮品")
+        self.assertEqual(selected(body), expected_branch)
+        self.assertEqual(body, self.mcp(category="饮品"))
+        # A child selection is only that child.
+        child = self.http(category="咖啡")
+        self.assertEqual(selected(child), [ids["test:q:branch-child"]])
+        self.assertEqual(child, self.mcp(category="咖啡"))
+        # The display name resolves to the same branch as the stable key.
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.rename_category(db, "饮品", "饮品酒水")
+        renamed = self.http(category="饮品酒水")
+        self.assertEqual(selected(renamed), expected_branch)
+        self.assertEqual(renamed, self.mcp(category="饮品酒水"))
+        # Custom keys stay ASCII case-insensitive after the lookup.
+        ascii_branch = self.http(category="drinks")
+        self.assertEqual(set(selected(ascii_branch)),
+                         {ids["test:q:branch-ascii-parent"],
+                          ids["test:q:branch-ascii-child"]})
+        # A key the catalog does not know is not expanded and matches nothing.
+        self.assertEqual(self.http(category="NO_SUCH_CATEGORY")["items"], [])
+        self.assertEqual(self.mcp(category="NO_SUCH_CATEGORY")["items"], [])
+
+    def test_summaries_append_parent_id_without_folding_totals(self):
+        """AC-20261206-C4-02: category groups keep their numbers, gain parent_id."""
+        import ledger_catalog
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.create_category(db, "饮品")
+            ledger_catalog.create_category(db, "咖啡", parent_id="饮品")
+            for event_id, category, amount in (
+                ("test:q:sum-parent", "饮品", 500),
+                ("test:q:sum-child", "咖啡", 300),
+                ("test:q:sum-top", "拿铁", 100),
+            ):
+                db.execute("""INSERT INTO transactions
+                    (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                     category,merchant,review_status)
+                    VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (event_id, ms("2026-12-05 12:00"), amount, "CNY", "EXPENSE",
+                     "MANUAL", category, "summary", "confirmed"))
+        interval = {"start_ms": ms("2026-12-04 00:00"),
+                    "end_ms": ms("2026-12-06 00:00")}
+        response = self.client.get("/api/v1/summary", params=interval,
+                                   headers=self.admin)
+        self.assertEqual(response.status_code, 200, response.text)
+        groups = {group["category"]: group for group in response.json()["groups"]}
+        self.assertEqual(groups["饮品"]["total_cents"], 500)
+        self.assertEqual(groups["咖啡"]["total_cents"], 300)
+        self.assertEqual(groups["拿铁"]["total_cents"], 100)
+        self.assertIsNone(groups["饮品"]["parent_id"])
+        self.assertEqual(groups["咖啡"]["parent_id"], "饮品")
+        self.assertIsNone(groups["拿铁"]["parent_id"])
+        mcp_summary = mcp_service.spending_summary(**interval)
+        self.assertNotIn("error", mcp_summary)
+        mcp_groups = {group["category"]: group for group in mcp_summary["groups"]}
+        for category in ("饮品", "咖啡", "拿铁"):
+            self.assertEqual(mcp_groups[category]["amount_cents"],
+                             groups[category]["total_cents"])
+            self.assertEqual(mcp_groups[category]["parent_id"],
+                             groups[category]["parent_id"])
+        # No folding: parent and child stay separate rows (500 + 300, never 800 in one).
+        self.assertEqual(sum(group["total_cents"]
+                             for group in response.json()["groups"]
+                             if group["category"] in {"饮品", "咖啡"}), 800)
+        self.assertNotIn(800, [group["total_cents"] for group in
+                               response.json()["groups"]])
+
     def test_cursor_paging_covers_every_row_once(self):
         complete = self.http(limit="500")
         expected = [item["id"] for item in complete["items"]]
