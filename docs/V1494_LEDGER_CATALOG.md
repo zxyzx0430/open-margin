@@ -60,7 +60,7 @@
 ```
 cd backend
 python -m unittest discover -p 'test_*.py'
-Ran 154 tests in 71.922s
+Ran 188 tests in 78.301s
 OK
 ```
 
