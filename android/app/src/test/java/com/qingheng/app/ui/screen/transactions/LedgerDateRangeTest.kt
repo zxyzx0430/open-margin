@@ -33,7 +33,7 @@ class LedgerDateRangeTest {
         assertTrue(at(day, hour = 0) >= startMs!!)
         assertTrue(at(day, hour = 23, minute = 59) < endMs!!)
         // The next local midnight belongs to the next day, not the range.
-        assertEquals(LedgerDay(2026, 7, 16), LedgerDateRangePolicy.dayOf(endMs))
+        assertEquals(LedgerDay(2026, 7, 16), LedgerDateRangePolicy.dayOf(endMs, shanghai))
     }
 
     @Test
