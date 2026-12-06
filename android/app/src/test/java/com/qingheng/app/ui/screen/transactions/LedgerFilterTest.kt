@@ -56,4 +56,67 @@ class LedgerFilterTest {
         val row = tx(note = "午餐报销")
         assertTrue(LedgerFilter.matches(row, "报销", null, null, null, null))
     }
+
+    @Test fun merchantFilterUsesContainsMatchingOnMerchantOnly() {
+        val row = tx(merchant = "星巴克臻选", note = "星巴克")
+        assertTrue(LedgerFilter.matches(row, "", null, null, null, null, merchantQuery = "星巴克"))
+        assertTrue(LedgerFilter.matches(row, "", null, null, null, null, merchantQuery = " 巴克 "))
+        assertFalse(LedgerFilter.matches(row, "", null, null, null, null, merchantQuery = "瑞幸"))
+
+        // The merchant dimension never borrows matches from note or category.
+        val other = tx(merchant = "瑞幸", category = "FOOD", note = "星巴克")
+        assertFalse(LedgerFilter.matches(other, "", null, null, null, null, merchantQuery = "星巴克"))
+    }
+
+    @Test fun merchantStacksWithTypeCategoryAndRange() {
+        val row = tx(
+            type = "EXPENSE",
+            category = "FOOD",
+            merchant = "星巴克臻选",
+            timestamp = 2_000L,
+        )
+        assertTrue(
+            LedgerFilter.matches(
+                row, "", TransactionType.EXPENSE, TransactionCategory.FOOD, 1_000L, 3_000L,
+                merchantQuery = "星巴克",
+            )
+        )
+        assertFalse(
+            LedgerFilter.matches(
+                row, "", TransactionType.INCOME, TransactionCategory.FOOD, 1_000L, 3_000L,
+                merchantQuery = "星巴克",
+            )
+        )
+        assertFalse(
+            LedgerFilter.matches(
+                row, "", TransactionType.EXPENSE, TransactionCategory.TRANSPORT, 1_000L, 3_000L,
+                merchantQuery = "星巴克",
+            )
+        )
+        assertFalse(
+            LedgerFilter.matches(
+                row, "", TransactionType.EXPENSE, TransactionCategory.FOOD, 3_000L, 4_000L,
+                merchantQuery = "星巴克",
+            )
+        )
+    }
+
+    @Test fun clearedFiltersMatchEveryRow() {
+        // Clearing every dimension must leave the full ledger visible.
+        val rows = listOf(
+            tx(type = "EXPENSE", category = "FOOD", merchant = "星巴克", timestamp = 1_000L),
+            tx(type = "INCOME", category = "SALARY", merchant = "公司", timestamp = 5_000L),
+            tx(type = "EXPENSE", category = "TRANSFER", merchant = "", timestamp = 99_000L),
+        )
+        rows.forEach { row ->
+            assertTrue(LedgerFilter.matches(row, "", null, null, null, null))
+            assertTrue(LedgerFilter.matchesDisplayed(row, "", null, null, null, null))
+        }
+    }
+
+    @Test fun merchantFilterAlsoAppliesToDisplayedRows() {
+        val row = tx(merchant = "星巴克臻选")
+        assertTrue(LedgerFilter.matchesDisplayed(row, "", null, null, null, null, merchantQuery = "星巴克"))
+        assertFalse(LedgerFilter.matchesDisplayed(row, "", null, null, null, null, merchantQuery = "瑞幸"))
+    }
 }

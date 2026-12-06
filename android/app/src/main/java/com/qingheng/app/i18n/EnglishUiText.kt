@@ -470,6 +470,23 @@ internal object EnglishUiText {
         "已记录支出" to "Recorded expenses",
         "本机交易 · 不是账户余额，尚需对照官方账单" to "Device records, not your account balance. Reconcile with official statements.",
         "全部" to "All",
+        // === 账本筛选：日期区间与商户 ===
+        "日期区间" to "Date range",
+        "按本地时区，包含起止当天；只设一端也可以。" to
+            "Uses your local time zone and includes both start and end days. You can set just one end.",
+        "开始日期" to "Start date",
+        "结束日期" to "End date",
+        "不限" to "Any",
+        "清除日期区间" to "Clear dates",
+        "%s起" to "From %s",
+        "至%s" to "Until %s",
+        "商户筛选" to "Merchant filter",
+        "输入商户名，按包含匹配；也可以从最近商户中选择。" to
+            "Type part of a merchant name, or pick a recent merchant.",
+        "按「%s」筛选" to "Filter by “%s”",
+        "包含匹配" to "Partial match",
+        "全部商户" to "All merchants",
+        "不限制商户" to "No merchant filter",
         "仅外币 · 未换算" to "Foreign currency only · Not converted",
         "支出 ¥" to "Expense ¥",
         "收入 ¥" to "Income ¥",

@@ -1,0 +1,58 @@
+package com.qingheng.app.ui.screen.transactions
+
+import com.qingheng.app.data.local.entity.TransactionCategory
+import com.qingheng.app.data.local.entity.TransactionType
+import java.util.TimeZone
+
+/**
+ * The one predicate set behind the ledger list. Built from the filter state
+ * and handed to [com.qingheng.app.data.local.dao.TransactionDao.observeFiltered];
+ * the list never runs a second, separate query.
+ */
+internal data class LedgerQuerySpec(
+    val query: String,
+    val type: String?,
+    val category: String?,
+    val merchantQuery: String,
+    val startMs: Long?,
+    val endMs: Long?,
+) {
+    /** True when no dimension constrains the list: the full ledger is shown. */
+    val isUnfiltered: Boolean
+        get() = query.isBlank() && type == null && category == null &&
+            merchantQuery.isBlank() && startMs == null && endMs == null
+}
+
+/**
+ * Builds the DAO predicates for the ledger list.
+ *
+ * The custom date range and the month/year period are intersected, so a
+ * stats drill-down period and an explicit range can be active together.
+ * Amount-looking search text stays out of SQL (the caller filters amounts in
+ * memory), exactly like the existing search path. The merchant dimension is a
+ * contains match, the same rule the search box already uses for merchant
+ * names; a blank dimension adds no predicate.
+ */
+internal fun ledgerQuerySpec(
+    searchQuery: String,
+    type: TransactionType?,
+    category: TransactionCategory?,
+    merchantQuery: String?,
+    periodRange: Pair<Long, Long>?,
+    dateRange: LedgerDateRange?,
+    zone: TimeZone = TimeZone.getDefault(),
+): LedgerQuerySpec {
+    val amountQuery = LedgerFilter.parseAmountCents(searchQuery)
+    val range = LedgerDateRangePolicy.intersect(
+        period = periodRange,
+        custom = LedgerDateRangePolicy.rangeMs(dateRange, zone),
+    )
+    return LedgerQuerySpec(
+        query = if (amountQuery != null) "" else searchQuery,
+        type = type?.name,
+        category = category?.name,
+        merchantQuery = merchantQuery?.trim().orEmpty(),
+        startMs = range.first,
+        endMs = range.second,
+    )
+}
