@@ -466,30 +466,17 @@ class StatsViewModel @Inject constructor(
             yearOf(BudgetMonth.currentKey()),
         )
 
-    private val _statsLoaded = MutableStateFlow(false)
-    val statsLoaded: StateFlow<Boolean> = _statsLoaded
-
     // One current-range Room query shared by the related derived metrics.
     private val currentRangeRows = combine(_selectedMonth, _selectedDate, _period) { month, date, period ->
         rangeFor(month, date, period)
     }.distinctUntilChanged().flatMapLatest { (start, end) ->
-        _statsLoaded.value = false
         repository.observeBetween(start, end)
     }.flowOn(Dispatchers.Default).shareIn(viewModelScope,
         SharingStarted.WhileSubscribed(30_000, replayExpirationMillis = 0), replay = 1)
 
     internal val coreUiState: StateFlow<StatsCoreUiState> =
         combine(currentRangeRows, _viewingType, catalogCategories) { rows, type, categories ->
-            val categoryStats = StatsAggregation.categoryStats(rows, type, categories)
-            StatsCoreUiState(
-                rows = rows,
-                categories = categoryStats,
-                totalCents = categoryStats.sumOf { it.totalCents },
-                balanceCents = StatsAggregation.totalCents(rows, TransactionType.INCOME) -
-                    StatsAggregation.totalCents(rows, TransactionType.EXPENSE),
-                accounts = AccountAggregation.accountStats(rows, type),
-                mostlyUncategorized = AccountAggregation.isMostlyUncategorized(rows, type),
-            ).also { _statsLoaded.value = true }
+            buildStatsCoreUiState(rows, type, categories)
         }.flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), StatsCoreUiState())
 
@@ -822,4 +809,51 @@ internal data class StatsCoreUiState(
     val balanceCents: Long = 0L,
     val accounts: List<AccountStat> = emptyList(),
     val mostlyUncategorized: Boolean = false,
+    /**
+     * False only on the placeholder emitted before the first Room result for
+     * the current range. It rides in the same object as the totals so the
+     * screen can never see "loaded" paired with the placeholder's zeros.
+     */
+    val isLoaded: Boolean = false,
 )
+
+/**
+ * Aggregates one coherent result. Readiness is set together with the numbers,
+ * in the same emission: the UI must not render the placeholder's zero total
+ * as if the period were genuinely empty while the query is still running.
+ */
+internal fun buildStatsCoreUiState(
+    rows: List<TransactionEntity>,
+    type: TransactionType,
+    categories: List<CategoryDefinition>,
+): StatsCoreUiState {
+    val categoryStats = StatsAggregation.categoryStats(rows, type, categories)
+    return StatsCoreUiState(
+        rows = rows,
+        categories = categoryStats,
+        totalCents = categoryStats.sumOf { it.totalCents },
+        balanceCents = StatsAggregation.totalCents(rows, TransactionType.INCOME) -
+            StatsAggregation.totalCents(rows, TransactionType.EXPENSE),
+        accounts = AccountAggregation.accountStats(rows, type),
+        mostlyUncategorized = AccountAggregation.isMostlyUncategorized(rows, type),
+        isLoaded = true,
+    )
+}
+
+/** What the financial tab body should render for the selected range. */
+internal enum class StatsBodyState {
+    /** No result yet: show the loading state, never ¥0.00. */
+    LOADING,
+
+    /** The query returned and the range genuinely has no counted rows. */
+    EMPTY,
+
+    /** The query returned with at least one category bucket. */
+    READY,
+}
+
+internal fun statsBodyState(isLoaded: Boolean, hasCategories: Boolean): StatsBodyState = when {
+    !isLoaded -> StatsBodyState.LOADING
+    hasCategories -> StatsBodyState.READY
+    else -> StatsBodyState.EMPTY
+}
