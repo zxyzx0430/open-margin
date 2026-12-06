@@ -159,11 +159,12 @@ gh run list --workflow=android-build.yml --limit 5 --json databaseId,headSha,eve
 
 `verify_release_apk.py` 按以下顺序找 `aapt` / `apksigner` / `zipalign`：
 
-1. 显式 `--build-tools <dir>`（三个工具都在这个目录里）；
-2. 环境变量 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT` 下的 `build-tools/<版本>`（取最高版本）；
-3. 显式 `--aapt` / `--apksigner` / `--zipalign` 单点指定（`zipalign` 仍会独立解析，找不到就失败）。
+1. 显式 `--aapt` / `--apksigner` / `--zipalign` 单点指定优先；
+2. 未指定的工具从 `--build-tools <dir>` 目录里补；
+3. 没有 `--build-tools` 时，从显式工具所在目录补；
+4. 再没有就扫 `ANDROID_HOME` / `ANDROID_SDK_ROOT` 下的 `build-tools/<版本>`（取最高版本）。
 
-三者都没有时脚本报错退出，不会跳过检查。`--no-zipalign` 只用于离线测试，正式发布不许带。CI 使用的版本是 build-tools **35.0.0**；VPS 上先确认：
+`zipalign` 独立解析：找不到就失败，不会因为传了 `--aapt/--apksigner` 就跳过对齐检查；`--no-zipalign` 只用于离线测试，正式发布不许带。三段都找不到时脚本报错退出。CI 使用的版本是 build-tools **35.0.0**；VPS 上先确认：
 
 ```bash
 BT="${ANDROID_HOME:?set ANDROID_HOME to the Android SDK root}/build-tools/35.0.0"
