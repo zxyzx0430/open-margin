@@ -16,7 +16,7 @@ class ScreenshotEvidenceRetentionWorker(
     override fun doWork(): Result {
         val candidatePruned = CaptureCandidateStore(applicationContext).pruneExpired()
         runCatching {
-            val db = BookkeepingDatabase.build(applicationContext)
+            val db = BookkeepingDatabase.openChecked(applicationContext)
             try {
                 val activeNames = runBlocking { db.transactionDao().activeEvidenceImageNames() }.toSet()
                 val mode = ReceiptEvidenceSettings.retentionMode(applicationContext)

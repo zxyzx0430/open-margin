@@ -1176,7 +1176,7 @@ class TransactionDiagnosticsRoomTest {
         }
     }
 
-    @Test fun migration8To9PreservesTransactionsNoticesAndSyncPreferencesWithoutBackfill() = runBlocking {
+    @Test fun migrationFromV8PreservesTransactionsNoticesAndSyncPreferencesWithoutBackfill() = runBlocking {
         val databaseName = "diagnostic-migration-${UUID.randomUUID()}.db"
         val databaseFile = context.getDatabasePath(databaseName)
         databaseFile.parentFile?.mkdirs()
@@ -1239,7 +1239,7 @@ class TransactionDiagnosticsRoomTest {
         }
 
         val database = Room.databaseBuilder(context, BookkeepingDatabase::class.java, databaseName)
-            .addMigrations(BookkeepingDatabase.MIGRATION_8_9, BookkeepingDatabase.MIGRATION_9_10, BookkeepingDatabase.MIGRATION_10_11, BookkeepingDatabase.MIGRATION_11_12, BookkeepingDatabase.MIGRATION_12_13, BookkeepingDatabase.MIGRATION_13_14, BookkeepingDatabase.MIGRATION_14_15, BookkeepingDatabase.MIGRATION_15_16)
+            .addMigrations(BookkeepingDatabase.MIGRATION_8_9, BookkeepingDatabase.MIGRATION_9_10, BookkeepingDatabase.MIGRATION_10_11, BookkeepingDatabase.MIGRATION_11_12, BookkeepingDatabase.MIGRATION_12_13, BookkeepingDatabase.MIGRATION_13_14, BookkeepingDatabase.MIGRATION_14_15, BookkeepingDatabase.MIGRATION_15_16, BookkeepingDatabase.MIGRATION_16_17)
             .build()
         try {
             val transaction = database.transactionDao().getById(501L)
@@ -1264,13 +1264,17 @@ class TransactionDiagnosticsRoomTest {
                 val columns = mutableSetOf<String>()
                 while (cursor.moveToNext()) columns += cursor.getString(1)
                 assertEquals(
-                    setOf("eventId", "attemptId", "transactionId", "occurredAtMs", "stage", "result", "details"),
+                    setOf(
+                        "eventId", "attemptId", "transactionId", "occurredAtMs",
+                        "stage", "result", "details", "callSite", "inputSummary",
+                        "outputSummary", "rawText", "geometryDump",
+                    ),
                     columns,
                 )
             }
             migrated.query("PRAGMA user_version").use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertEquals(9, cursor.getInt(0))
+                assertEquals(17, cursor.getInt(0))
             }
             assertEquals(syncPreferencesBefore, syncPreferences.all.toMap())
         } finally {

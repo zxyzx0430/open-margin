@@ -12,7 +12,7 @@ class TransactionDiagnosticRetentionWorker(
     params: WorkerParameters,
 ) : Worker(appContext, params) {
     override fun doWork(): Result {
-        val database = BookkeepingDatabase.build(applicationContext)
+        val database = BookkeepingDatabase.openChecked(applicationContext)
         return try {
             runBlocking {
                 database.transactionDiagnosticDao().pruneBefore(

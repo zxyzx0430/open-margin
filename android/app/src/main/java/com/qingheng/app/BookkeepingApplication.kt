@@ -9,6 +9,8 @@ import androidx.work.WorkManager
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticRetentionWorker
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
+import com.qingheng.app.data.local.BookkeepingDatabase
+import com.qingheng.app.data.local.DatabaseOpenGuard
 import com.qingheng.app.data.merchant.MerchantRules
 import com.qingheng.app.data.repository.TransactionRepository
 import com.qingheng.app.data.settings.SettingsPreferences
@@ -19,6 +21,8 @@ import com.qingheng.app.notification.SubscriptionReminderWorker
 import com.qingheng.app.notification.capture.CaptureCandidateStore
 import com.qingheng.app.notification.capture.ScreenshotEvidenceRetentionWorker
 import com.qingheng.app.notification.CategoryLearning
+import com.qingheng.app.sync.SyncResultCode
+import com.qingheng.app.sync.TransactionSyncWorker
 import com.qingheng.app.voice.asr.AsrMemoryAction
 import com.qingheng.app.voice.asr.AsrTrimMemoryPolicy
 import com.qingheng.app.voice.asr.VoiceAsrHolder
@@ -40,6 +44,7 @@ class BookkeepingApplication : Application() {
     @Inject lateinit var settings: SettingsPreferences
     @Inject lateinit var transactionRepository: TransactionRepository
     @Inject lateinit var transactionDiagnostics: TransactionDiagnostics
+    @Inject lateinit var database: BookkeepingDatabase
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -57,6 +62,10 @@ class BookkeepingApplication : Application() {
         )
         installVoiceAsr()
         applicationScope.launch {
+            // Open the ledger once, off the main thread. A failed schema
+            // upgrade must leave a readable message (and the original file)
+            // instead of surfacing later as an unrelated empty-looking state.
+            verifyDatabaseOpens()
             MerchantRules.replace(settings.merchantRulesBlocking())
             val (counts, disabled) = settings.categoryLearningBlocking()
             CategoryLearning.replace(counts, disabled)
@@ -75,6 +84,30 @@ class BookkeepingApplication : Application() {
         runCatching { ScreenshotWatchController.start(this) }
         // 观察者可能在上次进程里被 MIUI 静默丢掉回调：启动时按 _ID 水位补扫一次。
         runCatching { ScreenshotWatchController.catchUp(this) }
+    }
+
+    /**
+     * Startup-side schema check. Never deletes or recreates the database:
+     * Room has no destructive fallback, so a failed migration keeps every
+     * local row, and the status surfaces reuse `last_result` (already shown
+     * on the transaction list and sync status screens).
+     */
+    private fun verifyDatabaseOpens() {
+        try {
+            database.openHelper.writableDatabase
+        } catch (failure: Exception) {
+            val message = DatabaseOpenGuard.READABLE_MESSAGE
+            Log.e(TAG, message, failure)
+            getSharedPreferences(TransactionSyncWorker.PREFS, MODE_PRIVATE)
+                .edit()
+                .putString("last_result", message)
+                .putString(
+                    TransactionSyncWorker.LAST_RESULT_CODE,
+                    SyncResultCode.RETRY.preferenceValue,
+                )
+                .putLong(TransactionSyncWorker.LAST_RESULT_MS, System.currentTimeMillis())
+                .commit()
+        }
     }
 
     /** 截图副本 / OCR 候选 / 诊断的 7 天清理，进程重启后仍然生效。 */
