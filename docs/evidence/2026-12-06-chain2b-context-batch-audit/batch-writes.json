@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-06T12:13:39+08:00",
+  "generated_at": "2026-12-06T12:23:00+08:00",
   "note": "Synthetic temporary SQLite; real ASGI app, finance:write OAuth token and MCP JSON-RPC. Amounts are integer cents. Counts are measured before and after each call.",
   "scenarios": {
     "create_normal": {

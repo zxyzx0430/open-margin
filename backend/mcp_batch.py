@@ -126,27 +126,30 @@ def create_transactions(request_id: str, items: list[dict]) -> dict:
     except BatchValidationError as exc:
         return {"ok": False, "error": str(exc), "request_id": request_id, "tool": tool}
 
-    entries: list[tuple[int, NewEntry, str]] = []
-    errors: dict[int, str] = {}
-    for index, item in enumerate(items):
-        try:
-            entry = NewEntry.model_validate({
-                **item, "idempotency_key": str(_item_uuid(request_id, index))})
-            check_new(entry)
-            entries.append((index, entry,
-                            "wallos:manual:" + str(_item_uuid(request_id, index))))
-        except (ValidationError, HTTPException) as exc:
-            errors[index] = _detail(exc)
-    if errors:
-        return _failed(request_id, tool, len(items), errors)
-
     fingerprint = _fingerprint(tool, items)
     with core.db_connection() as db:
         db.execute("BEGIN IMMEDIATE")
         stored = db.execute("SELECT * FROM mcp_batch_operations WHERE request_id=?",
                             (request_id,)).fetchone()
+        # A replay must win over current-state validation: the first response is
+        # the contract even if the ledger changed since.
         if stored is not None:
             return _stored_response(stored, tool, fingerprint)
+
+        entries: list[tuple[int, NewEntry, str]] = []
+        errors: dict[int, str] = {}
+        for index, item in enumerate(items):
+            try:
+                entry = NewEntry.model_validate({
+                    **item, "idempotency_key": str(_item_uuid(request_id, index))})
+                check_new(entry)
+                entries.append((index, entry,
+                                "wallos:manual:" + str(_item_uuid(request_id, index))))
+            except (ValidationError, HTTPException) as exc:
+                errors[index] = _detail(exc)
+        if errors:
+            return _failed(request_id, tool, len(items), errors)
+
         from sync_v2 import latest
         for index, _entry, event_id in entries:
             previous = latest(db, event_id)
@@ -187,21 +190,30 @@ def update_transactions(request_id: str, items: list[dict]) -> dict:
     except BatchValidationError as exc:
         return {"ok": False, "error": str(exc), "request_id": request_id, "tool": tool}
 
-    updates: list[tuple[int, int, Edit]] = []
-    errors: dict[int, str] = {}
-    for index, item in enumerate(items):
-        try:
-            payload = dict(item)
-            tx_id = payload.pop("id", None)
-            if not isinstance(tx_id, int) or isinstance(tx_id, bool) or tx_id <= 0:
-                raise BatchValidationError(f"items[{index}].id must be a positive integer")
-            updates.append((index, tx_id, Edit.model_validate(payload)))
-        except (BatchValidationError, ValidationError) as exc:
-            errors[index] = _detail(exc)
-    if errors:
-        return _failed(request_id, tool, len(items), errors)
-
+    fingerprint = _fingerprint(tool, items)
     with core.db_connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        stored = db.execute("SELECT * FROM mcp_batch_operations WHERE request_id=?",
+                            (request_id,)).fetchone()
+        # Replay first: the stored response is the contract even if a row has
+        # been edited or deleted since the original batch.
+        if stored is not None:
+            return _stored_response(stored, tool, fingerprint)
+
+        updates: list[tuple[int, int, Edit]] = []
+        errors: dict[int, str] = {}
+        for index, item in enumerate(items):
+            try:
+                payload = dict(item)
+                tx_id = payload.pop("id", None)
+                if not isinstance(tx_id, int) or isinstance(tx_id, bool) or tx_id <= 0:
+                    raise BatchValidationError(f"items[{index}].id must be a positive integer")
+                updates.append((index, tx_id, Edit.model_validate(payload)))
+            except (BatchValidationError, ValidationError) as exc:
+                errors[index] = _detail(exc)
+        if errors:
+            return _failed(request_id, tool, len(items), errors)
+
         # Read-only pass: report every invalid item at once, before any write.
         for index, tx_id, edit in updates:
             try:
@@ -210,13 +222,6 @@ def update_transactions(request_id: str, items: list[dict]) -> dict:
                 errors[index] = _detail(exc)
         if errors:
             return _failed(request_id, tool, len(items), errors)
-
-        fingerprint = _fingerprint(tool, items)
-        db.execute("BEGIN IMMEDIATE")
-        stored = db.execute("SELECT * FROM mcp_batch_operations WHERE request_id=?",
-                            (request_id,)).fetchone()
-        if stored is not None:
-            return _stored_response(stored, tool, fingerprint)
 
         results = []
         try:

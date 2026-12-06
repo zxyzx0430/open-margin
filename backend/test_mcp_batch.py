@@ -116,6 +116,18 @@ class MCPBatchTest(unittest.TestCase):
         self.assertIn("different items", response["error"])
         self.assertEqual(self.count(), 1)
 
+    def test_create_replay_wins_even_if_the_row_was_deleted(self):
+        request = ("batch-create-deleted", [self.item(merchant="Later Deleted")])
+        first = mcp_service.create_transactions(*request)
+        tx_id = first["items"][0]["id"]
+        with core.db_connection() as db:
+            db.execute("DELETE FROM transactions WHERE id=?", (tx_id,))
+        replay = mcp_service.create_transactions(*request)
+        self.assertTrue(replay["ok"], replay)
+        self.assertTrue(replay["idempotent_replay"])
+        self.assertEqual(replay["items"][0]["id"], tx_id)
+        self.assertEqual(self.count(), 0)
+
     def test_create_validation_matches_the_single_entry_route(self):
         invalid = {"timestamp_ms": TS, "amount_cents": 100, "category": "NOPE"}
         http = self.client.post("/api/v1/wallos-ledger/manual", headers=LEDGER_HEADERS,
@@ -198,6 +210,18 @@ class MCPBatchTest(unittest.TestCase):
         self.assertTrue(third["idempotent_replay"])
         self.assertEqual(self.count("transaction_edits"), 1)
         self.assertEqual(self.row(tx_id)["merchant"], "After Replay")
+
+    def test_update_replay_wins_even_if_the_row_was_deleted(self):
+        tx_id = self.insert("test:batch:update:deleted", merchant="Later Deleted")
+        request = ("batch-update-deleted", [{"id": tx_id, "merchant": "Replayed"}])
+        first = mcp_service.update_transactions(*request)
+        self.assertTrue(first["ok"], first)
+        with core.db_connection() as db:
+            db.execute("DELETE FROM transactions WHERE id=?", (tx_id,))
+        replay = mcp_service.update_transactions(*request)
+        self.assertTrue(replay["ok"], replay)
+        self.assertTrue(replay["idempotent_replay"])
+        self.assertEqual(self.count(), 0)
 
     def test_update_validation_matches_the_single_edit_route(self):
         tx_id = self.insert("test:batch:update:parity")
