@@ -27,9 +27,9 @@ internal class BidirectionalSyncClient(
      * category the local catalog does not know, so the payload omits the
      * parent field instead of clearing a hierarchy only another device knows.
      */
-    private val categoryParents:()->Map<String,String?>={ emptyMap() },
+    private val categoryParents: () -> Map<String, String?> = { emptyMap() },
     /** Applies a parent learned from the server to the local catalog. */
-    private val onRemoteCategoryParent:(String,String?)->Unit={_,_->},
+    private val onRemoteCategoryParent: (String, String?) -> Unit = { _, _ -> },
 ) {
     private val dao=db.transactionDao()
     private val tags=TagRepository(db)
