@@ -94,6 +94,35 @@ class LedgerFilterQueryTest {
     }
 
     @Test
+    fun merchantWildcardsAreEscapedForLiteralMatching() {
+        val spec = ledgerQuerySpec(
+            searchQuery = "",
+            type = null,
+            category = null,
+            merchantQuery = "100%_\\",
+            periodRange = null,
+            dateRange = null,
+            zone = zone,
+        )
+
+        // The DAO pattern declares ESCAPE '\', so these are literal characters;
+        // a merchant named "1000 Coffee" must not match "100%".
+        assertEquals("100\\%\\_\\\\", spec.merchantQuery)
+        assertFalse(spec.isUnfiltered)
+
+        val wildcardOnly = ledgerQuerySpec(
+            searchQuery = "",
+            type = null,
+            category = null,
+            merchantQuery = "%",
+            periodRange = null,
+            dateRange = null,
+            zone = zone,
+        )
+        assertEquals("\\%", wildcardOnly.merchantQuery)
+    }
+
+    @Test
     fun amountSearchStaysOutOfSql() {
         val spec = ledgerQuerySpec(
             searchQuery = "12.34",

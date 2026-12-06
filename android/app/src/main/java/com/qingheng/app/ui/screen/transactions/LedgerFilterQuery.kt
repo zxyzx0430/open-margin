@@ -13,6 +13,7 @@ internal data class LedgerQuerySpec(
     val query: String,
     val type: String?,
     val category: String?,
+    /** Already LIKE-escaped; see [escapeLikePattern]. */
     val merchantQuery: String,
     val startMs: Long?,
     val endMs: Long?,
@@ -31,7 +32,9 @@ internal data class LedgerQuerySpec(
  * Amount-looking search text stays out of SQL (the caller filters amounts in
  * memory), exactly like the existing search path. The merchant dimension is a
  * contains match, the same rule the search box already uses for merchant
- * names; a blank dimension adds no predicate.
+ * names; a blank dimension adds no predicate. The merchant text is LIKE-escaped
+ * so `%` and `_` are literal characters, matching the in-memory
+ * [LedgerFilter.matchesMerchant] used when an amount search is active.
  */
 internal fun ledgerQuerySpec(
     searchQuery: String,
@@ -51,8 +54,19 @@ internal fun ledgerQuerySpec(
         query = if (amountQuery != null) "" else searchQuery,
         type = type?.name,
         category = category?.name,
-        merchantQuery = merchantQuery?.trim().orEmpty(),
+        merchantQuery = escapeLikePattern(merchantQuery?.trim().orEmpty()),
         startMs = range.first,
         endMs = range.second,
     )
 }
+
+/**
+ * Escapes SQL LIKE wildcards so the bound pattern is a literal substring,
+ * consistent with the in-memory `String.contains` match. The DAO predicate
+ * declares `ESCAPE '\'`; the backslash itself is escaped first so it stays
+ * literal too.
+ */
+internal fun escapeLikePattern(value: String): String = value
+    .replace("\\", "\\\\")
+    .replace("%", "\\%")
+    .replace("_", "\\_")
