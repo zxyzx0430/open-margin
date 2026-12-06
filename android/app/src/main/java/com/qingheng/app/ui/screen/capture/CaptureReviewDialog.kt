@@ -768,8 +768,8 @@ private fun CaptureCandidateCard(
                 MerchantHistorySuggestions(
                     query = merchant,
                     onPick = { picked -> merchant = picked.name },
-                    // 商户记忆是内置枚举模型，建议值转成 key；自定义分类不会被建议覆盖。
-                    onCategorySuggested = { suggested -> category = suggested.name },
+                    // 商户记忆现在按分类 key 保存，自定义分类也能被建议。
+                    onCategorySuggested = { suggested -> category = suggested },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

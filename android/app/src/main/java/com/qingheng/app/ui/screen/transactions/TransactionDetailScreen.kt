@@ -197,13 +197,13 @@ fun TransactionDetailScreenContent(
     onDeleted: () -> Unit,
     onSave: (TransactionEntity, TransactionEditFields, List<String>, (Boolean) -> Unit) -> Unit,
     onToggleExclude: (TransactionEntity) -> Unit,
-    onSaveMerchantRule: (String, TransactionCategory) -> Unit,
+    onSaveMerchantRule: (String, String) -> Unit,
     onDelete: (TransactionEntity) -> Unit,
     onConfirmEventTime: (TransactionEntity) -> Unit,
     onUpdateEventTime: (TransactionEntity, Long) -> Unit,
     historyTransactions: List<TransactionEntity> = emptyList(),
     historyProvider: (suspend () -> List<TransactionEntity>)? = null,
-    onSaveMerchantRuleWithHistory: ((String, TransactionCategory, Boolean) -> Unit)? = null,
+    onSaveMerchantRuleWithHistory: ((String, String, Boolean) -> Unit)? = null,
     animateReceipt: Boolean = false,
     loadingEntry: Boolean = false,
     inBottomSheet: Boolean = false,
@@ -477,7 +477,8 @@ fun TransactionDetailScreenContent(
                 save(name, category, update)
                 addingRule = false
             } },
-            initialCategory = runCatching { TransactionCategory.valueOf(entry.category) }.getOrNull(),
+            // Keep the stored key verbatim: custom categories are valid rules too.
+            initialCategory = entry.category.takeIf { it.isNotBlank() },
             onDismiss = { addingRule = false },
             onSave = { merchant, category ->
                 onSaveMerchantRule(merchant, category)

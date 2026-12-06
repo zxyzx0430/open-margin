@@ -658,6 +658,7 @@ internal object EnglishUiText {
         "水电" to "Utilities",
         "医疗" to "Health",
         "教育" to "Education",
+        "会员订阅" to "Subscriptions",
         "工资" to "Salary",
         "转账" to "Transfer",
         "红包" to "Red packet",

@@ -397,9 +397,12 @@ object CategoryClassifier {
         val merchant = MerchantNormalizer.normalize(input.merchantRaw)
         val fromMerchant = bestMatch(merchant)
         val fromContext = bestMatch(input.contextText.take(4_000))
+        // A user rule may name a custom category, which the classifier cannot
+        // return; keep the rule but fall back to keyword matching in that case.
+        val userRuleCategory = MerchantRules.categoryFor(input.merchantRaw)
+            ?.let { TransactionCategory.fromKeyOrNull(it) }
         val category = when {
-            MerchantRules.categoryFor(input.merchantRaw) != null ->
-                MerchantRules.categoryFor(input.merchantRaw)!!
+            userRuleCategory != null -> userRuleCategory
             fromMerchant == null -> fromContext?.category ?: TransactionCategory.OTHER
             fromContext == null -> fromMerchant.category
             fromContext.keywordLength > fromMerchant.keywordLength &&
@@ -407,7 +410,7 @@ object CategoryClassifier {
                 fromContext.category
             else -> fromMerchant.category
         }
-        val userRule = MerchantRules.categoryFor(input.merchantRaw) != null
+        val userRule = userRuleCategory != null
         val confidence = when {
             userRule -> 0.99f
             category == TransactionCategory.OTHER -> 0f
@@ -455,7 +458,9 @@ object CategoryClassifier {
     }
 
     private fun userRuleClassification(input: ClassificationInput): ClassificationResult? {
-        val category = MerchantRules.categoryFor(input.merchantRaw) ?: return null
+        val category = MerchantRules.categoryFor(input.merchantRaw)
+            ?.let { TransactionCategory.fromKeyOrNull(it) }
+            ?: return null
         return ClassificationResult(
             category = category,
             confidence = 0.99f,
@@ -465,7 +470,9 @@ object CategoryClassifier {
     }
 
     private fun learnedClassification(input: ClassificationInput): ClassificationResult? {
-        val category = CategoryLearning.bestCategory(input.merchantRaw) ?: return null
+        val category = CategoryLearning.bestCategory(input.merchantRaw)
+            ?.let { TransactionCategory.fromKeyOrNull(it) }
+            ?: return null
         return ClassificationResult(
             category = category,
             confidence = 0.95f,
@@ -527,7 +534,9 @@ object CategoryClassifier {
             ?: 0
 
     fun classify(merchant: String, contextText: String = ""): TransactionCategory {
-        MerchantRules.categoryFor(merchant)?.let { return it }
+        MerchantRules.categoryFor(merchant)
+            ?.let { TransactionCategory.fromKeyOrNull(it) }
+            ?.let { return it }
         val merchantMatch = bestMatch(merchant.take(4_000))
         val contextMatch = bestMatch(contextText.take(4_000))
         if (merchantMatch == null) {

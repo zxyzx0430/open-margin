@@ -7,7 +7,6 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.data.merchant.MerchantRules
 import com.qingheng.app.notification.CategoryLearning
@@ -82,7 +81,7 @@ class SettingsPreferences @Inject constructor(
         context.settingsDataStore.data.first()[KEY_KEEP_ALIVE] ?: false
     }
 
-    fun observeMerchantRules(): Flow<Map<String, TransactionCategory>> =
+    fun observeMerchantRules(): Flow<Map<String, String>> =
         context.settingsDataStore.data.map { prefs ->
             val (counts, disabled) = parseCategoryLearning(prefs[KEY_CATEGORY_LEARNING])
             val learned = counts.mapNotNull { (merchant, categories) ->
@@ -95,7 +94,7 @@ class SettingsPreferences @Inject constructor(
             learned + parseMerchantRules(prefs[KEY_MERCHANT_RULES])
         }
 
-    fun merchantRulesBlocking(): Map<String, TransactionCategory> = runBlocking {
+    fun merchantRulesBlocking(): Map<String, String> = runBlocking {
         parseMerchantRules(context.settingsDataStore.data.first()[KEY_MERCHANT_RULES])
     }
 
@@ -115,14 +114,15 @@ class SettingsPreferences @Inject constructor(
                 parseCategoryLearningJson(prefs[KEY_CATEGORY_LEARNING]).corrupt
         }
 
-    fun categoryLearningBlocking(): Pair<Map<String, Map<TransactionCategory, Int>>, Set<String>> =
+    fun categoryLearningBlocking(): Pair<Map<String, Map<String, Int>>, Set<String>> =
         runBlocking {
             parseCategoryLearning(context.settingsDataStore.data.first()[KEY_CATEGORY_LEARNING])
         }
 
-    suspend fun recordCategoryLearning(merchant: String, category: TransactionCategory) {
+    suspend fun recordCategoryLearning(merchant: String, categoryKey: String) {
         val key = MerchantRules.normalize(merchant)
-        if (key.isBlank()) return
+        val category = categoryKey.trim()
+        if (key.isBlank() || category.isEmpty()) return
         context.settingsDataStore.edit { prefs ->
             val (counts, disabled) = parseCategoryLearning(prefs[KEY_CATEGORY_LEARNING])
             val updated = counts.toMutableMap()
@@ -159,14 +159,15 @@ class SettingsPreferences @Inject constructor(
         if (disabled) CategoryLearning.disable(key) else CategoryLearning.enable(key)
     }
 
-    suspend fun rememberMerchantCategory(merchant: String, category: TransactionCategory) {
+    suspend fun rememberMerchantCategory(merchant: String, categoryKey: String) {
         val key = MerchantRules.normalize(merchant)
-        if (key.isBlank()) return
+        val category = categoryKey.trim()
+        if (key.isBlank() || category.isEmpty()) return
         context.settingsDataStore.edit { prefs ->
             val rules = parseMerchantRules(prefs[KEY_MERCHANT_RULES]).toMutableMap()
             rules[key] = category
             val json = JSONObject()
-            rules.forEach { (merchant, value) -> json.put(merchant, value.name) }
+            rules.forEach { (merchant, value) -> json.put(merchant, value) }
             prefs[KEY_MERCHANT_RULES] = json.toString()
         }
         MerchantRules.put(key, category)
@@ -182,11 +183,12 @@ class SettingsPreferences @Inject constructor(
     suspend fun saveMerchantRule(
         previousMerchant: String?,
         merchant: String,
-        category: TransactionCategory,
+        categoryKey: String,
         learningPaused: Boolean,
     ) {
         val newKey = MerchantRules.normalize(merchant)
-        if (newKey.isBlank()) return
+        val category = categoryKey.trim()
+        if (newKey.isBlank() || category.isEmpty()) return
         val oldKey = previousMerchant
             ?.let(MerchantRules::normalize)
             ?.takeIf { it.isNotBlank() && it != newKey }
@@ -196,7 +198,7 @@ class SettingsPreferences @Inject constructor(
             if (oldKey != null) rules.remove(oldKey)
             rules[newKey] = category
             val json = JSONObject()
-            rules.forEach { (name, value) -> json.put(name, value.name) }
+            rules.forEach { (name, value) -> json.put(name, value) }
             prefs[KEY_MERCHANT_RULES] = json.toString()
 
             val (counts, disabled) = parseCategoryLearning(prefs[KEY_CATEGORY_LEARNING])
@@ -235,7 +237,7 @@ class SettingsPreferences @Inject constructor(
             val rules = parseMerchantRules(prefs[KEY_MERCHANT_RULES]).toMutableMap()
             rules.remove(key)
             val json = JSONObject()
-            rules.forEach { (name, category) -> json.put(name, category.name) }
+            rules.forEach { (name, category) -> json.put(name, category) }
             prefs[KEY_MERCHANT_RULES] = json.toString()
 
             val (counts, disabled) = parseCategoryLearning(prefs[KEY_CATEGORY_LEARNING])
@@ -250,26 +252,26 @@ class SettingsPreferences @Inject constructor(
 
     private fun parseCategoryLearning(
         raw: String?,
-    ): Pair<Map<String, Map<TransactionCategory, Int>>, Set<String>> {
+    ): Pair<Map<String, Map<String, Int>>, Set<String>> {
         val parsed = parseCategoryLearningJson(raw)
         reportCorruptJson(kind = "学习数据", raw = raw, corrupt = parsed.corrupt)
         return parsed.counts to parsed.disabled
     }
 
-    private fun parseMerchantRules(raw: String?): Map<String, TransactionCategory> {
+    private fun parseMerchantRules(raw: String?): Map<String, String> {
         val parsed = parseMerchantRulesJson(raw)
         reportCorruptJson(kind = "分类规则", raw = raw, corrupt = parsed.corrupt)
         return parsed.rules
     }
 
     private fun encodeCategoryLearning(
-        counts: Map<String, Map<TransactionCategory, Int>>,
+        counts: Map<String, Map<String, Int>>,
         disabled: Set<String>,
     ): String {
         val countsJson = JSONObject()
         counts.forEach { (merchant, categories) ->
             val merchantJson = JSONObject()
-            categories.forEach { (category, count) -> merchantJson.put(category.name, count) }
+            categories.forEach { (category, count) -> merchantJson.put(category, count) }
             countsJson.put(merchant, merchantJson)
         }
         val disabledJson = org.json.JSONArray()
@@ -320,7 +322,7 @@ class SettingsPreferences @Inject constructor(
 }
 
 internal data class MerchantRulesParseResult(
-    val rules: Map<String, TransactionCategory>,
+    val rules: Map<String, String>,
     val corrupt: Boolean,
 )
 
@@ -328,6 +330,10 @@ internal data class MerchantRulesParseResult(
  * Pure JSON decode. [corrupt] means the stored value could not be parsed at all,
  * not that one merchant's category was unknown; callers must not hide that behind
  * an empty map.
+ *
+ * The value is a category key, not necessarily an enum name: custom categories
+ * (and server-only built-ins such as SUBSCRIPTION from older app versions) must
+ * survive a read/edit/write cycle instead of being silently dropped.
  */
 internal fun parseMerchantRulesJson(raw: String?): MerchantRulesParseResult {
     if (raw.isNullOrBlank()) return MerchantRulesParseResult(emptyMap(), corrupt = false)
@@ -335,9 +341,11 @@ internal fun parseMerchantRulesJson(raw: String?): MerchantRulesParseResult {
         val json = JSONObject(raw)
         val rules = buildMap {
             json.keys().forEach { merchant ->
-                runCatching {
-                    TransactionCategory.valueOf(json.getString(merchant))
-                }.getOrNull()?.let { put(merchant, it) }
+                if (merchant.isBlank()) return@forEach
+                runCatching { json.getString(merchant).trim() }
+                    .getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { put(merchant, it) }
             }
         }
         MerchantRulesParseResult(rules, corrupt = false)
@@ -347,7 +355,7 @@ internal fun parseMerchantRulesJson(raw: String?): MerchantRulesParseResult {
 }
 
 internal data class CategoryLearningParseResult(
-    val counts: Map<String, Map<TransactionCategory, Int>>,
+    val counts: Map<String, Map<String, Int>>,
     val disabled: Set<String>,
     val corrupt: Boolean,
 )
@@ -364,11 +372,9 @@ internal fun parseCategoryLearningJson(raw: String?): CategoryLearningParseResul
                 val categoriesJson = countsJson.optJSONObject(merchant) ?: return@forEach
                 val values = buildMap {
                     categoriesJson.keys().forEach { category ->
-                        runCatching {
-                            TransactionCategory.valueOf(category) to categoriesJson.optInt(category)
-                        }.getOrNull()
-                            ?.takeIf { it.second > 0 }
-                            ?.let { put(it.first, it.second) }
+                        val key = category.trim()
+                        val count = categoriesJson.optInt(category)
+                        if (key.isNotEmpty() && count > 0) put(key, count)
                     }
                 }
                 if (values.isNotEmpty()) put(merchant, values)

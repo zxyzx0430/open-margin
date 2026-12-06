@@ -8,7 +8,6 @@ import com.qingheng.app.billexport.BillExport
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.local.dao.TransactionDao
 import com.qingheng.app.data.local.dao.TagUsageRow
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.settings.SettingsPreferences
 import com.qingheng.app.data.repository.TransactionRepository
 import com.qingheng.app.data.tag.TagRepository
@@ -56,7 +55,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { prefs.setCsvIncludeOptionalColumns(enabled) }
     }
 
-    val merchantRules: StateFlow<Map<String, TransactionCategory>> =
+    val merchantRules: StateFlow<Map<String, String>> =
         prefs.observeMerchantRules()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
@@ -86,12 +85,12 @@ class SettingsViewModel @Inject constructor(
     fun categorizeOther(
         merchant: String,
         singleId: Long?,
-        category: TransactionCategory,
+        categoryKey: String,
         remember: Boolean,
         onComplete: (Int) -> Unit = {},
     ) {
         viewModelScope.launch {
-            val updated = repository.categorizeOther(merchant, singleId, category, remember)
+            val updated = repository.categorizeOther(merchant, singleId, categoryKey, remember)
             onComplete(updated)
         }
     }
@@ -107,15 +106,15 @@ class SettingsViewModel @Inject constructor(
     fun saveMerchantRule(
         previousMerchant: String?,
         merchant: String,
-        category: TransactionCategory,
+        categoryKey: String,
         learningPaused: Boolean,
         applyToHistory: Boolean = true,
         onComplete: (Int) -> Unit = {},
     ) {
         viewModelScope.launch {
-            prefs.saveMerchantRule(previousMerchant, merchant, category, learningPaused)
+            prefs.saveMerchantRule(previousMerchant, merchant, categoryKey, learningPaused)
             val updated = if (applyToHistory) {
-                repository.applyMerchantRuleToHistory(merchant, category)
+                repository.applyMerchantRuleToHistory(merchant, categoryKey)
             } else {
                 0
             }

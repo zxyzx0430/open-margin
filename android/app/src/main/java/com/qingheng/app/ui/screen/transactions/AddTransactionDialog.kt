@@ -848,10 +848,10 @@ fun AddTransactionDialog(
                         merchantTouched = true
                         quickEntryPreview = quickEntryPreview?.copy(merchant = null)
                     },
-                    onCategorySuggested = { category ->
-                        // 分类目录里没有这个 key（已删除 / 自定义）时不动，避免存进无效分类。
-                        if (category.name in activeIds) {
-                            selectedCategory = category.name
+                    onCategorySuggested = { categoryKey ->
+                        // 分类目录里没有这个 key（已删除）时不动，避免存进无效分类。
+                        if (categoryKey in activeIds) {
+                            selectedCategory = categoryKey
                             categoryTouched = true
                             quickEntryPreview = quickEntryPreview?.copy(category = null)
                         }

@@ -199,17 +199,18 @@ class TransactionRepository @Inject constructor(
     suspend fun categorizeOther(
         merchant: String,
         singleId: Long?,
-        category: TransactionCategory,
+        categoryKey: String,
         remember: Boolean,
     ): Int {
-        val updates = if (category == TransactionCategory.OTHER) {
+        val category = categoryKey.trim()
+        val updates = if (category.isEmpty() || category == TransactionCategory.OTHER.name) {
             emptyList()
         } else {
             database.withTransaction {
                 val now = System.currentTimeMillis()
                 val matched = dao.currentOther()
                     .filter { matchesOtherMerchant(it, merchant, singleId) }
-                    .map { markCategorized(it, category.name, now, UUID.randomUUID().toString()) }
+                    .map { markCategorized(it, category, now, UUID.randomUUID().toString()) }
                 if (matched.isNotEmpty()) dao.updateAll(matched)
                 matched
             }
@@ -239,18 +240,20 @@ class TransactionRepository @Inject constructor(
      */
     suspend fun applyMerchantRuleToHistory(
         merchant: String,
-        category: TransactionCategory,
+        categoryKey: String,
     ): Int {
         if (isCleanupSingletonMerchant(merchant)) return 0
+        val category = categoryKey.trim()
+        if (category.isEmpty()) return 0
         val updates = database.withTransaction {
             val now = System.currentTimeMillis()
             val matched = dao.currentActive()
                 .filter { row ->
                     !row.syncDeleted &&
-                        row.category != category.name &&
+                        row.category != category &&
                         MerchantRules.matches(row.merchant, merchant)
                 }
-                .map { markCategorized(it, category.name, now, UUID.randomUUID().toString()) }
+                .map { markCategorized(it, category, now, UUID.randomUUID().toString()) }
             if (matched.isNotEmpty()) dao.updateAll(matched)
             matched
         }

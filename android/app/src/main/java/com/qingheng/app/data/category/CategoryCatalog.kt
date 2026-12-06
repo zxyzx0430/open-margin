@@ -245,6 +245,7 @@ object CategoryPresets {
         CategoryIconPreset("bolt", "水电"),
         CategoryIconPreset("medical", "医疗"),
         CategoryIconPreset("school", "教育"),
+        CategoryIconPreset("subscription", "订阅"),
         CategoryIconPreset("fitness", "运动"),
         CategoryIconPreset("pets", "宠物"),
         CategoryIconPreset("phone", "数码"),
@@ -281,6 +282,7 @@ object CategoryPresets {
         TransactionCategory.UTILITIES -> "bolt"
         TransactionCategory.HEALTH -> "medical"
         TransactionCategory.EDUCATION -> "school"
+        TransactionCategory.SUBSCRIPTION -> "subscription"
         TransactionCategory.SALARY -> "payments"
         TransactionCategory.BONUS -> "star"
         TransactionCategory.INVESTMENT -> "savings"
@@ -293,6 +295,7 @@ object CategoryPresets {
     fun builtInColorArgb(category: TransactionCategory): Long = when (category) {
         TransactionCategory.FOOD -> 0xFFE8590C
         TransactionCategory.EDUCATION -> 0xFF74B816
+        TransactionCategory.SUBSCRIPTION -> 0xFF862E9C
         TransactionCategory.BONUS -> 0xFFFAB005
         TransactionCategory.SALARY -> 0xFF2F9E44
         TransactionCategory.UTILITIES -> 0xFF0CA678

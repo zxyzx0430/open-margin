@@ -373,8 +373,8 @@ fun TransactionEditScreen(
                 MerchantHistorySuggestions(
                     query = merchant,
                     onPick = { picked -> merchant = picked.name },
-                    // 商户记忆目前仍按内置枚举学习；自定义分类不会被历史建议覆盖。
-                    onCategorySuggested = { suggested -> selectedCategory = suggested.name },
+                    // 商户记忆按分类 key 保存，历史建议同样可以给出自定义分类。
+                    onCategorySuggested = { suggested -> selectedCategory = suggested },
                 )
             }
 

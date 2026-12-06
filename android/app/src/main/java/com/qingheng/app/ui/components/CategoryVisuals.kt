@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -76,6 +77,7 @@ internal fun categoryIcon(category: TransactionCategory): ImageVector = when (ca
     TransactionCategory.UTILITIES -> Icons.Outlined.Bolt
     TransactionCategory.HEALTH -> Icons.Outlined.MedicalServices
     TransactionCategory.EDUCATION -> Icons.Outlined.School
+    TransactionCategory.SUBSCRIPTION -> Icons.Outlined.Subscriptions
     TransactionCategory.SALARY -> Icons.Outlined.Payments
     TransactionCategory.BONUS -> Icons.Outlined.Payments
     TransactionCategory.INVESTMENT -> Icons.Outlined.Payments
@@ -107,6 +109,7 @@ fun merchantSystemIcon(name: String?): ImageVector? = when (name) {
     "server" -> Icons.Outlined.Dns
     "sim" -> Icons.Outlined.SimCard
     "book" -> Icons.Outlined.MenuBook
+    "subscription" -> Icons.Outlined.Subscriptions
     "fitness" -> Icons.Outlined.FitnessCenter
     "game" -> Icons.Outlined.SportsEsports
     else -> null
