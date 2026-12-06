@@ -3,6 +3,9 @@ package com.qingheng.app.backup
 import com.qingheng.app.data.budget.BudgetSettings
 import com.qingheng.app.data.local.entity.SubscriptionEntity
 import com.qingheng.app.data.local.entity.TransactionEntity
+import com.qingheng.app.data.tag.TagBackupEntry
+import com.qingheng.app.data.tag.TagRestoreResult
+import com.qingheng.app.data.tag.TransactionTagBackupEntry
 import java.io.File
 
 data class EvidenceLink(
@@ -24,6 +27,8 @@ data class BackupManifest(
     val merchantRuleCount: Int,
     val settingsCount: Int,
     val evidenceCount: Int,
+    val tagCount: Int = 0,
+    val transactionTagCount: Int = 0,
     val checksums: Map<String, String> = emptyMap(),
     val evidenceLinks: List<EvidenceLink> = emptyList(),
 ) {
@@ -46,6 +51,8 @@ data class BackupPreview(
     val settingsCount: Int,
     val evidenceFileCount: Int,
     val newEvidenceFileCount: Int,
+    val tagCount: Int = 0,
+    val transactionTagCount: Int = 0,
     val rejectedUnsafeEntries: Int = 0,
     val warnings: List<String> = emptyList(),
 ) {
@@ -91,6 +98,9 @@ data class BackupRestoreResult(
     val skippedSettingsCount: Int = 0,
     val restoredEvidenceCount: Int = 0,
     val skippedEvidenceCount: Int = 0,
+    val restoredTags: Int = 0,
+    val restoredTagLinks: Int = 0,
+    val skippedTagLinks: Int = 0,
     val rejectedUnsafeEntries: Int = 0,
 )
 
@@ -117,8 +127,28 @@ data class SettingsWriteResult(
  */
 interface BackupStorage {
     suspend fun readTransactions(): List<TransactionEntity>
-    suspend fun insertTransactions(inserts: List<TransactionEntity>): Int
+
+    /**
+     * Inserts restored rows, preferring each row's original id when it is
+     * still free. Returns the assigned local ids in [inserts] order so tag
+     * links can be remapped.
+     */
+    suspend fun insertTransactions(inserts: List<TransactionEntity>): List<Long>
     suspend fun updateTransactions(updates: List<TransactionEntity>): Int
+
+    suspend fun readTags(): List<TagBackupEntry>
+    suspend fun readTransactionTags(): List<TransactionTagBackupEntry>
+
+    /**
+     * Merges a backup tag catalog and its links. [transactionIds] maps the
+     * archive's transaction ids to the local row ids written by this restore;
+     * links whose transaction or tag did not survive are skipped.
+     */
+    suspend fun restoreTags(
+        tags: List<TagBackupEntry>,
+        links: List<TransactionTagBackupEntry>,
+        transactionIds: Map<Long, Long>,
+    ): TagRestoreResult
 
     suspend fun readSubscriptions(): List<SubscriptionEntity>
     suspend fun upsertSubscription(subscription: SubscriptionEntity)

@@ -21,6 +21,12 @@ data class TagLinkRow(
     val name: String,
 )
 
+/** One active transaction-tag link by id, used by the full backup payload. */
+data class TagLinkIdRow(
+    val transactionId: Long,
+    val tagId: Long,
+)
+
 /**
  * Tag storage. Tag identity is the normalized name; ids stay device-local.
  *
@@ -103,6 +109,20 @@ interface TagDao {
            ORDER BY t.name COLLATE NOCASE""",
     )
     fun observeLinks(): Flow<List<TagLinkRow>>
+
+    /**
+     * Every live link by id. The backup exporter filters this down to the
+     * transactions it actually wrote, so a tombstoned ledger row never leaks
+     * a dangling association into the archive.
+     */
+    @Query(
+        """SELECT tt.transactionId AS transactionId, tt.tagId AS tagId
+           FROM transaction_tags tt
+           INNER JOIN tags t ON t.id = tt.tagId
+           WHERE t.deletedAtMs IS NULL
+           ORDER BY tt.transactionId, tt.tagId""",
+    )
+    suspend fun activeIdLinks(): List<TagLinkIdRow>
 
     @Query(
         """SELECT COUNT(DISTINCT tt.transactionId) FROM transaction_tags tt

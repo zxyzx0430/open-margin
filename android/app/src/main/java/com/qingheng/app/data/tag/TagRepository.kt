@@ -209,6 +209,85 @@ class TagRepository internal constructor(
         }
     }
 
+    /**
+     * Restores a full-backup tag catalog and its transaction links.
+     *
+     * Identity rules mirror normal writes: an existing name wins (including a
+     * tombstone, which is revived) and a backup id is reused only when no local
+     * tag has claimed it. [transactionIdMap] maps the ledger ids stored in the
+     * archive to the ids actually present after restore, so links follow the
+     * row even when its original id was taken. Every row that receives a link
+     * is marked dirty: restoring a transaction already queues it for upload,
+     * and the push payload reads tags at push time, so without this flag a
+     * push that wins the race would upload an empty tag set and a later pull
+     * would erase the links we just restored.
+     */
+    suspend fun restoreFromBackup(
+        entries: List<TagBackupEntry>,
+        links: List<TransactionTagBackupEntry>,
+        transactionIdMap: Map<Long, Long>,
+    ): TagRestoreResult = transactionRunner.run {
+        val nowMs = System.currentTimeMillis()
+        val tagIdMap = mutableMapOf<Long, Long>()
+        var restoredTags = 0
+        for (entry in entries) {
+            val name = runCatching { TagNames.normalizeName(entry.name) }.getOrNull()
+                ?: continue
+            val createdAt = entry.createdAtMs.takeIf { it > 0L } ?: nowMs
+            val updatedAt = entry.updatedAtMs.takeIf { it > 0L } ?: nowMs
+            val existing = tagDao.findByName(name)
+            val localId = when {
+                existing != null -> {
+                    if (existing.deletedAtMs != null) {
+                        tagDao.restore(existing.id, maxOf(updatedAt, nowMs))
+                    }
+                    existing.id
+                }
+                entry.id > 0L && tagDao.findById(entry.id) == null ->
+                    tagDao.insert(
+                        TagEntity(
+                            id = entry.id,
+                            name = name,
+                            colorArgb = entry.colorArgb,
+                            createdAtMs = createdAt,
+                            updatedAtMs = updatedAt,
+                        ),
+                    )
+                else -> tagDao.insert(
+                    TagEntity(
+                        name = name,
+                        colorArgb = entry.colorArgb,
+                        createdAtMs = createdAt,
+                        updatedAtMs = updatedAt,
+                    ),
+                )
+            }
+            if (entry.id > 0L) tagIdMap[entry.id] = localId
+            restoredTags++
+        }
+
+        var restoredLinks = 0
+        var skippedLinks = 0
+        val linkedTransactionIds = linkedSetOf<Long>()
+        for (link in links) {
+            val transactionId = transactionIdMap[link.transactionId]
+            val tagId = tagIdMap[link.tagId]
+            if (transactionId == null || tagId == null) {
+                skippedLinks++
+                continue
+            }
+            tagDao.link(TransactionTagEntity(transactionId = transactionId, tagId = tagId))
+            linkedTransactionIds += transactionId
+            restoredLinks++
+        }
+        linkedTransactionIds.forEach { tagDao.markTransactionDirty(it, nowMs) }
+        TagRestoreResult(
+            restoredTags = restoredTags,
+            restoredLinks = restoredLinks,
+            skippedLinks = skippedLinks,
+        )
+    }
+
     /** Tombstones the tag and detaches it from every ledger row. */
     suspend fun deleteTag(tagId: Long, nowMs: Long = System.currentTimeMillis()) {
         transactionRunner.run {

@@ -91,6 +91,127 @@ class MCPBackupTest(unittest.TestCase):
         self.assertIn("transactions.sqlite3", entries)
         self.assertNotIn("wallos.sqlite3", entries)
 
+    def seed_tag(self, name, color_argb=None, created_at_ms=1000, updated_at_ms=2000):
+        with core.db_connection() as db:
+            cursor = db.execute(
+                """INSERT INTO tags(name,color_argb,created_at_ms,updated_at_ms)
+                   VALUES(?,?,?,?)""",
+                (name, color_argb, created_at_ms, updated_at_ms))
+            return int(cursor.lastrowid)
+
+    def link_tag(self, event_id, tag_id):
+        with core.db_connection() as db:
+            tx_id = db.execute(
+                "SELECT id FROM transactions WHERE event_id=?", (event_id,)).fetchone()[0]
+            db.execute("INSERT INTO transaction_tags(tx_id,tag_id) VALUES(?,?)",
+                       (tx_id, tag_id))
+            return int(tx_id)
+
+    def tag_state(self):
+        with core.db_connection() as db:
+            tags = [tuple(row) for row in db.execute(
+                """SELECT id,name,color_argb,created_at_ms,updated_at_ms
+                   FROM tags ORDER BY id""")]
+            links = [tuple(row) for row in db.execute(
+                "SELECT tx_id,tag_id FROM transaction_tags ORDER BY tx_id,tag_id")]
+        return tags, links
+
+    def test_export_and_restore_round_trip_preserves_tags_and_links(self):
+        coffee = self.seed_tag("咖啡", color_argb=0xFF123456,
+                              created_at_ms=1000, updated_at_ms=2000)
+        work = self.seed_tag("工作", created_at_ms=3000, updated_at_ms=4000)
+        self.link_tag("backup:0", coffee)
+        self.link_tag("backup:0", work)
+        self.link_tag("backup:1", coffee)
+        expected_tags, expected_links = self.tag_state()
+
+        data, info = self.make_archive()
+        manifest, entries = backup_snapshot.read_archive(data)
+        snapshot_path = self.root / "snapshot-check.sqlite3"
+        snapshot_path.write_bytes(entries["transactions.sqlite3"])
+        snapshot = sqlite3.connect(snapshot_path)
+        try:
+            self.assertEqual(
+                [tuple(row) for row in snapshot.execute(
+                    """SELECT id,name,color_argb,created_at_ms,updated_at_ms
+                       FROM tags ORDER BY id""")],
+                expected_tags)
+            self.assertEqual(
+                [tuple(row) for row in snapshot.execute(
+                    "SELECT tx_id,tag_id FROM transaction_tags ORDER BY tx_id,tag_id")],
+                expected_links)
+        finally:
+            snapshot.close()
+
+        # Change the live tag state after the snapshot so a successful restore
+        # has to put the backup's catalog and links back.
+        with core.db_connection() as db:
+            db.execute("DELETE FROM transaction_tags")
+            db.execute("UPDATE tags SET name='被改过的标签' WHERE id=?", (coffee,))
+            db.execute("INSERT INTO tags(name,created_at_ms,updated_at_ms) VALUES('本地多出',1,2)")
+
+        result = mcp_service.restore_backup(
+            base64.b64encode(data).decode(), confirm=True,
+            archive_sha256=info["sha256"])
+
+        self.assertTrue(result["restored"], result)
+        self.assertEqual(result["tables"]["tags"], 2)
+        self.assertEqual(result["tables"]["transaction_tags"], 3)
+        self.assertEqual(self.tag_state(), (expected_tags, expected_links))
+        self.assertEqual(result["after"], result["backup_ledger"])
+
+    def test_restore_of_an_old_archive_without_tags_succeeds_and_keeps_local_tags(self):
+        local_tag = self.seed_tag("本地标签", created_at_ms=500, updated_at_ms=600)
+        tx_id = self.link_tag("backup:0", local_tag)
+        expected_tags, expected_links = self.tag_state()
+
+        data, info = self.make_archive()
+        manifest, entries = backup_snapshot.read_archive(data)
+
+        # A row recorded after that snapshot is tagged; restoring the old
+        # archive removes the row, so its link must not break the restore.
+        with core.db_connection() as db:
+            later = db.execute(
+                """INSERT INTO transactions
+                   (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                    category,merchant,review_status)
+                   VALUES('backup:later',?,'500','CNY','EXPENSE','MANUAL','FOOD',
+                          'Later','confirmed')""", (TS + 20000,)).lastrowid
+            db.execute("INSERT INTO transaction_tags(tx_id,tag_id) VALUES(?,?)",
+                       (later, local_tag))
+
+        # Simulate a backup written before tags existed: the same ledger
+        # snapshot with the tag tables stripped out.
+        legacy_path = self.root / "legacy.sqlite3"
+        legacy_path.write_bytes(entries["transactions.sqlite3"])
+        legacy = sqlite3.connect(legacy_path)
+        legacy.execute("DROP TABLE transaction_tags")
+        legacy.execute("DROP TABLE tags")
+        legacy.commit()
+        legacy.close()
+        legacy_bytes = legacy_path.read_bytes()
+        manifest["databases"][0]["sha256"] = hashlib.sha256(legacy_bytes).hexdigest()
+        manifest["databases"][0]["size_bytes"] = len(legacy_bytes)
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("transactions.sqlite3", legacy_bytes)
+            archive.writestr("manifest.json", json.dumps(manifest))
+
+        before_transactions = self.digest()
+        result = mcp_service.restore_backup(
+            base64.b64encode(output.getvalue()).decode(), confirm=True)
+
+        self.assertTrue(result["restored"], result)
+        self.assertEqual(result["pruned_tag_links"], 1)
+        self.assertNotIn("tags", result["tables"])
+        self.assertNotIn("transaction_tags", result["tables"])
+        self.assertEqual(result["before"], before_transactions)
+        self.assertEqual(result["after"], result["backup_ledger"])
+        # The legacy payload carries no tag tables, so nothing may be cleared
+        # except the link whose transaction no longer exists.
+        self.assertEqual(self.tag_state(), (expected_tags, expected_links))
+        self.assertEqual(tx_id, expected_links[0][0])
+
     def test_restore_without_confirm_is_rejected_and_changes_nothing(self):
         data, info = self.make_archive()
         before = self.digest()

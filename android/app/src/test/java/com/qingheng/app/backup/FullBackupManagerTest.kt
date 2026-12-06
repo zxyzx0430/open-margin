@@ -3,11 +3,15 @@ package com.qingheng.app.backup
 import com.qingheng.app.data.budget.BudgetSettings
 import com.qingheng.app.data.local.entity.SubscriptionCadence
 import com.qingheng.app.data.local.entity.SubscriptionEntity
+import com.qingheng.app.data.local.entity.TagEntity
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.merchant.MerchantRules
+import com.qingheng.app.data.tag.TagBackupEntry
+import com.qingheng.app.data.tag.TagRestoreResult
+import com.qingheng.app.data.tag.TransactionTagBackupEntry
 import com.qingheng.app.sync.UploadPayload
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -186,6 +190,253 @@ class FullBackupManagerTest {
         assertEquals(TransactionCategory.FOOD.name, targetStorage.merchantRules.rules["瑞幸咖啡"])
         assertEquals(true, targetStorage.settings[FullBackupManager.SETTING_KEEP_ALIVE])
         assertTrue(File(targetEvidenceDir, evidenceName).isFile)
+    }
+
+    @Test
+    fun newBackupRoundTripsTagCatalogAndEveryTransactionTag() = runBlocking {
+        val source = FakeBackupStorage(evidenceDir = tempFolder.newFolder("tag_source")).apply {
+            transactions += listOf(
+                TransactionEntity(
+                    id = 11L,
+                    amountCents = 1_500L,
+                    type = TransactionType.EXPENSE.name,
+                    category = TransactionCategory.FOOD.name,
+                    merchant = "咖啡店",
+                    source = TransactionSource.MANUAL.name,
+                    timestamp = 1_732_420_000_000L,
+                ),
+                TransactionEntity(
+                    id = 12L,
+                    amountCents = 2_800L,
+                    type = TransactionType.EXPENSE.name,
+                    category = TransactionCategory.TRANSPORT.name,
+                    merchant = "地铁",
+                    source = TransactionSource.ALIPAY.name,
+                    timestamp = 1_732_430_000_000L,
+                ),
+                TransactionEntity(
+                    id = 13L,
+                    amountCents = 900_000L,
+                    type = TransactionType.INCOME.name,
+                    category = TransactionCategory.SALARY.name,
+                    merchant = "工资",
+                    source = TransactionSource.BANK_SMS.name,
+                    timestamp = 1_732_440_000_000L,
+                ),
+            )
+            tags += listOf(
+                TagEntity(
+                    id = 5L,
+                    name = "咖啡",
+                    colorArgb = 0xFF123456L,
+                    createdAtMs = 1_700_000_000_000L,
+                    updatedAtMs = 1_700_000_000_100L,
+                ),
+                TagEntity(
+                    id = 6L,
+                    name = "工作",
+                    createdAtMs = 1_700_000_001_000L,
+                    updatedAtMs = 1_700_000_001_100L,
+                ),
+                // A deleted tag has no live links and must not enter the archive.
+                TagEntity(id = 7L, name = "已删除", deletedAtMs = 1_700_000_002_000L),
+            )
+            tagLinks += 11L to 5L
+            tagLinks += 11L to 6L
+            tagLinks += 12L to 5L
+            tagLinks += 13L to 7L
+        }
+
+        val zip = ByteArrayOutputStream().also {
+            FullBackupManager(source, "1.49.4", tz).exportToZip(it, includeEvidence = false)
+        }.toByteArray()
+
+        val manager = FullBackupManager(
+            FakeBackupStorage(evidenceDir = tempFolder.newFolder("tag_probe")),
+            "1.49.4",
+            tz,
+        )
+        val preview = manager.inspectZip(ByteArrayInputStream(zip))
+        assertEquals(2, preview.tagCount)
+        assertEquals(3, preview.transactionTagCount)
+        assertEquals(3, preview.newTransactionCount)
+
+        val target = FakeBackupStorage(evidenceDir = tempFolder.newFolder("tag_target"))
+        val result = FullBackupManager(target, "1.49.4", tz)
+            .restoreFromZip(ByteArrayInputStream(zip))
+
+        assertEquals(3, result.insertedTransactions)
+        assertEquals(2, result.restoredTags)
+        assertEquals(3, result.restoredTagLinks)
+        assertEquals(0, result.skippedTagLinks)
+
+        // Transaction ids and categories survive the round trip unchanged.
+        assertEquals(setOf(11L, 12L, 13L), target.transactions.map { it.id }.toSet())
+        assertEquals(
+            mapOf(11L to "FOOD", 12L to "TRANSPORT", 13L to "SALARY"),
+            target.transactions.associate { it.id to it.category },
+        )
+
+        // The catalog is compared row by row, not just by count.
+        assertEquals(
+            listOf(
+                TagEntity(
+                    id = 5L,
+                    name = "咖啡",
+                    colorArgb = 0xFF123456L,
+                    createdAtMs = 1_700_000_000_000L,
+                    updatedAtMs = 1_700_000_000_100L,
+                ),
+                TagEntity(
+                    id = 6L,
+                    name = "工作",
+                    createdAtMs = 1_700_000_001_000L,
+                    updatedAtMs = 1_700_000_001_100L,
+                ),
+            ),
+            target.tags.sortedBy { it.id },
+        )
+        // Every link is compared by both ids.
+        assertEquals(
+            setOf(11L to 5L, 11L to 6L, 12L to 5L),
+            target.tagLinks,
+        )
+    }
+
+    @Test
+    fun restoringAnOldBackupWithoutTagsSucceedsAndKeepsExistingTags() = runBlocking {
+        val oldRecords = """
+            [{"timestampMs":1732420000000,"amountCents":700,"currency":"CNY",
+              "type":"EXPENSE","category":"FOOD","merchant":"旧备份咖啡","note":"",
+              "source":"MANUAL","account":null,"reviewStatus":"unverified",
+              "sourceTransactionId":null,"merchantIconKey":null,
+              "eventTimeNeedsConfirmation":false,"evidenceImageName":null}]
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val manifest = """
+            {"schemaVersion":2,"appVersion":"1.49.4","counts":{"transactions":1},
+             "checksums":{"transactions.json":"${sha256(oldRecords)}"}}
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val oldZip = buildRawZip(
+            mapOf(
+                FullBackupManager.ENTRY_MANIFEST to manifest,
+                FullBackupManager.ENTRY_TRANSACTIONS to (
+                    "时间,类型,金额（元）,分类,商户,账户,来源,备注\n" +
+                        "2026-11-24 09:00:00,支出,7.00,餐饮,旧备份咖啡,,手动,\n"
+                    ).toByteArray(),
+                FullBackupManager.ENTRY_TRANSACTION_RECORDS to oldRecords,
+            ),
+        )
+        assertTrue(readZipEntryNames(oldZip).none { it == FullBackupManager.ENTRY_TAGS })
+
+        val target = FakeBackupStorage(evidenceDir = tempFolder.newFolder("old_backup_target")).apply {
+            transactions += TransactionEntity(
+                id = 100L,
+                amountCents = 12_300L,
+                type = TransactionType.EXPENSE.name,
+                category = TransactionCategory.SHOPPING.name,
+                merchant = "本地独有记录",
+                source = TransactionSource.MANUAL.name,
+                timestamp = 1_732_450_000_000L,
+            )
+            tags += TagEntity(
+                id = 3L,
+                name = "旧标签",
+                colorArgb = 0xFFABCDEFL,
+                createdAtMs = 500L,
+                updatedAtMs = 600L,
+            )
+            tagLinks += 100L to 3L
+            budgets["2026-11"] = BudgetSettings(monthlyTotalCents = 400_000L)
+            settings[FullBackupManager.SETTING_KEEP_ALIVE] = true
+        }
+
+        val result = FullBackupManager(target, "1.49.4", tz)
+            .restoreFromZip(ByteArrayInputStream(oldZip))
+
+        assertEquals(1, result.insertedTransactions)
+        assertEquals(0, result.restoredTags)
+        assertEquals(0, result.restoredTagLinks)
+        // Existing tag data and every other local row are untouched.
+        assertEquals(listOf(3L), target.tags.map { it.id })
+        assertEquals("旧标签", target.tags.single().name)
+        assertEquals(setOf(100L to 3L), target.tagLinks)
+        assertTrue(target.transactions.any { it.id == 100L && it.merchant == "本地独有记录" })
+        assertTrue(target.transactions.any { it.merchant == "旧备份咖啡" })
+        assertEquals(400_000L, target.budgets["2026-11"]?.monthlyTotalCents)
+        assertEquals(true, target.settings[FullBackupManager.SETTING_KEEP_ALIVE])
+    }
+
+    @Test
+    fun tagLinksFollowRemappedIdsWhenABackupTransactionIdIsAlreadyTaken() = runBlocking {
+        val source = FakeBackupStorage(evidenceDir = tempFolder.newFolder("remap_source")).apply {
+            transactions += listOf(
+                TransactionEntity(
+                    id = 1L,
+                    amountCents = 1_000L,
+                    type = TransactionType.EXPENSE.name,
+                    category = TransactionCategory.FOOD.name,
+                    merchant = "新记录",
+                    source = TransactionSource.MANUAL.name,
+                    timestamp = 1_732_420_000_000L,
+                ),
+                TransactionEntity(
+                    id = 2L,
+                    amountCents = 2_000L,
+                    type = TransactionType.EXPENSE.name,
+                    category = TransactionCategory.FOOD.name,
+                    merchant = "已有记录",
+                    source = TransactionSource.MANUAL.name,
+                    timestamp = 1_732_430_000_000L,
+                ),
+            )
+            tags += TagEntity(id = 8L, name = "共享", createdAtMs = 1_000L, updatedAtMs = 2_000L)
+            tagLinks += 1L to 8L
+            tagLinks += 2L to 8L
+        }
+        val zip = ByteArrayOutputStream().also {
+            FullBackupManager(source, "1.49.4", tz).exportToZip(it, includeEvidence = false)
+        }.toByteArray()
+
+        val target = FakeBackupStorage(evidenceDir = tempFolder.newFolder("remap_target")).apply {
+            transactions += TransactionEntity(
+                id = 1L,
+                amountCents = 9_999L,
+                type = TransactionType.EXPENSE.name,
+                category = TransactionCategory.SHOPPING.name,
+                merchant = "占用一号",
+                source = TransactionSource.MANUAL.name,
+                timestamp = 1_732_440_000_000L,
+            )
+            transactions += TransactionEntity(
+                id = 2L,
+                amountCents = 2_000L,
+                type = TransactionType.EXPENSE.name,
+                category = TransactionCategory.FOOD.name,
+                merchant = "已有记录",
+                source = TransactionSource.MANUAL.name,
+                timestamp = 1_732_430_000_000L,
+            )
+            // Same tag name already exists under a different local id.
+            tags += TagEntity(id = 42L, name = "共享", createdAtMs = 10L, updatedAtMs = 20L)
+        }
+
+        val result = FullBackupManager(target, "1.49.4", tz)
+            .restoreFromZip(ByteArrayInputStream(zip))
+
+        assertEquals(1, result.insertedTransactions)
+        assertEquals(2, result.restoredTagLinks)
+        assertEquals(0, result.skippedTagLinks)
+        // The name wins: one tag row, and the local id is reused.
+        assertEquals(listOf(42L), target.tags.map { it.id })
+        val inserted = target.transactions.single { it.merchant == "新记录" }
+        assertTrue("the taken id must not be reused", inserted.id != 1L)
+        val occupied = target.transactions.single { it.id == 1L }
+        assertEquals("占用一号", occupied.merchant)
+        // Links followed the remapped row and never touched the colliding row.
+        assertEquals(
+            setOf(inserted.id to 42L, 2L to 42L),
+            target.tagLinks,
+        )
     }
 
     @Test
@@ -591,6 +842,11 @@ class FullBackupManagerTest {
         return null
     }
 
+    private fun sha256(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
     private fun buildRawZip(entries: Map<String, ByteArray>): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zos ->
@@ -613,17 +869,103 @@ class FullBackupManagerTest {
         var merchantRules = MerchantRulesBackup()
         var settings = mutableMapOf<String, Any?>()
         val evidenceFiles = mutableMapOf<String, File>()
+        val tags = mutableListOf<TagEntity>()
+        val tagLinks = linkedSetOf<Pair<Long, Long>>()
         private var nextTxId = 1000L
         private var nextSubId = 1000L
+        private var nextTagId = 1L
 
         override suspend fun readTransactions(): List<TransactionEntity> =
             transactions.filter { !it.syncDeleted }
 
-        override suspend fun insertTransactions(inserts: List<TransactionEntity>): Int {
-            inserts.forEach { tx ->
-                transactions += tx.copy(id = nextTxId++)
+        override suspend fun insertTransactions(inserts: List<TransactionEntity>): List<Long> =
+            inserts.map { tx ->
+                val id = if (tx.id > 0L && transactions.none { it.id == tx.id }) {
+                    nextTxId = maxOf(nextTxId, tx.id + 1L)
+                    tx.id
+                } else {
+                    nextTxId++
+                }
+                transactions += tx.copy(id = id)
+                id
             }
-            return inserts.size
+
+        override suspend fun readTags(): List<TagBackupEntry> =
+            tags.filter { it.deletedAtMs == null }.map { tag ->
+                TagBackupEntry(
+                    id = tag.id,
+                    name = tag.name,
+                    colorArgb = tag.colorArgb,
+                    createdAtMs = tag.createdAtMs,
+                    updatedAtMs = tag.updatedAtMs,
+                )
+            }
+
+        override suspend fun readTransactionTags(): List<TransactionTagBackupEntry> {
+            val activeTagIds = tags.filter { it.deletedAtMs == null }.mapTo(HashSet()) { it.id }
+            return tagLinks.filter { it.second in activeTagIds }.map { (transactionId, tagId) ->
+                TransactionTagBackupEntry(transactionId = transactionId, tagId = tagId)
+            }
+        }
+
+        override suspend fun restoreTags(
+            tags: List<TagBackupEntry>,
+            links: List<TransactionTagBackupEntry>,
+            transactionIds: Map<Long, Long>,
+        ): TagRestoreResult {
+            val tagIdMap = mutableMapOf<Long, Long>()
+            for (entry in tags) {
+                val existing = this.tags.firstOrNull { it.name.equals(entry.name, ignoreCase = true) }
+                val localId = when {
+                    existing != null -> {
+                        if (existing.deletedAtMs != null) {
+                            val index = this.tags.indexOfFirst { it.id == existing.id }
+                            this.tags[index] = existing.copy(deletedAtMs = null)
+                        }
+                        existing.id
+                    }
+                    entry.id > 0L && this.tags.none { it.id == entry.id } -> {
+                        nextTagId = maxOf(nextTagId, entry.id + 1L)
+                        this.tags += TagEntity(
+                            id = entry.id,
+                            name = entry.name,
+                            colorArgb = entry.colorArgb,
+                            createdAtMs = entry.createdAtMs,
+                            updatedAtMs = entry.updatedAtMs,
+                        )
+                        entry.id
+                    }
+                    else -> {
+                        val id = nextTagId++
+                        this.tags += TagEntity(
+                            id = id,
+                            name = entry.name,
+                            colorArgb = entry.colorArgb,
+                            createdAtMs = entry.createdAtMs,
+                            updatedAtMs = entry.updatedAtMs,
+                        )
+                        id
+                    }
+                }
+                if (entry.id > 0L) tagIdMap[entry.id] = localId
+            }
+            var restoredLinks = 0
+            var skippedLinks = 0
+            for (link in links) {
+                val transactionId = transactionIds[link.transactionId]
+                val tagId = tagIdMap[link.tagId]
+                if (transactionId == null || tagId == null) {
+                    skippedLinks++
+                } else {
+                    tagLinks += transactionId to tagId
+                    restoredLinks++
+                }
+            }
+            return TagRestoreResult(
+                restoredTags = tags.size,
+                restoredLinks = restoredLinks,
+                skippedLinks = skippedLinks,
+            )
         }
 
         override suspend fun updateTransactions(updates: List<TransactionEntity>): Int {

@@ -51,6 +51,22 @@ interface TransactionDao {
         return ids
     }
 
+    /**
+     * Inserts restored backup rows, keeping each row's original id when no
+     * local row (including a sync tombstone) already owns it. The returned ids
+     * are aligned with [transactions], so the caller can remap tag links.
+     */
+    @Transaction
+    suspend fun insertAllPreservingIds(transactions: List<TransactionEntity>): List<Long> {
+        val ids = mutableListOf<Long>()
+        for (transaction in transactions) {
+            val preferredId = transaction.id
+            val keepId = preferredId > 0L && getById(preferredId) == null
+            ids += insertAll(listOf(if (keepId) transaction else transaction.copy(id = 0L))).single()
+        }
+        return ids
+    }
+
     @Delete
     suspend fun delete(transaction: TransactionEntity)
 

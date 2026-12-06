@@ -1548,6 +1548,25 @@ class TransactionRepository @Inject constructor(
     suspend fun insertImportedBatch(transactions: List<TransactionEntity>): Int =
         importBillBatch(inserts = transactions).first
 
+    /**
+     * Inserts rows restored from a full backup, keeping each row's original id
+     * whenever it is still free. Returns the local ids aligned with [transactions]
+     * so tag links from the archive can be remapped onto the rows that were
+     * actually written.
+     */
+    suspend fun insertRestoredBatch(transactions: List<TransactionEntity>): List<Long> {
+        if (transactions.isEmpty()) return emptyList()
+        val ids = dao.insertAllPreservingIds(transactions)
+        val saved = transactions.zip(ids)
+            .filter { (_, id) -> id > 0L }
+            .map { (transaction, id) ->
+                TransactionDiagnosticInput(callSite = "TransactionRepository.insertRestoredBatch") to
+                    transaction.copy(id = id)
+            }
+        requestSyncForTransactions(saved)
+        return ids
+    }
+
     suspend fun delete(
         transaction: TransactionEntity,
         diagnosticInput: TransactionDiagnosticInput = TransactionDiagnosticInput(),

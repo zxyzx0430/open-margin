@@ -7,6 +7,7 @@ import com.qingheng.app.data.budget.BudgetMonth
 import com.qingheng.app.data.budget.BudgetPreferences
 import com.qingheng.app.data.budget.BudgetSettings
 import com.qingheng.app.data.local.dao.SubscriptionDao
+import com.qingheng.app.data.local.dao.TagDao
 import com.qingheng.app.data.local.dao.TransactionDao
 import com.qingheng.app.data.local.entity.SubscriptionEntity
 import com.qingheng.app.data.local.entity.TransactionCategory
@@ -14,7 +15,12 @@ import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.merchant.MerchantRules
 import com.qingheng.app.data.repository.TransactionRepository
 import com.qingheng.app.data.settings.SettingsPreferences
+import com.qingheng.app.data.tag.TagBackupEntry
+import com.qingheng.app.data.tag.TagRepository
+import com.qingheng.app.data.tag.TagRestoreResult
+import com.qingheng.app.data.tag.TransactionTagBackupEntry
 import com.qingheng.app.i18n.AppLanguage
+import com.qingheng.app.sync.TransactionSyncWorker
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -33,13 +39,47 @@ class AndroidBackupStorage @Inject constructor(
     private val subscriptionDao: SubscriptionDao,
     private val budgetPreferences: BudgetPreferences,
     private val settingsPreferences: SettingsPreferences,
+    private val tagDao: TagDao,
+    private val tagRepository: TagRepository,
 ) : BackupStorage {
 
     override suspend fun readTransactions(): List<TransactionEntity> =
         transactionDao.observeAll().first()
 
-    override suspend fun insertTransactions(inserts: List<TransactionEntity>): Int =
-        if (inserts.isEmpty()) 0 else transactionRepository.insertImportedBatch(inserts)
+    override suspend fun insertTransactions(inserts: List<TransactionEntity>): List<Long> =
+        transactionRepository.insertRestoredBatch(inserts)
+
+    override suspend fun readTags(): List<TagBackupEntry> =
+        tagDao.active().map { tag ->
+            TagBackupEntry(
+                id = tag.id,
+                name = tag.name,
+                colorArgb = tag.colorArgb,
+                createdAtMs = tag.createdAtMs,
+                updatedAtMs = tag.updatedAtMs,
+            )
+        }
+
+    override suspend fun readTransactionTags(): List<TransactionTagBackupEntry> =
+        tagDao.activeIdLinks().map { link ->
+            TransactionTagBackupEntry(
+                transactionId = link.transactionId,
+                tagId = link.tagId,
+            )
+        }
+
+    override suspend fun restoreTags(
+        tags: List<TagBackupEntry>,
+        links: List<TransactionTagBackupEntry>,
+        transactionIds: Map<Long, Long>,
+    ): TagRestoreResult {
+        val result = tagRepository.restoreFromBackup(tags, links, transactionIds)
+        // The restored rows were queued while inserting transactions, before
+        // their links existed. Queue once more so the push payload built after
+        // this point carries the restored tag set.
+        if (result.restoredLinks > 0) TransactionSyncWorker.requestImmediate(context)
+        return result
+    }
 
     override suspend fun updateTransactions(updates: List<TransactionEntity>): Int =
         if (updates.isEmpty()) 0
