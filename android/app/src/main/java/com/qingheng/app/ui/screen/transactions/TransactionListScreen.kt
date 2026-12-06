@@ -476,12 +476,12 @@ fun TransactionListScreen(
     val activeCatalogCategories = remember(allCatalogCategories) {
         allCatalogCategories.filter { !it.isDeleted }
     }
-    LaunchedEffect(activeCatalogCategories, categoryFilter) {
-        val selected = categoryFilter ?: return@LaunchedEffect
-        if (activeCatalogCategories.none { it.id == selected }) {
-            viewModel.setCategoryFilter(null)
-        }
-    }
+    // Category keys are not limited to the local catalog: a transaction synced
+    // from another device may reference a custom category this device has not
+    // imported yet. CategoryHierarchy.filterKeysFor intentionally matches such
+    // keys exactly, so never clear a selection just because it is not in the
+    // active catalog — that would silently widen the ledger. A deleted local
+    // category also stays selectable so its historical rows remain reachable.
     val categoryTotals = if (showCategorySheet) remember(periodTransactions, typeFilter, activeCatalogCategories) {
         val ownTotals = periodTransactions
             .filter { transaction ->
