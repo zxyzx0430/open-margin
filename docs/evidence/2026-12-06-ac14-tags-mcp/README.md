@@ -119,7 +119,7 @@ FINANCE_PUBLIC_URL=https://finance.example.com/finance \
 
 - **只做后端 MCP**：未改 Android。App 端的标签管理界面、本地 `tags` / `transaction_tags` 与服务器标签目录的增量同步属于另一个 worker；本次只保证服务端标签名与链接表语义正确，并通过既有 `tag_revision` 触发器和显式递增让已同步设备能拉到改名/删除结果。
 - **改名/删除在设备本地的表现**：Android 当前按“标签名”同步；服务端改名后，设备下一次拉取会新增新名称并解除旧名称链接，但旧名称在设备本地目录里可能仍是“存活但无链接”。这是客户端目录同步的问题，后端不伪造删除通知；删除标签同理（服务端墓碑不会自动变成设备本地墓碑）。
-- **SQLite `NOCASE` 只折叠 ASCII**：标签唯一性与筛选比较都依赖它，因此 `Travel`/`travel` 视为同一标签，而带变音符的非 ASCII 大小写不做折叠。这与链 1 的 `tags.name ... COLLATE NOCASE` 定义一致。
+- **SQLite `NOCASE` 只折叠 ASCII**：标签唯一性、筛选比较、去重与“既加又删”判定都使用同一 ASCII 折叠（`tag_identity`），因此 `Travel`/`travel` 视为同一标签，而 `Straße` 与 `STRASSE` 是两个不同的标签——Python `casefold()` 会把后者错误合并，导致 AND 筛选少一个谓词或 `changed` 误报，已用回归测试覆盖。这与链 1 的 `tags.name ... COLLATE NOCASE` 定义一致。
 - **批量重放记录包含标签名**：`mcp_batch_operations` 为原样重放会保存 `tag_transactions` 响应中的最终标签名（不含金额或商户原文）；`create_transactions` / `update_transactions` 仍只存 id 与字段名。
 - **多标签汇总不可相加**：一笔账目带多个标签会在多个组重复计数；响应 `note` 与本文档都写明了，调用方必须先选定标签。
 - 未在真实生产账本或真实 ChatGPT/Claude 客户端上执行；`versionCode` / `versionName` 未改；未合并 PR。

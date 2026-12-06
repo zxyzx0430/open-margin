@@ -167,7 +167,7 @@ def _tag_filter(value) -> tuple[str, ...] | None:
     else:
         raise QueryValidationError("tags must be an array of tag names")
     from ledger_catalog import (MAX_TAGS_PER_TRANSACTION, CatalogError,
-                                normalize_tag_name)
+                                normalize_tag_name, tag_identity)
     names: list[str] = []
     seen: set[str] = set()
     for raw in values:
@@ -175,7 +175,7 @@ def _tag_filter(value) -> tuple[str, ...] | None:
             name = normalize_tag_name(raw)
         except CatalogError as exc:
             raise QueryValidationError(f"tags: {exc}") from None
-        key = name.casefold()
+        key = tag_identity(name)
         if key in seen:
             continue
         seen.add(key)

@@ -25,7 +25,7 @@ from pydantic import ValidationError
 
 from integration import Edit, apply_edit, prepare_edit
 from ledger_catalog import (CatalogError, normalize_tag_names,
-                            update_transaction_tags)
+                            tag_identity, update_transaction_tags)
 from wallos_ledger import NewEntry, add_manual_in, check_new, require_writable_category
 
 MAX_BATCH_ITEMS = 100
@@ -272,8 +272,8 @@ def _tag_item(item: dict, index: int) -> tuple[int, list[str], list[str]]:
     if not additions and not removals:
         raise BatchValidationError(
             f"items[{index}] requires add_tags or remove_tags")
-    overlap = ({name.casefold() for name in additions}
-               & {name.casefold() for name in removals})
+    overlap = ({tag_identity(name) for name in additions}
+               & {tag_identity(name) for name in removals})
     if overlap:
         raise BatchValidationError(
             f"items[{index}] adds and removes the same tag: {sorted(overlap)[0]}")

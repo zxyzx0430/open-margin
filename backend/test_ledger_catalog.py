@@ -1038,6 +1038,58 @@ class CatalogCrudTests(unittest.TestCase):
                 ledger_catalog.rename_tag(db, "Coffee Time", "Other")
             self.assertEqual(tag["tag"]["id"], deleted["tag_id"])
 
+    def test_tag_identity_is_sqlite_nocase_not_python_casefold(self):
+        """AC-20261206-14: dedupe and overlap use the tags table identity.
+
+        SQLite NOCASE folds ASCII only, so Straße and STRASSE are two distinct
+        tags. Python's casefold() merges them, which used to drop a requested
+        tag in normalize_tag_names and report changed=false after a second link
+        was actually inserted.
+        """
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            tx = db.execute(
+                """INSERT INTO transactions
+                   (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                    category,merchant,review_status)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("test:tags:nocase", 1791756000000, 700, "CNY", "EXPENSE",
+                 "MANUAL", "OTHER", "nocase shop", "confirmed"),
+            ).lastrowid
+
+            self.assertNotEqual(ledger_catalog.tag_identity("Straße"),
+                                ledger_catalog.tag_identity("STRASSE"))
+            self.assertEqual(
+                ledger_catalog.normalize_tag_names(
+                    ["Straße", "STRASSE", "straße"], "tags"),
+                ["Straße", "STRASSE"])
+
+            ledger_catalog.update_transaction_tags(db, tx, add_tags=["Straße"])
+            added = ledger_catalog.update_transaction_tags(
+                db, tx, add_tags=["STRASSE"])
+            self.assertTrue(added["changed"])
+            self.assertEqual(added["added"], ["STRASSE"])
+            self.assertEqual(added["tags"], ["STRASSE", "Straße"])
+            self.assertEqual(added["tag_count"], 2)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM tags WHERE deleted_at_ms IS NULL"
+            ).fetchone()[0], 2)
+
+            # NOCASE still matches the ASCII case variants of one tag.
+            removed = ledger_catalog.update_transaction_tags(
+                db, tx, remove_tags=["straße"])
+            self.assertTrue(removed["changed"])
+            self.assertEqual(removed["removed"], ["straße"])
+            self.assertEqual(removed["tags"], ["STRASSE"])
+
+            # Distinct under NOCASE, so one can be added while the other is
+            # removed in the same request.
+            swapped = ledger_catalog.update_transaction_tags(
+                db, tx, add_tags=["Straße"], remove_tags=["STRASSE"])
+            self.assertEqual(swapped["added"], ["Straße"])
+            self.assertEqual(swapped["removed"], ["STRASSE"])
+            self.assertEqual(swapped["tags"], ["Straße"])
+
 
 if __name__ == "__main__":
     unittest.main()

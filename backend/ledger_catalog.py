@@ -64,6 +64,19 @@ def normalize_tag_name(raw: str) -> str:
     return name
 
 
+def tag_identity(name: str) -> str:
+    """Fold a tag name exactly like SQLite's NOCASE collation.
+
+    NOCASE lowercases ASCII A-Z only, so ``Straße`` and ``STRASSE`` are two
+    distinct tags in the tags table. Python's ``str.casefold()`` merges them;
+    using it for dedupe or overlap checks would silently drop a requested tag,
+    so every identity comparison uses this ASCII-only fold instead.
+    """
+    return "".join(
+        chr(ord(ch) + 32) if "A" <= ch <= "Z" else ch for ch in name
+    )
+
+
 def normalize_category_key(raw: str) -> str:
     if not isinstance(raw, str):
         raise CatalogError("category key must be text")
@@ -781,7 +794,7 @@ def normalize_tag_names(raw_names, field: str) -> list[str]:
     seen: set[str] = set()
     for raw in raw_names:
         name = normalize_tag_name(raw)
-        key = name.casefold()
+        key = tag_identity(name)
         if key in seen:
             continue
         seen.add(key)
@@ -815,8 +828,8 @@ def update_transaction_tags(
         raise CatalogError("transaction not found")
     additions = normalize_tag_names(add_tags, "add_tags")
     removals = normalize_tag_names(remove_tags, "remove_tags")
-    overlap = ({name.casefold() for name in additions}
-               & {name.casefold() for name in removals})
+    overlap = ({tag_identity(name) for name in additions}
+               & {tag_identity(name) for name in removals})
     if overlap:
         raise CatalogError("a tag cannot be added and removed in the same request")
 
@@ -827,7 +840,7 @@ def update_transaction_tags(
         (tx_id,),
     ).fetchall()
     current_ids = {int(row["id"]) for row in current}
-    current_keys = {row["name"].casefold() for row in current}
+    current_keys = {tag_identity(row["name"]) for row in current}
 
     removed_ids: set[int] = set()
     for name in removals:
@@ -866,14 +879,14 @@ def update_transaction_tags(
             )
 
     final = tag_names(db, tx_id)
-    final_keys = {name.casefold() for name in final}
+    final_keys = {tag_identity(name) for name in final}
     return {
         "tags": final,
-        "added": [name for name in additions if name.casefold() not in current_keys],
-        "removed": [name for name in removals if name.casefold() in current_keys],
+        "added": [name for name in additions if tag_identity(name) not in current_keys],
+        "removed": [name for name in removals if tag_identity(name) in current_keys],
         "changed": any(
-            name.casefold() not in current_keys for name in additions
-        ) or any(name.casefold() in current_keys for name in removals),
+            tag_identity(name) not in current_keys for name in additions
+        ) or any(tag_identity(name) in current_keys for name in removals),
         "tag_count": len(final_keys),
     }
 

@@ -192,6 +192,24 @@ class TransactionQueryTest(unittest.TestCase):
         untagged = self.http(tags=["travel"])
         self.assertEqual(untagged["items"], [])
 
+    def test_tag_filter_uses_sqlite_nocase_identity(self):
+        """AC-20261206-14: Straße and STRASSE are two tags, not one predicate."""
+        import ledger_catalog
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.set_transaction_tags(
+                db, self.ids["test:q:1"], ["Straße", "STRASSE"])
+            ledger_catalog.set_transaction_tags(
+                db, self.ids["test:q:2"], ["Straße"])
+        both = self.http(tags=["Straße", "STRASSE"])
+        self.assertEqual([item["id"] for item in both["items"]],
+                         [self.ids["test:q:1"]])
+        self.assertEqual(both["items"][0]["tags"], ["STRASSE", "Straße"])
+        # ASCII case variants still collapse to one tag, matching NOCASE.
+        single = self.http(tags=["straße", "Straße"])
+        self.assertEqual({item["id"] for item in single["items"]},
+                         {self.ids["test:q:1"], self.ids["test:q:2"]})
+
     def test_invalid_http_parameters_return_422_with_reason(self):
         cases = [
             {"date_from": "2026-13-01"},

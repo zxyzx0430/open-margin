@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-06T15:49:03+08:00",
+  "generated_at": "2026-12-06T16:13:31+08:00",
   "note": "Synthetic temporary SQLite; real ASGI app, OAuth middleware and FastMCP. Amounts are integer cents. The pre-existing rows are synthetic fixtures; every tag operation is a real MCP tools/call. Category totals and every business column are compared before and after all tag writes.",
   "tool_policy": {
     "read": [
@@ -140,7 +140,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"created\": true,\n  \"revived\": false,\n  \"tag\": {\n    \"id\": 1,\n    \"name\": \"旅行\",\n    \"color_argb\": null,\n    \"created_at_ms\": 1796543341985,\n    \"updated_at_ms\": 1796543341985\n  }\n}"
+                "text": "{\n  \"created\": true,\n  \"revived\": false,\n  \"tag\": {\n    \"id\": 1,\n    \"name\": \"旅行\",\n    \"color_argb\": null,\n    \"created_at_ms\": 1796544809550,\n    \"updated_at_ms\": 1796544809550\n  }\n}"
               }
             ],
             "isError": false
@@ -154,8 +154,8 @@
           "id": 1,
           "name": "旅行",
           "color_argb": null,
-          "created_at_ms": 1796543341985,
-          "updated_at_ms": 1796543341985
+          "created_at_ms": 1796544809550,
+          "updated_at_ms": 1796544809550
         }
       }
     },
@@ -189,7 +189,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"created\": true,\n  \"revived\": false,\n  \"tag\": {\n    \"id\": 2,\n    \"name\": \"出差\",\n    \"color_argb\": 4281558732,\n    \"created_at_ms\": 1796543342057,\n    \"updated_at_ms\": 1796543342057\n  }\n}"
+                "text": "{\n  \"created\": true,\n  \"revived\": false,\n  \"tag\": {\n    \"id\": 2,\n    \"name\": \"出差\",\n    \"color_argb\": 4281558732,\n    \"created_at_ms\": 1796544809706,\n    \"updated_at_ms\": 1796544809706\n  }\n}"
               }
             ],
             "isError": false
@@ -203,8 +203,8 @@
           "id": 2,
           "name": "出差",
           "color_argb": 4281558732,
-          "created_at_ms": 1796543342057,
-          "updated_at_ms": 1796543342057
+          "created_at_ms": 1796544809706,
+          "updated_at_ms": 1796544809706
         }
       }
     },
@@ -684,7 +684,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"items\": [\n    {\n      \"id\": 2,\n      \"name\": \"出差\",\n      \"color_argb\": 4281558732,\n      \"created_at_ms\": 1796543342057,\n      \"updated_at_ms\": 1796543342057,\n      \"transaction_count\": 2\n    },\n    {\n      \"id\": 1,\n      \"name\": \"旅行\",\n      \"color_argb\": null,\n      \"created_at_ms\": 1796543341985,\n      \"updated_at_ms\": 1796543341985,\n      \"transaction_count\": 4\n    }\n  ],\n  \"count\": 2\n}"
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 2,\n      \"name\": \"出差\",\n      \"color_argb\": 4281558732,\n      \"created_at_ms\": 1796544809706,\n      \"updated_at_ms\": 1796544809706,\n      \"transaction_count\": 2\n    },\n    {\n      \"id\": 1,\n      \"name\": \"旅行\",\n      \"color_argb\": null,\n      \"created_at_ms\": 1796544809550,\n      \"updated_at_ms\": 1796544809550,\n      \"transaction_count\": 4\n    }\n  ],\n  \"count\": 2\n}"
               }
             ],
             "isError": false
@@ -697,16 +697,16 @@
             "id": 2,
             "name": "出差",
             "color_argb": 4281558732,
-            "created_at_ms": 1796543342057,
-            "updated_at_ms": 1796543342057,
+            "created_at_ms": 1796544809706,
+            "updated_at_ms": 1796544809706,
             "transaction_count": 2
           },
           {
             "id": 1,
             "name": "旅行",
             "color_argb": null,
-            "created_at_ms": 1796543341985,
-            "updated_at_ms": 1796543341985,
+            "created_at_ms": 1796544809550,
+            "updated_at_ms": 1796544809550,
             "transaction_count": 4
           }
         ],
@@ -745,7 +745,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"items\": [\n    {\n      \"id\": 5,\n      \"event_id\": \"ac14:tx:excluded\",\n      \"timestamp_ms\": 1791756004000,\n      \"amount_cents\": 9999,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"excluded\",\n      \"created_at\": \"2026-12-06 07:49:01\",\n      \"tag_revision\": 1,\n      \"tags\": [\n        \"旅行\"\n      ]\n    },\n    {\n      \"id\": 4,\n      \"event_id\": \"ac14:tx:4\",\n      \"timestamp_ms\": 1791756003000,\n      \"amount_cents\": 500,\n      \"currency\": \"USD\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"SHOPPING\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 07:49:01\",\n      \"tag_revision\": 1,\n      \"tags\": [\n        \"旅行\"\n      ]\n    },\n    {\n      \"id\": 2,\n      \"event_id\": \"ac14:tx:2\",\n      \"timestamp_ms\": 1791756001000,\n      \"amount_cents\": 800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 07:49:01\",\n      \"tag_revision\": 1,\n      \"tags\": [\n        \"旅行\"\n      ]\n    },\n    {\n      \"id\": 1,\n      \"event_id\": \"ac14:tx:1\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 07:49:01\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 5,\n      \"event_id\": \"ac14:tx:excluded\",\n      \"timestamp_ms\": 1791756004000,\n      \"amount_cents\": 9999,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"excluded\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 1,\n      \"tags\": [\n        \"旅行\"\n      ]\n    },\n    {\n      \"id\": 4,\n      \"event_id\": \"ac14:tx:4\",\n      \"timestamp_ms\": 1791756003000,\n      \"amount_cents\": 500,\n      \"currency\": \"USD\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"SHOPPING\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 1,\n      \"tags\": [\n        \"旅行\"\n      ]\n    },\n    {\n      \"id\": 2,\n      \"event_id\": \"ac14:tx:2\",\n      \"timestamp_ms\": 1791756001000,\n      \"amount_cents\": 800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 1,\n      \"tags\": [\n        \"旅行\"\n      ]\n    },\n    {\n      \"id\": 1,\n      \"event_id\": \"ac14:tx:1\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
               }
             ],
             "isError": false
@@ -766,7 +766,7 @@
             "merchant": "Synthetic tag merchant",
             "event_time_needs_confirmation": false,
             "review_status": "excluded",
-            "created_at": "2026-12-06 07:49:01",
+            "created_at": "2026-12-06 08:13:29",
             "tag_revision": 1,
             "tags": [
               "旅行"
@@ -784,7 +784,7 @@
             "merchant": "Synthetic tag merchant",
             "event_time_needs_confirmation": false,
             "review_status": "confirmed",
-            "created_at": "2026-12-06 07:49:01",
+            "created_at": "2026-12-06 08:13:29",
             "tag_revision": 1,
             "tags": [
               "旅行"
@@ -802,7 +802,7 @@
             "merchant": "Synthetic tag merchant",
             "event_time_needs_confirmation": false,
             "review_status": "confirmed",
-            "created_at": "2026-12-06 07:49:01",
+            "created_at": "2026-12-06 08:13:29",
             "tag_revision": 1,
             "tags": [
               "旅行"
@@ -820,7 +820,7 @@
             "merchant": "Synthetic tag merchant",
             "event_time_needs_confirmation": false,
             "review_status": "confirmed",
-            "created_at": "2026-12-06 07:49:01",
+            "created_at": "2026-12-06 08:13:29",
             "tag_revision": 2,
             "tags": [
               "出差",
@@ -864,7 +864,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"event_id\": \"ac14:tx:1\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 07:49:01\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"event_id\": \"ac14:tx:1\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
               }
             ],
             "isError": false
@@ -885,7 +885,7 @@
             "merchant": "Synthetic tag merchant",
             "event_time_needs_confirmation": false,
             "review_status": "confirmed",
-            "created_at": "2026-12-06 07:49:01",
+            "created_at": "2026-12-06 08:13:29",
             "tag_revision": 2,
             "tags": [
               "出差",
@@ -932,7 +932,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"event_id\": \"ac14:tx:1\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 07:49:01\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 1,\n      \"event_id\": \"ac14:tx:1\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
               }
             ],
             "isError": false
@@ -953,7 +953,7 @@
             "merchant": "Synthetic tag merchant",
             "event_time_needs_confirmation": false,
             "review_status": "confirmed",
-            "created_at": "2026-12-06 07:49:01",
+            "created_at": "2026-12-06 08:13:29",
             "tag_revision": 2,
             "tags": [
               "出差",
@@ -1245,7 +1245,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"items\": [\n    {\n      \"id\": 2,\n      \"event_id\": \"ac14:tx:2\",\n      \"timestamp_ms\": 1791756001000,\n      \"amount_cents\": 800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 07:49:01\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 2,\n      \"event_id\": \"ac14:tx:2\",\n      \"timestamp_ms\": 1791756001000,\n      \"amount_cents\": 800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"出差\",\n        \"旅行\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
               }
             ],
             "isError": false
@@ -1266,7 +1266,7 @@
             "merchant": "Synthetic tag merchant",
             "event_time_needs_confirmation": false,
             "review_status": "confirmed",
-            "created_at": "2026-12-06 07:49:01",
+            "created_at": "2026-12-06 08:13:29",
             "tag_revision": 2,
             "tags": [
               "出差",
@@ -1308,7 +1308,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"renamed\": true,\n  \"unchanged\": false,\n  \"tag\": {\n    \"id\": 1,\n    \"name\": \"旅行出差\",\n    \"color_argb\": null,\n    \"created_at_ms\": 1796543341985,\n    \"updated_at_ms\": 1796543342878\n  },\n  \"transactions_updated\": 4\n}"
+                "text": "{\n  \"renamed\": true,\n  \"unchanged\": false,\n  \"tag\": {\n    \"id\": 1,\n    \"name\": \"旅行出差\",\n    \"color_argb\": null,\n    \"created_at_ms\": 1796544809550,\n    \"updated_at_ms\": 1796544810778\n  },\n  \"transactions_updated\": 4\n}"
               }
             ],
             "isError": false
@@ -1322,8 +1322,8 @@
           "id": 1,
           "name": "旅行出差",
           "color_argb": null,
-          "created_at_ms": 1796543341985,
-          "updated_at_ms": 1796543342878
+          "created_at_ms": 1796544809550,
+          "updated_at_ms": 1796544810778
         },
         "transactions_updated": 4
       }
@@ -1359,7 +1359,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"items\": [\n    {\n      \"id\": 5,\n      \"event_id\": \"ac14:tx:excluded\",\n      \"timestamp_ms\": 1791756004000,\n      \"amount_cents\": 9999,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"excluded\",\n      \"created_at\": \"2026-12-06 07:49:01\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"旅行出差\"\n      ]\n    },\n    {\n      \"id\": 4,\n      \"event_id\": \"ac14:tx:4\",\n      \"timestamp_ms\": 1791756003000,\n      \"amount_cents\": 500,\n      \"currency\": \"USD\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"SHOPPING\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 07:49:01\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"旅行出差\"\n      ]\n    },\n    {\n      \"id\": 2,\n      \"event_id\": \"ac14:tx:2\",\n      \"timestamp_ms\": 1791756001000,\n      \"amount_cents\": 800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 07:49:01\",\n      \"tag_revision\": 3,\n      \"tags\": [\n        \"出差\",\n        \"旅行出差\"\n      ]\n    },\n    {\n      \"id\": 1,\n      \"event_id\": \"ac14:tx:1\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 07:49:01\",\n      \"tag_revision\": 4,\n      \"tags\": [\n        \"旅行出差\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 5,\n      \"event_id\": \"ac14:tx:excluded\",\n      \"timestamp_ms\": 1791756004000,\n      \"amount_cents\": 9999,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"excluded\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"旅行出差\"\n      ]\n    },\n    {\n      \"id\": 4,\n      \"event_id\": \"ac14:tx:4\",\n      \"timestamp_ms\": 1791756003000,\n      \"amount_cents\": 500,\n      \"currency\": \"USD\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"SHOPPING\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 2,\n      \"tags\": [\n        \"旅行出差\"\n      ]\n    },\n    {\n      \"id\": 2,\n      \"event_id\": \"ac14:tx:2\",\n      \"timestamp_ms\": 1791756001000,\n      \"amount_cents\": 800,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 3,\n      \"tags\": [\n        \"出差\",\n        \"旅行出差\"\n      ]\n    },\n    {\n      \"id\": 1,\n      \"event_id\": \"ac14:tx:1\",\n      \"timestamp_ms\": 1791756000000,\n      \"amount_cents\": 1200,\n      \"currency\": \"CNY\",\n      \"direction\": \"EXPENSE\",\n      \"source\": \"MANUAL\",\n      \"category\": \"FOOD\",\n      \"merchant\": \"Synthetic tag merchant\",\n      \"event_time_needs_confirmation\": false,\n      \"review_status\": \"confirmed\",\n      \"created_at\": \"2026-12-06 08:13:29\",\n      \"tag_revision\": 4,\n      \"tags\": [\n        \"旅行出差\"\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": null\n}"
               }
             ],
             "isError": false
@@ -1380,7 +1380,7 @@
             "merchant": "Synthetic tag merchant",
             "event_time_needs_confirmation": false,
             "review_status": "excluded",
-            "created_at": "2026-12-06 07:49:01",
+            "created_at": "2026-12-06 08:13:29",
             "tag_revision": 2,
             "tags": [
               "旅行出差"
@@ -1398,7 +1398,7 @@
             "merchant": "Synthetic tag merchant",
             "event_time_needs_confirmation": false,
             "review_status": "confirmed",
-            "created_at": "2026-12-06 07:49:01",
+            "created_at": "2026-12-06 08:13:29",
             "tag_revision": 2,
             "tags": [
               "旅行出差"
@@ -1416,7 +1416,7 @@
             "merchant": "Synthetic tag merchant",
             "event_time_needs_confirmation": false,
             "review_status": "confirmed",
-            "created_at": "2026-12-06 07:49:01",
+            "created_at": "2026-12-06 08:13:29",
             "tag_revision": 3,
             "tags": [
               "出差",
@@ -1435,7 +1435,7 @@
             "merchant": "Synthetic tag merchant",
             "event_time_needs_confirmation": false,
             "review_status": "confirmed",
-            "created_at": "2026-12-06 07:49:01",
+            "created_at": "2026-12-06 08:13:29",
             "tag_revision": 4,
             "tags": [
               "旅行出差"
@@ -1673,7 +1673,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"items\": [\n    {\n      \"id\": 2,\n      \"name\": \"出差\",\n      \"color_argb\": 4281558732,\n      \"created_at_ms\": 1796543342057,\n      \"updated_at_ms\": 1796543342057,\n      \"transaction_count\": 2\n    }\n  ],\n  \"count\": 1\n}"
+                "text": "{\n  \"items\": [\n    {\n      \"id\": 2,\n      \"name\": \"出差\",\n      \"color_argb\": 4281558732,\n      \"created_at_ms\": 1796544809706,\n      \"updated_at_ms\": 1796544809706,\n      \"transaction_count\": 2\n    }\n  ],\n  \"count\": 1\n}"
               }
             ],
             "isError": false
@@ -1686,8 +1686,8 @@
             "id": 2,
             "name": "出差",
             "color_argb": 4281558732,
-            "created_at_ms": 1796543342057,
-            "updated_at_ms": 1796543342057,
+            "created_at_ms": 1796544809706,
+            "updated_at_ms": 1796544809706,
             "transaction_count": 2
           }
         ],
@@ -1767,7 +1767,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\n  \"created\": true,\n  \"revived\": true,\n  \"tag\": {\n    \"id\": 1,\n    \"name\": \"旅行出差\",\n    \"color_argb\": null,\n    \"created_at_ms\": 1796543341985,\n    \"updated_at_ms\": 1796543343201\n  }\n}"
+                "text": "{\n  \"created\": true,\n  \"revived\": true,\n  \"tag\": {\n    \"id\": 1,\n    \"name\": \"旅行出差\",\n    \"color_argb\": null,\n    \"created_at_ms\": 1796544809550,\n    \"updated_at_ms\": 1796544811159\n  }\n}"
               }
             ],
             "isError": false
@@ -1781,8 +1781,8 @@
           "id": 1,
           "name": "旅行出差",
           "color_argb": null,
-          "created_at_ms": 1796543341985,
-          "updated_at_ms": 1796543343201
+          "created_at_ms": 1796544809550,
+          "updated_at_ms": 1796544811159
         }
       }
     },
@@ -2022,16 +2022,16 @@
           "id": 1,
           "name": "旅行出差",
           "color_argb": null,
-          "created_at_ms": 1796543341985,
-          "updated_at_ms": 1796543343201,
+          "created_at_ms": 1796544809550,
+          "updated_at_ms": 1796544811159,
           "deleted_at_ms": null
         },
         {
           "id": 2,
           "name": "出差",
           "color_argb": 4281558732,
-          "created_at_ms": 1796543342057,
-          "updated_at_ms": 1796543342057,
+          "created_at_ms": 1796544809706,
+          "updated_at_ms": 1796544809706,
           "deleted_at_ms": null
         }
       ],

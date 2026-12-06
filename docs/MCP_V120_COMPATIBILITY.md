@@ -60,7 +60,7 @@
 | `merchant` | 商户名子串匹配，大小写不敏感；`%` / `_` 按字面量处理，不是通配符 |
 | `direction` | `EXPENSE` 或 `INCOME`，大小写不敏感 |
 | `amount_min` / `amount_max` | 闭区间，整数分 |
-| `tags` | 标签名数组；账目必须**同时具有全部**给定标签（AND，大小写不敏感）。HTTP 用重复参数 `?tags=旅行&tags=出差`；空数组等价于不过滤；已删除或不存在的标签不命中 |
+| `tags` | 标签名数组；账目必须**同时具有全部**给定标签（AND，大小写不敏感，SQLite `NOCASE` 仅折叠 ASCII）。HTTP 用重复参数 `?tags=旅行&tags=出差`；空数组等价于不过滤；已删除或不存在的标签不命中 |
 | `limit` | 1..500，默认 50 |
 | `cursor` | 上一页响应里的 `next_cursor`，不透明值 |
 
@@ -113,7 +113,7 @@
 
 ### 标签工具 `list_tags` / `create_tag` / `rename_tag` / `delete_tag` / `tag_record` / `tag_transactions` / `tag_summary`（2026-12）
 
-全部复用链 1 已合并的 `backend/ledger_catalog.py` 标签实现与 `tags` / `transaction_tags` 表，不另建存储。标签名就是同步标识（大小写不敏感、单标签最多 24 字符、单笔最多 20 个）；所有标签写操作**只写链接表**，不修改 `amount_cents`、`currency`、`direction`、`category`、`merchant` 或 `timestamp_ms`，因此分类统计不受影响。
+全部复用链 1 已合并的 `backend/ledger_catalog.py` 标签实现与 `tags` / `transaction_tags` 表，不另建存储。标签名就是同步标识（大小写不敏感，SQLite `NOCASE` 仅折叠 ASCII；单标签最多 24 字符、单笔最多 20 个，去重与“既加又删”判定使用同一 ASCII 折叠，避免把 `Straße` 与 `STRASSE` 这类实际不同的标签误合并）；所有标签写操作**只写链接表**，不修改 `amount_cents`、`currency`、`direction`、`category`、`merchant` 或 `timestamp_ms`，因此分类统计不受影响。
 
 | 工具 | scope | 语义 |
 | --- | --- | --- |
@@ -121,7 +121,7 @@
 | `create_tag(name, color_argb?)` | finance:write | 创建标签；同名（大小写不敏感）存活标签拒绝；同名墓碑会被复活（`revived=true`），不会出现两个同名定义 |
 | `rename_tag(tag, new_name)` | finance:write | 只改显示名，全部历史链接保留；与其他标签重名拒绝；每个受影响账目递增 `tag_revision`，已同步设备下次拉取即可看到新名称 |
 | `delete_tag(tag, confirm=false)` | finance:write | 必须 `confirm=true`；把标签写 `deleted_at_ms` 墓碑并删除全部 `transaction_tags` 链接，与 App `TagRepository.deleteTag` 一致；响应含 `detached_transactions`（受影响账目数）与 `links_removed`（删除的链接行数） |
-| `tag_record(tx_id, add_tags?, remove_tags?)` | finance:write | 单条打标/去标；两列表都做规范化与大小写去重，同一标签不能同时出现在两边；重复调用是 no-op（`changed=false`），返回最终 `tags`、真实 `added`/`removed` 与 `tag_count` |
+| `tag_record(tx_id, add_tags?, remove_tags?)` | finance:write | 单条打标/去标；两列表都做规范化与按 SQLite `NOCASE`（仅 ASCII）去重，同一标签不能同时出现在两边；重复调用是 no-op（`changed=false`），返回最终 `tags`、真实 `added`/`removed` 与 `tag_count` |
 | `tag_transactions(request_id, items)` | finance:write | 批量打标/去标，1..100 条 `{id, add_tags?, remove_tags?}`；**整批原子**（任一条失败全部回滚，响应 `applied=false`、`written=0`），按 `request_id` 幂等重放；未知字段直接拒绝 |
 | `tag_summary(start_ms, end_ms)` | finance:read | 标签维度的支出/收入合计，按 `tag + currency + direction` 分组返回 `count` / `total_cents`；另给 `untagged` 分组 |
 
