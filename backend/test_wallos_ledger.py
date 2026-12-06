@@ -297,6 +297,54 @@ class WallosLedgerTests(unittest.TestCase):
             self.assertEqual(stored["timestamp_ms"],cutoff-86_400_000)
             self.assertEqual(stored["source"],"MANUAL")
 
+    def test_month_filters_custom_parent_and_child_categories(self):
+        """AC-20261206-C4-07: custom categories and parent expansion."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        import ledger_catalog
+        month=datetime.fromtimestamp(self.timestamp/1000,ZoneInfo("Asia/Shanghai")).strftime("%Y-%m")
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.create_category(db,"饮品")
+            ledger_catalog.create_category(db,"咖啡",parent_id="饮品")
+        for category,cents in (("饮品",500),("咖啡",300),("FOOD",100)):
+            event=self.payload()
+            event.update(category=category,amount_cents=cents)
+            created=self.client.post(self.url+"manual",headers=self.headers,json=event)
+            self.assertEqual(created.status_code,200,created.text)
+        base=self.client.get(self.url+"month",params={"month":month},headers=self.headers).json()
+        parent=self.client.get(self.url+"month",params={"month":month,"category":"饮品"},
+                               headers=self.headers)
+        self.assertEqual(parent.status_code,200,parent.text)
+        self.assertEqual({item["category"] for item in parent.json()["items"]},
+                         {"饮品","咖啡"})
+        # A child filter matches only that child, and monthly totals are untouched.
+        child=self.client.get(self.url+"month",params={"month":month,"category":"咖啡"},
+                              headers=self.headers)
+        self.assertEqual([item["category"] for item in child.json()["items"]],["咖啡"])
+        self.assertEqual(parent.json()["totals"],base["totals"])
+        self.assertEqual(parent.json()["month_count"],3)
+        # Display names resolve through the same catalog lookup.
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger_catalog.rename_category(db,"饮品","饮品酒水")
+        renamed=self.client.get(self.url+"month",params={"month":month,"category":"饮品酒水"},
+                                headers=self.headers)
+        self.assertEqual(renamed.status_code,200,renamed.text)
+        self.assertEqual({item["category"] for item in renamed.json()["items"]},
+                         {"饮品","咖啡"})
+        # Each totals row keeps its stored-category group and gains parent_id.
+        totals={row["category"]:row for row in base["totals"]}
+        self.assertEqual(totals["饮品"]["total_cents"],500)
+        self.assertEqual(totals["咖啡"]["total_cents"],300)
+        self.assertIsNone(totals["饮品"]["parent_id"])
+        self.assertEqual(totals["咖啡"]["parent_id"],"饮品")
+        self.assertIsNone(totals["FOOD"]["parent_id"])
+        # Unknown or deleted categories stay a validation error.
+        self.assertEqual(self.client.get(
+            self.url+"month",params={"month":month,"category":"不存在"},
+            headers=self.headers).status_code,422)
+
     def test_validation(self):
         data=self.payload()
         data["amount_cents"]=-1

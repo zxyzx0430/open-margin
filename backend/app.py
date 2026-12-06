@@ -403,6 +403,13 @@ def transactions(date_from: str | None = None, date_to: str | None = None,
 
 @app.get("/api/v1/summary", dependencies=[Depends(admin_auth)])
 def summary(start_ms: int = Query(...), end_ms: int = Query(...)):
+    """Per-category totals for one interval, grouped by stored category.
+
+    Each group keeps its own numbers and gains ``parent_id`` (null at top
+    level), so a client can roll up a parent as parent row + child rows. The
+    server never folds children into the parent, matching the Android stats
+    and leaving existing reconciliation callers unchanged.
+    """
     if end_ms <= start_ms:
         raise HTTPException(422, "End must be later than start")
     with db_connection() as db:
@@ -412,8 +419,12 @@ def summary(start_ms: int = Query(...), end_ms: int = Query(...)):
                   AND {ACTUAL_LEDGER_ROW}
                   GROUP BY currency,direction,category ORDER BY currency,direction,category""",
                   (start_ms,end_ms)).fetchall()
+        parents = {row["id"]: row["parent_id"]
+                   for row in db.execute("SELECT id,parent_id FROM categories")}
     # Different currencies must never be added together without an FX rate.
-    return {"start_ms":start_ms,"end_ms":end_ms,"groups":[dict(r) for r in rows]}
+    return {"start_ms":start_ms,"end_ms":end_ms,
+            "groups":[{**dict(r), "parent_id":parents.get(r["category"])}
+                      for r in rows]}
 
 # Extensions registered after core data API.
 from features import attach as attach_features

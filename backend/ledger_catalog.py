@@ -254,6 +254,51 @@ def writable_category_key(db: sqlite3.Connection, raw_identifier: str) -> str:
     return row["id"]
 
 
+def category_filter_keys(db: sqlite3.Connection, raw_identifier: str) -> tuple[str, ...]:
+    """Expand one category filter selection to the stored keys it covers.
+
+    Mirrors the App's ``CategoryHierarchy.filterKeysFor``: selecting a
+    top-level category covers its own rows plus every active child, while
+    selecting a child covers only that child. The lookup is ASCII
+    case-insensitive (the same identity the SQL filter uses), and display
+    names resolve exactly like keys. A selection the catalog does not know —
+    a legacy category string or a tombstoned key — is not expanded; the
+    caller keeps matching that literal string, so it usually matches nothing.
+    """
+    if not isinstance(raw_identifier, str):
+        return ()
+    identifier = raw_identifier.strip()
+    if not identifier:
+        return ()
+    try:
+        row = find_category(db, identifier)
+    except CatalogError:
+        row = None
+    if row is None:
+        # find_category compares keys and names byte-for-byte. The filter
+        # contract is ASCII case-insensitive, so fold case before giving up.
+        row = db.execute(
+            """SELECT * FROM categories
+               WHERE deleted_at_ms IS NULL
+                 AND (id=? COLLATE NOCASE OR name=? COLLATE NOCASE)
+               ORDER BY is_builtin DESC, id LIMIT 1""",
+            (identifier, identifier),
+        ).fetchone()
+    if row is None:
+        return (identifier,)
+    if row["parent_id"] is not None:
+        return (row["id"],)
+    children = tuple(
+        child["id"]
+        for child in db.execute(
+            """SELECT id FROM categories
+               WHERE parent_id=? AND deleted_at_ms IS NULL ORDER BY id""",
+            (row["id"],),
+        )
+    )
+    return (row["id"], *children)
+
+
 def _category_payload(row) -> dict:
     return {
         "id": row["id"],
