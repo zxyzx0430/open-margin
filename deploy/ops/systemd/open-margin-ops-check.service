@@ -1,0 +1,13 @@
+[Unit]
+Description=Daily check that Open Margin cleanup and finance healthcheck keep succeeding
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /opt/open-margin-ops/check_job_health.py
+TimeoutStartSec=60
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true

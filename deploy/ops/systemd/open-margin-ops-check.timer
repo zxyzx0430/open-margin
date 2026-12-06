@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Open Margin ops check (cleanup + healthcheck still succeeding)
+
+[Timer]
+OnCalendar=*-*-* 09:20:00
+RandomizedDelaySec=10m
+Persistent=true
+Unit=open-margin-ops-check.service
+
+[Install]
+WantedBy=timers.target
