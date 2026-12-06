@@ -16,7 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Device-side proof that the real Room open path accepts the v17 schema and
+ * Device-side proof that the real Room open path accepts the v18 schema and
  * that a failed upgrade is readable and non-destructive.
  *
  * The JVM test in `src/test` runs the same migration SQL against SQLite, but
@@ -31,11 +31,11 @@ class LedgerCatalogRoomMigrationTest {
         get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
-    fun migration16To17PreservesRowsAndEnablesTags() = runBlocking {
+    fun migration16To18PreservesRowsAndEnablesTags() = runBlocking {
         val name = "ledger-catalog-${UUID.randomUUID()}.db"
         createV16Database(name)
         val database = Room.databaseBuilder(context, BookkeepingDatabase::class.java, name)
-            .addMigrations(BookkeepingDatabase.MIGRATION_16_17)
+            .addMigrations(BookkeepingDatabase.MIGRATION_16_17, BookkeepingDatabase.MIGRATION_17_18)
             .build()
         try {
             val row = database.transactionDao().getById(1L)
@@ -48,6 +48,14 @@ class LedgerCatalogRoomMigrationTest {
             tagDao.link(TransactionTagEntity(transactionId = 1L, tagId = tagId))
             assertEquals(listOf("咖啡"), tagDao.tagsFor(1L).map { it.name })
 
+            // v18 catalog-sync columns: key follows the name, and the new
+            // fields start at their documented defaults.
+            val stored = tagDao.findById(tagId)
+            assertEquals("咖啡", stored?.key)
+            assertEquals(0L, stored?.serverRevision)
+            assertEquals(false, stored?.pendingSync)
+            assertEquals("local", stored?.createdBy)
+
             // Tagging must not change a category total.
             database.openHelper.readableDatabase.query(
                 """SELECT COALESCE(SUM(amountCents),0) FROM transactions
@@ -58,7 +66,7 @@ class LedgerCatalogRoomMigrationTest {
             }
             database.openHelper.readableDatabase.query("PRAGMA user_version").use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertEquals(17, cursor.getInt(0))
+                assertEquals(18, cursor.getInt(0))
             }
         } finally {
             database.close()

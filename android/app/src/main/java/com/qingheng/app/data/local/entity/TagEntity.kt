@@ -16,7 +16,10 @@ import androidx.room.PrimaryKey
  */
 @Entity(
     tableName = "tags",
-    indices = [Index(value = ["name"], unique = true)],
+    indices = [
+        Index(value = ["name"], unique = true),
+        Index(value = ["key"], unique = true),
+    ],
 )
 data class TagEntity(
     @PrimaryKey(autoGenerate = true)
@@ -29,4 +32,17 @@ data class TagEntity(
     @ColumnInfo(defaultValue = "0")
     val updatedAtMs: Long = 0,
     val deletedAtMs: Long? = null,
+
+    // Catalog-sync identity (Room v18). `key` defaults to the name and is
+    // unique, so a tag created through the existing paths stays addressable
+    // without the sync layer having to backfill it. Rename keeps it in step
+    // (see TagDao.rename).
+    @ColumnInfo(defaultValue = "''")
+    val key: String = name,
+    @ColumnInfo(defaultValue = "0")
+    val serverRevision: Long = 0,
+    @ColumnInfo(defaultValue = "0")
+    val pendingSync: Boolean = false,
+    @ColumnInfo(defaultValue = "'local'")
+    val createdBy: String = "local",
 )
