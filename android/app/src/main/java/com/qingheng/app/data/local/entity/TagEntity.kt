@@ -32,11 +32,12 @@ data class TagEntity(
     @ColumnInfo(defaultValue = "0")
     val updatedAtMs: Long = 0,
     val deletedAtMs: Long? = null,
-
-    // Catalog-sync identity (Room v18). `key` defaults to the name and is
-    // unique, so a tag created through the existing paths stays addressable
-    // without the sync layer having to backfill it. Rename keeps it in step
-    // (see TagDao.rename).
+    /**
+     * Immutable catalog identity. A rename only changes [name]; [key] keeps
+     * pointing at the same server row. Rows created before Room 18 are
+     * backfilled with `key = name`, which is exactly how the old model
+     * identified them.
+     */
     @ColumnInfo(defaultValue = "''")
     val key: String = name,
     @ColumnInfo(defaultValue = "0")

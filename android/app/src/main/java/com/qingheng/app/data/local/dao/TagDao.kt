@@ -69,16 +69,45 @@ interface TagDao {
     @Query("SELECT * FROM tags WHERE name = :name COLLATE NOCASE LIMIT 1")
     suspend fun findByName(name: String): TagEntity?
 
+    /** Catalog identity lookup; a rename never changes this key. */
+    @Query("SELECT * FROM tags WHERE `key` = :key LIMIT 1")
+    suspend fun findByKey(key: String): TagEntity?
+
     @Insert
     suspend fun insert(tag: TagEntity): Long
+
+    /**
+     * Applies one server catalog row. Used only by the catalog snapshot: it
+     * never marks any ledger row dirty because the server row is the new
+     * baseline, not a local edit.
+     */
+    @Query(
+        """UPDATE tags
+           SET `key` = :key, name = :name, colorArgb = :colorArgb,
+               deletedAtMs = :deletedAtMs, serverRevision = :serverRevision,
+               pendingSync = 0, createdBy = :createdBy, updatedAtMs = :nowMs
+           WHERE id = :id""",
+    )
+    suspend fun applyCatalogRow(
+        id: Long,
+        key: String,
+        name: String,
+        colorArgb: Long?,
+        deletedAtMs: Long?,
+        serverRevision: Long,
+        createdBy: String,
+        nowMs: Long,
+    )
 
     @Query("UPDATE tags SET deletedAtMs = NULL, updatedAtMs = :nowMs WHERE id = :id")
     suspend fun restore(id: Long, nowMs: Long)
 
-    // `key` follows the name: it is the unique catalog-sync identity, so a
-    // stale key would let a later create of the old name collide on
-    // index_tags_key. User-visible behavior is unchanged.
-    @Query("UPDATE tags SET name = :name, key = :name, updatedAtMs = :nowMs WHERE id = :id")
+    // `key` is immutable catalog identity: a rename only changes the display
+    // name, so a later snapshot can still find this row by its creation key.
+    // The key namespace stays occupied, which is why createTag() rejects a
+    // name that matches another row's key instead of letting index_tags_key
+    // fail mid-insert.
+    @Query("UPDATE tags SET name = :name, updatedAtMs = :nowMs WHERE id = :id")
     suspend fun rename(id: Long, name: String, nowMs: Long)
 
     @Query("UPDATE tags SET deletedAtMs = :nowMs, updatedAtMs = :nowMs WHERE id = :id")

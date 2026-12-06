@@ -52,6 +52,31 @@ class TagRepositoryTest {
         override suspend fun findByName(name: String): TagEntity? =
             tags.values.firstOrNull { it.name.equals(name, ignoreCase = true) }
 
+        override suspend fun findByKey(key: String): TagEntity? =
+            tags.values.firstOrNull { it.key == key }
+
+        override suspend fun applyCatalogRow(
+            id: Long,
+            key: String,
+            name: String,
+            colorArgb: Long?,
+            deletedAtMs: Long?,
+            serverRevision: Long,
+            createdBy: String,
+            nowMs: Long,
+        ) {
+            tags[id] = tags.getValue(id).copy(
+                key = key,
+                name = name,
+                colorArgb = colorArgb,
+                deletedAtMs = deletedAtMs,
+                serverRevision = serverRevision,
+                pendingSync = false,
+                createdBy = createdBy,
+                updatedAtMs = nowMs,
+            )
+        }
+
         override suspend fun insert(tag: TagEntity): Long {
             val id = if (tag.id > 0L && tags[tag.id] == null) tag.id else nextId++
             nextId = maxOf(nextId, id + 1)
@@ -173,8 +198,26 @@ class TagRepositoryTest {
 
         assertEquals("差旅", renamed)
         assertEquals("差旅", dao.tags.getValue(tag.id).name)
+        assertEquals("the catalog key is immutable across a rename", "出差", dao.tags.getValue(tag.id).key)
         assertEquals(setOf(21L to tag.id, 22L to tag.id), dao.links)
         assertEquals(listOf(21L, 22L), dao.dirtyTransactions.sorted())
+    }
+
+    @Test
+    fun creatingTheOldNameOfARenamedTagIsRejectedInsteadOfHittingTheKeyIndex() = runBlocking {
+        val dao = FakeTagDao()
+        val tag = dao.addTag("出差")
+        val repo = repository(dao)
+        repo.renameTag(tag.id, "差旅")
+
+        // `出差` is still this row's immutable key, so inserting a fresh row
+        // with key=出差 would violate index_tags_key.
+        val failure = runCatching { repo.createTag("出差") }.exceptionOrNull()
+
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals("标签名称已存在", failure?.message)
+        assertEquals(1, dao.tags.size)
+        assertEquals("出差", dao.tags.getValue(tag.id).key)
     }
 
     @Test
@@ -263,5 +306,124 @@ class TagRepositoryTest {
         assertEquals(null, dao.tags.getValue(existing.id).deletedAtMs)
         assertEquals(setOf(7L to existing.id), dao.links)
         assertEquals(listOf(7L), dao.dirtyTransactions.distinct())
+    }
+
+    @Test
+    fun backupRestoreSkipsANameOccupiedAsAnotherTagsKey() = runBlocking {
+        val dao = FakeTagDao()
+        val tag = dao.addTag("出差")
+        val repo = repository(dao)
+        repo.renameTag(tag.id, "差旅")
+
+        val result = repo.restoreFromBackup(
+            entries = listOf(TagBackupEntry(id = 5L, name = "出差")),
+            links = listOf(TransactionTagBackupEntry(transactionId = 7L, tagId = 5L)),
+            transactionIdMap = mapOf(7L to 7L),
+        )
+
+        assertEquals(0, result.restoredTags)
+        assertEquals(0, result.restoredLinks)
+        assertEquals(1, result.skippedLinks)
+        assertEquals(1, dao.tags.size)
+    }
+
+    @Test
+    fun attachingTheOldNameOfARenamedTagResolvesToTheSameIdentity() = runBlocking {
+        val dao = FakeTagDao()
+        val tag = dao.addTag("出差")
+        val repo = repository(dao)
+        repo.renameTag(tag.id, "差旅")
+
+        // `出差` is the immutable key, so the alias resolves to the renamed
+        // row instead of inserting a colliding duplicate. setTags returns the
+        // names the caller asked for; the stored link points at the row whose
+        // current display name is `差旅`.
+        val stored = repo.setTags(transactionId = 7L, rawNames = listOf("出差"))
+
+        assertEquals(listOf("出差"), stored)
+        assertEquals(listOf("差旅"), dao.tagsFor(7L).map { it.name })
+        assertEquals(setOf(7L to tag.id), dao.links)
+        assertEquals(1, dao.tags.size)
+    }
+
+    @Test
+    fun catalogSnapshotAdoptsByKeyAndIsRevisionGuarded() = runBlocking {
+        val dao = FakeTagDao()
+        val repo = repository(dao)
+
+        val first = repo.applyCatalog(
+            listOf(TagCatalogRow(key = "coffee", name = "咖啡", colorArgb = 1L, revision = 1)),
+        )
+        assertEquals(1, first.adopted)
+        val tag = dao.tags.values.single()
+        assertEquals("coffee", tag.key)
+        assertEquals("咖啡", tag.name)
+        assertEquals(1L, tag.serverRevision)
+
+        val replay = repo.applyCatalog(
+            listOf(TagCatalogRow(key = "coffee", name = "咖啡", revision = 1)),
+        )
+        assertEquals(1, replay.ignored)
+
+        val renamed = repo.applyCatalog(
+            listOf(TagCatalogRow(key = "coffee", name = "咖啡豆", revision = 2)),
+        )
+        assertEquals(1, renamed.updated)
+        val updated = dao.tags.getValue(tag.id)
+        assertEquals("coffee", updated.key)
+        assertEquals("咖啡豆", updated.name)
+        assertEquals(2L, updated.serverRevision)
+    }
+
+    @Test
+    fun catalogTombstoneUnlinksRowsWithoutDirtyingTheLedger() = runBlocking {
+        val dao = FakeTagDao()
+        val tag = dao.addTag("咖啡")
+        dao.tags[tag.id] = tag.copy(key = "coffee")
+        dao.link(transactionId = 7L, tagId = tag.id)
+        val repo = repository(dao)
+
+        val result = repo.applyCatalog(
+            listOf(
+                TagCatalogRow(
+                    key = "coffee",
+                    name = "咖啡",
+                    deletedAtMs = 1_234L,
+                    revision = 2,
+                ),
+            ),
+        )
+
+        assertEquals(1, result.tombstones)
+        assertTrue(dao.tags.getValue(tag.id).deletedAtMs != null)
+        assertTrue(dao.links.isEmpty())
+        assertTrue(
+            "the server already unlinked this row; it is not a local edit",
+            dao.dirtyTransactions.isEmpty(),
+        )
+    }
+
+    @Test
+    fun keyedTagRefsReuseTheImmutableKeyAcrossANameChange() = runBlocking {
+        val dao = FakeTagDao()
+        val tag = dao.addTag("咖啡")
+        val repo = repository(dao)
+
+        val names = repo.replaceRefsFromSync(
+            transactionId = 7L,
+            refs = listOf(
+                TagRef(key = "咖啡", name = "咖啡豆"),
+                TagRef(key = "", name = "工作"),
+            ),
+        )
+
+        // Resolved in ref order: the existing row first, then the implicit one.
+        assertEquals(listOf("咖啡", "工作"), names)
+        assertTrue(dao.links.contains(7L to tag.id))
+        assertEquals("the key finds the same row; the catalog owns renames", "咖啡", dao.tags.getValue(tag.id).name)
+        val implicit = dao.tags.values.first { it.name == "工作" }
+        assertEquals("工作", implicit.key)
+        assertEquals("transaction", implicit.createdBy)
+        assertTrue(dao.dirtyTransactions.isEmpty())
     }
 }

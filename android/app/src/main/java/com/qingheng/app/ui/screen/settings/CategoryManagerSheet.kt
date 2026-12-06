@@ -1,5 +1,6 @@
 package com.qingheng.app.ui.screen.settings
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,9 +67,11 @@ import com.qingheng.app.data.budget.BudgetPreferences
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.category.CategoryHierarchy
+import com.qingheng.app.data.category.CategoryPendingChange
 import com.qingheng.app.data.category.CategoryPresets
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.i18n.tr
+import com.qingheng.app.sync.TransactionSyncWorker
 import com.qingheng.app.ui.components.CategoryIcon
 import com.qingheng.app.ui.components.CategoryIconCatalog
 import com.qingheng.app.ui.components.SoftBadge
@@ -107,6 +110,14 @@ fun CategoryManagerSheet(
     // Category budgets are stored by key across months; a rename/delete has to
     // carry or clear them or the UI would silently lose a visible budget.
     val budgetPreferences = remember(context) { BudgetPreferences(context.applicationContext) }
+    // With catalog sync on, the server owns category deletion: it reassigns
+    // ledger rows and reports the remap back. Only a local-only device still
+    // rewrites transaction rows in the UI flow. `supported == false` means the
+    // paired server is known to lack the catalog endpoint.
+    val catalogSync = remember(catalog) {
+        context.getSharedPreferences(TransactionSyncWorker.PREFS, Context.MODE_PRIVATE)
+            .getBoolean("enabled", false) && catalog.meta().supported != false
+    }
     val allCategories by catalog.categories.collectAsState()
     val activeCategories = remember(allCategories) { allCategories.filter { !it.isDeleted } }
     val deletedBuiltIns = remember(allCategories) { allCategories.filter { it.isBuiltIn && it.isDeleted } }
@@ -358,40 +369,13 @@ fun CategoryManagerSheet(
                             return@CategoryEditorDialog reparent
                         }
                     }
+                    // The id is the immutable catalog key: a rename only
+                    // changes `name`, so ledger rows, statistics and budgets
+                    // keep pointing at the same identity. No transaction or
+                    // budget rewrite is needed (or allowed) here.
                     val result = catalog.updateCustomCategory(oldId, name, iconKey, colorArgb)
-                    result.onSuccess { updated ->
+                    result.onSuccess {
                         editorTarget = null
-                        if (oldId != updated.id) {
-                            scope.launch {
-                                // 改名会换 key：旧账必须一起迁到新 key，否则历史
-                                // 账单会挂在一个目录里不存在的 key 上（看起来丢了）。
-                                val moved = runCatching { reassignCategory(oldId, updated.id) }
-                                if (moved.isFailure) {
-                                    // 迁移是单事务的，失败即一笔都没动；把目录名改
-                                    // 回去，保证名字和账单仍然一致，再明确告诉用户。
-                                    val rolledBack = catalog.updateCustomCategory(
-                                        updated.id,
-                                        oldId,
-                                        iconKey,
-                                        colorArgb,
-                                    )
-                                    operationError = if (rolledBack.isFailure) {
-                                        tr("改名失败：旧账单没有迁移成功，且原名恢复失败，请重试")
-                                    } else {
-                                        tr("改名失败：旧账单没有迁移成功，已恢复原名，请重试")
-                                    }
-                                } else {
-                                    val budgetMoved = runCatching {
-                                        budgetPreferences.renameCategory(oldId, updated.id)
-                                    }
-                                    if (budgetMoved.isFailure) {
-                                        operationError = tr(
-                                            "账单已迁移，但分类预算没有跟着改名，请重新设置该分类预算"
-                                        )
-                                    }
-                                }
-                            }
-                        }
                         if (parentId != oldParentId) {
                             expandedParents = parentId?.let { expandedParents + it } ?: expandedParents
                         }
@@ -420,12 +404,15 @@ fun CategoryManagerSheet(
 
     pendingDelete?.let { (cat, count) ->
         val candidates = activeCategories.filter { it.id != cat.id }
+        // Hiding a built-in never moves its ledger rows, and in catalog mode
+        // the server owns the reassignment of a custom category's rows.
+        val needsReassignChoice = count > 0 && (!cat.isBuiltIn || !catalogSync)
         AlertDialog(
             onDismissRequest = { if (!busy) pendingDelete = null },
             title = { Text(tr("删除「%s」？").format(tr(cat.name))) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (count > 0) {
+                    if (needsReassignChoice) {
                         Text(
                             text = tr("这个分类下还有 %d 笔旧账，删掉后要把它们归到哪个分类？").format(count),
                             style = MaterialTheme.typography.bodyMedium,
@@ -456,6 +443,20 @@ fun CategoryManagerSheet(
                                 }
                             }
                         }
+                        if (catalogSync && !cat.isBuiltIn) {
+                            Text(
+                                text = tr("删除会随下一次同步生效；在服务器确认前，账单仍显示原分类。"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = QingTextSecondary,
+                            )
+                        }
+                    } else if (count > 0) {
+                        Text(
+                            text = tr(
+                                "隐藏后，已有 %d 笔账单仍保留在「%s」，统计和预算不变；分类只会从选择器和分类管理中消失。"
+                            ).format(count, tr(cat.name)),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                     } else {
                         Text(
                             text = tr("这个分类下目前没有账单，删除后不会影响现有流水。"),
@@ -471,12 +472,25 @@ fun CategoryManagerSheet(
                         busy = true
                         scope.launch {
                             try {
-                                reassignCategory(cat.id, targetReassignId)
-                                catalog.deleteCategory(cat.id).getOrThrow()
-                                // Deleting the category also deletes its budget,
-                                // so a later category with the same name does not
-                                // inherit an invisible old amount.
-                                runCatching { budgetPreferences.removeCategory(cat.id) }
+                                if (catalogSync) {
+                                    // Tombstone + push: the server reassigns
+                                    // its rows and the next pull applies the
+                                    // remap here. No local ledger rewrite.
+                                    catalog.deleteCategory(
+                                        cat.id,
+                                        targetReassignId,
+                                        localOnly = false,
+                                    ).getOrThrow()
+                                } else {
+                                    // Local-only device: no server will ever
+                                    // remap these rows, so move them now.
+                                    reassignCategory(cat.id, targetReassignId)
+                                    catalog.deleteCategory(cat.id).getOrThrow()
+                                    // Deleting the category also deletes its
+                                    // budget, so a later category with the same
+                                    // name cannot inherit an invisible amount.
+                                    runCatching { budgetPreferences.removeCategory(cat.id) }
+                                }
                                 pendingDelete = null
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
@@ -490,7 +504,12 @@ fun CategoryManagerSheet(
                     },
                 ) {
                     Text(
-                        text = if (count > 0) tr("转移并删除") else tr("确认删除"),
+                        text = when {
+                            !catalogSync && count > 0 -> tr("转移并删除")
+                            cat.isBuiltIn -> tr("隐藏分类")
+                            catalogSync && count > 0 -> tr("提交删除")
+                            else -> tr("确认删除")
+                        },
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -514,6 +533,12 @@ private fun CategoryManagerRowItem(
     onDelete: () -> Unit,
 ) {
     val cat = row.category
+    val pendingDelete = cat.pending?.action == CategoryPendingChange.ACTION_DELETE
+    // A placeholder is a server category this build does not know yet; a
+    // pending delete is already on its way out. Neither may be renamed or
+    // re-deleted from here.
+    val canEdit = !cat.isBuiltIn && !cat.isLocked && !cat.isPlaceholder && !pendingDelete
+    val canDelete = !cat.isLocked && !cat.isPlaceholder && !pendingDelete
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -558,6 +583,9 @@ private fun CategoryManagerRowItem(
                 )
                 Text(
                     text = when {
+                        pendingDelete -> tr("等待同步删除")
+                        cat.isPlaceholder -> tr("服务器分类 · 目录确认前不可编辑")
+                        cat.pending != null -> tr("修改待同步")
                         row.depth > 0 -> tr("子分类 · 归在「%s」下").format(
                             tr(row.parentName.orEmpty()),
                         )
@@ -571,6 +599,11 @@ private fun CategoryManagerRowItem(
                     color = QingTextSecondary,
                 )
             }
+            if (pendingDelete) {
+                SoftBadge(text = tr("待删除"), tone = StatusTone.WARNING)
+            } else if (cat.isPlaceholder) {
+                SoftBadge(text = tr("服务器"), tone = StatusTone.NEUTRAL)
+            }
             if (cat.isLocked) {
                 SoftBadge(text = tr("保底"), tone = StatusTone.NEUTRAL)
                 Icon(
@@ -580,7 +613,7 @@ private fun CategoryManagerRowItem(
                     modifier = Modifier.size(16.dp),
                 )
             }
-            if (onAddChild != null) {
+            if (onAddChild != null && canEdit) {
                 IconButton(onClick = onAddChild, enabled = !busy) {
                     Icon(
                         imageVector = Icons.Filled.Add,
@@ -590,17 +623,17 @@ private fun CategoryManagerRowItem(
                     )
                 }
             }
-            if (!cat.isLocked) {
-                if (!cat.isBuiltIn) {
-                    IconButton(onClick = onEdit, enabled = !busy) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = tr("编辑"),
-                            tint = QingTextSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+            if (canEdit) {
+                IconButton(onClick = onEdit, enabled = !busy) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = tr("编辑"),
+                        tint = QingTextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
+            }
+            if (canDelete) {
                 IconButton(onClick = onDelete, enabled = !busy) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,

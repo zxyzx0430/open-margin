@@ -83,16 +83,21 @@ class CategoryHierarchyTest {
     }
 
     @Test
-    fun `renaming a parent updates the child's stored parent id`() {
+    fun `renaming a parent keeps the stable key and the child's stored parent id`() {
         val (store, json) = store()
         store.addCustomCategory("咖啡", "cafe", 0xFF8C6D3F).getOrThrow()
         store.addCustomCategory("拿铁", "cafe", 0xFF2F9E44, parentId = "咖啡").getOrThrow()
 
-        store.updateCustomCategory("咖啡", "咖啡饮品", "cafe", 0xFF8C6D3F).getOrThrow()
+        val renamed = store.updateCustomCategory("咖啡", "咖啡饮品", "cafe", 0xFF8C6D3F).getOrThrow()
 
-        assertEquals("咖啡饮品", store.find("拿铁")?.parentId)
+        // The id is the catalog key and never changes: ledger rows, statistics
+        // and budgets keep pointing at the same category.
+        assertEquals("咖啡", renamed.id)
+        assertEquals("咖啡饮品", renamed.name)
+        assertEquals("咖啡", store.find("拿铁")?.parentId)
+        assertEquals(listOf("拿铁"), store.childrenOf("咖啡").map { it.id })
         assertEquals(listOf("拿铁"), store.childrenOf("咖啡饮品").map { it.id })
-        assertTrue(json()!!.contains("\"parentId\":\"咖啡饮品\""))
+        assertTrue(json()!!.contains("\"parentId\":\"咖啡\""))
     }
 
     @Test
@@ -153,7 +158,11 @@ class CategoryHierarchyTest {
         assertEquals("a server-provided parent must not queue a local edit", 2, events.size)
 
         store.updateCustomCategory("咖啡", "咖啡饮品", "cafe", 0xFF8C6D3F).getOrThrow()
-        assertEquals("the child's parent key changed with the rename", setOf("拿铁"), events.last())
+        assertEquals(
+            "a rename only changes the display name; the parent key is unchanged",
+            2,
+            events.size,
+        )
 
         val imported = """{"custom":[
             {"id":"交通","name":"交通","iconKey":"car","colorArgb":1},

@@ -3,6 +3,7 @@ package com.qingheng.app.sync
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.work.*
+import com.qingheng.app.data.budget.BudgetPreferences
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.local.BookkeepingDatabase
@@ -100,6 +101,8 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
                 onRemoteCategoryParent={ key,parentId ->
                     catalog.applySyncedParent(key,parentId)
                 },
+                catalog=catalog,
+                budget=BudgetPreferences(applicationContext),
             )
             // Do not write even legacy v1 batches to a new/reset server at the
             // same URL. The old cursor belongs to the original ledger only.

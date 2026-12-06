@@ -2,11 +2,14 @@ package com.qingheng.app.sync
 
 import android.content.SharedPreferences
 import androidx.room.withTransaction
+import com.qingheng.app.data.budget.BudgetPreferences
+import com.qingheng.app.data.category.CategoryCatalogStore
 import com.qingheng.app.data.local.BookkeepingDatabase
 import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.subscription.SubscriptionFxRatesCalculator
+import com.qingheng.app.data.tag.TagRef
 import com.qingheng.app.data.tag.TagRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,6 +34,10 @@ internal class BidirectionalSyncClient(
     private val categoryParents: () -> Map<String, String?> = { emptyMap() },
     /** Applies a parent learned from the server to the local catalog. */
     private val onRemoteCategoryParent: (String, String?) -> Unit = { _, _ -> },
+    /** Catalog sync target; null disables the catalog phase entirely. */
+    private val catalog: CategoryCatalogStore? = null,
+    /** Budget keys follow a confirmed category tombstone remap. */
+    private val budget: BudgetPreferences? = null,
 ) {
     private val dao=db.transactionDao()
     private val tags=TagRepository(db)
@@ -223,7 +230,22 @@ internal class BidirectionalSyncClient(
      */
     private suspend fun applyRemoteMetadata(row:TransactionEntity,record:JSONObject?) {
         if(record==null)return
-        SyncPayloadPolicy.parseTags(record)?.let{ tags.replaceFromSync(row.id,it) }
+        // A key the local catalog does not know is still a valid category for
+        // this transaction. Adopt it as a placeholder so the row is readable
+        // and usable; a later snapshot confirms (or corrects) it.
+        catalog?.adoptFromTransaction(
+            key=row.category,
+            name=SyncPayloadPolicy.parseCategoryName(record),
+            builtin=SyncPayloadPolicy.parseCategoryBuiltin(record),
+        )
+        // `tag_refs` carries immutable keys; the plain name array is the old
+        // wire shape. Prefer keys, but never treat absence as "no tags".
+        val refs=SyncPayloadPolicy.parseTagRefs(record)
+        if(refs!=null) {
+            tags.replaceRefsFromSync(row.id,refs)
+        } else {
+            SyncPayloadPolicy.parseTags(record)?.let{ tags.replaceFromSync(row.id,it) }
+        }
         when(val parent=SyncPayloadPolicy.parseParent(record)) {
             is SyncPayloadPolicy.RemoteParent.Absent -> Unit
             is SyncPayloadPolicy.RemoteParent.Present ->
@@ -232,6 +254,8 @@ internal class BidirectionalSyncClient(
     }
 
     private suspend fun hasSameTags(row:TransactionEntity,record:JSONObject?):Boolean {
+        val refs=SyncPayloadPolicy.parseTagRefs(record)
+        if(refs!=null) return SyncPayloadPolicy.sameTagRefs(tags.tagsFor(row.id),refs)
         val remote=SyncPayloadPolicy.parseTags(record) ?: return true
         return SyncPayloadPolicy.sameTags(tags.tagsFor(row.id),remote)
     }
@@ -339,7 +363,13 @@ internal class BidirectionalSyncClient(
             put("event_time_needs_confirmation",record.eventTimeNeedsConfirmation)
             // Always send the current set, including an empty one: removing
             // the last tag must be an explicit clear, not an omitted field.
-            put("tags",SyncPayloadPolicy.tagsJson(tags.tagsFor(row.id)))
+            val tagEntities=tags.tagEntitiesFor(row.id)
+            put("tags",SyncPayloadPolicy.tagsJson(tagEntities.map { it.name }))
+            // The keyed form lets a newer server follow a renamed tag without
+            // guessing by name. Old servers ignore the extra field.
+            put("tag_refs",SyncPayloadPolicy.tagRefsJson(tagEntities.map { entity ->
+                TagRef(key=entity.key.ifBlank { entity.name },name=entity.name)
+            }))
             when(val parent=SyncPayloadPolicy.parentField(record.category,categoryParents())) {
                 is SyncPayloadPolicy.ParentField.Omit -> Unit
                 is SyncPayloadPolicy.ParentField.Value ->
@@ -413,10 +443,17 @@ internal class BidirectionalSyncClient(
                 val id=live.remoteEventId ?: ownPrefix+live.id
                 when(result.getString("status")){
                     "applied"->{
-                        val acknowledged = live.copy(remoteEventId=id,
+                        var acknowledged = live.copy(remoteEventId=id,
                             remoteRevision=result.getLong("revision"),
                             syncDirty=false,syncMutationId=null)
+                        // A late transaction can hit a category tombstone: the
+                        // server then stores the reassigned key and reports it.
+                        val reassigned=result.optString("category_reassigned_to").trim()
+                        if(reassigned.isNotEmpty() && reassigned!=acknowledged.category) {
+                            acknowledged=acknowledged.copy(category=reassigned)
+                        }
                         if (!dao.updateIfUnchanged(live, acknowledged)) continue
+                        applyDroppedTags(live.id,result)
                         clearConflictApproval(id)
                         conflictIds.remove(id)
                         missingIds.remove(id)
@@ -548,6 +585,80 @@ internal class BidirectionalSyncClient(
         return PushOutcome(false,conflictIds,missingIds)
     }
 
+    /**
+     * Removes tags the server dropped because they hit a tag tombstone. The
+     * row was just acknowledged, so this is a baseline correction, not an
+     * edit: links change but the row is not marked dirty.
+     */
+    private suspend fun applyDroppedTags(transactionId: Long, result: JSONObject) {
+        val dropped = result.optJSONArray("dropped_tags") ?: return
+        if (dropped.length() == 0) return
+        val names = mutableSetOf<String>()
+        for (index in 0 until dropped.length()) {
+            val name = dropped.optString(index).trim()
+            if (name.isNotEmpty()) names += name.lowercase()
+        }
+        if (names.isEmpty()) return
+        val remaining = tags.tagsFor(transactionId).filterNot { it.lowercase() in names }
+        tags.replaceFromSync(transactionId, remaining)
+    }
+
+    /**
+     * Runs the catalog phase. Every failure is contained here: catalog sync
+     * must never prevent money/time/ownership from landing.
+     */
+    private suspend fun syncCatalog(): String {
+        val store = catalog ?: return CatalogSyncStatus.OK
+        val client = CatalogSyncClient(
+            store = store,
+            tags = tags,
+            transactionDao = dao,
+            budget = budget,
+            prefs = prefs,
+            request = { method, path, data -> request(method, path, data) },
+        )
+        fun fail() {
+            prefs.edit()
+                .putString(CatalogSyncStatus.STATUS, CatalogSyncStatus.RETRY)
+                .putString(CatalogSyncStatus.NOTICE, "分类目录同步异常，将自动重试")
+                .putLong(CatalogSyncStatus.MS, System.currentTimeMillis())
+                .apply()
+        }
+        val pullStatus = try {
+            client.pull()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            fail()
+            CatalogSyncStatus.RETRY
+        }
+        val pushStatus = if (pullStatus == CatalogSyncStatus.UNSUPPORTED) {
+            pullStatus
+        } else {
+            try {
+                client.push()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                fail()
+                CatalogSyncStatus.RETRY
+            }
+        }
+        val combined = when {
+            pullStatus == CatalogSyncStatus.UNSUPPORTED ||
+                pushStatus == CatalogSyncStatus.UNSUPPORTED -> CatalogSyncStatus.UNSUPPORTED
+            pullStatus == CatalogSyncStatus.RETRY ||
+                pushStatus == CatalogSyncStatus.RETRY -> CatalogSyncStatus.RETRY
+            pullStatus == CatalogSyncStatus.CONFLICT ||
+                pushStatus == CatalogSyncStatus.CONFLICT -> CatalogSyncStatus.CONFLICT
+            pullStatus == CatalogSyncStatus.PENDING_STATUS ||
+                pushStatus == CatalogSyncStatus.PENDING_STATUS -> CatalogSyncStatus.PENDING_STATUS
+            else -> CatalogSyncStatus.OK
+        }
+        prefs.edit().putString(CatalogSyncStatus.STATUS, combined).apply()
+        return combined
+    }
+
     private suspend fun syncSubscriptions() {
         val subDao = db.subscriptionDao()
         val pending = subDao.getDirty()
@@ -642,6 +753,10 @@ internal class BidirectionalSyncClient(
     }
 
     suspend fun run():Boolean=withContext(Dispatchers.IO){
+        // Catalog first: a local pending create gets the newest base revision,
+        // and a confirmed tombstone has already remapped local rows before the
+        // transaction pull. Failures are isolated inside syncCatalog().
+        syncCatalog()
         if(!pull())return@withContext false
         val push=push()
         if(!push.success)return@withContext false

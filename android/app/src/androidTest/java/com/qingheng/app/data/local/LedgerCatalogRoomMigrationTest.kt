@@ -19,7 +19,7 @@ import org.junit.runner.RunWith
  * Device-side proof that the real Room open path accepts the v18 schema and
  * that a failed upgrade is readable and non-destructive.
  *
- * The JVM test in `src/test` runs the same migration SQL against SQLite, but
+ * The JVM tests in `src/test` run the same migration SQL against SQLite, but
  * only Room itself can validate the entity/table/index/foreign-key match and
  * the `room_master_table` identity. This test is instrumentation-only; the
  * regular CI build does not run connectedAndroidTest, so it is supplementary
@@ -35,7 +35,10 @@ class LedgerCatalogRoomMigrationTest {
         val name = "ledger-catalog-${UUID.randomUUID()}.db"
         createV16Database(name)
         val database = Room.databaseBuilder(context, BookkeepingDatabase::class.java, name)
-            .addMigrations(BookkeepingDatabase.MIGRATION_16_17, BookkeepingDatabase.MIGRATION_17_18)
+            .addMigrations(
+                BookkeepingDatabase.MIGRATION_16_17,
+                BookkeepingDatabase.MIGRATION_17_18,
+            )
             .build()
         try {
             val row = database.transactionDao().getById(1L)
@@ -47,14 +50,14 @@ class LedgerCatalogRoomMigrationTest {
             val tagId = tagDao.insert(TagEntity(name = "咖啡", createdAtMs = 1, updatedAtMs = 1))
             tagDao.link(TransactionTagEntity(transactionId = 1L, tagId = tagId))
             assertEquals(listOf("咖啡"), tagDao.tagsFor(1L).map { it.name })
-
-            // v18 catalog-sync columns: key follows the name, and the new
-            // fields start at their documented defaults.
-            val stored = tagDao.findById(tagId)
-            assertEquals("咖啡", stored?.key)
-            assertEquals(0L, stored?.serverRevision)
-            assertEquals(false, stored?.pendingSync)
-            assertEquals("local", stored?.createdBy)
+            // New catalog identity: a tag inserted through the existing paths
+            // defaults key to its creation name and starts at revision 0 /
+            // pendingSync=false / createdBy=local.
+            val inserted = tagDao.findByKey("咖啡")
+            assertEquals(tagId, inserted?.id)
+            assertEquals(false, inserted?.pendingSync)
+            assertEquals(0L, inserted?.serverRevision)
+            assertEquals("local", inserted?.createdBy)
 
             // Tagging must not change a category total.
             database.openHelper.readableDatabase.query(
@@ -64,6 +67,29 @@ class LedgerCatalogRoomMigrationTest {
                 assertTrue(cursor.moveToFirst())
                 assertEquals(1234L, cursor.getLong(0))
             }
+            database.openHelper.readableDatabase.query("PRAGMA user_version").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(18, cursor.getInt(0))
+            }
+        } finally {
+            database.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun migration17To18BackfillsKeysForExistingTags() = runBlocking {
+        val name = "ledger-catalog-17-${UUID.randomUUID()}.db"
+        createV17Database(name)
+        val database = Room.databaseBuilder(context, BookkeepingDatabase::class.java, name)
+            .addMigrations(BookkeepingDatabase.MIGRATION_17_18)
+            .build()
+        try {
+            val tag = database.tagDao().findByName("咖啡")
+            assertEquals("咖啡", tag?.key)
+            assertEquals(0L, tag?.serverRevision)
+            assertEquals(false, tag?.pendingSync)
+            assertEquals("local", tag?.createdBy)
             database.openHelper.readableDatabase.query("PRAGMA user_version").use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals(18, cursor.getInt(0))
@@ -104,6 +130,29 @@ class LedgerCatalogRoomMigrationTest {
         } finally {
             reopened.close()
             context.deleteDatabase(name)
+        }
+    }
+
+    /** v17 = the v16 fixture plus the real 16->17 statements and one old tag. */
+    private fun createV17Database(name: String) {
+        createV16Database(name)
+        val file = context.getDatabasePath(name)
+        val database = SQLiteDatabase.openDatabase(
+            file.path,
+            null,
+            SQLiteDatabase.OPEN_READWRITE,
+        )
+        try {
+            BookkeepingDatabase.MIGRATION_16_17_STATEMENTS.forEach {
+                database.execSQL(it)
+            }
+            database.execSQL(
+                """INSERT INTO tags(name,colorArgb,createdAtMs,updatedAtMs)
+                   VALUES('咖啡',16800000,1,1)""",
+            )
+            database.version = 17
+        } finally {
+            database.close()
         }
     }
 

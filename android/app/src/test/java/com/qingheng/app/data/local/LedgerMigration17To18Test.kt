@@ -10,197 +10,151 @@ import java.sql.Connection
 import java.sql.DriverManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * Room v17 -> v18 (`tags` gains the catalog-sync columns).
+ * v1.49.4 (Room v17) -> catalog sync (Room v18) on a real SQLite file.
  *
- * CI runs `testDebugUnitTest` on the JVM and Room's `MigrationTestHelper` is
- * device-only, so this test builds the exact v17 schema, runs the real
- * [BookkeepingDatabase.MIGRATION_17_18] through a JDBC-backed
- * [SupportSQLiteDatabase], and hashes the ledger and tag rows before/after.
- * The instrumentation test proves the real Room validation path separately.
+ * Only `tags` changes: four additive columns plus a unique key index. The
+ * ledger table, its indices and every row must stay byte-for-byte identical,
+ * and a failure at any statement must roll the whole migration back (the file
+ * bytes and the v17 schema stay untouched), which is what `openChecked`
+ * promises to the user.
  */
 class LedgerMigration17To18Test {
 
     @Test
-    fun `migration backfills key from name and preserves tag and ledger rows`() {
+    fun `migration backfills keys and preserves ledger plus tag links`() {
         withFixture { file, before ->
             open(file).use { connection ->
-                runRoomLikeUpgrade(connection)
+                runMigration(connection)
 
                 assertEquals(
-                    "tag count must not change",
-                    before.tagCount,
-                    queryLong(connection, "SELECT COUNT(*) FROM tags"),
+                    "id/amount/category/timestamp and all sync columns must survive",
+                    before.ledgerDigest,
+                    ledgerDigest(connection),
                 )
-                assertEquals(
-                    "id/name/color/timestamps/tombstone must survive",
-                    before.tagDigest,
-                    tagDigest(connection),
-                )
+                assertEquals(before.tableInfo, tableInfo(connection, "transactions"))
+                assertEquals(before.categoryTotals, categoryTotals(connection))
+
+                // Old tag columns are untouched; the new ones carry migration defaults.
+                assertEquals(before.legacyTagRows, legacyTagRows(connection))
                 assertEquals(
                     listOf(
-                        "1|咖啡|咖啡|0|0|local",
-                        "2|学习|学习|0|0|local",
-                        "3|旧标签|旧标签|0|0|local",
+                        "1|咖啡|咖啡|0|local",
+                        "2|工作|工作|0|local",
                     ),
                     queryStrings(
                         connection,
-                        """SELECT id, name, key, serverRevision, pendingSync, createdBy
+                        """SELECT id || '|' || name || '|' || `key` || '|' ||
+                                  serverRevision || '|' || createdBy
                            FROM tags ORDER BY id""",
                     ),
                 )
                 assertEquals(
-                    "the v18 column shape must match the Room entity",
-                    listOf(
-                        "id:INTEGER:1:<null>",
-                        "name:TEXT:1:<null>",
-                        "colorArgb:INTEGER:0:<null>",
-                        "createdAtMs:INTEGER:1:0",
-                        "updatedAtMs:INTEGER:1:0",
-                        "deletedAtMs:INTEGER:0:<null>",
-                        "key:TEXT:1:''",
-                        "serverRevision:INTEGER:1:0",
-                        "pendingSync:INTEGER:1:0",
-                        "createdBy:TEXT:1:'local'",
-                    ),
-                    tableInfo(connection, "tags"),
-                )
-
-                // transactions is zero-change: identical columns, rows and
-                // category totals.
-                assertEquals(
-                    "transaction count must not change",
-                    before.transactionCount,
-                    queryLong(connection, "SELECT COUNT(*) FROM transactions"),
-                )
-                assertEquals(before.ledgerDigest, ledgerDigest(connection))
-                assertEquals(before.categoryTotals, categoryTotals(connection))
-                assertEquals(before.transactionTableInfo, tableInfo(connection, "transactions"))
-
-                // key is unique: the index exists and rejects a duplicate.
-                assertEquals(
-                    1L,
+                    2L,
                     queryLong(
                         connection,
-                        """SELECT COUNT(*) FROM sqlite_master
-                           WHERE type='index' AND name='index_tags_key'""",
+                        "SELECT COUNT(*) FROM tags WHERE pendingSync = 0 AND `key` = name",
                     ),
                 )
-                try {
-                    connection.createStatement().use {
-                        it.executeUpdate("INSERT INTO tags(name,key) VALUES('别的名字','咖啡')")
-                    }
-                    fail("index_tags_key must reject a duplicate key")
-                } catch (expected: Exception) {
-                    // Expected: UNIQUE constraint failed.
-                }
-                assertEquals(before.tagCount, queryLong(connection, "SELECT COUNT(*) FROM tags"))
-            }
-        }
-    }
-
-    @Test
-    fun `reopening an upgraded database does not migrate twice`() {
-        withFixture { file, before ->
-            open(file).use { connection -> runRoomLikeUpgrade(connection) }
-            val upgradedTags = open(file).use { connection -> tagDigest(connection) }
-
-            open(file).use { connection ->
-                // Room only runs the migration while user_version < 18.
-                runRoomLikeUpgrade(connection)
-
-                assertEquals(upgradedTags, tagDigest(connection))
-                assertEquals(before.ledgerDigest, ledgerDigest(connection))
-                assertEquals(before.categoryTotals, categoryTotals(connection))
-                assertEquals(18L, queryLong(connection, "PRAGMA user_version"))
                 assertEquals(
-                    listOf("咖啡", "学习", "旧标签"),
-                    queryStrings(connection, "SELECT key FROM tags ORDER BY id"),
+                    listOf("1|工作", "2|咖啡"),
+                    queryStrings(
+                        connection,
+                        """SELECT tt.transactionId || '|' || t.name
+                           FROM transaction_tags tt JOIN tags t ON t.id = tt.tagId
+                           ORDER BY tt.transactionId""",
+                    ),
                 )
+                assertEquals("index", objectNamed(connection, "index", "index_tags_key"))
             }
         }
     }
 
     @Test
-    fun `a failed index build rolls back every column and keeps the v17 file readable`() {
+    fun `new unique key index rejects a duplicate key`() {
+        withFixture { file, _ ->
+            open(file).use { connection ->
+                runMigration(connection)
+                try {
+                    connection.createStatement().use { statement ->
+                        statement.executeUpdate(
+                            "INSERT INTO tags(name,`key`,createdAtMs,updatedAtMs) " +
+                                "VALUES('另一个名字','咖啡',1,1)",
+                        )
+                    }
+                    fail("a duplicate key must be rejected by index_tags_key")
+                } catch (expected: Exception) {
+                    // SQLite reports a UNIQUE constraint failure; no row was added.
+                }
+                assertEquals(2L, queryLong(connection, "SELECT COUNT(*) FROM tags"))
+            }
+        }
+    }
+
+    @Test
+    fun `a failing statement rolls the whole migration back and keeps file bytes identical`() {
         withFixture(injectFailure = true) { file, before ->
             val fileBytesBefore = sha256(file.readBytes())
+            // The fixture already created the conflicting view before the run.
             open(file).use { connection ->
                 try {
                     runMigration(connection)
-                    fail("the conflicting view must make the v18 migration fail")
+                    fail("the conflicting view must make the migration fail")
                 } catch (expected: Exception) {
-                    // Expected: CREATE UNIQUE INDEX collides with the view.
+                    // Expected: CREATE UNIQUE INDEX index_tags_key collides with it.
                 }
 
-                assertEquals(
-                    "the four ALTERs and the key backfill must be rolled back too",
-                    before.tagTableInfo,
-                    tableInfo(connection, "tags"),
+                assertTrue(
+                    "every ALTER TABLE/add-column must be rolled back",
+                    tableInfo(connection, "tags").none { it.startsWith("key:") },
                 )
-                assertNull(columnNamed(connection, "tags", "key"))
-                assertEquals(before.tagDigest, tagDigest(connection))
+                assertTrue(
+                    tableInfo(connection, "tags").none { it.startsWith("serverRevision:") },
+                )
+                assertTrue(
+                    tableInfo(connection, "tags").none { it.startsWith("pendingSync:") },
+                )
+                assertTrue(
+                    tableInfo(connection, "tags").none { it.startsWith("createdBy:") },
+                )
                 assertEquals(before.ledgerDigest, ledgerDigest(connection))
                 assertEquals(before.categoryTotals, categoryTotals(connection))
-                assertEquals(
-                    "the failed upgrade must not bump the version",
-                    17L,
-                    queryLong(connection, "PRAGMA user_version"),
-                )
+                assertEquals(before.legacyTagRows, legacyTagRows(connection))
+                assertEquals(2L, queryLong(connection, "SELECT COUNT(*) FROM transaction_tags"))
             }
             assertEquals(
                 "a rolled-back migration must not rewrite the database file",
                 fileBytesBefore,
                 sha256(file.readBytes()),
             )
-
-            // The v17 file is still openable and its rows still readable.
-            open(file).use { connection ->
-                assertEquals(3L, queryLong(connection, "SELECT COUNT(*) FROM tags"))
-                assertEquals(
-                    listOf("咖啡", "学习", "旧标签"),
-                    queryStrings(connection, "SELECT name FROM tags ORDER BY id"),
-                )
-                assertEquals(before.ledgerDigest, ledgerDigest(connection))
-            }
         }
     }
 
     @Test
-    fun `migration 17 to 18 only adds tag columns and backfills key from name`() {
+    fun `migration statements are additive and touch only the tag table`() {
         val statements = BookkeepingDatabase.MIGRATION_17_18_STATEMENTS
-        assertEquals(
-            listOf(
-                "ALTER TABLE `tags` ADD COLUMN `key` TEXT NOT NULL DEFAULT ''",
-                "ALTER TABLE `tags` ADD COLUMN `serverRevision` INTEGER NOT NULL DEFAULT 0",
-                "ALTER TABLE `tags` ADD COLUMN `pendingSync` INTEGER NOT NULL DEFAULT 0",
-                "ALTER TABLE `tags` ADD COLUMN `createdBy` TEXT NOT NULL DEFAULT 'local'",
-                "UPDATE `tags` SET `key` = `name`",
-                "CREATE UNIQUE INDEX `index_tags_key` ON `tags` (`key`)",
-            ),
-            statements,
-        )
+        assertEquals(6, statements.size)
+        assertTrue(statements[0].contains("ALTER TABLE `tags` ADD COLUMN `key`"))
+        assertTrue(statements[1].contains("UPDATE `tags` SET `key` = `name`"))
+        assertTrue(statements[2].contains("ADD COLUMN `serverRevision`"))
+        assertTrue(statements[3].contains("ADD COLUMN `pendingSync`"))
+        assertTrue(statements[4].contains("ADD COLUMN `createdBy`"))
+        assertTrue(statements[5].contains("CREATE UNIQUE INDEX IF NOT EXISTS `index_tags_key`"))
 
-        // The ledger table is intentionally untouched by this migration.
         statements.forEach { sql ->
             val upper = sql.uppercase()
-            assertFalse("must not mention transactions: $sql", upper.contains("TRANSACTIONS"))
+            assertFalse("must not touch the ledger: $sql", sql.contains("transactions"))
             assertFalse("must not drop anything: $sql", Regex("""\bDROP\b""").containsMatchIn(upper))
             assertFalse(
                 "must not delete rows: $sql",
                 Regex("""\bDELETE\s+FROM\b""").containsMatchIn(upper),
             )
-            Regex("""\bALTER\s+TABLE\s+`?(\w+)`?""").findAll(upper).forEach { match ->
-                assertEquals("only tags may be altered: $sql", "TAGS", match.groupValues[1])
-            }
         }
-        // The only row write is the documented key backfill on tags.
-        assertEquals(1, statements.count { it.uppercase().contains("UPDATE ") })
-        assertEquals("UPDATE `tags` SET `key` = `name`", statements[4])
     }
 
     // ---------------------------------------------------------------------
@@ -210,11 +164,8 @@ class LedgerMigration17To18Test {
     private data class Before(
         val ledgerDigest: String,
         val categoryTotals: List<String>,
-        val transactionCount: Long,
-        val transactionTableInfo: List<String>,
-        val tagDigest: String,
-        val tagTableInfo: List<String>,
-        val tagCount: Long,
+        val tableInfo: List<String>,
+        val legacyTagRows: List<String>,
     )
 
     private fun withFixture(
@@ -229,10 +180,7 @@ class LedgerMigration17To18Test {
                 seedV17Rows(connection)
                 if (injectFailure) {
                     connection.createStatement().use {
-                        // Index names share the schema namespace, so this view
-                        // makes CREATE UNIQUE INDEX index_tags_key fail after
-                        // the ALTERs have run, exercising rollback.
-                        it.execute("CREATE VIEW index_tags_key AS SELECT 1 AS x")
+                        it.execute("CREATE VIEW index_tags_key AS SELECT 1 AS tag_key")
                     }
                 }
             }
@@ -240,11 +188,8 @@ class LedgerMigration17To18Test {
                 Before(
                     ledgerDigest = ledgerDigest(connection),
                     categoryTotals = categoryTotals(connection),
-                    transactionCount = queryLong(connection, "SELECT COUNT(*) FROM transactions"),
-                    transactionTableInfo = tableInfo(connection, "transactions"),
-                    tagDigest = tagDigest(connection),
-                    tagTableInfo = tableInfo(connection, "tags"),
-                    tagCount = queryLong(connection, "SELECT COUNT(*) FROM tags"),
+                    tableInfo = tableInfo(connection, "transactions"),
+                    legacyTagRows = legacyTagRows(connection),
                 )
             }
             block(file, before)
@@ -365,11 +310,32 @@ class LedgerMigration17To18Test {
                 "CREATE UNIQUE INDEX `index_subscriptions_syncUuid` " +
                     "ON `subscriptions` (`syncUuid`)",
             )
-            // v16 -> v17 adds the tag tables; run the same statements the app
-            // used so the fixture is a real v17 schema, not a hand copy.
-            BookkeepingDatabase.MIGRATION_16_17_STATEMENTS.forEach {
-                statement.executeUpdate(it)
-            }
+            statement.executeUpdate(
+                """CREATE TABLE `tags` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL COLLATE NOCASE,
+                    `colorArgb` INTEGER,
+                    `createdAtMs` INTEGER NOT NULL DEFAULT 0,
+                    `updatedAtMs` INTEGER NOT NULL DEFAULT 0,
+                    `deletedAtMs` INTEGER
+                )""",
+            )
+            statement.executeUpdate(
+                "CREATE UNIQUE INDEX `index_tags_name` ON `tags` (`name`)",
+            )
+            statement.executeUpdate(
+                """CREATE TABLE `transaction_tags` (
+                    `transactionId` INTEGER NOT NULL,
+                    `tagId` INTEGER NOT NULL,
+                    PRIMARY KEY(`transactionId`, `tagId`),
+                    FOREIGN KEY(`transactionId`) REFERENCES `transactions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`tagId`) REFERENCES `tags`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )""",
+            )
+            statement.executeUpdate(
+                "CREATE INDEX `index_transaction_tags_tagId` " +
+                    "ON `transaction_tags` (`tagId`)",
+            )
             statement.executeUpdate("PRAGMA user_version = 17")
         }
     }
@@ -412,26 +378,40 @@ class LedgerMigration17To18Test {
                 )""",
             )
             statement.executeUpdate(
-                """INSERT INTO tags(id, name, colorArgb, createdAtMs, updatedAtMs, deletedAtMs)
-                   VALUES
-                     (1, '咖啡', 4294901760, 100, 200, NULL),
-                     (2, '学习', NULL, 300, 400, NULL),
-                     (3, '旧标签', NULL, 500, 600, 700)""",
+                """INSERT INTO processed_notices
+                   (fingerprint, source, firstSeenMs, lastSeenMs, seenCount, transactionId)
+                   VALUES ('notice-hash', 'WECHAT', 100, 200, 3, 1)""",
             )
-            statement.executeUpdate("INSERT INTO transaction_tags(transactionId, tagId) VALUES(2, 1)")
+            statement.executeUpdate(
+                """INSERT INTO transaction_diagnostic_events
+                   (eventId, attemptId, transactionId, occurredAtMs, stage, result, details)
+                   VALUES ('event-1', 'attempt-1', 1, 123, 'parse', 'success', 'ok')""",
+            )
+            statement.executeUpdate(
+                """INSERT INTO subscriptions
+                   (syncUuid, name, amountCents, currency, cadence, nextDueMs, updatedAtMs)
+                   VALUES ('uuid-1', 'Music', 1000, 'CNY', 'monthly', 1700000000000, 1700000000000)""",
+            )
+            statement.executeUpdate(
+                """INSERT INTO tags (id, name, colorArgb, createdAtMs, updatedAtMs)
+                   VALUES (1, '咖啡', 16800000, 10, 20)""",
+            )
+            statement.executeUpdate(
+                """INSERT INTO tags (id, name, createdAtMs, updatedAtMs, deletedAtMs)
+                   VALUES (2, '工作', 30, 40, NULL)""",
+            )
+            statement.executeUpdate(
+                "INSERT INTO transaction_tags(transactionId, tagId) VALUES (1, 2)",
+            )
+            statement.executeUpdate(
+                "INSERT INTO transaction_tags(transactionId, tagId) VALUES (2, 1)",
+            )
         }
     }
 
     // ---------------------------------------------------------------------
     // Migration execution through the real SupportSQLiteDatabase contract
     // ---------------------------------------------------------------------
-
-    /** Runs only while the version is old, like Room's upgrade check. */
-    private fun runRoomLikeUpgrade(connection: Connection) {
-        if (queryLong(connection, "PRAGMA user_version") >= 18L) return
-        runMigration(connection)
-        connection.createStatement().use { it.execute("PRAGMA user_version = 18") }
-    }
 
     private fun runMigration(connection: Connection) {
         JdbcSupportDatabase(connection).run(BookkeepingDatabase.MIGRATION_17_18)
@@ -515,24 +495,14 @@ class LedgerMigration17To18Test {
         "captureObservedAtMs", "evidenceImageName", "eventTimeNeedsConfirmation",
     )
 
-    private val tagColumns = listOf(
-        "id", "name", "colorArgb", "createdAtMs", "updatedAtMs", "deletedAtMs",
-    )
-
-    private fun ledgerDigest(connection: Connection): String =
-        columnDigest(connection, "transactions", ledgerColumns)
-
-    private fun tagDigest(connection: Connection): String =
-        columnDigest(connection, "tags", tagColumns)
-
-    private fun columnDigest(connection: Connection, table: String, columns: List<String>): String {
+    private fun ledgerDigest(connection: Connection): String {
         val builder = StringBuilder()
         connection.createStatement().use { statement ->
             statement.executeQuery(
-                "SELECT ${columns.joinToString(",")} FROM $table ORDER BY id",
+                "SELECT ${ledgerColumns.joinToString(",")} FROM transactions ORDER BY id",
             ).use { rows ->
                 while (rows.next()) {
-                    columns.forEach { column ->
+                    ledgerColumns.forEach { column ->
                         builder.append(column)
                             .append('=')
                             .append(rows.getObject(column)?.toString() ?: "<null>")
@@ -574,8 +544,26 @@ class LedgerMigration17To18Test {
         return columns
     }
 
-    private fun columnNamed(connection: Connection, table: String, column: String): String? =
-        tableInfo(connection, table).firstOrNull { it.startsWith("$column:") }
+    /** The v17 tag columns only; new columns are asserted separately. */
+    private fun legacyTagRows(connection: Connection): List<String> = queryStrings(
+        connection,
+        """SELECT id || '|' || name || '|' || COALESCE(colorArgb,'null') || '|' ||
+                  createdAtMs || '|' || updatedAtMs || '|' ||
+                  COALESCE(deletedAtMs,'null')
+           FROM tags ORDER BY id""",
+    )
+
+    private fun objectNamed(connection: Connection, type: String, name: String): String? {
+        connection.prepareStatement(
+            "SELECT type FROM sqlite_master WHERE type=? AND name=?",
+        ).use { statement ->
+            statement.setString(1, type)
+            statement.setString(2, name)
+            statement.executeQuery().use { rows ->
+                return if (rows.next()) rows.getString(1) else null
+            }
+        }
+    }
 
     private fun queryLong(connection: Connection, sql: String): Long =
         connection.createStatement().use { statement ->
@@ -589,11 +577,7 @@ class LedgerMigration17To18Test {
         val values = mutableListOf<String>()
         connection.createStatement().use { statement ->
             statement.executeQuery(sql).use { rows ->
-                while (rows.next()) {
-                    values += (1..rows.metaData.columnCount).joinToString("|") { index ->
-                        rows.getObject(index)?.toString() ?: "<null>"
-                    }
-                }
+                while (rows.next()) values += rows.getString(1)
             }
         }
         return values

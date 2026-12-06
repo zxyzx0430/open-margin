@@ -150,6 +150,7 @@ fun SyncStatusPanel(onOpenSyncSettings: () -> Unit) {
                 },
             )
             SyncLastResultRow(snapshot = snapshot)
+            SyncCatalogRow(snapshot = snapshot)
         }
         SyncSheetActions(
             showReconnect = kind.needsReconnect,
@@ -300,6 +301,69 @@ private fun SyncLastResultRow(snapshot: SyncSnapshot) {
         }
         if (expanded && raw.isNotBlank()) {
             RawServerText(raw = raw)
+        }
+    }
+}
+
+/**
+ * 分类目录状态单独一行（计划 §9）。
+ *
+ * 目录同步与交易同步互不阻塞，也不互相覆盖：目录失败只写这一行，
+ * `last_result` 仍然只描述金额/时间/归属的同步结果。从未跑过目录同步时
+ * 整行不出现，不占状态页空间。
+ */
+@Composable
+private fun SyncCatalogRow(snapshot: SyncSnapshot) {
+    val status = snapshot.catalogStatus ?: return
+    val pending = snapshot.catalogPending
+    val summaryColor = when (status) {
+        CatalogSyncStatus.CONFLICT -> MaterialTheme.colorScheme.error
+        CatalogSyncStatus.RETRY, CatalogSyncStatus.PENDING_STATUS ->
+            LocalQingSemanticColors.current.warningText
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val text = when (status) {
+        CatalogSyncStatus.OK -> if (pending > 0) {
+            String.format(Locale.getDefault(), tr("%d 个修改待同步"), pending)
+        } else {
+            tr("已同步")
+        }
+        CatalogSyncStatus.PENDING_STATUS ->
+            String.format(Locale.getDefault(), tr("%d 个分类修改等待同步"), pending)
+        CatalogSyncStatus.RETRY -> tr("分类目录同步失败，将自动重试")
+        CatalogSyncStatus.CONFLICT -> tr("部分分类修改未应用：服务器版本优先")
+        CatalogSyncStatus.UNSUPPORTED -> tr("当前服务器不支持分类目录同步")
+        else -> status
+    }
+    StatusLabelRow(label = tr("分类目录")) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = summaryColor,
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (snapshot.catalogAtMs > 0L) {
+                Text(
+                    text = relativeSyncTime(snapshot.catalogAtMs),
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (snapshot.catalogNotice.isNotBlank()) {
+            Text(
+                text = tr(snapshot.catalogNotice),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -613,6 +677,10 @@ internal data class SyncSnapshot(
     val uploads: Int,
     val conflictIds: Set<String>,
     val missingIds: Set<String>,
+    val catalogStatus: String?,
+    val catalogNotice: String,
+    val catalogPending: Int,
+    val catalogAtMs: Long,
 ) {
     val configured: Boolean
         get() = !needsReauth && SyncState.isConfigured(url, token)
@@ -645,6 +713,11 @@ internal fun readSyncSnapshot(
             TransactionSyncWorker.PENDING_CONFLICT_MISSING_IDS,
             emptySet(),
         ).orEmpty().toSet(),
+        catalogStatus = prefs.getString(CatalogSyncStatus.STATUS, null)
+            ?.takeIf { it.isNotBlank() },
+        catalogNotice = prefs.getString(CatalogSyncStatus.NOTICE, "").orEmpty(),
+        catalogPending = prefs.getInt(CatalogSyncStatus.PENDING, 0),
+        catalogAtMs = prefs.getLong(CatalogSyncStatus.MS, 0L),
     )
 }
 
