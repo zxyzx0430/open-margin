@@ -153,6 +153,8 @@ def _initialize_database(db: sqlite3.Connection) -> None:
     mcp_batch_schema(db)
     from mcp_audit import schema as mcp_audit_schema
     mcp_audit_schema(db)
+    from import_operations import schema as import_operations_schema
+    import_operations_schema(db)
     db.commit()
 
 

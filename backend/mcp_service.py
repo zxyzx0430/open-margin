@@ -766,3 +766,82 @@ def set_monthly_budget(month:str,amount_cents:int) -> dict:
         return _set_monthly_budget(month,BudgetUpdate(amount_cents=amount_cents))
     except (ValidationError,ValueError) as exc:
         return {"error":_error_detail(exc)}
+
+# --- Import / export / backup / WebDAV -------------------------------------
+
+_MAX_IMPORT_BYTES = 3_000_000
+_MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+
+
+def _decode_base64(value: str, max_bytes: int) -> bytes:
+    import base64, binascii
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("content_base64 is required")
+    compact = "".join(value.split())
+    if len(compact) > (max_bytes * 4) // 3 + 8:
+        raise ValueError("content_base64 is larger than the allowed size")
+    try:
+        data = base64.b64decode(compact, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("content_base64 is not valid base64") from None
+    if len(data) > max_bytes:
+        raise ValueError("decoded content is larger than the allowed size")
+    return data
+
+
+def _backup_sources() -> dict:
+    import app as core
+    import config as deployment
+    import oauth_support
+    return {"transactions": core.DB, "wallos": deployment.WALLOS_DB,
+            "oauth": oauth_support.OAUTH_DB}
+
+
+def _create_backup_archive(path) -> dict:
+    import backup_snapshot
+    return backup_snapshot.create_archive(path, _backup_sources())
+
+
+@mcp.tool(annotations=READ_ONLY)
+def preview_import(content_base64:str, filename:str="import.csv") -> dict:
+    """Classify a normalized ledger CSV/XLSX without writing the database.
+
+    The file uses the same required columns as POST /api/v1/import/standard-csv:
+    timestamp_ms, amount_cents, currency, direction, source, merchant, plus
+    optional category and external_id. Each row is returned as valid,
+    duplicate or error with a reason. valid rows would be inserted by
+    execute_import; duplicate rows already exist (or were deleted and are
+    protected by a tombstone); error rows are invalid and are never written.
+    XLSX is read without an external dependency. The preview never writes.
+    """
+    import app as core
+    import transaction_import
+    try:
+        data = _decode_base64(content_base64, _MAX_IMPORT_BYTES)
+        with core.db_connection() as db:
+            return transaction_import.preview(db, data, filename)
+    except (ValueError, OSError) as exc:
+        return {"error": _error_detail(exc)}
+
+
+@mcp.tool(annotations=MUTATES_LEDGER)
+def execute_import(content_base64:str, filename:str="import.csv") -> dict:
+    """Write the valid rows of a normalized ledger CSV/XLSX in one transaction.
+
+    Row classification is exactly the preview_import classification: when the
+    ledger has not changed between the two calls, the valid/duplicate/error
+    groups match. Every inserted row is linked to the returned operation_id so
+    a later undo can restore the pre-import state. Retrying the same file is
+    safe for the ledger: identical event ids are ignored as duplicates.
+    """
+    import app as core
+    import transaction_import
+    try:
+        data = _decode_base64(content_base64, _MAX_IMPORT_BYTES)
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return transaction_import.execute(db, data, filename)
+    except (ValueError, OSError) as exc:
+        return {"error": _error_detail(exc)}
+
+
