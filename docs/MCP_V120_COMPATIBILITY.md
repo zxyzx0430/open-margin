@@ -72,6 +72,12 @@
 - `update_transactions` 的 item 必须含 `id`，其余字段与 `edit_record` 相同，可带 `event_id` 做乐观并发校验。
 - **按 request_id 幂等**：同一 `request_id` 重放返回首次存储的响应（`idempotent_replay=true`），不会产生第二份记录；同一 `request_id` 配不同 items 会被拒绝。`mcp_batch_operations` 只存请求指纹（SHA-256）与响应摘要（记录 id、字段名），不存金额或商户原文。
 
+### 调用审计 `mcp_audit`（2026-12）
+
+每个 HTTP MCP `tools/call` 在 `mcp_audit` 写一行：`at_ms`、`tool`、`scope`、`success`、`duration_ms`、`token_id`。`token_id` 是 token 的 SHA-256 前缀（`admin:` / `oauth:`），不保存原始 token。写入失败只记 warning，不影响工具调用本身。
+
+表中不保存金额、商户、备注、请求体或响应体，列只有上述七个。范围拒绝（403）与参数非法的工具调用同样记为失败。表由 `_initialize_database` 以 `CREATE TABLE IF NOT EXISTS` 原地创建，已有账本升级时无需手工迁移。本地 stdio 不经过 HTTP 中间件、也没有 token，因此不写审计行。
+
 ## 可重现测试（必须使用隔离临时数据）
 
 在 Python 3.11 和项目依赖准备完成后运行：

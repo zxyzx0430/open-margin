@@ -329,6 +329,57 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertFalse(result.get("isError"), response.text)
         return json.loads(result["content"][0]["text"])
 
+    def audit_rows(self):
+        with core.db_connection() as db:
+            return [dict(row) for row in db.execute("SELECT * FROM mcp_audit ORDER BY id")]
+
+    def test_audit_records_one_row_per_call_without_financial_content(self):
+        with core.db_connection() as db:
+            db.execute("""INSERT INTO transactions
+                (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                 category,merchant,review_status)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("test:audit:canary", 1791756000000, 987654, "CNY", "EXPENSE",
+                 "MANUAL", "FOOD", "AUDIT-CANARY-MERCHANT", "confirmed"))
+        self.result(self.post(self.read, self.call("list_transactions", merchant="canary")))
+        failed = self.post(self.read, self.call("list_transactions", limit=0))
+        self.assertEqual(failed.status_code, 200, failed.text)
+        self.assertIn("error", self.result(failed))
+        denied = self.post(self.read, self.call(
+            "add_record", request_id=str(uuid.uuid4()), timestamp_ms=1791756000000,
+            amount_cents=100))
+        self.assertEqual(denied.status_code, 403, denied.text)
+        self.result(self.post("isolated-test-admin-key", self.call("get_bookkeeping_context")))
+
+        rows = self.audit_rows()
+        self.assertEqual([row["tool"] for row in rows],
+                         ["list_transactions", "list_transactions", "add_record",
+                          "get_bookkeeping_context"])
+        self.assertEqual([bool(row["success"]) for row in rows], [True, False, False, True])
+        self.assertEqual([row["scope"] for row in rows],
+                         ["finance:read", "finance:read", "finance:read", "admin"])
+        self.assertTrue(rows[0]["token_id"].startswith("oauth:"))
+        self.assertTrue(rows[3]["token_id"].startswith("admin:"))
+        for row in rows:
+            self.assertGreaterEqual(row["duration_ms"], 0)
+            self.assertGreater(row["at_ms"], 0)
+            self.assertNotIn(self.read, row["token_id"])
+        serialized = json.dumps(rows)
+        self.assertNotIn(self.read, serialized)
+        self.assertNotIn("AUDIT-CANARY-MERCHANT", serialized)
+        self.assertNotIn("987654", serialized)
+        with core.db_connection() as db:
+            columns = [row["name"] for row in db.execute("PRAGMA table_info(mcp_audit)")]
+        self.assertEqual(columns, ["id", "at_ms", "tool", "scope", "success",
+                                   "duration_ms", "token_id"])
+
+    def test_audit_write_failure_does_not_affect_the_tool_call(self):
+        with patch("mcp_audit.record", side_effect=sqlite3.OperationalError("audit is down")):
+            body = self.result(self.post(self.read, self.call("get_bookkeeping_context")))
+        self.assertEqual(body["scope"], "finance:read")
+        self.assertEqual(self.audit_rows(), [])
+
+
     def insert_tx(self, event_id, amount_cents=1000, direction="EXPENSE"):
         with core.db_connection() as db:
             return db.execute("""INSERT INTO transactions

@@ -38,3 +38,35 @@ python scripts/verify_mcp_batch_writes.py \
 | `update_replay_three_times` | 同一 `request_id` 连调 3 次；`transaction_edits` 4 → 4 → 4 |
 
 `checks` 汇总了上述断言，全部为 `true`。
+
+## AC-20261206-17：调用审计
+
+```sh
+python scripts/verify_mcp_audit.py \
+  --output-dir docs/evidence/2026-12-06-chain2b-context-batch-audit
+```
+
+脚本用真实的 ASGI 应用与 `finance:read` OAuth token 发起两次调用：
+
+1. 成功：`list_transactions`，账本中种入 canary 商户 `AUDIT-CANARY-MERCHANT`、金额 `987654`，响应里确实包含这两个值。
+2. 失败：`list_transactions(limit=0)`，工具返回 `{"error": ...}`。
+
+`audit.json` 保存两次调用的完整请求/响应、`mcp_audit` 的两行记录、列定义、建表 SQL 和检查结果。`audit-rows.json` 是这两行的原始 JSON，`audit-schema.sql` 是建表语句。
+
+用 grep 检查表结构与行内是否出现金额/商户/备注/请求/响应字段：
+
+```sh
+cd docs/evidence/2026-12-06-chain2b-context-batch-audit
+grep -Ein "amount|merchant|note|request|response" audit-rows.json audit-schema.sql
+echo "grep_exit=$?"
+```
+
+实际输出（无匹配）：
+
+```
+grep_exit=1
+```
+
+`audit.json` 的 `checks` 同时确认：两行分别为 `success=1` / `success=0`；`scope=finance:read`；`token_id` 是 `oauth:` + SHA-256 前缀且不含原始 token；canary 商户、金额、原始 token 均未出现在审计行中；列只有 `id, at_ms, tool, scope, success, duration_ms, token_id`。
+
+审计写入失败时的隔离由 `test_mcp_protocol` 的 `test_audit_write_failure_does_not_affect_the_tool_call` 验证：把 `mcp_audit.record` 替换为抛 `OperationalError` 后，工具调用仍返回 200 与正常结果。

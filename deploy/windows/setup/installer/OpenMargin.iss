@@ -106,6 +106,7 @@ Source: "{#RepoRoot}\backend\device_status.py"; DestDir: "{app}\backend"; Flags:
 Source: "{#RepoRoot}\backend\features.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\integration.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\mcp_access.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\mcp_audit.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\mcp_batch.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\mcp_service.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\mcp_stdio.py"; DestDir: "{app}\backend"; Flags: ignoreversion
