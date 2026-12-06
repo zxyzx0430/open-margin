@@ -65,18 +65,32 @@ class AsrModelPipelineTest {
     @Test
     fun ciCachesAndRechecksTheSameBytes() {
         val workflow = File(repoRoot, ".github/workflows/android-build.yml").readText()
+        // 缓存键与模型准备只有一份：build-apk 与 qa-debug-variants 共用这个
+        // composite action，换模型时只改 action 里的 sha256。
+        val prepareAction =
+            File(repoRoot, ".github/actions/prepare-asr-model/action.yml").readText()
         val spec = AsrModelSpec.DEFAULT
         for (file in spec.files) {
-            val hits = Regex(Regex.escape(file.sha256)).findAll(workflow).count()
-            assertEquals("android-build.yml 的缓存键必须包含 ${file.name} 的 sha256", 1, hits)
+            val hits = Regex(Regex.escape(file.sha256)).findAll(prepareAction).count()
+            assertEquals("prepare-asr-model action 的缓存键必须包含 ${file.name} 的 sha256", 1, hits)
+            assertEquals(
+                "android-build.yml 不能重复模型 sha256；缓存键只在 prepare-asr-model action 里",
+                0,
+                Regex(Regex.escape(file.sha256)).findAll(workflow).count(),
+            )
         }
         assertTrue(
             "CI 必须缓存模型目录，否则每次构建都重下 71MB",
-            workflow.contains("android/app/src/main/assets/asr"),
+            prepareAction.contains("android/app/src/main/assets/asr"),
         )
         assertTrue(
             "CI 必须在构建后再用 --check 复核落盘资产",
-            workflow.contains("bash app/download-asr-model.sh --check"),
+            prepareAction.contains("bash android/app/download-asr-model.sh --check"),
+        )
+        assertEquals(
+            "build-apk 与 qa-debug-variants 都必须复用同一个模型准备 action",
+            2,
+            Regex(Regex.escape("./.github/actions/prepare-asr-model")).findAll(workflow).count(),
         )
         assertTrue(
             "CI 必须验证 APK 里真的有模型和 sherpa 原生库",
