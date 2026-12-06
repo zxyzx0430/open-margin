@@ -89,7 +89,7 @@ private fun bilingual(zh: String, en: String): String =
 
 /**
  * Custom category keys are ids that equal their name; built-in keys are enum
- * names. Never call TransactionCategory.valueOf here: a custom key would crash.
+ * names. Never parse this value as a TransactionCategory: a custom key is valid.
  */
 private fun categoryDisplayName(key: String, categories: List<CategoryDefinition>): String =
     categories.firstOrNull { it.id == key || it.name == key }?.name

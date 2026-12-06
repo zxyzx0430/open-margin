@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -37,6 +38,7 @@ object CategoryIconCatalog {
         "bolt" -> Icons.Outlined.Bolt
         "medical" -> Icons.Outlined.MedicalServices
         "school" -> Icons.Outlined.School
+        "subscription" -> Icons.Outlined.Subscriptions
         "fitness" -> Icons.Outlined.FitnessCenter
         "pets" -> Icons.Outlined.Pets
         "phone" -> Icons.Outlined.PhoneAndroid

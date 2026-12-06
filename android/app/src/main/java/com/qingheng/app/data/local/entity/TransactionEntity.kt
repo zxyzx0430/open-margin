@@ -110,11 +110,22 @@ enum class TransactionCategory(val displayName: String) {
     UTILITIES("水电"),
     HEALTH("医疗"),
     EDUCATION("教育"),
+    SUBSCRIPTION("会员订阅"),
     SALARY("工资"),
     BONUS("奖金"),
     INVESTMENT("理财"),
     INSURANCE("保险"),
     GIFT("红包"),
     TRANSFER("转账"),
-    OTHER("其他"),
+    OTHER("其他");
+
+    companion object {
+        /**
+         * Resolve a built-in key for display/fallback purposes without throwing.
+         * Category keys in the ledger are first-class strings (custom categories
+         * are not enum members), so callers must treat null as "not built in".
+         */
+        fun fromKeyOrNull(key: String): TransactionCategory? =
+            entries.firstOrNull { it.name == key }
+    }
 }

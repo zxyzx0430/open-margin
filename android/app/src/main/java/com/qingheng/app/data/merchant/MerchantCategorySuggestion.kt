@@ -1,6 +1,5 @@
 package com.qingheng.app.data.merchant
 
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.repository.TransactionRepository
 
 /**
@@ -21,15 +20,14 @@ object MerchantCategorySuggestion {
     suspend fun categoryFor(
         merchant: String,
         repository: TransactionRepository,
-    ): TransactionCategory? {
+    ): String? {
         val name = merchant.trim()
         if (name.isEmpty()) return null
 
-        MerchantRules.categoryFor(name)?.let { return it }
+        MerchantRules.categoryFor(name)?.takeIf { it.isNotBlank() }?.let { return it }
 
-        val stored = repository.dominantCategoryForMerchant(name) ?: return null
-        // 自定义分类的 id 不是 TransactionCategory 的名字，解析失败就当作「确定不了」，
-        // 不要把用户的分类覆盖成别的。
-        return runCatching { TransactionCategory.valueOf(stored) }.getOrNull()
+        // 历史交易里的分类字段就是分类 key（内置枚举名或自定义分类 id）；
+        // 原样返回，不再用 valueOf 把自定义分类判成「确定不了」。
+        return repository.dominantCategoryForMerchant(name)?.takeIf { it.isNotBlank() }
     }
 }

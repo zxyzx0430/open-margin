@@ -393,6 +393,7 @@ object MerchantIconCatalog {
         TransactionCategory.UTILITIES -> "bolt"
         TransactionCategory.HEALTH -> "health"
         TransactionCategory.EDUCATION -> "education"
+        TransactionCategory.SUBSCRIPTION -> "subscription"
         TransactionCategory.SALARY -> "salary"
         TransactionCategory.BONUS -> "bonus"
         TransactionCategory.INVESTMENT -> "investment"

@@ -689,11 +689,9 @@ class TransactionViewModel @Inject constructor(
         if (tagNames.isNotEmpty()) {
             tagRepository.setTags(id, tagNames)
         }
-        if (merchant.isNotBlank()) {
-            val builtIn = TransactionCategory.entries.firstOrNull { it.name == categoryKey }
-            if (builtIn != null) {
-                settings.recordCategoryLearning(merchant, builtIn)
-            }
+        if (merchant.isNotBlank() && categoryKey.isNotBlank()) {
+            // Learning stores the category key, so custom categories are kept too.
+            settings.recordCategoryLearning(merchant, categoryKey)
         }
         id
     }.await()
@@ -727,7 +725,7 @@ class TransactionViewModel @Inject constructor(
         )
         val id = repository.insert(entity, diagnosticInput = diagnosticInput)
         if (merchant.isNotBlank()) {
-            settings.recordCategoryLearning(merchant, category)
+            settings.recordCategoryLearning(merchant, category.name)
         }
         id
     }.await()
@@ -827,7 +825,7 @@ class TransactionViewModel @Inject constructor(
             )
             if (original.category != category.name && merchant.isNotBlank()) {
                 // 学习是附带效果：它失败不代表账单没写进去。
-                runCatching { settings.recordCategoryLearning(merchant, category) }
+                runCatching { settings.recordCategoryLearning(merchant, category.name) }
             }
         }
     }
@@ -869,9 +867,12 @@ class TransactionViewModel @Inject constructor(
                     tagRepository.setTags(original.id, tags)
                 }
                 runCatching {
-                    val category = runCatching { TransactionCategory.valueOf(fields.category) }.getOrNull()
-                    if (category != null && original.category != fields.category && fields.merchant.isNotBlank()) {
-                        settings.recordCategoryLearning(fields.merchant, category)
+                    // Learning accepts any category key, including custom categories.
+                    if (original.category != fields.category &&
+                        fields.merchant.isNotBlank() &&
+                        fields.category.isNotBlank()
+                    ) {
+                        settings.recordCategoryLearning(fields.merchant, fields.category)
                     }
                 }
                 onResult?.invoke(true)
@@ -900,12 +901,12 @@ class TransactionViewModel @Inject constructor(
         tagRepository.createTag(rawName).name
     }
 
-    fun saveMerchantRule(merchant: String, category: TransactionCategory, updateHistory: Boolean = true) {
+    fun saveMerchantRule(merchant: String, categoryKey: String, updateHistory: Boolean = true) {
         if (com.qingheng.app.data.merchant.isCleanupSingletonMerchant(merchant)) return
         launchWrite("规则保存失败，请重试") {
-            settings.rememberMerchantCategory(merchant, category)
+            settings.rememberMerchantCategory(merchant, categoryKey)
             if (updateHistory) {
-                repository.applyMerchantRuleToHistory(merchant, category)
+                repository.applyMerchantRuleToHistory(merchant, categoryKey)
             }
         }
     }
@@ -915,7 +916,7 @@ class TransactionViewModel @Inject constructor(
         launchWrite("分类保存失败，账单未改动，请重试") {
             repository.update(entity.copy(category = category.name))
             if (entity.merchant.isNotBlank()) {
-                runCatching { settings.recordCategoryLearning(entity.merchant, category) }
+                runCatching { settings.recordCategoryLearning(entity.merchant, category.name) }
             }
         }
     }

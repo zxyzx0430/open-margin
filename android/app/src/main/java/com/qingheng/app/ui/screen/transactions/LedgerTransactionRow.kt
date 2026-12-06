@@ -297,7 +297,7 @@ internal data class LedgerRowUiModel(
             merchant = transaction.merchant,
             merchantIconKey = transaction.merchantIconKey,
             merchantIconPath = transaction.merchantIconPath,
-            category = runCatching { TransactionCategory.valueOf(transaction.category) }.getOrDefault(TransactionCategory.OTHER),
+            category = TransactionCategory.fromKeyOrNull(transaction.category) ?: TransactionCategory.OTHER,
             categoryKey = transaction.category,
             type = runCatching { TransactionType.valueOf(transaction.type) }.getOrDefault(TransactionType.EXPENSE),
             source = transaction.source,

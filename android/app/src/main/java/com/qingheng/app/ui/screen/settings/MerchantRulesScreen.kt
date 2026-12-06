@@ -68,12 +68,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.merchant.MerchantRules
@@ -84,6 +86,7 @@ import com.qingheng.app.ui.components.CategoryIcon
 import com.qingheng.app.ui.components.MerchantAvatar
 import com.qingheng.app.ui.components.SoftBadge
 import com.qingheng.app.ui.components.StatusTone
+import com.qingheng.app.ui.components.categoryDisplayName
 import com.qingheng.app.ui.components.formatCny
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -91,6 +94,7 @@ import java.util.Locale
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.ui.components.LedgerFilterChip
 import com.qingheng.app.ui.screen.stats.categoryColor
+import com.qingheng.app.ui.screen.transactions.buildCategoryChoices
 import com.qingheng.app.ui.theme.QingWarning
 import kotlinx.coroutines.launch
 
@@ -277,7 +281,7 @@ fun MerchantRulesScreen(
                 viewModel.saveMerchantRule(
                     previousMerchant = null,
                     merchant = merchant,
-                    category = category,
+                    categoryKey = category,
                     learningPaused = paused,
                     applyToHistory = applyToHistory,
                 ) { updated ->
@@ -294,7 +298,7 @@ fun MerchantRulesScreen(
                 editing = entries.firstOrNull { it.merchant == key }
                     ?: MerchantRuleEntry(
                         merchant = key,
-                        category = rulesByMerchant[key] ?: TransactionCategory.OTHER,
+                        category = rulesByMerchant[key] ?: TransactionCategory.OTHER.name,
                         learningPaused = key in learningDisabled,
                     )
             },
@@ -312,7 +316,7 @@ fun MerchantRulesScreen(
                 viewModel.saveMerchantRule(
                     previousMerchant = entry.merchant,
                     merchant = merchant,
-                    category = category,
+                    categoryKey = category,
                     learningPaused = paused,
                     applyToHistory = applyToHistory,
                 ) { updated ->
@@ -572,10 +576,20 @@ private fun OtherCategoryCleanupSheet(
 private fun OtherGroupCategorizeSheet(
     group: OtherMerchantGroup,
     onDismiss: () -> Unit,
-    onSave: (TransactionCategory, Boolean) -> Unit,
+    onSave: (String, Boolean) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var category by remember(group.key) { mutableStateOf<TransactionCategory?>(null) }
+    var category by remember(group.key) { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val catalog = remember(context) { CategoryCatalog.get(context) }
+    val catalogCategories by catalog.categories.collectAsState()
+    val categoryChoices = remember(catalogCategories, category) {
+        buildCategoryChoices(
+            categories = catalogCategories,
+            selectedKey = category,
+            displayNameOf = { key -> categoryDisplayName(key) },
+        ).filter { it.key != TransactionCategory.OTHER.name }
+    }
     var rememberRule by remember(group.key) { mutableStateOf(group.singleId == null) }
     val lead = remember(group) { group.rows.maxByOrNull { it.timestamp } ?: group.rows.first() }
     val amountText = remember(group) { formatOtherGroupAmounts(group.rows) }
@@ -648,15 +662,18 @@ private fun OtherGroupCategorizeSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TransactionCategory.entries
-                    .filter { it != TransactionCategory.OTHER }
-                    .forEach { item ->
-                        LedgerFilterChip(
-                            label = tr(item.displayName),
-                            selected = category == item,
-                            onClick = { category = item },
-                        )
+                categoryChoices.forEach { choice ->
+                    val label = if (choice.parentName == null) {
+                        tr(choice.name)
+                    } else {
+                        tr(choice.parentName) + " · " + tr(choice.name)
                     }
+                    LedgerFilterChip(
+                        label = label,
+                        selected = category == choice.key,
+                        onClick = { category = choice.key },
+                    )
+                }
             }
 
             if (group.singleId == null) {
@@ -865,10 +882,10 @@ private fun MerchantRuleRow(
 
 /** 分类胶囊：底色是分类色的淡化版，文字用分类色本身，和统计页同一套配色。 */
 @Composable
-private fun CategoryPill(category: TransactionCategory) {
-    val color = categoryColor(category)
+private fun CategoryPill(categoryKey: String) {
+    val color = categoryColor(categoryKey)
     Text(
-        text = tr(category.displayName),
+        text = tr(categoryDisplayName(categoryKey)),
         style = MaterialTheme.typography.labelMedium,
         color = color,
         maxLines = 1,
@@ -916,13 +933,23 @@ private fun MerchantRuleSheet(
     existingMerchants: Set<String>,
     recentMerchants: List<String>,
     onDismiss: () -> Unit,
-    onSave: (merchant: String, category: TransactionCategory, learningPaused: Boolean, applyToHistory: Boolean) -> Unit,
+    onSave: (merchant: String, categoryKey: String, learningPaused: Boolean, applyToHistory: Boolean) -> Unit,
     onDelete: (merchant: String) -> Unit,
     onEditExisting: (merchant: String) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember(entry) { mutableStateOf(entry?.merchant.orEmpty()) }
     var category by remember(entry) { mutableStateOf(entry?.category) }
+    val context = LocalContext.current
+    val catalog = remember(context) { CategoryCatalog.get(context) }
+    val catalogCategories by catalog.categories.collectAsState()
+    val categoryChoices = remember(catalogCategories, category) {
+        buildCategoryChoices(
+            categories = catalogCategories,
+            selectedKey = category,
+            displayNameOf = { key -> categoryDisplayName(key) },
+        )
+    }
     var paused by remember(entry) { mutableStateOf(entry?.learningPaused ?: false) }
     var applyToHistory by remember(entry) { mutableStateOf(true) }
     var confirmingDelete by remember { mutableStateOf(false) }
@@ -1010,11 +1037,16 @@ private fun MerchantRuleSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TransactionCategory.entries.forEach { option ->
+                categoryChoices.forEach { choice ->
+                    val label = if (choice.parentName == null) {
+                        tr(choice.name)
+                    } else {
+                        tr(choice.parentName) + " · " + tr(choice.name)
+                    }
                     LedgerFilterChip(
-                        label = tr(option.displayName),
-                        selected = category == option,
-                        onClick = { category = option },
+                        label = label,
+                        selected = category == choice.key,
+                        onClick = { category = choice.key },
                     )
                 }
             }

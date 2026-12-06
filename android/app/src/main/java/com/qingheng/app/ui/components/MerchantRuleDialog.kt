@@ -30,18 +30,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.qingheng.app.data.local.entity.TransactionCategory
+import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.merchant.isCleanupSingletonMerchant
 import com.qingheng.app.i18n.tr
+import com.qingheng.app.ui.screen.transactions.buildCategoryChoices
 import com.qingheng.app.ui.theme.QingWarning
 
 /**
@@ -53,11 +56,11 @@ import com.qingheng.app.ui.theme.QingWarning
 fun MerchantRuleDialog(
     merchant: String,
     onDismiss: () -> Unit,
-    onSave: (merchant: String, category: TransactionCategory) -> Unit,
-    initialCategory: TransactionCategory? = null,
+    onSave: (merchant: String, categoryKey: String) -> Unit,
+    initialCategory: String? = null,
     historyCount: ((String) -> Int)? = null,
     historyLoading: Boolean = false,
-    onSaveWithHistory: ((String, TransactionCategory, Boolean) -> Unit)? = null,
+    onSaveWithHistory: ((String, String, Boolean) -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var merchantName by remember(merchant) { mutableStateOf(merchant) }
@@ -65,6 +68,16 @@ fun MerchantRuleDialog(
         mutableStateOf(initialCategory)
     }
     var updateHistory by remember(merchant) { mutableStateOf(true) }
+    val context = LocalContext.current
+    val catalog = remember(context) { CategoryCatalog.get(context) }
+    val catalogCategories by catalog.categories.collectAsState()
+    val categoryChoices = remember(catalogCategories, selectedCategory) {
+        buildCategoryChoices(
+            categories = catalogCategories,
+            selectedKey = selectedCategory,
+            displayNameOf = { key -> categoryDisplayName(key) },
+        )
+    }
 
     val trimmedMerchant = merchantName.trim()
     val placeholderMerchant = trimmedMerchant.isNotEmpty() && isCleanupSingletonMerchant(trimmedMerchant)
@@ -141,11 +154,16 @@ fun MerchantRuleDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TransactionCategory.entries.forEach { category ->
+                categoryChoices.forEach { choice ->
+                    val label = if (choice.parentName == null) {
+                        tr(choice.name)
+                    } else {
+                        tr(choice.parentName) + " · " + tr(choice.name)
+                    }
                     LedgerFilterChip(
-                        label = tr(category.displayName),
-                        selected = selectedCategory == category,
-                        onClick = { selectedCategory = category },
+                        label = label,
+                        selected = selectedCategory == choice.key,
+                        onClick = { selectedCategory = choice.key },
                     )
                 }
             }

@@ -15,8 +15,9 @@ object MerchantRules {
     private val CARD_OR_STORE_TAIL = Regex("(?i)(?:[*xX]{2,}|[-\\s])\\d{1,4}$")
     private val BRANCH_SUFFIX = Regex("(?:第[0-9一二三四五六七八九十]+店|分店|门店|广场店|分号)$")
 
+    // Values are category keys (built-in enum names or custom catalog ids).
     @Volatile
-    private var rules: Map<String, TransactionCategory> = emptyMap()
+    private var rules: Map<String, String> = emptyMap()
 
     fun normalize(merchant: String): String =
         merchant
@@ -36,7 +37,7 @@ object MerchantRules {
         return ruleKey.length >= 2 && txKey.contains(ruleKey)
     }
 
-    fun replace(values: Map<String, TransactionCategory>) {
+    fun replace(values: Map<String, String>) {
         synchronized(lock) {
             rules = values.mapNotNull { (merchant, category) ->
                 normalize(merchant).takeIf { it.isNotBlank() }?.let { it to category }
@@ -44,13 +45,17 @@ object MerchantRules {
         }
     }
 
-    fun put(merchant: String, category: TransactionCategory) {
+    fun put(merchant: String, categoryKey: String) {
         val key = normalize(merchant)
         if (key.isBlank()) return
         synchronized(lock) {
-            rules = rules + (key to category)
+            rules = rules + (key to categoryKey)
         }
     }
+
+    /** Convenience for callers that still hold a built-in enum value. */
+    fun put(merchant: String, category: TransactionCategory) =
+        put(merchant, category.name)
 
     fun remove(merchant: String) {
         val key = normalize(merchant)
@@ -60,7 +65,7 @@ object MerchantRules {
         }
     }
 
-    fun categoryFor(merchant: String): TransactionCategory? {
+    fun categoryFor(merchant: String): String? {
         val key = normalize(merchant)
         if (key.isBlank()) return null
         val snapshot = rules
@@ -72,7 +77,7 @@ object MerchantRules {
             ?.value
     }
 
-    fun snapshot(): Map<String, TransactionCategory> = rules
+    fun snapshot(): Map<String, String> = rules
 
     fun clear() {
         synchronized(lock) {

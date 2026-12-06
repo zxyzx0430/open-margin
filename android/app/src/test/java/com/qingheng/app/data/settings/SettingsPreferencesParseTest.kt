@@ -34,7 +34,7 @@ class SettingsPreferencesParseTest {
         val parsed = parseMerchantRulesJson("""{"星巴克":"FOOD"}""")
 
         assertFalse(parsed.corrupt)
-        assertEquals(TransactionCategory.FOOD, parsed.rules["星巴克"])
+        assertEquals(TransactionCategory.FOOD.name, parsed.rules["星巴克"])
     }
 
     @Test
@@ -44,7 +44,7 @@ class SettingsPreferencesParseTest {
         )
 
         assertFalse(parsed.corrupt)
-        assertEquals(3, parsed.counts["星巴克"]?.get(TransactionCategory.FOOD))
+        assertEquals(3, parsed.counts["星巴克"]?.get(TransactionCategory.FOOD.name))
         assertEquals(setOf("瑞幸"), parsed.disabled)
     }
 
@@ -56,10 +56,25 @@ class SettingsPreferencesParseTest {
     }
 
     @Test
-    fun unknownCategoryIsSkippedButJsonIsStillReadable() {
-        val parsed = parseMerchantRulesJson("""{"星巴克":"NOT_A_CATEGORY","瑞幸":"FOOD"}""")
+    fun customCategoryKeysArePreservedOnRead() {
+        // Custom categories are first-class keys. Decoding must not discard them
+        // just because they are not TransactionCategory enum names.
+        val parsed = parseMerchantRulesJson("""{"星巴克":"咖啡店","瑞幸":"FOOD"}""")
 
         assertFalse(parsed.corrupt)
-        assertEquals(mapOf("瑞幸" to TransactionCategory.FOOD), parsed.rules)
+        assertEquals(
+            mapOf("星巴克" to "咖啡店", "瑞幸" to TransactionCategory.FOOD.name),
+            parsed.rules,
+        )
+    }
+
+    @Test
+    fun customLearningKeysArePreservedOnRead() {
+        val parsed = parseCategoryLearningJson(
+            """{"counts":{"星巴克":{"咖啡店":2,"FOOD":1}}}""",
+        )
+
+        assertFalse(parsed.corrupt)
+        assertEquals(mapOf("咖啡店" to 2, "FOOD" to 1), parsed.counts["星巴克"])
     }
 }
