@@ -2,7 +2,7 @@
   "scenario": "execute_import",
   "seed_import": {
     "dry_run": false,
-    "operation_id": "imp_965c88b25ed64bdda167e86509725450",
+    "operation_id": "imp_d70145f0b1074e35a93a324b48b96b8a",
     "format": "csv",
     "total_rows": 1,
     "valid": 1,
@@ -65,7 +65,7 @@
   },
   "imported": {
     "dry_run": false,
-    "operation_id": "imp_00c377bff33844f1ac39160f098b64d1",
+    "operation_id": "imp_cf405769585c40db82f2e0d464ff8531",
     "format": "csv",
     "total_rows": 2,
     "valid": 2,
@@ -154,7 +154,7 @@
     "ok": true,
     "undone": true,
     "already_undone": false,
-    "operation_id": "imp_00c377bff33844f1ac39160f098b64d1",
+    "operation_id": "imp_cf405769585c40db82f2e0d464ff8531",
     "kind": "import",
     "removed": 2,
     "skipped": 0,

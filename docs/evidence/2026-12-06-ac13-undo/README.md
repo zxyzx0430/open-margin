@@ -4,7 +4,7 @@
 分支：`zxyzx0430/ac13-undo`（从 `57658801` 开出）
 范围：`undo_operation(operation_id)` 撤销 `create_transactions` / `update_transactions`、`execute_import`、`delete_record`；幂等、归属校验、事务回滚、同步版本。
 
-所有调用都走真实 HTTP MCP 端点（ASGI `TestClient`），使用临时 SQLite 与真实签发的 OAuth token；没有接触生产账本。
+所有调用都走真实 HTTP MCP 端点（ASGI `TestClient`），使用临时 SQLite 与真实签发的 OAuth token；没有接触生产账本。批量操作的 `operation_id` 由固定 `request_id` 派生，可复现；导入和删除的 `operation_id` 由服务端每次随机生成，下文引用的是本次提交证据里的值，准确值以对应 JSON 为准。
 
 ## 结论
 
@@ -53,7 +53,7 @@
 先导入 1 行作为“导入前已有数据”，再导入 2 行：
 
 ```json
-{"operation_id": "imp_99db152bb2e8407faabdfd45268c17ef", "valid": 2}
+{"operation_id": "imp_cf405769585c40db82f2e0d464ff8531", "valid": 2}
 ```
 
 撤销只删除 `import_operation_records` 中本次写入的 id 7、8；`import.json` 中 `before` 与 `after_undo` 的 id 集合（1、4、5、6）和总额（4700 分）完全一致，导入前的 `Import Seed` 行仍在。预览用的 `preview_import` 不在撤销范围（只读）。
@@ -64,7 +64,7 @@
 
 ```json
 {"deleted": true, "tx_id": 9, "event_id": "test:ac13:delete",
- "operation_id": "del_84be04fb7a1642c0ba94950934a5e93b",
+ "operation_id": "del_21343f22b9084fc58070b3f4f721733d",
  "tombstone_revision": 18, "tombstone_action": "delete", "splits_removed": 1}
 ```
 
