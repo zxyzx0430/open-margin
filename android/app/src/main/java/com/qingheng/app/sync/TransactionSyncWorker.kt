@@ -25,6 +25,7 @@ internal enum class SyncResultCode(val preferenceValue: String, val label: Strin
     RETRY("retry", "同步异常"),
     BLOCKED("blocked", "同步已阻断"),
     AUTH("auth", "授权失败"),
+    REAUTH("reauth", "需要重新认证"),
     CONFIG("config", "未配置");
 
     companion object {
@@ -45,7 +46,12 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
             return finish(prefs, SyncResultCode.CONFIG, "同步未开启", Result.success())
         }
         val base = prefs.getString("url", "")?.trimEnd('/') ?: ""
-        val token = prefs.getString("token", "") ?: ""
+        // 凭据只能从 SyncCredentialStore 读：明文兜底在升级迁移后已被彻底移除。
+        val credential = SyncCredentialStore(applicationContext).read()
+        if (credential is SyncCredentialState.NeedsReauth) {
+            return finish(prefs, SyncResultCode.REAUTH, credential.message, Result.failure())
+        }
+        val token = (credential as? SyncCredentialState.Available)?.token.orEmpty()
         if (!base.startsWith("https://") || token.length < 16) {
             return finish(
                 prefs, SyncResultCode.CONFIG, "未配置有效 HTTPS 地址或密钥", Result.failure()
@@ -184,6 +190,7 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
                         put("source", event.source)
                         put("category", event.category)
                         put("merchant", event.merchant)
+                        event.reviewStatus?.let { put("review_status", it) }
                         put("event_time_needs_confirmation", event.eventTimeNeedsConfirmation)
                     })
                 }
@@ -288,6 +295,7 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
                 message.contains("失败") || message.contains("异常") ||
                 message.contains("不可用") || message.contains("401") || message.contains("403")
             ) message else "同步异常：$message"
+            SyncResultCode.REAUTH -> message
             else -> message
         }
         prefs.edit()
@@ -448,9 +456,14 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
             WorkManager.getInstance(context).enqueueUniqueWork(IMMEDIATE_WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, job)
         }
 
-        fun configure(context: Context, url: String, token: String, enabled: Boolean) {
+        /**
+         * @param token 明文设备密钥；null 表示保持已存密文不动（例如解密失败后只想
+         *   关闭自动同步），空串表示主动清除。加密失败会抛 [SyncCredentialException]，
+         *   且不会写入任何配置。
+         */
+        fun configure(context: Context, url: String, token: String?, enabled: Boolean) {
             val normalized = url.trim().trimEnd('/')
-            require(!enabled || (normalized.startsWith("https://") && token.length >= 16)) {
+            require(!enabled || (normalized.startsWith("https://") && (token?.length ?: 0) >= 16)) {
                 "需要有效 HTTPS 地址及至少16位的设备密钥"
             }
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -464,15 +477,30 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
                 "已同步账本不能直接更换服务器；请先迁移数据库，避免跨服务器丢失或重复交易"
             }
             val changesServer=oldUrl.isNotBlank() && oldUrl!=normalized
-            val edit=prefs.edit().putString("url", normalized).putString("token", token)
+            val store=SyncCredentialStore(context)
+            // 换了密钥，旧的成功/失败结果就不再对应当前连接；不清掉会让重新
+            // 配对后仍显示上一次的「需要重新认证」。
+            val previous=store.read()
+            val tokenChanged=token!=null && when(previous) {
+                is SyncCredentialState.Available -> previous.token!=token
+                SyncCredentialState.Missing -> token.isNotBlank()
+                is SyncCredentialState.NeedsReauth -> token.isNotBlank()
+            }
+            // 先加密再写：加密失败时 editor 尚未提交，原配置和原密文保持原状。
+            val edit=prefs.edit()
+            store.writeToken(edit, token)
+            edit.putString("url", normalized)
                 .putBoolean("enabled", enabled)
+            if(tokenChanged) {
+                edit.remove(LAST_RESULT_CODE).remove(LAST_RESULT_MS).remove("last_result")
+            }
             if(changesServer) {
                 // Safe only before any successful upload/download, as enforced
                 // by SyncEndpointPolicy above.
                 edit.remove("sync_server_id").remove("sync_security_blocker")
                     .remove("sync_recovery_candidate").remove("sync_recovery_approved_server")
             }
-            edit.apply()
+            if (!edit.commit()) throw SyncCredentialException(SyncCredentialStore.ENCRYPT_FAILED_MESSAGE)
             val wm = WorkManager.getInstance(context)
             if (!enabled) {
                 wm.cancelUniqueWork(PERIODIC_WORK_NAME)
@@ -488,10 +516,9 @@ class TransactionSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineW
 
         /** Clear credentials while retaining ledger identity, cursors and local transactions. */
         fun resetConnection(context: Context) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .remove("url")
-                .remove("token")
+            val edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            SyncCredentialStore(context).clear(edit)
+            edit.remove("url")
                 .remove("sync_recovery_candidate")
                 .remove("sync_recovery_approved_server")
                 .putBoolean("enabled", false)

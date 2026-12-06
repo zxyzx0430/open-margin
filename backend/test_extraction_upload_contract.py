@@ -11,6 +11,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 import app as core
+from review_status import ALL
 
 BASE_MS = 1_793_000_000_000
 DEVICE_TOKEN = "contract-device-token"
@@ -135,6 +136,64 @@ class ExtractionUploadContractTests(unittest.TestCase):
             # Local-only evidence never enters the server schema.
             self.assertNotIn("note", row)
             self.assertNotIn("account", row)
+
+    def test_explicit_review_status_survives_the_legacy_upload(self):
+        """v1 is the first upload path for untouched rows; a captured refund
+        must not be re-created as unverified/possible_duplicate."""
+        fixtures = [
+            {
+                "event_id": f"android:contract:status-{status}",
+                "timestamp_ms": BASE_MS + 20_000 + index,
+                "amount_cents": 2000 + index,
+                "currency": "CNY",
+                "direction": "EXPENSE",
+                "source": "WECHAT",
+                "category": "OTHER",
+                "merchant": "",
+                "review_status": status,
+            }
+            for index, status in enumerate(sorted(ALL))
+        ]
+        response = self.client.post(
+            "/api/v1/transactions/batch",
+            json={"events": fixtures},
+            headers=self.device_headers,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["inserted"], len(fixtures))
+
+        stored = self.client.get(
+            "/api/v1/transactions", params={"limit": 50}, headers=self.admin_headers
+        ).json()["items"]
+        by_event = {item["event_id"]: item for item in stored}
+        for fixture in fixtures:
+            self.assertEqual(
+                by_event[fixture["event_id"]]["review_status"],
+                fixture["review_status"],
+                fixture["event_id"],
+            )
+
+    def test_unknown_review_status_is_rejected_by_the_legacy_upload(self):
+        response = self.client.post(
+            "/api/v1/transactions/batch",
+            json={"events": [{
+                "event_id": "android:contract:unknown-status",
+                "timestamp_ms": BASE_MS + 30_000,
+                "amount_cents": 4321,
+                "currency": "CNY",
+                "direction": "EXPENSE",
+                "source": "WECHAT",
+                "category": "OTHER",
+                "merchant": "",
+                "review_status": "future_status",
+            }]},
+            headers=self.device_headers,
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        stored = self.client.get(
+            "/api/v1/transactions", params={"limit": 50}, headers=self.admin_headers
+        ).json()["items"]
+        self.assertEqual(stored, [])
 
     def test_extraction_upload_is_idempotent_under_replay(self):
         event = {

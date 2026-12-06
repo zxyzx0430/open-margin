@@ -1,5 +1,6 @@
 package com.qingheng.app.ui.screen.capture
 
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
@@ -122,18 +123,22 @@ object CaptureReviewMapping {
         )
     }
 
-    fun defaultCategory(candidate: CaptureCandidate): TransactionCategory =
-        candidate.transactionCategory
-            ?.let { runCatching { TransactionCategory.valueOf(it) }.getOrNull() }
+    /**
+     * Default category key for the review card. The candidate's own key wins
+     * when it has one (custom category keys included); the classifier's enum
+     * name is only the fallback. Never coerces a stored key to `OTHER` (AC-35).
+     */
+    fun defaultCategoryKey(candidate: CaptureCandidate): String =
+        candidate.transactionCategory?.takeIf { it.isNotBlank() }
             ?: classificationFor(
-            candidate = candidate,
-            merchant = candidate.merchantCandidates.firstOrNull().orEmpty(),
-        ).category
+                candidate = candidate,
+                merchant = candidate.merchantCandidates.firstOrNull().orEmpty(),
+            ).category.name
 
     fun toTransactionEntity(
         candidate: CaptureCandidate,
         merchant: String,
-        category: TransactionCategory,
+        categoryKey: String,
         evidenceImageName: String? = null,
     ): TransactionEntity {
         val source = candidate.transactionSource
@@ -207,7 +212,7 @@ object CaptureReviewMapping {
                 refund -> TransactionCategory.OTHER.name
                 redPacketIncome -> TransactionCategory.GIFT.name
                 transferLike -> TransactionCategory.TRANSFER.name
-                else -> category.name
+                else -> categoryKey
             },
             merchant = name,
             note = note,
@@ -216,9 +221,9 @@ object CaptureReviewMapping {
             merchantIconKey = MerchantIconCatalog.forMerchant(name)?.key,
             account = candidate.transactionAccount,
             remoteReviewStatus = when {
-                refund -> "refund"
-                transferLike -> "transfer"
-                else -> "unverified"
+                refund -> ReviewStatus.REFUND
+                transferLike -> ReviewStatus.TRANSFER
+                else -> ReviewStatus.UNVERIFIED
             },
             sourceTransactionId = candidate.orderId,
             captureConfidence = candidate.confidence,

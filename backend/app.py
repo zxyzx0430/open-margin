@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from config import DB, PUBLIC_BASE
 from device_status import DEVICE_SYNC_PATHS, is_device_user_agent, read_device_seen, record_device_seen
+from review_status import ReviewStatusValue
 from wallos_ledger import ACTUAL_LEDGER_ROW
 DEVICE_TOKEN = os.getenv("FINANCE_DEVICE_TOKEN", "")
 ADMIN_TOKEN = os.getenv("FINANCE_ADMIN_TOKEN", "")
@@ -42,6 +43,10 @@ class Event(BaseModel):
     source: Literal["WECHAT","ALIPAY","BANK_SMS","MANUAL","OTHER"]
     category: str = Field(default="OTHER", max_length=45)
     merchant: str = Field(default="", max_length=140)
+    # Newer clients send an explicit review decision. Omitted (old clients)
+    # keeps the server-side possible-duplicate detection below; an unknown
+    # value is rejected by the shared vocabulary instead of being rewritten.
+    review_status: ReviewStatusValue | None = None
     event_time_needs_confirmation: bool = False
     # transaction account fields, SMS contents, card digits, OTP and notes intentionally omitted
 
@@ -241,7 +246,7 @@ def reconciliation_match(statement_row_id: int, match: StatementMatch):
             raise HTTPException(409, "Transaction or statement row already matched")
         event = db.execute("""SELECT id FROM transactions WHERE id=? AND amount_cents=? AND currency=?
             AND direction=? AND timestamp_ms BETWEEN ? AND ?
-            AND review_status NOT IN ('excluded','transfer','refund') AND category<>'TRANSFER'""",
+            AND review_status NOT IN ('excluded','transfer','refund','duplicate') AND category<>'TRANSFER'""",
             (match.transaction_id,statement["amount_cents"],statement["currency"],statement["direction"],
              statement["timestamp_ms"]-86400000,statement["timestamp_ms"]+86400000)).fetchone()
         if not event:
@@ -303,11 +308,17 @@ def ingest(batch: Batch):
             if tombstone is not None and tombstone["action"]=="delete":
                 existed+=1
                 continue
-            possible = db.execute("""SELECT id FROM transactions WHERE amount_cents=? AND currency=?
-                  AND direction=? AND source<>? AND ABS(timestamp_ms-?)<=90000
-                  AND review_status NOT IN ('excluded','transfer','refund') LIMIT 1""",
-                  (e.amount_cents,e.currency,e.direction,e.source,e.timestamp_ms)).fetchone()
-            status = "possible_duplicate" if possible else "unverified"
+            # An explicit decision from a newer client always wins and must not
+            # trigger the legacy auto-flagging (a refund is not a duplicate of
+            # the purchase it reverses). Only the omitted field means "the user
+            # has not decided yet", which is exactly what this detection is for.
+            possible = None
+            if e.review_status is None:
+                possible = db.execute("""SELECT id FROM transactions WHERE amount_cents=? AND currency=?
+                      AND direction=? AND source<>? AND ABS(timestamp_ms-?)<=90000
+                      AND review_status NOT IN ('excluded','transfer','refund','duplicate') LIMIT 1""",
+                      (e.amount_cents,e.currency,e.direction,e.source,e.timestamp_ms)).fetchone()
+            status = e.review_status or ("possible_duplicate" if possible else "unverified")
             from integration import resolve_category
             classified=resolve_category(db,e.merchant,e.category)
             cur = db.execute("""INSERT OR IGNORE INTO transactions
@@ -392,6 +403,13 @@ def transactions(date_from: str | None = None, date_to: str | None = None,
 
 @app.get("/api/v1/summary", dependencies=[Depends(admin_auth)])
 def summary(start_ms: int = Query(...), end_ms: int = Query(...)):
+    """Per-category totals for one interval, grouped by stored category.
+
+    Each group keeps its own numbers and gains ``parent_id`` (null at top
+    level), so a client can roll up a parent as parent row + child rows. The
+    server never folds children into the parent, matching the Android stats
+    and leaving existing reconciliation callers unchanged.
+    """
     if end_ms <= start_ms:
         raise HTTPException(422, "End must be later than start")
     with db_connection() as db:
@@ -401,8 +419,12 @@ def summary(start_ms: int = Query(...), end_ms: int = Query(...)):
                   AND {ACTUAL_LEDGER_ROW}
                   GROUP BY currency,direction,category ORDER BY currency,direction,category""",
                   (start_ms,end_ms)).fetchall()
+        parents = {row["id"]: row["parent_id"]
+                   for row in db.execute("SELECT id,parent_id FROM categories")}
     # Different currencies must never be added together without an FX rate.
-    return {"start_ms":start_ms,"end_ms":end_ms,"groups":[dict(r) for r in rows]}
+    return {"start_ms":start_ms,"end_ms":end_ms,
+            "groups":[{**dict(r), "parent_id":parents.get(r["category"])}
+                      for r in rows]}
 
 # Extensions registered after core data API.
 from features import attach as attach_features

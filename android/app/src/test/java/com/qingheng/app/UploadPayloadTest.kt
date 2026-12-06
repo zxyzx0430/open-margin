@@ -1,5 +1,6 @@
 package com.qingheng.app
 
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
@@ -52,6 +53,26 @@ class UploadPayloadTest {
         assertEquals("WECHAT", fields.source)
         assertEquals("FOOD", fields.category)
         assertEquals("麦当劳", fields.merchant)
+        assertEquals(ReviewStatus.CONFIRMED, fields.reviewStatus)
+    }
+
+    @Test fun v1OmitsOnlyTheUndecidedDefaultAndPreservesEveryExplicitStatus() {
+        // v1 is a new row's first upload. Omitting "unverified" keeps the
+        // server's possible-duplicate detection; every actual decision — and
+        // any unknown token — must reach the server unchanged.
+        assertNull(
+            UploadPayload.v1Event(entity(reviewStatus = ReviewStatus.UNVERIFIED), "install").reviewStatus,
+        )
+        for (status in ReviewStatus.ALL.filter { it != ReviewStatus.UNVERIFIED }) {
+            assertEquals(
+                status,
+                UploadPayload.v1Event(entity(reviewStatus = status), "install").reviewStatus,
+            )
+        }
+        assertEquals(
+            "future-status",
+            UploadPayload.v1Event(entity(reviewStatus = "future-status"), "install").reviewStatus,
+        )
     }
 
     @Test fun v1PreservesForeignCurrencyAndUppercasesSource() {
@@ -88,14 +109,25 @@ class UploadPayloadTest {
         })
     }
 
-    @Test fun v2DropsUnknownReviewStatus() {
-        assertNull(UploadPayload.v2Record(entity(reviewStatus = "future-status")).reviewStatus)
+    @Test fun v2PreservesUnknownReviewStatusForTheServerToReject() {
+        // The phone must not hide or rewrite a value it does not know; sending
+        // it verbatim turns the problem into a visible sync error.
+        assertEquals("future-status", UploadPayload.v2Record(entity(reviewStatus = "future-status")).reviewStatus)
     }
 
-    @Test fun v2KeepsNewlyRestoredRefundOutOfTotalsWithoutChangingLinkedRefundOnServer() {
+    @Test fun v2UploadsRefundAndDuplicateWithoutRewritingThem() {
         val refund = entity(reviewStatus = "refund")
-        assertEquals("excluded", UploadPayload.v2Record(refund).reviewStatus)
-        assertNull(UploadPayload.v2Record(refund.copy(remoteEventId = "existing-refund")).reviewStatus)
+        assertEquals("refund", UploadPayload.v2Record(refund).reviewStatus)
+        assertEquals(
+            "refund",
+            UploadPayload.v2Record(refund.copy(remoteEventId = "existing-refund")).reviewStatus,
+        )
+        val duplicate = entity(reviewStatus = "duplicate")
+        assertEquals("duplicate", UploadPayload.v2Record(duplicate).reviewStatus)
+        assertEquals(
+            "duplicate",
+            UploadPayload.v2Record(duplicate.copy(remoteEventId = "existing-duplicate")).reviewStatus,
+        )
     }
 
     @Test fun pendingEventTimeFlagIsExplicitlyUploadedAndCanBeCleared() {

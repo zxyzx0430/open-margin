@@ -37,7 +37,7 @@ class CaptureReviewMappingTest {
         val entity = CaptureReviewMapping.toTransactionEntity(
             candidate(),
             merchant = "星巴克",
-            category = TransactionCategory.FOOD,
+            categoryKey = TransactionCategory.FOOD.name,
         )
         assertEquals(1_524L, entity.amountCents)
         assertEquals(TransactionType.EXPENSE.name, entity.type)
@@ -56,7 +56,7 @@ class CaptureReviewMappingTest {
         val entity = CaptureReviewMapping.toTransactionEntity(
             candidate(packageName = CaptureCandidate.ALIPAY, merchant = "", orderId = null),
             merchant = "",
-            category = TransactionCategory.OTHER,
+            categoryKey = TransactionCategory.OTHER.name,
         )
         assertEquals(TransactionSource.ALIPAY.name, entity.source)
         assertEquals("未知商户", entity.merchant)
@@ -72,7 +72,7 @@ class CaptureReviewMappingTest {
                 direction = CaptureCandidate.DIRECTION_INCOME,
             ),
             merchant = "张三",
-            category = TransactionCategory.OTHER,
+            categoryKey = TransactionCategory.OTHER.name,
         )
         assertEquals(TransactionType.INCOME.name, entity.type)
         assertEquals(TransactionCategory.TRANSFER.name, entity.category)
@@ -86,7 +86,7 @@ class CaptureReviewMappingTest {
         val entity = CaptureReviewMapping.toTransactionEntity(
             candidate(kind = CaptureCandidate.KIND_TRANSFER),
             merchant = "李四",
-            category = TransactionCategory.FOOD,
+            categoryKey = TransactionCategory.FOOD.name,
         )
         assertEquals(TransactionType.EXPENSE.name, entity.type)
         assertEquals(TransactionCategory.TRANSFER.name, entity.category)
@@ -99,7 +99,7 @@ class CaptureReviewMappingTest {
         val entity = CaptureReviewMapping.toTransactionEntity(
             candidate(merchant = "", orderId = null, kind = CaptureCandidate.KIND_WITHDRAWAL),
             merchant = "",
-            category = TransactionCategory.OTHER,
+            categoryKey = TransactionCategory.OTHER.name,
         )
         assertEquals(TransactionType.EXPENSE.name, entity.type)
         assertEquals(TransactionCategory.TRANSFER.name, entity.category)
@@ -113,7 +113,7 @@ class CaptureReviewMappingTest {
         val income = CaptureReviewMapping.toTransactionEntity(
             candidate(merchant = "", kind = CaptureCandidate.KIND_RED_PACKET, direction = CaptureCandidate.DIRECTION_INCOME),
             merchant = "",
-            category = TransactionCategory.OTHER,
+            categoryKey = TransactionCategory.OTHER.name,
         )
         assertEquals(TransactionType.INCOME.name, income.type)
         assertEquals(TransactionCategory.GIFT.name, income.category)
@@ -123,7 +123,7 @@ class CaptureReviewMappingTest {
         val expense = CaptureReviewMapping.toTransactionEntity(
             candidate(merchant = "", kind = CaptureCandidate.KIND_RED_PACKET),
             merchant = "",
-            category = TransactionCategory.OTHER,
+            categoryKey = TransactionCategory.OTHER.name,
         )
         assertEquals(TransactionType.EXPENSE.name, expense.type)
         assertEquals(TransactionCategory.TRANSFER.name, expense.category)
@@ -140,7 +140,7 @@ class CaptureReviewMappingTest {
                 direction = CaptureCandidate.DIRECTION_INCOME,
             ),
             merchant = "",
-            category = TransactionCategory.FOOD,
+            categoryKey = TransactionCategory.FOOD.name,
         )
         assertEquals(TransactionType.INCOME.name, entity.type)
         assertEquals(TransactionCategory.OTHER.name, entity.category)
@@ -154,7 +154,7 @@ class CaptureReviewMappingTest {
         val entity = CaptureReviewMapping.toTransactionEntity(
             candidate(kind = CaptureCandidate.KIND_AUTO_PAY),
             merchant = "拼多多",
-            category = TransactionCategory.SHOPPING,
+            categoryKey = TransactionCategory.SHOPPING.name,
         )
         assertEquals(TransactionType.EXPENSE.name, entity.type)
         assertEquals(TransactionCategory.SHOPPING.name, entity.category)
@@ -164,13 +164,23 @@ class CaptureReviewMappingTest {
     @Test
     fun defaultCategoryClassifiesPaymentMerchantInsteadOfFallingBackToOther() {
         assertEquals(
-            TransactionCategory.FOOD,
-            CaptureReviewMapping.defaultCategory(candidate(merchant = "星巴克")),
+            TransactionCategory.FOOD.name,
+            CaptureReviewMapping.defaultCategoryKey(candidate(merchant = "星巴克")),
         )
         assertEquals(
-            TransactionCategory.TRANSFER,
-            CaptureReviewMapping.defaultCategory(
+            TransactionCategory.TRANSFER.name,
+            CaptureReviewMapping.defaultCategoryKey(
                 candidate(kind = CaptureCandidate.KIND_TRANSFER),
+            ),
+        )
+    }
+
+    @Test
+    fun defaultCategoryKeyKeepsACustomKeyInsteadOfCollapsingToOther() {
+        assertEquals(
+            "社团",
+            CaptureReviewMapping.defaultCategoryKey(
+                candidate().copy(transactionCategory = "社团"),
             ),
         )
     }

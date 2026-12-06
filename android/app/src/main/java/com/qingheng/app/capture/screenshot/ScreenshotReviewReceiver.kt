@@ -65,11 +65,7 @@ class ScreenshotReviewReceiver : BroadcastReceiver() {
         val entity: TransactionEntity = CaptureReviewMapping.toTransactionEntity(
             candidate = candidate.copy(status = CaptureCandidate.STATUS_APPROVED),
             merchant = merchant,
-            category = CaptureReviewMapping.classificationFor(
-                candidate = candidate,
-                merchant = merchant,
-                contextText = merchant,
-            ).category,
+            categoryKey = CaptureReviewMapping.defaultCategoryKey(candidate),
         )
         val inserted = try {
             repository.insertIfNotDuplicate(entity, notifySuccess = false)

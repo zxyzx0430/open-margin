@@ -57,8 +57,10 @@ def list_transactions(date_from:str|None=None, date_to:str|None=None,
 
     All supplied filters combine with AND (intersection). Values are integer
     cents. date_from/date_to are inclusive calendar dates (YYYY-MM-DD) in the
-    ledger timezone. category is an exact category name (case-insensitive);
-    merchant is a literal case-insensitive substring; direction is EXPENSE or
+    ledger timezone. category accepts a category key or display name
+    (case-insensitive); selecting a top-level category also matches all of its
+    children, while selecting a child matches only that child. merchant is a
+    literal case-insensitive substring; direction is EXPENSE or
     INCOME. tags is an array of tag names and requires the row to carry every
     one of them (AND, case-insensitive); a deleted or unknown tag matches
     nothing. limit is 1..500 (default 50). Pass the previous response's
@@ -285,6 +287,51 @@ def restore_category(category:str) -> dict:
         return {"error": _error_detail(exc)}
 
 
+@mcp.tool(annotations=MUTATES_IDEMPOTENT)
+def set_category_parent(category:str, parent_id:str|None=None) -> dict:
+    """Move a category under a top-level parent, or promote it to top level.
+
+    parent_id accepts a category key or display name; parent_id=None promotes
+    the category back to top level. The parent must be an existing, visible
+    top-level category. A category cannot be its own parent, cannot move under
+    a child (that would create a third level), and a category with active
+    children cannot become a child. Built-in categories must stay top-level.
+    Repeating the current hierarchy returns {"updated": false} instead of an
+    error. Returns the stable category key and the resulting parent_id.
+    """
+    import sqlite3
+    import app as core
+    from ledger_catalog import (CatalogError, ensure_category, find_category)
+    try:
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = find_category(db, category)
+            if row is None:
+                raise CatalogError("category not found")
+            key = row["id"]
+            target_parent = None
+            if parent_id is not None:
+                parent = find_category(db, parent_id)
+                if parent is None:
+                    # ensure_category would create an unknown parent; this
+                    # tool only re-parents to a category the ledger knows.
+                    raise CatalogError("parent category not found")
+                if parent["is_hidden"]:
+                    raise CatalogError("a hidden category cannot be a parent")
+                if parent["parent_id"] is not None:
+                    raise CatalogError("category hierarchy supports at most two levels")
+                if parent["id"] == key:
+                    raise CatalogError("a category cannot be its own parent")
+                target_parent = parent["id"]
+            if row["parent_id"] == target_parent:
+                return {"category": key, "parent_id": row["parent_id"],
+                        "updated": False}
+            ensure_category(db, key, target_parent)
+            return {"category": key, "parent_id": target_parent, "updated": True}
+    except (CatalogError, sqlite3.IntegrityError) as exc:
+        return {"error": _error_detail(exc)}
+
+
 # --- Tags ------------------------------------------------------------------
 
 def _tag_argument(value, field: str) -> list[str]:
@@ -474,7 +521,14 @@ def tag_transactions(request_id:str, items:list[dict]) -> dict:
 
 @mcp.tool(annotations=READ_ONLY)
 def spending_summary(start_ms:int,end_ms:int) -> dict:
-    """Summarize spending, by currency and category, within an epoch-ms interval. Never combine currencies."""
+    """Summarize spending, by currency and category, within an epoch-ms interval.
+
+    Groups keep the stored category (never folded): each carries currency,
+    direction, category, count, amount_cents and parent_id (null for a
+    top-level or unknown category). A parent's total is its own group plus
+    the groups of its children; the server does not add them together, so
+    callers must sum deliberately and never combine currencies.
+    """
     import app as core
     if end_ms<=start_ms or end_ms-start_ms>366*86400000: return {"error":"invalid time range"}
     with core.db_connection() as db:
@@ -482,7 +536,10 @@ def spending_summary(start_ms:int,end_ms:int) -> dict:
           SUM(amount_cents) AS amount_cents FROM transactions WHERE timestamp_ms >=?
           AND timestamp_ms <? AND {ACTUAL_LEDGER_ROW}
           GROUP BY currency,direction,category ORDER BY currency,category""",(start_ms,end_ms)).fetchall()
-    return {"start_ms":start_ms,"end_ms":end_ms,"groups":[dict(r) for r in rows],
+        parents={row["id"]:row["parent_id"]
+                 for row in db.execute("SELECT id,parent_id FROM categories")}
+    return {"start_ms":start_ms,"end_ms":end_ms,
+      "groups":[{**dict(r),"parent_id":parents.get(r["category"])} for r in rows],
       "caveat":"Captured transactions may be incomplete or duplicated until verified against exports."}
 
 @mcp.tool(annotations=READ_ONLY)

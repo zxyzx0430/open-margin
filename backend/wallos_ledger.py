@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from config import LOCAL_TIMEZONE
+from review_status import ReviewStatusValue
 
 router = APIRouter(prefix="/api/v1/wallos-ledger")
 LOCAL = ZoneInfo(LOCAL_TIMEZONE)
@@ -78,7 +79,7 @@ class NewEntry(BaseModel):
     merchant: str = Field(default="",max_length=140)
 
 class ReviewEntry(BaseModel):
-    status: str
+    status: ReviewStatusValue
     event_id: str | None = Field(default=None, max_length=130)
 
 def check_new(t: NewEntry) -> None:
@@ -116,6 +117,10 @@ def month_view(
 
     Monthly, today's and trailing-seven-day summaries use identical exclusion
     rules. Day/category/search filters affect the list, NOT monthly totals.
+    ``category`` accepts built-in keys/labels and live custom categories; a
+    top-level selection also matches its children, while a child matches only
+    itself. Every ``totals`` row keeps its stored-category group and carries
+    ``parent_id`` (null at top level), so clients can roll up parent + children.
     """
     import app as core
     try:
@@ -128,8 +133,6 @@ def month_view(
                 raise ValueError("Day outside selected month")
     except ValueError:
         raise HTTPException(status_code=422,detail="Invalid month/day")
-    if category and category not in CATEGORIES:
-        raise HTTPException(status_code=422,detail="Invalid category")
     if direction and direction not in {"EXPENSE","INCOME"}:
         raise HTTPException(status_code=422,detail="Invalid direction")
     start_ms=int(start.timestamp()*1000)
@@ -140,24 +143,38 @@ def month_view(
     tomorrow_ms=int((today+timedelta(days=1)).timestamp()*1000)
     trailing_ms=int((today-timedelta(days=6)).timestamp()*1000)
     valid=ACTUAL_LEDGER_ROW
-    conditions=["timestamp_ms>=?","timestamp_ms<?"]
-    params=[start_ms,end_ms]
-    if day:
-        parsed=datetime.strptime(day,"%Y-%m-%d").replace(tzinfo=LOCAL)
-        conditions+=["timestamp_ms>=?","timestamp_ms<?"]
-        params+=[int(parsed.timestamp()*1000),int((parsed+timedelta(days=1)).timestamp()*1000)]
-    if category:
-        conditions.append("category=?");params.append(category)
-    if direction:
-        conditions.append("direction=?");params.append(direction)
-    if q.strip():
-        # Escape LIKE operators: user input is a literal substring, not a pattern.
-        pattern=q.strip().replace("\\","\\\\").replace("%","\\%").replace("_","\\_")
-        conditions.append("merchant LIKE ? ESCAPE '\\'")
-        params.append("%"+pattern+"%")
-    where=" AND ".join(conditions)
     with core.db_connection() as db:
         db.execute("BEGIN")  # Keep the rows, charts and totals on one WAL snapshot.
+        category_keys: tuple[str, ...] = ()
+        if category:
+            # Same resolution as the write paths: built-in keys/labels and
+            # every live custom category are accepted; unknown, tombstoned or
+            # malformed names stay 422 instead of silently matching nothing.
+            from ledger_catalog import (CatalogError, category_filter_keys,
+                                        writable_category_key)
+            try:
+                category_keys = category_filter_keys(
+                    db, writable_category_key(db, category))
+            except CatalogError as exc:
+                raise HTTPException(status_code=422,detail="Invalid category") from exc
+        conditions=["timestamp_ms>=?","timestamp_ms<?"]
+        params=[start_ms,end_ms]
+        if day:
+            parsed=datetime.strptime(day,"%Y-%m-%d").replace(tzinfo=LOCAL)
+            conditions+=["timestamp_ms>=?","timestamp_ms<?"]
+            params+=[int(parsed.timestamp()*1000),int((parsed+timedelta(days=1)).timestamp()*1000)]
+        if category:
+            placeholders=",".join("?" for _ in category_keys)
+            conditions.append(f"category COLLATE NOCASE IN ({placeholders})")
+            params.extend(category_keys)
+        if direction:
+            conditions.append("direction=?");params.append(direction)
+        if q.strip():
+            # Escape LIKE operators: user input is a literal substring, not a pattern.
+            pattern=q.strip().replace("\\","\\\\").replace("%","\\%").replace("_","\\_")
+            conditions.append("merchant LIKE ? ESCAPE '\\'")
+            params.append("%"+pattern+"%")
+        where=" AND ".join(conditions)
         db.create_function("local_day", 1, lambda ms: datetime.fromtimestamp(ms/1000,LOCAL).date().isoformat(),
                            deterministic=True)
         rows=db.execute(f"""SELECT id,event_id,timestamp_ms,amount_cents,currency,direction,source,category,
@@ -167,6 +184,11 @@ def month_view(
                 SUM(amount_cents) AS total_cents
                 FROM transactions WHERE timestamp_ms>=? AND timestamp_ms<? AND {valid}
                 GROUP BY currency,direction,category""",(start_ms,end_ms)).fetchall()
+        # Grouping stays per stored category: the server never folds a child
+        # into its parent. parent_id lets a client roll up parent = parent row
+        # + child rows without changing any group's numbers.
+        parents={row["id"]:row["parent_id"] for row in db.execute(
+            "SELECT id,parent_id FROM categories")}
         daily=db.execute(f"""SELECT local_day(timestamp_ms) AS day,
                 currency,direction,SUM(amount_cents) AS total_cents, COUNT(*) AS count
                 FROM transactions WHERE timestamp_ms>=? AND timestamp_ms<? AND {valid}
@@ -207,7 +229,7 @@ def month_view(
         "items":[{**dict(r),
                    "event_time_needs_confirmation":bool(r["event_time_needs_confirmation"])}
                   for r in rows[:100]],
-        "totals":[dict(r) for r in total],
+        "totals":[{**dict(r),"parent_id":parents.get(r["category"])} for r in total],
         "today_totals":today_totals,
         "last7_totals":last7_totals,
         "previous_month_totals":previous_month_totals,
@@ -331,8 +353,6 @@ def add_manual(t: NewEntry):
 @router.patch("/review/{entry_id}", dependencies=[Depends(require_wallos_token)])
 def review(entry_id:int,t:ReviewEntry):
     import app as core
-    if t.status not in {"confirmed","unverified","excluded","transfer","refund","possible_duplicate"}:
-        raise HTTPException(status_code=422,detail="Invalid review status")
     with core.db_connection() as db:
         db.execute("BEGIN IMMEDIATE")
         if t.event_id is not None:

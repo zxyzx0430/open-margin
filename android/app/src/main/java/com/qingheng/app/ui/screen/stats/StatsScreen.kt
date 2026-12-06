@@ -114,6 +114,7 @@ import com.qingheng.app.data.budget.BudgetMonth
 import com.qingheng.app.data.budget.MonthComparison
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryHierarchy
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
@@ -162,6 +163,9 @@ fun StatsScreen(
     viewModel: StatsViewModel = hiltViewModel(),
 ) {
     val selectedTab by viewModel.selectedTab.collectAsState()
+    // 每次进入统计页强制重查当前区间：写操作可能发生在离开本页的时候，
+    // 不能把上一轮的已加载快照当成当前数据继续展示（AC-28）。
+    LaunchedEffect(Unit) { viewModel.refreshCurrentRange() }
     val reduceMotion = rememberReduceMotion()
     val period by viewModel.period.collectAsState()
     val isFinancial = selectedTab != StatsTab.SUBSCRIPTION
@@ -2589,9 +2593,7 @@ private fun CategoryDetailDialog(
                     it.category == categoryKey &&
                     it.currency == "CNY" &&
                     it.duplicateOfId == null &&
-                    it.remoteReviewStatus !in setOf(
-                        "excluded", "possible_duplicate", "duplicate",
-                    )
+                    it.remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_STATS
             }
             .sortedByDescending { it.timestamp }
     }
@@ -2761,9 +2763,7 @@ private fun DayDetailDialog(
                     it.type == type.name &&
                     it.currency == "CNY" &&
                     it.duplicateOfId == null &&
-                    it.remoteReviewStatus !in setOf(
-                        "excluded", "possible_duplicate", "duplicate",
-                    )
+                    it.remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_STATS
             }
             .sortedByDescending { it.timestamp }
     }

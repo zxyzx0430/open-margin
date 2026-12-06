@@ -13,6 +13,7 @@ import com.qingheng.app.data.budget.MonthComparison
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.category.CategoryHierarchy
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.SubscriptionEntity
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
@@ -130,13 +131,12 @@ data class MonthlyTotal(
  * Duplicate flags are kept out so one physical payment is not counted twice.
  */
 internal object StatsTransactionPolicy {
-    private val EXCLUDED_STATUSES = setOf(
-        "excluded",
-        "possible_duplicate",
-        "duplicate",
-    )
+    private val EXCLUDED_STATUSES = ReviewStatus.NOT_COUNTED_IN_STATS
 
     fun matches(transaction: TransactionEntity, type: TransactionType): Boolean {
+        // 删除是墓碑行：任何统计口径都不应再把它算进去。DAO 查询本身带了
+        // syncDeleted = 0，这里是第二道闸，防止以后有其他数据源绕过查询。
+        if (transaction.syncDeleted) return false
         if (transaction.type != type.name) return false
         if (transaction.currency != "CNY") return false
         if (transaction.duplicateOfId != null) return false
@@ -466,11 +466,27 @@ class StatsViewModel @Inject constructor(
             yearOf(BudgetMonth.currentKey()),
         )
 
+    // Re-queries the current range on every stats visit. The retained stateIn
+    // snapshot must never be the only thing the screen sees after a write made
+    // while the stats destination was off-screen (AC-28).
+    private val _refreshTick = MutableStateFlow(0L)
+
+    fun refreshCurrentRange() {
+        _refreshTick.value += 1L
+    }
+
     // One current-range Room query shared by the related derived metrics.
-    private val currentRangeRows = combine(_selectedMonth, _selectedDate, _period) { month, date, period ->
-        rangeFor(month, date, period)
-    }.distinctUntilChanged().flatMapLatest { (start, end) ->
-        repository.observeBetween(start, end)
+    private val currentRangeRows = combine(
+        _selectedMonth,
+        _selectedDate,
+        _period,
+        _refreshTick,
+    ) { month, date, period, tick ->
+        // The tick rides inside the compared value so distinctUntilChanged
+        // cannot swallow an explicit refresh of the same range.
+        rangeFor(month, date, period) to tick
+    }.distinctUntilChanged().flatMapLatest { (range, _) ->
+        repository.observeBetween(range.first, range.second)
     }.flowOn(Dispatchers.Default).shareIn(viewModelScope,
         SharingStarted.WhileSubscribed(30_000, replayExpirationMillis = 0), replay = 1)
 
@@ -478,6 +494,10 @@ class StatsViewModel @Inject constructor(
         combine(currentRangeRows, _viewingType, catalogCategories) { rows, type, categories ->
             buildStatsCoreUiState(rows, type, categories)
         }.flowOn(Dispatchers.Default)
+            // 每次上游重新启动（回到统计页、WhileSubscribed 重新订阅）先发一次
+            // loading：stateIn 会保留上一轮的已加载值，不发 loading 的话旧快照
+            // 会被当成当前数据继续展示，删除后统计看起来「没刷新」（AC-28）。
+            .onStart { emit(StatsCoreUiState()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), StatsCoreUiState())
 
     // Keep the public derived streams for existing callers, but compose the
@@ -625,6 +645,8 @@ class StatsViewModel @Inject constructor(
     ) { rows, type, tagNames ->
         TagSummaryPolicy.summarize(rows, type, tagNames, StatsTransactionPolicy::matches)
     }.flowOn(Dispatchers.Default)
+        // 与 coreUiState 同理：重新订阅先清空，避免旧标签合计被当成当前结果。
+        .onStart { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
 
     val previousComparison: StateFlow<MonthComparison> = combine(

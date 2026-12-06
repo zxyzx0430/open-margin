@@ -1,5 +1,6 @@
 package com.qingheng.app.data.subscription
 
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.SubscriptionCadence
 import com.qingheng.app.data.local.entity.SubscriptionEntity
 import com.qingheng.app.data.local.entity.TransactionEntity
@@ -53,12 +54,7 @@ object RecurringCandidateDetector {
         "支付宝",
     )
 
-    private val IGNORED_REVIEW_STATUSES = setOf(
-        "excluded",
-        "transfer",
-        "refund",
-        "possible_duplicate",
-    )
+    private val IGNORED_REVIEW_STATUSES = ReviewStatus.NOT_COUNTED_IN_BUDGET
 
     private val DAILY_SPEND_CATEGORIES = setOf("FOOD", "SHOPPING", "TRANSPORT", "HEALTH")
 

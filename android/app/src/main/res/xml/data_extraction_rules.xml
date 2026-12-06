@@ -10,6 +10,8 @@
         <exclude domain="database" path="bookkeeping.db-wal" />
         <exclude domain="file" path="datastore/" />
         <exclude domain="sharedpref" path="finance_sync.xml" />
+        <!-- SharedPreferences 原子写入的 .bak 保存上一版内容，迁移窗口内可能是明文。 -->
+        <exclude domain="sharedpref" path="finance_sync.xml.bak" />
         <!-- 截图临时数据：原图副本、OCR 候选与诊断只在本机保留 7 天。 -->
         <exclude domain="file" path="page_capture/" />
         <exclude domain="file" path="receipt_evidence/" />
@@ -22,6 +24,7 @@
         <exclude domain="database" path="bookkeeping.db-wal" />
         <exclude domain="file" path="datastore/" />
         <exclude domain="sharedpref" path="finance_sync.xml" />
+        <exclude domain="sharedpref" path="finance_sync.xml.bak" />
         <exclude domain="file" path="page_capture/" />
         <exclude domain="file" path="receipt_evidence/" />
         <exclude domain="file" path="safety_backups/" />

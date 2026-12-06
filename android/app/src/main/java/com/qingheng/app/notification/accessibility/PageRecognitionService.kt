@@ -1241,11 +1241,11 @@ open class PageRecognitionService : AccessibilityService() {
                         val mappedTransaction = CaptureReviewMapping.toTransactionEntity(
                             candidate = candidate,
                             merchant = merchant,
-                            category = CaptureReviewMapping.classificationFor(
+                            categoryKey = CaptureReviewMapping.classificationFor(
                                 candidate = candidate,
                                 merchant = merchant,
                                 contextText = contextText.orEmpty(),
-                            ).category,
+                            ).category.name,
                         )
                         transaction = mappedTransaction
                         repository.recordDiagnostic(

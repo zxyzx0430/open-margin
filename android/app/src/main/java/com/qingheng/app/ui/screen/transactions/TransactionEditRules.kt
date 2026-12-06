@@ -1,7 +1,7 @@
 package com.qingheng.app.ui.screen.transactions
 
 import com.qingheng.app.data.MoneyAmount
-import com.qingheng.app.data.local.entity.TransactionCategory
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
 import com.qingheng.app.sync.EventTimeConfirmationPolicy
@@ -47,20 +47,18 @@ data class TransactionEditErrors(
  */
 object TransactionEditRules {
 
-    /** 用户能手动选择的审核状态。取值集合与同步层一致，不新造状态。 */
-    val SELECTABLE_REVIEW_STATUSES: List<String> =
-        listOf("unverified", "confirmed", "excluded", "transfer", "refund")
+    /**
+     * 用户能手动选择的审核状态。唯一词表见 [ReviewStatus]，这里只限制下拉框
+     * 的可选项；possible_duplicate / duplicate 等自动或历史状态仍然可以存储。
+     */
+    val SELECTABLE_REVIEW_STATUSES: List<String> = ReviewStatus.USER_SELECTABLE
 
     /**
-     * 数据库里可能出现的全部审核状态：手动可选值 + 抓取流程自动写入的
-     * possible_duplicate。后者不出现在下拉框里，用户没动审核状态时原样保留。
-     *
-     * 注意：refund 是服务端下发的状态（统计、详情页都按它排除退款），
-     * 但 UploadPayload.REVIEW_STATUSES 没有收录它；这里不改同步协议，
-     * 只保证本地能正确写入和展示。
+     * 数据库、备份和上传都可能出现的全部审核状态。与 [ReviewStatus.STORED]
+     * 是同一份集合：旧账本里的 duplicate、采集写入的 possible_duplicate、
+     * 服务端下发的 refund 都必须原样写回，不能因为不在下拉框里就丢弃。
      */
-    val STORED_REVIEW_STATUSES: Set<String> =
-        SELECTABLE_REVIEW_STATUSES.toSet() + "possible_duplicate"
+    val STORED_REVIEW_STATUSES: Set<String> = ReviewStatus.STORED
 
     /** 发生时间允许的最大未来误差（分钟级时钟差异，不放过真正填错的日期）。 */
     const val FUTURE_TOLERANCE_MS: Long = 5 * 60 * 1000L
@@ -86,14 +84,20 @@ object TransactionEditRules {
             null
         }
 
+    /**
+     * Category keys are not limited to the built-in enum: the catalog also
+     * stores custom categories (and historical rows may keep a key whose
+     * category was since deleted). Any non-blank key is a valid stored value;
+     * only an empty one means the user has not chosen a category.
+     */
     fun categoryError(name: String): String? =
-        if (runCatching { TransactionCategory.valueOf(name) }.isSuccess) null else "请选择有效分类"
+        if (name.isBlank()) "请选择有效分类" else null
 
     fun sourceError(name: String): String? =
         if (runCatching { TransactionSource.valueOf(name) }.isSuccess) null else "请选择有效来源"
 
     fun reviewStatusError(status: String): String? =
-        if (status in STORED_REVIEW_STATUSES) null else "请选择有效审核状态"
+        if (ReviewStatus.isKnown(status)) null else "请选择有效审核状态"
 
     fun errorsOf(fields: TransactionEditFields, nowMs: Long): TransactionEditErrors =
         TransactionEditErrors(
@@ -104,9 +108,9 @@ object TransactionEditRules {
             reviewStatus = reviewStatusError(fields.reviewStatus),
         )
 
-    /** 审核状态下拉的初始选中值；自动状态（possible_duplicate）落到「未核实」。 */
+    /** 审核状态下拉的初始选中值；自动/历史状态没有对应选项时落到「未核实」。 */
     fun initialReviewStatus(stored: String): String =
-        if (stored in SELECTABLE_REVIEW_STATUSES) stored else "unverified"
+        if (stored in ReviewStatus.USER_SELECTABLE) stored else ReviewStatus.UNVERIFIED
 
     /** 只比较可编辑字段；没有改动就不该写库，也不该产生同步任务。 */
     fun hasChanges(original: TransactionEntity, fields: TransactionEditFields): Boolean =

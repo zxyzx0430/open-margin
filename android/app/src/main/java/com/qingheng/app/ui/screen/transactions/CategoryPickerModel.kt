@@ -22,6 +22,59 @@ internal data class CategoryPickerState(
     val childOptions: List<CategoryDefinition>,
 )
 
+/**
+ * One flat option for the edit form's single-select category dropdown.
+ *
+ * [parentName] keeps the two-level catalog readable in a flat list without
+ * inventing a second display-name resolver: the UI translates [name] and
+ * [parentName] separately, so English mode still shows English labels.
+ */
+internal data class CategoryChoice(
+    val key: String,
+    val name: String,
+    val parentName: String? = null,
+)
+
+/**
+ * Builds the edit form's category options from the live catalog.
+ *
+ * Only active categories are offered (AC-27: a deleted category must disappear
+ * from every selector). A top-level category is followed by its children. When
+ * [selectedKey] is not an active catalog entry (the bill still points at a
+ * deleted/unknown key), it is appended unchanged so opening the editor never
+ * rewrites the stored category (AC-35).
+ */
+internal fun buildCategoryChoices(
+    categories: List<CategoryDefinition>,
+    selectedKey: String? = null,
+    displayNameOf: (String) -> String = { key ->
+        categories.firstOrNull { it.id == key }?.name ?: key
+    },
+): List<CategoryChoice> {
+    val choices = buildList {
+        for (parent in CategoryHierarchy.topLevel(categories)) {
+            add(CategoryChoice(parent.id, displayNameOf(parent.id)))
+            CategoryHierarchy.childrenOf(categories, parent.id).forEach { child ->
+                add(
+                    CategoryChoice(
+                        key = child.id,
+                        name = displayNameOf(child.id),
+                        parentName = displayNameOf(parent.id),
+                    ),
+                )
+            }
+        }
+    }
+    val missing = selectedKey?.takeIf { key ->
+        key.isNotBlank() && choices.none { it.key == key }
+    }
+    return if (missing == null) {
+        choices
+    } else {
+        choices + CategoryChoice(missing, displayNameOf(missing))
+    }
+}
+
 internal fun buildCategoryPickerState(
     categories: List<CategoryDefinition>,
     selectedKey: String?,

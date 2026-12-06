@@ -744,6 +744,8 @@ class FullBackupManagerTest {
                 FullBackupManager.SETTING_LANGUAGE to "en",
                 FullBackupManager.SETTING_KEEP_ALIVE to false,
                 "token" to "super-secret-device-token-123456",
+                "token_enc" to "v1:super-secret-ciphertext",
+                "sync_credential_migration_failed" to true,
                 "X-Device-Token" to "super-secret-header-token",
                 "url" to "https://private.example.ts.net/finance",
                 "serverUrl" to "https://private.example.ts.net/finance",
@@ -763,6 +765,9 @@ class FullBackupManagerTest {
         assertTrue(settingsJson.contains("keepAliveEnabled"))
         listOf(
             "super-secret-device-token-123456",
+            "v1:super-secret-ciphertext",
+            "token_enc",
+            "sync_credential_migration_failed",
             "super-secret-header-token",
             "private.example.ts.net",
             "hunter2",

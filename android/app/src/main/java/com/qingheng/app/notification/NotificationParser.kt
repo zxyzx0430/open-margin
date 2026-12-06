@@ -1,5 +1,6 @@
 package com.qingheng.app.notification
 
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
@@ -309,7 +310,7 @@ object NotificationParser {
             source = source.name,
             account = if (source == TransactionSource.ALIPAY) "支付宝" else "微信",
             timestamp = timestampMs,
-            remoteReviewStatus = if (transferLike) "transfer" else "unverified",
+            remoteReviewStatus = if (transferLike) ReviewStatus.TRANSFER else ReviewStatus.UNVERIFIED,
             captureKind = when {
                 REFUND_RECEIVED_REGEX.containsMatchIn(full) || ENGLISH_REFUND.containsMatchIn(full) ||
                     listOf("退款到账", "退款已到账", "收到退款", "退款成功").any(full::contains) -> "REFUND"

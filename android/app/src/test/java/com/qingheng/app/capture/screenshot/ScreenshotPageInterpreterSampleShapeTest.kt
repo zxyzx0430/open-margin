@@ -206,7 +206,7 @@ class ScreenshotPageInterpreterSampleShapeTest {
         val entity = CaptureReviewMapping.toTransactionEntity(
             candidate = candidate,
             merchant = candidate.merchantCandidates.single(),
-            category = CaptureReviewMapping.defaultCategory(candidate),
+            categoryKey = CaptureReviewMapping.defaultCategoryKey(candidate),
         )
         assertEquals(captureTime, entity.timestamp)
         assertTrue(entity.eventTimeNeedsConfirmation)

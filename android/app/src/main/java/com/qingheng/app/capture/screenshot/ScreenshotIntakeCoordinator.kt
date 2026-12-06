@@ -567,11 +567,7 @@ class ScreenshotIntakeCoordinator private constructor(
                         val entity = CaptureReviewMapping.toTransactionEntity(
                             candidate = stored,
                             merchant = merchant,
-                            category = CaptureReviewMapping.classificationFor(
-                                candidate = stored,
-                                merchant = merchant,
-                                contextText = merchant,
-                            ).category,
+                            categoryKey = CaptureReviewMapping.defaultCategoryKey(stored),
                             evidenceImageName = evidenceImageName,
                         )
                         // Keep the ledger write inside this chain: same attempt id
@@ -761,18 +757,14 @@ class ScreenshotIntakeCoordinator private constructor(
         val writer = ledgerWriter
         val repository = if (writer == null) repositoryProvider() else null
         val merchant = current.merchantCandidates.firstOrNull().orEmpty()
-        val category = CaptureReviewMapping.classificationFor(
-            candidate = current,
-            merchant = merchant,
-            contextText = merchant,
-        ).category
+        val category = CaptureReviewMapping.defaultCategoryKey(current)
         val evidenceImageName = context?.let {
             ReceiptEvidenceStore(it).archiveFromPath(current.screenshotPath)
         }
         val entity = CaptureReviewMapping.toTransactionEntity(
             candidate = current,
             merchant = merchant,
-            category = category,
+            categoryKey = category,
             evidenceImageName = evidenceImageName,
         )
         // 确认是又一次独立的写入尝试：用户可能隔几天才在待确认列表里点「记入」。
