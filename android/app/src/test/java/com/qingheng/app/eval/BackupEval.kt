@@ -93,12 +93,20 @@ internal fun androidBackup(input: JSONObject): JSONObject = runBlocking {
         }
         val bytes = ByteArrayOutputStream()
         slot.set(CategoryCatalog, sourceCatalog)
-        val exported = FullBackupManager(LocalStorage(directory, sourceRows), BuildConfig.VERSION_NAME, evalZone) { EVAL_TIME }
-            .exportToZip(bytes, includeEvidence = false)
+        val exported = FullBackupManager(
+            LocalStorage(directory, sourceRows),
+            BuildConfig.VERSION_NAME,
+            evalZone,
+            nowProvider = { EVAL_TIME },
+        ).exportToZip(bytes, includeEvidence = false)
         slot.set(CategoryCatalog, target)
         val destination = LocalStorage(directory)
-        FullBackupManager(destination, BuildConfig.VERSION_NAME, evalZone) { EVAL_TIME }
-            .restoreFromZip(
+        FullBackupManager(
+            destination,
+            BuildConfig.VERSION_NAME,
+            evalZone,
+            nowProvider = { EVAL_TIME },
+        ).restoreFromZip(
                 bytes.toByteArray().inputStream(),
                 BackupRestoreOptions(
                     restoreEvidence = false,

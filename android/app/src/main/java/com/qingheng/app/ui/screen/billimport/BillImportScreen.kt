@@ -823,6 +823,23 @@ private fun RestoreResultBanner(result: BackupRestoreResult) {
                         ),
                     )
                 }
+                if (result.restoredTags > 0 || result.restoredTagLinks > 0) {
+                    add(
+                        bilingual(
+                            "标签：恢复 ${result.restoredTags} 个，关联 ${result.restoredTagLinks} 条账单",
+                            "Tags: ${result.restoredTags} restored, ${result.restoredTagLinks} link(s)",
+                        ),
+                    )
+                }
+                if (result.restoredCategories > 0) {
+                    add(
+                        bilingual(
+                            "分类：恢复 ${result.restoredCategories} 个（含子分类 ${result.restoredChildCategories} 个）",
+                            "Categories: ${result.restoredCategories} restored " +
+                                "(${result.restoredChildCategories} child)",
+                        ),
+                    )
+                }
                 if (result.restoredSettingsCount > 0) {
                     add(
                         bilingual(
@@ -944,16 +961,51 @@ private fun BackupRestorePreviewDialog(
 
                 BackupModuleCheckboxRow(
                     title = bilingual("账单流水", "Transactions"),
-                    summary = bilingual(
-                        "预计新增 ${preview.newTransactionCount} 笔 · 重复 ${preview.duplicateTransactionCount} 笔",
-                        "+${preview.newTransactionCount} new · ${preview.duplicateTransactionCount} duplicates",
-                    ),
+                    summary = buildString {
+                        append(
+                            bilingual(
+                                "预计新增 ${preview.newTransactionCount} 笔 · 重复 ${preview.duplicateTransactionCount} 笔",
+                                "+${preview.newTransactionCount} new · ${preview.duplicateTransactionCount} duplicates",
+                            ),
+                        )
+                        if (preview.tagCount > 0 || preview.transactionTagCount > 0) {
+                            append("\n")
+                            append(
+                                bilingual(
+                                    "标签 ${preview.tagCount} 个 · 关联 ${preview.transactionTagCount} 条",
+                                    "${preview.tagCount} tag(s) · ${preview.transactionTagCount} link(s)",
+                                ),
+                            )
+                        }
+                        if (preview.categoryCount > 0) {
+                            append("\n")
+                            append(
+                                bilingual(
+                                    "分类 ${preview.categoryCount} 个（含子分类 ${preview.childCategoryCount} 个）",
+                                    "${preview.categoryCount} categor(ies) " +
+                                        "(${preview.childCategoryCount} child)",
+                                ),
+                            )
+                        }
+                    },
                     checked = options.restoreTransactions,
                     enabled = !restoring,
                     onCheckedChange = { checked ->
                         onOptionsChange { it.copy(restoreTransactions = checked) }
                     },
                 )
+
+                if (preview.categoryCount > 0) {
+                    Text(
+                        text = bilingual(
+                            "分类目录跟随「账单流水」一起恢复；即使取消勾选“偏好设置”，自定义分类和子分类仍会保留。",
+                            "The category catalog restores with Transactions; unchecking " +
+                                "Preferences does not drop custom or child categories.",
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = QingTextSecondary,
+                    )
+                }
 
                 BackupModuleCheckboxRow(
                     title = bilingual("周期订阅", "Subscriptions"),

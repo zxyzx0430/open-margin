@@ -53,6 +53,10 @@ data class BackupPreview(
     val newEvidenceFileCount: Int,
     val tagCount: Int = 0,
     val transactionTagCount: Int = 0,
+    /** Custom categories carried by categories.json (built-ins always exist locally). */
+    val categoryCount: Int = 0,
+    /** Of [categoryCount], how many are second-level (have a parent). */
+    val childCategoryCount: Int = 0,
     val rejectedUnsafeEntries: Int = 0,
     val warnings: List<String> = emptyList(),
 ) {
@@ -101,6 +105,8 @@ data class BackupRestoreResult(
     val restoredTags: Int = 0,
     val restoredTagLinks: Int = 0,
     val skippedTagLinks: Int = 0,
+    val restoredCategories: Int = 0,
+    val restoredChildCategories: Int = 0,
     val rejectedUnsafeEntries: Int = 0,
 )
 

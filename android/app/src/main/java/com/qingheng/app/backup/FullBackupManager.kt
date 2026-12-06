@@ -54,6 +54,13 @@ class FullBackupManager(
     private val appVersion: String,
     private val timeZone: TimeZone = TimeZone.getDefault(),
     private val nowProvider: () -> Long = System::currentTimeMillis,
+    /**
+     * Injectable so JVM tests can observe category restore without an Android
+     * Context; production merges into the shared catalog.
+     */
+    private val importCategories: (rawJson: String, overwrite: Boolean) -> Int = { raw, overwrite ->
+        CategoryCatalog.peek()?.importMerge(raw, overwrite) ?: 0
+    },
 ) {
     suspend fun exportToZip(
         outputStream: OutputStream,
@@ -231,6 +238,7 @@ class FullBackupManager(
             ?: MerchantRulesBackup()
         val settings = archive.entries[ENTRY_SETTINGS]?.let(::parseSettings).orEmpty()
         val (tags, transactionTags) = readTagRecords(archive)
+        val categoryCounts = countCategories(archive.entries[ENTRY_CATEGORIES])
 
         val evidenceDir = storage.evidenceTargetDir()
         var newEvidence = 0
@@ -257,6 +265,8 @@ class FullBackupManager(
             newEvidenceFileCount = newEvidence,
             tagCount = tags.size,
             transactionTagCount = transactionTags.size,
+            categoryCount = categoryCounts.total,
+            childCategoryCount = categoryCounts.children,
             rejectedUnsafeEntries = archive.rejectedUnsafeEntries,
             warnings = warnings,
         )
@@ -467,14 +477,6 @@ class FullBackupManager(
         var restoredSettings = 0
         var skippedSettings = 0
         if (options.restoreSettings) {
-            archive.entries[ENTRY_CATEGORIES]?.let { catBytes ->
-                CategoryCatalog.peek()?.importMerge(
-                    rawJson = catBytes.toString(Charsets.UTF_8),
-                    overwrite = options.overwriteExistingConfigs,
-                )
-            }
-        }
-        if (options.restoreSettings) {
             val settingsMap = archive.entries[ENTRY_SETTINGS]?.let(::parseSettings)
             if (!settingsMap.isNullOrEmpty()) {
                 val result = storage.writeNonSensitiveSettings(
@@ -483,6 +485,27 @@ class FullBackupManager(
                 )
                 restoredSettings = result.appliedCount
                 skippedSettings = result.skippedCount
+            }
+        }
+
+        // The category catalog follows the ledger (and its tags), not the
+        // preferences checkbox: a restored child category is meaningless if
+        // the transactions that use it are skipped, and unchecking preferences
+        // must not silently drop the hierarchy. A missing categories.json is a
+        // normal old-backup case and is ignored.
+        var restoredCategories = 0
+        var restoredChildCategoryCount = 0
+        if (options.restoreTransactions) {
+            archive.entries[ENTRY_CATEGORIES]?.let { catBytes ->
+                val counts = countCategories(catBytes)
+                val imported = importCategories(
+                    catBytes.toString(Charsets.UTF_8),
+                    options.overwriteExistingConfigs,
+                )
+                restoredCategories = imported
+                if (imported > 0) {
+                    restoredChildCategoryCount = counts.children
+                }
             }
         }
 
@@ -503,8 +526,29 @@ class FullBackupManager(
             restoredTags = tagResult.restoredTags,
             restoredTagLinks = tagResult.restoredLinks,
             skippedTagLinks = tagResult.skippedLinks,
+            restoredCategories = restoredCategories,
+            restoredChildCategories = restoredChildCategoryCount,
             rejectedUnsafeEntries = archive.rejectedUnsafeEntries,
         )
+    }
+
+    private data class CategoryArchiveCounts(val total: Int, val children: Int)
+
+    private fun countCategories(bytes: ByteArray?): CategoryArchiveCounts {
+        if (bytes == null) return CategoryArchiveCounts(0, 0)
+        return runCatching {
+            val root = JSONObject(bytes.toString(Charsets.UTF_8))
+            val custom = root.optJSONArray("custom") ?: JSONArray()
+            var total = 0
+            var children = 0
+            for (index in 0 until custom.length()) {
+                val item = custom.optJSONObject(index) ?: continue
+                if (item.optString("name").trim().isEmpty()) continue
+                total++
+                if (item.optString("parentId").trim().isNotEmpty()) children++
+            }
+            CategoryArchiveCounts(total, children)
+        }.getOrDefault(CategoryArchiveCounts(0, 0))
     }
 
     private fun parseTransactionsPreview(
