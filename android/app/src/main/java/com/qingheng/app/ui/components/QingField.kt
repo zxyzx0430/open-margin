@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -123,7 +124,12 @@ fun QingField(
                                 Modifier
                             }
                         )
-                        .semantics { errorText?.let { error(it) } },
+                        .semantics {
+                            // 标签在框外，读屏需要把它挂回输入框（旧 OutlinedTextField
+                            // 的浮动标签自带这层关联）。
+                            contentDescription = label
+                            errorText?.let { error(it) }
+                        },
                     singleLine = singleLine,
                     minLines = minLines,
                     maxLines = maxLines,
