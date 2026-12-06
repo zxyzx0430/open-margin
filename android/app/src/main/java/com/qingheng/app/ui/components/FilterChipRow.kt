@@ -75,6 +75,10 @@ fun LedgerFilterChip(
     }
 }
 
+/**
+ * 筛选芯片组：芯片按内容宽排列，一行放不下就整组换行，不挤压文字。
+ * 首页两行筛选都走这里，保持同一套宽度策略。
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LedgerFilterRow(
@@ -84,7 +88,7 @@ fun LedgerFilterRow(
     FlowRow(
         modifier = modifier.selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         content()
     }
