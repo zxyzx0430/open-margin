@@ -40,14 +40,45 @@ def _error_detail(exc) -> str:
 
 
 @mcp.tool(annotations=READ_ONLY)
-def list_recent_transactions(limit:int=30) -> dict:
-    """Return up to 100 latest recorded payment events. Values are integer cents; unverified events are not bank-confirmed."""
+def list_transactions(date_from:str|None=None, date_to:str|None=None,
+                      category:str|None=None, merchant:str|None=None,
+                      direction:str|None=None, amount_min:int|None=None,
+                      amount_max:int|None=None, limit:int|None=None,
+                      cursor:str|None=None) -> dict:
+    """List recorded payment events, newest first, with optional filters.
+
+    All supplied filters combine with AND (intersection). Values are integer
+    cents. date_from/date_to are inclusive calendar dates (YYYY-MM-DD) in the
+    ledger timezone. category is an exact category name (case-insensitive);
+    merchant is a literal case-insensitive substring; direction is EXPENSE or
+    INCOME. limit is 1..500 (default 50). Pass the previous response's
+    next_cursor back as cursor to page without duplicates or gaps; has_more
+    says whether another page exists. No matches returns {"items": []}, not
+    an error. Invalid arguments return {"error": "<reason>"}.
+    """
     import app as core
+    from transaction_query import (QueryValidationError, execute_transaction_query,
+                                   parse_transaction_query)
+    try:
+        query=parse_transaction_query(date_from=date_from,date_to=date_to,
+            category=category,merchant=merchant,direction=direction,
+            amount_min=amount_min,amount_max=amount_max,limit=limit,cursor=cursor)
+    except QueryValidationError as exc:
+        return {"error":str(exc)}
+    with core.db_connection() as db:
+        return execute_transaction_query(db,query)
+
+@mcp.tool(annotations=READ_ONLY)
+def list_recent_transactions(limit:int=30) -> dict:
+    """Deprecated alias for list_transactions. Return up to 100 latest recorded
+    payment events. Values are integer cents; unverified events are not
+    bank-confirmed.
+    """
+    import app as core
+    from transaction_query import TransactionQuery, execute_transaction_query
     limit=max(1,min(100,limit))
     with core.db_connection() as db:
-        return {"items":[{**dict(r),
-                           "event_time_needs_confirmation":bool(r["event_time_needs_confirmation"])}
-                         for r in db.execute("SELECT * FROM transactions ORDER BY timestamp_ms DESC LIMIT ?",(limit,)).fetchall()]}
+        return {"items":execute_transaction_query(db,TransactionQuery(limit=limit))["items"]}
 
 @mcp.tool(annotations=READ_ONLY)
 def spending_summary(start_ms:int,end_ms:int) -> dict:
