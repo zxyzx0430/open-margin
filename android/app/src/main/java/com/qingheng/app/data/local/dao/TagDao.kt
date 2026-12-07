@@ -66,6 +66,10 @@ interface TagDao {
     @Query("SELECT * FROM tags WHERE id = :id LIMIT 1")
     suspend fun findById(id: Long): TagEntity?
 
+    /** Includes tombstones: preset seeding only runs when the whole table is empty. */
+    @Query("SELECT COUNT(*) FROM tags")
+    suspend fun countAll(): Int
+
     @Query("SELECT * FROM tags WHERE name = :name COLLATE NOCASE LIMIT 1")
     suspend fun findByName(name: String): TagEntity?
 
@@ -83,7 +87,7 @@ interface TagDao {
      */
     @Query(
         """UPDATE tags
-           SET `key` = :key, name = :name, colorArgb = :colorArgb,
+           SET `key` = :key, name = :name, colorArgb = :colorArgb, icon = :icon,
                deletedAtMs = :deletedAtMs, serverRevision = :serverRevision,
                pendingSync = 0, createdBy = :createdBy, updatedAtMs = :nowMs
            WHERE id = :id""",
@@ -93,11 +97,16 @@ interface TagDao {
         key: String,
         name: String,
         colorArgb: Long?,
+        icon: String,
         deletedAtMs: Long?,
         serverRevision: Long,
         createdBy: String,
         nowMs: Long,
     )
+
+    /** Applies an icon that arrived with a transaction's `tag_refs`. */
+    @Query("UPDATE tags SET icon = :icon, updatedAtMs = :nowMs WHERE id = :id")
+    suspend fun updateIcon(id: Long, icon: String, nowMs: Long)
 
     @Query("UPDATE tags SET deletedAtMs = NULL, updatedAtMs = :nowMs WHERE id = :id")
     suspend fun restore(id: Long, nowMs: Long)

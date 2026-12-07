@@ -5,10 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,18 +14,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,45 +45,44 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
-import com.qingheng.app.ui.components.QingField
-import com.qingheng.app.ui.components.QingFieldBox
-import com.qingheng.app.ui.components.QingFieldLabel
-import com.qingheng.app.ui.components.QingFieldSpec
-import com.qingheng.app.ui.components.QingSegmentedControl
-import com.qingheng.app.ui.components.WalletCardSurface
-import com.qingheng.app.ui.theme.QingRadiusTokens
-import com.qingheng.app.ui.theme.QingTypeTokens
-import com.qingheng.app.ui.theme.qingColors
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.qingheng.app.capture.screenshot.ReceiptEvidenceStore
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.local.entity.ReviewStatus
+import com.qingheng.app.data.local.entity.TagEntity
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.tag.TagNames
 import com.qingheng.app.i18n.tr
+import com.qingheng.app.notification.CategoryClassifier
 import com.qingheng.app.ui.components.DateTimePickerTab
 import com.qingheng.app.ui.components.LedgerDateTimePickerDialog
-import com.qingheng.app.ui.components.MerchantHistorySuggestions
-import com.qingheng.app.ui.components.TagPickerSheet
-import com.qingheng.app.ui.components.TagSelectionField
-import com.qingheng.app.ui.components.categoryDisplayName
+import com.qingheng.app.ui.components.QingFieldBox
+import com.qingheng.app.ui.components.QingFieldLabel
+import com.qingheng.app.ui.components.QingFieldSpec
+import com.qingheng.app.ui.components.QuickEntryBar
+import com.qingheng.app.ui.components.QuickEntryRule
+import com.qingheng.app.ui.components.WalletCardSurface
 import com.qingheng.app.ui.screen.capture.CaptureImagePreview
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.qingheng.app.ui.theme.QingExpense
+import com.qingheng.app.ui.theme.QingIncome
+import com.qingheng.app.ui.theme.QingRadiusTokens
+import com.qingheng.app.ui.theme.qingColors
+import com.qingheng.app.voice.VoiceTransactionParser
+import kotlinx.coroutines.delay
 
 /**
  * 全屏「编辑账单」页：详情页点「编辑」后替换整页显示，可改全部业务字段。
  *
+ * 表单主体与新建账单共用同一套组件（金额、一句话快记、图标分类网格 + 标签行、
+ * 账户、商户/备注卡片、全宽保存），避免两处布局再次分叉。
  * 只读：记录 ID、服务器同步状态、本地改动标记、重复标记。
- * 底部固定动作：左「删除」（二次确认留在调用方），右「取消」「保存」。
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransactionEditScreen(
     initial: TransactionEntity,
@@ -99,8 +90,7 @@ fun TransactionEditScreen(
     onDelete: () -> Unit,
     onSave: (TransactionEditFields, List<String>, (Boolean) -> Unit) -> Unit,
     initialTags: List<String> = emptyList(),
-    availableTags: List<String> = emptyList(),
-    onCreateTag: (suspend (String) -> String)? = null,
+    availableTags: List<TagEntity> = emptyList(),
 ) {
     // 状态都以 initial.id 为 key：同步把新行刷进来时不会覆盖用户正在编辑的内容。
     var amountText by remember(initial.id) {
@@ -130,12 +120,23 @@ fun TransactionEditScreen(
     var timestamp by remember(initial.id) { mutableLongStateOf(initial.timestamp) }
     var selectedTags by remember(initial.id) { mutableStateOf(initialTags) }
     var tagsTouched by remember(initial.id) { mutableStateOf(false) }
-    var showTagPicker by remember { mutableStateOf(false) }
     // The tag flow can arrive after the edit page opens; adopt it until the user
     // touches the tag field, then never overwrite their selection.
     LaunchedEffect(initialTags) {
         if (!tagsTouched) selectedTags = initialTags
     }
+
+    // 一句话快记：和新建账单同一套解析与 chips。编辑页的字段已有原值，
+    // 所以只在用户没亲手改过该字段时用解析结果覆盖；点掉 chip 则恢复原值。
+    var quickEntry by remember(initial.id) { mutableStateOf("") }
+    var quickEntryNotice by remember(initial.id) { mutableStateOf<QuickEntryNotice?>(null) }
+    var quickEntryPreview by remember(initial.id) { mutableStateOf<QuickEntryPrefill?>(null) }
+    var lastAutoPrefill by remember(initial.id) { mutableStateOf<QuickEntryPrefill?>(null) }
+    var amountTouched by remember(initial.id) { mutableStateOf(false) }
+    var typeTouched by remember(initial.id) { mutableStateOf(false) }
+    var categoryTouched by remember(initial.id) { mutableStateOf(false) }
+    var merchantTouched by remember(initial.id) { mutableStateOf(false) }
+    var accountTouched by remember(initial.id) { mutableStateOf(false) }
 
     val storedReviewStatus = initial.remoteReviewStatus
     var selectedReviewStatus by remember(initial.id) {
@@ -143,30 +144,16 @@ fun TransactionEditScreen(
     }
     var reviewStatusTouched by remember(initial.id) { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
     // 保存是异步写库：写成功前不关页，失败留在页面上给出可见提示，
     // 避免「页面已经退出、账单其实没保存」（C1）。
     var saving by remember(initial.id) { mutableStateOf(false) }
     var saveError by remember(initial.id) { mutableStateOf<String?>(null) }
     val context = LocalContext.current
-    // 分类下拉吃目录而不是枚举：新建/删除/重命名自定义分类后，编辑页立即跟着变。
+    // 分类网格吃目录而不是枚举：新建/删除/重命名自定义分类后，编辑页立即跟着变。
     val categoryCatalog = remember(context) { CategoryCatalog.get(context) }
     val catalogCategories by categoryCatalog.categories.collectAsState()
-    val categoryChoices = remember(catalogCategories, selectedCategory) {
-        buildCategoryChoices(
-            categories = catalogCategories,
-            selectedKey = selectedCategory,
-            displayNameOf = { key -> categoryDisplayName(key) },
-        )
-    }
-    val categoryKeys = remember(categoryChoices) { categoryChoices.map { it.key } }
-    val categoryLabel: (String) -> String = { key ->
-        val choice = categoryChoices.firstOrNull { it.key == key }
-        when {
-            choice == null -> tr(categoryDisplayName(key))
-            choice.parentName == null -> tr(choice.name)
-            else -> tr(choice.parentName) + " · " + tr(choice.name)
-        }
+    val activeCategories = remember(catalogCategories) {
+        catalogCategories.filter { !it.isDeleted }
     }
     val evidenceImagePath = remember(initial.id, initial.evidenceImageName) {
         ReceiptEvidenceStore(context).readablePath(initial.evidenceImageName)
@@ -205,6 +192,84 @@ fun TransactionEditScreen(
     val canSave = fields != null && amountError == null && errors.isValid &&
         (TransactionEditRules.hasChanges(initial, fields) || tagsChanged)
 
+    // 解析一句话 → 只覆盖没被用户亲手改过的字段；时间保持账单原值不动。
+    val applyQuickEntry: (String) -> Unit = { raw ->
+        val parsedAt = System.currentTimeMillis()
+        val prefill = try {
+            QuickEntryPrefill.from(
+                VoiceTransactionParser.parse(raw, parsedAt),
+                parsedAt,
+                categoryResolver = { merchantName, _ ->
+                    CategoryClassifier.rememberedCategory(merchantName)
+                },
+            )
+        } catch (_: Exception) {
+            QuickEntryPrefill(notice = QuickEntryNotice.AMOUNT_MISSING)
+        }
+        val previous = lastAutoPrefill
+        if (!amountTouched) {
+            if (prefill.amountText != null) {
+                amountText = prefill.amountText
+                amountInputError = null
+            } else if (previous?.amountText != null) {
+                amountText = ""
+                amountInputError = null
+            }
+        }
+        if (!typeTouched) prefill.type?.let { selectedType = it }
+        if (!categoryTouched) prefill.category?.let { selectedCategory = it.name }
+        if (!merchantTouched) {
+            merchant = prefill.merchant ?: if (previous?.merchant != null) "" else merchant
+        }
+        if (!accountTouched) {
+            account = prefill.account ?: if (previous?.account != null) "" else account
+        }
+        quickEntryNotice = prefill.notice
+        lastAutoPrefill = prefill
+        quickEntryPreview = prefill.copy(
+            amountText = prefill.amountText.takeUnless { amountTouched },
+            category = prefill.category.takeUnless { categoryTouched },
+            merchant = prefill.merchant.takeUnless { merchantTouched },
+            account = prefill.account.takeUnless { accountTouched },
+        )
+    }
+
+    val dismissQuickEntryPreview: (QuickEntryPreviewField) -> Unit = { field ->
+        quickEntryPreview = when (field) {
+            QuickEntryPreviewField.AMOUNT -> quickEntryPreview?.copy(amountText = null)
+            QuickEntryPreviewField.CATEGORY -> quickEntryPreview?.copy(category = null)
+            QuickEntryPreviewField.MERCHANT -> quickEntryPreview?.copy(merchant = null)
+            QuickEntryPreviewField.ACCOUNT -> quickEntryPreview?.copy(account = null)
+        }
+        // 点掉 chip = 不要这一项解析结果：恢复打开编辑页时的原值。
+        when (field) {
+            QuickEntryPreviewField.AMOUNT -> {
+                amountTouched = true
+                amountText = TransactionEditRules.formatAmount(initial.amountCents)
+                amountInputError = null
+            }
+            QuickEntryPreviewField.CATEGORY -> {
+                categoryTouched = true
+                selectedCategory = initial.category
+            }
+            QuickEntryPreviewField.MERCHANT -> {
+                merchantTouched = true
+                merchant = initial.merchant
+            }
+            QuickEntryPreviewField.ACCOUNT -> {
+                accountTouched = true
+                account = initial.account.orEmpty()
+            }
+        }
+    }
+
+    // 一句话停顿约 500ms 后自动预填。
+    LaunchedEffect(quickEntry) {
+        if (!QuickEntryRule.canSubmit(quickEntry)) return@LaunchedEffect
+        delay(500)
+        applyQuickEntry(quickEntry)
+    }
+
     BackHandler(onBack = onCancel)
 
     Scaffold(
@@ -237,6 +302,13 @@ fun TransactionEditScreen(
                             Text(tr("查看原图"))
                         }
                     }
+                    TextButton(onClick = onDelete) {
+                        Text(
+                            text = tr("删除"),
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                        )
+                    }
                 },
             )
         },
@@ -254,50 +326,39 @@ fun TransactionEditScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
                     }
-                    Row(
+                    Button(
+                        onClick = {
+                            fields?.let { current ->
+                                saving = true
+                                saveError = null
+                                onSave(current, selectedTags) { saved ->
+                                    saving = false
+                                    if (!saved) saveError = tr("保存失败，账单未保存，请重试")
+                                }
+                            }
+                        },
+                        enabled = canSave && !saving,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .height(48.dp),
                     ) {
-                        TextButton(
-                            onClick = onDelete,
-                            modifier = Modifier.height(44.dp),
-                        ) {
-                            Text(tr("删除"), color = MaterialTheme.colorScheme.error, maxLines = 1)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(
-                            onClick = onCancel,
-                            modifier = Modifier.height(44.dp),
-                        ) {
-                            Text(tr("取消"), color = qingColors.textSecondary, maxLines = 1)
-                        }
-                        Button(
-                            onClick = {
-                                fields?.let { current ->
-                                    saving = true
-                                    saveError = null
-                                    onSave(current, selectedTags) { saved ->
-                                        saving = false
-                                        if (!saved) saveError = tr("保存失败，账单未保存，请重试")
-                                    }
-                                }
+                        Text(
+                            when {
+                                saving -> tr("正在保存…")
+                                else -> tr("保存")
                             },
-                            enabled = canSave && !saving,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.height(44.dp),
-                        ) {
-                            Text(tr("保存"), maxLines = 1)
-                        }
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
         },
     ) { innerPadding ->
         val colors = qingColors
-        val fieldShape = RoundedCornerShape(QingRadiusTokens.radiusControl)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -308,25 +369,24 @@ fun TransactionEditScreen(
                     horizontal = QingFieldSpec.PAGE_HORIZONTAL_PADDING_DP.dp,
                     vertical = 12.dp,
                 ),
-            verticalArrangement = Arrangement.spacedBy(QingFieldSpec.FIELD_GAP_DP.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 收支类型：与其余字段同一节奏——标签在框外，控件本身已是实底。
-            Column(verticalArrangement = Arrangement.spacedBy(QingFieldSpec.LABEL_GAP_DP.dp)) {
-                QingFieldLabel(tr("收支类型"))
-                QingSegmentedControl(
-                    labels = listOf(tr("支出"), tr("收入")),
-                    selectedIndex = if (selectedType == TransactionType.EXPENSE) 0 else 1,
-                    onSelect = { idx ->
-                        selectedType = if (idx == 0) TransactionType.EXPENSE else TransactionType.INCOME
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TransactionTypeSegmentedPill(
+                    selectedType = selectedType,
+                    onSelect = { nextType ->
+                        selectedType = nextType
+                        typeTouched = true
                     },
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 
-            // 金额
-            QingField(
-                label = tr("金额（元）"),
-                value = amountText,
+            // 1. Hero 金额区 + 右侧日期胶囊（与新建账单一致）
+            EntryAmountHero(
+                amountText = amountText,
                 onValueChange = { raw ->
                     if (raw.contains('-') || raw.contains('−')) {
                         // 保留上一个金额，但把被拒绝的负号明确告诉用户。
@@ -338,88 +398,128 @@ fun TransactionEditScreen(
                             amountInputError = "金额最多保留两位小数"
                         } else {
                             amountText = candidate
+                            amountTouched = true
                             amountInputError = null
                         }
                     }
                 },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                textStyle = QingTypeTokens.rowAmount,
-                errorText = amountError?.let { tr(it) },
-                modifier = Modifier.fillMaxWidth(),
+                amountError = amountError?.let { tr(it) },
+                timestamp = timestamp,
+                onPickDate = { showDatePicker = true },
+                placeholder = "0.00",
+                accentColor = if (selectedType == TransactionType.EXPENSE) {
+                    QingExpense
+                } else {
+                    QingIncome
+                },
+                focusRequester = remember(initial.id) { FocusRequester() },
             )
-
-            ChoiceField(
-                label = tr("分类"),
-                selected = selectedCategory,
-                options = categoryKeys,
-                optionLabel = { key -> categoryLabel(key) },
-                onSelect = { selectedCategory = it },
-                error = errors.category,
-            )
-
-            // 商户联想：你自己记过的排在前面，内置品牌补足；选中后按该商户的常用分类
-            // 强制覆盖（用户可再改）。查不到确定分类时不回调，下面的选择器保持原值。
-            // 与输入框包在同一个 Column 里：联想条收起时是零高节点，放在父级 spacedBy 里会
-            // 多出一个 14dp 的空隙。
-            Column {
-                QingField(
-                    label = tr("商户/对方（可选）"),
-                    value = merchant,
-                    onValueChange = { merchant = it },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                MerchantHistorySuggestions(
-                    query = merchant,
-                    onPick = { picked -> merchant = picked.name },
-                    // 商户记忆按分类 key 保存，历史建议同样可以给出自定义分类。
-                    onCategorySuggested = { suggested -> selectedCategory = suggested },
+            errors.timestamp?.let {
+                Text(
+                    text = tr(it),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
                 )
             }
 
-            QingField(
-                label = tr("备注（可选）"),
-                value = note,
-                onValueChange = { note = it },
-                singleLine = false,
-                minLines = QingFieldSpec.NOTE_MIN_LINES,
-                maxLines = QingFieldSpec.NOTE_MAX_LINES,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            // 账户：自由文本 + 常用值快捷填入（取值与自动抓取写入的中文一致）
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                QingField(
-                    label = tr("账户（可选）"),
-                    value = account,
-                    onValueChange = { account = it },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    TransactionEditRules.ACCOUNT_PRESETS.forEach { preset ->
-                        EditPillChip(
-                            label = tr(preset),
-                            selected = account.trim() == preset,
-                            onClick = { account = preset },
-                        )
+            // 2. 一句话快记轻条
+            QuickEntryBar(
+                value = quickEntry,
+                onValueChange = { raw ->
+                    quickEntry = raw
+                    quickEntryNotice = null
+                    quickEntryPreview = null
+                },
+                onSubmit = { raw -> applyQuickEntry(raw) },
+                previewContent = {
+                    if (quickEntryPreview != null || selectedTags.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            quickEntryPreview?.let { preview ->
+                                QuickEntryPreviewRow(
+                                    prefill = preview,
+                                    onDismiss = dismissQuickEntryPreview,
+                                )
+                            }
+                            EntryTagChipRow(
+                                selected = selectedTags,
+                                onRemove = { removed ->
+                                    tagsTouched = true
+                                    selectedTags = selectedTags.filterNot {
+                                        it.equals(removed, ignoreCase = true)
+                                    }
+                                },
+                            )
+                        }
                     }
-                }
-            }
-
-            TagSelectionField(
-                selected = selectedTags,
-                onAdd = { showTagPicker = true },
-                onRemove = { removed ->
-                    selectedTags = selectedTags.filterNot { it.equals(removed, ignoreCase = true) }
-                    tagsTouched = true
+                },
+                warning = quickEntryNotice?.let {
+                    tr(
+                        if (it == QuickEntryNotice.AMOUNT_MISSING) {
+                            "没认出金额，请手填"
+                        } else {
+                            it.message
+                        },
+                    )
                 },
             )
 
+            // 3. 分类图标网格 + 紧贴其下的标签行（与新建账单同一套 tile）
+            EntryCategoryGrid(
+                activeCategories = activeCategories,
+                selectedCategory = selectedCategory,
+                isExpense = selectedType == TransactionType.EXPENSE,
+                onSelect = { key ->
+                    selectedCategory = key
+                    categoryTouched = true
+                    quickEntryPreview = quickEntryPreview?.copy(category = null)
+                },
+                onManageCategories = null,
+                tags = availableTags,
+                selectedTags = selectedTags,
+                onToggleTag = { name ->
+                    tagsTouched = true
+                    selectedTags = toggleTagSelection(selectedTags, name)
+                },
+            )
+            errors.category?.let {
+                Text(
+                    text = tr(it),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            // 4. 账户柔和胶囊
+            EntryAccountRow(
+                account = account,
+                onAccountChange = { value ->
+                    account = value
+                    accountTouched = true
+                    quickEntryPreview = quickEntryPreview?.copy(account = null)
+                },
+            )
+
+            // 5. 商户 + 备注合并分组卡片
+            EntryMerchantNoteCard(
+                merchant = merchant,
+                onMerchantChange = { value ->
+                    merchant = value
+                    merchantTouched = true
+                    quickEntryPreview = quickEntryPreview?.copy(merchant = null)
+                },
+                note = note,
+                onNoteChange = { note = it },
+                onMerchantCategorySuggested = { suggested ->
+                    // 商户记忆按分类 key 保存，历史建议同样可以给出自定义分类。
+                    if (activeCategories.any { it.id == suggested }) {
+                        selectedCategory = suggested
+                        categoryTouched = true
+                        quickEntryPreview = quickEntryPreview?.copy(category = null)
+                    }
+                },
+            )
+
+            // 6. 编辑页独有字段：来源 / 审核状态
             ChoiceField(
                 label = tr("来源"),
                 selected = selectedSource,
@@ -428,66 +528,6 @@ fun TransactionEditScreen(
                 onSelect = { selectedSource = it },
                 error = errors.source,
             )
-
-            // 发生时间：日期 + 时间两个入口
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                QingFieldLabel(tr("发生时间"))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                            .clip(fieldShape)
-                            .clickable { showDatePicker = true },
-                        shape = fieldShape,
-                        color = colors.surfaceElevated,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CalendarMonth,
-                                contentDescription = null,
-                                tint = colors.accentPrimary,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("${tr("日期")}：${formatEditDate(timestamp)}", maxLines = 1)
-                        }
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                            .clip(fieldShape)
-                            .clickable { showTimePicker = true },
-                        shape = fieldShape,
-                        color = colors.surfaceElevated,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Schedule,
-                                contentDescription = null,
-                                tint = colors.accentPrimary,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("${tr("时间")}：${formatEditTime(timestamp)}", maxLines = 1)
-                        }
-                    }
-                }
-                errors.timestamp?.let {
-                    Text(
-                        text = tr(it),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
 
             ChoiceField(
                 label = tr("审核状态"),
@@ -540,43 +580,15 @@ fun TransactionEditScreen(
         }
     }
 
-    if (showDatePicker || showTimePicker) {
+    if (showDatePicker) {
         LedgerDateTimePickerDialog(
             initialTimestampMs = timestamp,
-            initialTab = if (showTimePicker) DateTimePickerTab.TIME else DateTimePickerTab.DATE,
-            onDismiss = {
-                showDatePicker = false
-                showTimePicker = false
-            },
+            initialTab = DateTimePickerTab.DATE,
+            onDismiss = { showDatePicker = false },
             onConfirm = { pickedMs ->
                 timestamp = pickedMs
                 showDatePicker = false
-                showTimePicker = false
             },
-        )
-    }
-
-    if (showTagPicker) {
-        TagPickerSheet(
-            selected = selectedTags.toSet(),
-            tags = availableTags,
-            onToggle = { name ->
-                tagsTouched = true
-                val existing = selectedTags.firstOrNull { it.equals(name, ignoreCase = true) }
-                selectedTags = if (existing != null) {
-                    selectedTags - existing
-                } else if (selectedTags.size < TagNames.MAX_TAGS_PER_TRANSACTION) {
-                    selectedTags + name
-                } else {
-                    selectedTags
-                }
-            },
-            onClear = {
-                tagsTouched = true
-                selectedTags = emptyList()
-            },
-            onDismiss = { showTagPicker = false },
-            onCreateTag = onCreateTag,
         )
     }
 
@@ -600,40 +612,7 @@ private fun ReadOnlyField(label: String, value: String) {
     }
 }
 
-@Composable
-private fun EditPillChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = qingColors
-    Surface(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(50),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            colors.surfaceElevated
-        },
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                colors.textSecondary
-            },
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-        )
-    }
-}
-
-/** 单选下拉：分类 / 来源 / 审核状态共用，与文本字段同一个容器规格。 */
+/** 单选下拉：来源 / 审核状态共用，与文本字段同一个容器规格。 */
 @Composable
 private fun <T> ChoiceField(
     label: String,
@@ -714,9 +693,3 @@ private fun reviewStatusLabel(status: String): String = when (status) {
     // Unknown values are shown verbatim instead of pretending to be "unverified".
     else -> status
 }
-
-private fun formatEditDate(timestampMs: Long): String =
-    SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(timestampMs))
-
-private fun formatEditTime(timestampMs: Long): String =
-    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestampMs))

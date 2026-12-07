@@ -19,6 +19,8 @@ object SiteUpdatePolicy {
     const val STABLE_CHANNEL = "stable"
     const val OFFICIAL_PACKAGE = "com.qingheng.app"
     const val TEST_PACKAGE = "com.qingheng.app.sync3"
+    /** CI test package built with `-PopenMarginAppIdSuffix=.test`. */
+    const val CI_TEST_PACKAGE = "com.qingheng.app.test"
     /**
      * 换包名之前那套包。改名后它们装的还是旧应用，更新检查不该把它们当成自己人
      * ——它们是另一个 App，能装的只有旧 APK。留这个名字是为了在日志和跳转里
@@ -54,7 +56,9 @@ object SiteUpdatePolicy {
 
     /** Test builds may render the banner for UI verification, nothing else. */
     fun isTestPackage(packageName: String?): Boolean =
-        packageName == TEST_PACKAGE || packageName == LEGACY_TEST_PACKAGE
+        packageName == TEST_PACKAGE ||
+            packageName == CI_TEST_PACKAGE ||
+            packageName == LEGACY_TEST_PACKAGE
 
     fun canShowBanner(packageName: String?): Boolean =
         isOfficialPackage(packageName) || isTestPackage(packageName)

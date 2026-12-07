@@ -661,6 +661,7 @@ fun RootNavigation(
         val detailEntry = allTransactions.firstOrNull { it.id == detailId }
         val tagNamesByTransaction by transactionViewModel.tagNamesByTransaction.collectAsState()
         val availableTags by transactionViewModel.activeTagNames.collectAsState()
+        val availableTagEntities by transactionViewModel.activeTags.collectAsState()
         var detailEditing by remember(detailId) { mutableStateOf(false) }
         val anchor = remember(detailId, detailAvatarOrigin, ledgerOriginId, receiptRows) {
             if (detailAvatarOrigin != null && ledgerOriginId == detailId) {
@@ -697,6 +698,7 @@ fun RootNavigation(
                     onSaveTags = { current, tags -> transactionViewModel.updateTags(current, tags) },
                     initialTags = tagNamesByTransaction[detailId]?.toList().orEmpty(),
                     availableTags = availableTags,
+                    availableTagEntities = availableTagEntities,
                     onCreateTag = transactionViewModel::createTag,
                     onToggleExclude = { current ->
                         transactionViewModel.setReviewStatus(

@@ -101,7 +101,7 @@ class SyncPayloadPolicyTest {
         val record = JSONObject().put(
             "tag_refs",
             JSONArray()
-                .put(JSONObject().put("key", "coffee").put("name", "咖啡"))
+                .put(JSONObject().put("key", "coffee").put("name", "咖啡").put("icon", "cafe"))
                 .put(JSONObject().put("name", " 工作 "))
                 .put(JSONObject().put("key", "dup").put("name", "咖啡"))
                 .put(JSONObject().put("key", "blank").put("name", "")),
@@ -110,20 +110,34 @@ class SyncPayloadPolicyTest {
         assertEquals(2, refs.size)
         assertEquals("coffee", refs[0].key)
         assertEquals("咖啡", refs[0].name)
+        assertEquals("cafe", refs[0].icon)
         assertEquals("工作", refs[1].key)
         assertEquals("工作", refs[1].name)
+        assertEquals(
+            "an absent icon means the peer predates icons; callers keep the local value",
+            "",
+            refs[1].icon,
+        )
     }
 
     @Test
-    fun `pushed tag refs always carry key and name`() {
+    fun `pushed tag refs always carry key and name and only send a known icon`() {
         val array = SyncPayloadPolicy.tagRefsJson(
             listOf(
-                com.qingheng.app.data.tag.TagRef(key = "coffee", name = "咖啡"),
+                com.qingheng.app.data.tag.TagRef(key = "coffee", name = "咖啡", icon = "cafe"),
+                com.qingheng.app.data.tag.TagRef(key = "work", name = "工作"),
             ),
         )
-        val entry = array.getJSONObject(0)
-        assertEquals("coffee", entry.getString("key"))
-        assertEquals("咖啡", entry.getString("name"))
+        val withIcon = array.getJSONObject(0)
+        assertEquals("coffee", withIcon.getString("key"))
+        assertEquals("咖啡", withIcon.getString("name"))
+        assertEquals("cafe", withIcon.getString("icon"))
+        val withoutIcon = array.getJSONObject(1)
+        assertEquals("work", withoutIcon.getString("key"))
+        assertFalse(
+            "an empty icon must be omitted, not sent as an empty string",
+            withoutIcon.has("icon"),
+        )
     }
 
     @Test

@@ -176,23 +176,31 @@ class DiagnosticMigrationTest {
     }
 
     @Test
-    fun `v18 is the registered schema version`() {
+    fun `v19 is the registered schema version`() {
         val source = databaseSource()
         assertTrue(
-            "version must be bumped to 18",
-            Regex("""version\s*=\s*18""").containsMatchIn(source),
+            "version must be bumped to 19",
+            Regex("""version\s*=\s*19""").containsMatchIn(source),
         )
         assertTrue(
             "MIGRATION_17_18 must exist",
             Regex("""val MIGRATION_17_18\s*=\s*object\s*:\s*Migration\(17,\s*18\)""").containsMatchIn(source),
         )
         assertTrue(
-            "MIGRATION_17_18 must be part of the addMigrations chain",
-            Regex("""addMigrations\([^)]*MIGRATION_17_18""").containsMatchIn(source),
+            "MIGRATION_18_19 must exist",
+            Regex("""val MIGRATION_18_19\s*=\s*object\s*:\s*Migration\(18,\s*19\)""").containsMatchIn(source),
+        )
+        assertTrue(
+            "MIGRATION_18_19 must be part of the addMigrations chain",
+            Regex("""addMigrations\([^)]*MIGRATION_18_19""").containsMatchIn(source),
         )
         assertTrue(
             "MIGRATION_16_17 must stay registered (users may still be on v17)",
             Regex("""addMigrations\([^)]*MIGRATION_16_17[^)]*MIGRATION_17_18""").containsMatchIn(source),
+        )
+        assertTrue(
+            "MIGRATION_17_18 must stay registered (users may still be on v18)",
+            Regex("""addMigrations\([^)]*MIGRATION_17_18[^)]*MIGRATION_18_19""").containsMatchIn(source),
         )
         assertFalse(source.contains("fallbackToDestructiveMigration"))
     }

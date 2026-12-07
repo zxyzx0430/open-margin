@@ -14,6 +14,7 @@ import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import com.qingheng.app.data.local.dao.TransactionDao
 import com.qingheng.app.data.local.entity.ReviewStatus
+import com.qingheng.app.data.local.entity.TagEntity
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
@@ -244,6 +245,10 @@ class TransactionViewModel @Inject constructor(
     val activeTagNames: StateFlow<List<String>> = tagRepository.observeActiveTags()
         .map { tags -> tags.map { it.name } }
         .onEach { names -> pruneTagFilters(names) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
+
+    /** Tag rows with their icon key: the add/edit icon grids need more than names. */
+    val activeTags: StateFlow<List<TagEntity>> = tagRepository.observeActiveTags()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
 
     /**

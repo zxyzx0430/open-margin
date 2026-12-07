@@ -69,6 +69,9 @@ object SyncPayloadPolicy {
      * `tag_refs` is optional in both directions. `null` means "old server/old
      * client": callers fall back to the name array. An empty list is explicit
      * and clears the set.
+     *
+     * `icon` is optional too: absent or empty means "this peer has no icon
+     * information", so the receiving side keeps whatever it already stored.
      */
     fun parseTagRefs(record: JSONObject?): List<TagRef>? {
         if (record == null || !record.has("tag_refs") || record.isNull("tag_refs")) return null
@@ -79,14 +82,24 @@ object SyncPayloadPolicy {
             val obj = array.optJSONObject(index) ?: continue
             val name = obj.optString("name").trim()
             if (name.isEmpty() || !seenNames.add(name.lowercase())) continue
-            refs += TagRef(key = obj.optString("key").trim().ifEmpty { name }, name = name)
+            refs += TagRef(
+                key = obj.optString("key").trim().ifEmpty { name },
+                name = name,
+                icon = obj.optString("icon").trim(),
+            )
         }
         return refs
     }
 
     fun tagRefsJson(refs: List<TagRef>): JSONArray = JSONArray().apply {
         refs.forEach { ref ->
-            put(JSONObject().put("key", ref.key).put("name", ref.name))
+            put(
+                JSONObject().put("key", ref.key).put("name", ref.name).apply {
+                    // Only sent when known: an empty icon must not overwrite a
+                    // value another device already pushed.
+                    if (ref.icon.isNotEmpty()) put("icon", ref.icon)
+                },
+            )
         }
     }
 

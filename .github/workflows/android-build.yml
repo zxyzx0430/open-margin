@@ -1,6 +1,12 @@
 name: Build Android APK
 on:
   workflow_dispatch:
+    inputs:
+      app_id_suffix:
+        description: 'Optional applicationId suffix for the release APK (e.g. .test). Empty keeps com.qingheng.app.'
+        required: false
+        default: ''
+        type: string
   push:
     paths:
       - 'android/**'
@@ -41,7 +47,7 @@ jobs:
           # Keep the test and release packaging workloads in separate JVMs.
           df -h
           free -h
-          ./gradlew --no-daemon --max-workers=2 --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -PopenMarginScreenshotWatcher=true assembleRelease
+          ./gradlew --no-daemon --max-workers=2 --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -PopenMarginScreenshotWatcher=true -PopenMarginAppIdSuffix="${{ inputs.app_id_suffix }}" assembleRelease
           test -s app/build/outputs/apk/release/app-release-unsigned.apk
           unzip -tq app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Runner resources after build failure

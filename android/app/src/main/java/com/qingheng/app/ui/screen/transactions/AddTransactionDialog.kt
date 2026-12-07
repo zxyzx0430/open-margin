@@ -1,46 +1,16 @@
 package com.qingheng.app.ui.screen.transactions
 
-import com.qingheng.app.ui.theme.QingMotionTokens
-import com.qingheng.app.ui.theme.animateQingColor
-import com.qingheng.app.ui.theme.rememberReduceMotion
-
 import com.qingheng.app.ui.motion.journeyDrawerEntry
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,79 +22,36 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.qingheng.app.data.MoneyAmount
 import com.qingheng.app.data.diagnostics.DiagnosticRawText
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.ui.platform.LocalContext
 import com.qingheng.app.data.category.CategoryCatalog
-import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.local.entity.TransactionCategory
-import com.qingheng.app.ui.components.categoryDisplayName
+import com.qingheng.app.data.local.entity.TagEntity
 import com.qingheng.app.ui.screen.settings.CategoryManagerSheet
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.notification.CategoryClassifier
-import com.qingheng.app.ui.components.CategoryIcon
-import com.qingheng.app.ui.components.MerchantHistorySuggestions
 import com.qingheng.app.ui.components.QingConfirmationSheet
-import com.qingheng.app.ui.components.QingField
-import com.qingheng.app.ui.components.QingFieldSpec
 import com.qingheng.app.ui.components.QuickEntryBar
 import com.qingheng.app.ui.components.QuickEntryRule
-import com.qingheng.app.ui.components.TagPickerSheet
-import com.qingheng.app.ui.components.TagSelectionField
 import com.qingheng.app.ui.theme.QingExpense
 import com.qingheng.app.ui.theme.QingIncome
-import com.qingheng.app.ui.theme.QingOutline
-import com.qingheng.app.ui.theme.QingPrimary
-import com.qingheng.app.ui.theme.QingPrimaryContainer
-import com.qingheng.app.ui.theme.QingSurface
-import com.qingheng.app.ui.theme.QingSurfaceVariant
-import com.qingheng.app.ui.theme.QingText
-import com.qingheng.app.ui.theme.QingTextSecondary
-import com.qingheng.app.ui.theme.QingTypeTokens
 import com.qingheng.app.voice.VoiceTransactionParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
-
-/** 新建账单里账户一栏的常用值；account 本身是自由文本，存进库里的就是这里的中文。 */
-private val ACCOUNT_PRESETS = listOf("微信", "支付宝", "现金", "银行卡")
-
-private val COMMON_EXPENSE_CATEGORIES = listOf(
-    TransactionCategory.FOOD,
-    TransactionCategory.TRANSPORT,
-    TransactionCategory.SHOPPING,
-    TransactionCategory.ENTERTAINMENT,
-)
-
-private val COMMON_INCOME_CATEGORIES = listOf(
-    TransactionCategory.SALARY,
-    TransactionCategory.BONUS,
-    TransactionCategory.INVESTMENT,
-    TransactionCategory.GIFT,
-)
-
-private enum class QuickEntryPreviewField { AMOUNT, CATEGORY, MERCHANT, ACCOUNT }
 
 /** 点「保存」时算好的待写入内容；重复检查是异步的，命中后还要拿它继续记账。 */
 private data class PendingSave(
@@ -144,14 +71,12 @@ private data class PendingSave(
 // "新建账单"底部面板
 // 所有数据从外部传入、所有事件通过回调传出；表单状态只在面板存活期间存在。
 // 顶部那句「一句话记账」只做预填（解析结果写进表单），保存仍然走 onConfirm。
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddTransactionDialog(
     onDismiss: () -> Unit,
     initial: TransactionEntity? = null,
     initialTags: List<String> = emptyList(),
-    availableTags: List<String> = emptyList(),
-    onCreateTag: (suspend (String) -> String)? = null,
+    availableTags: List<TagEntity> = emptyList(),
     onConfirm: suspend (
         amountCents: Long,
         type: TransactionType,
@@ -215,8 +140,6 @@ fun AddTransactionDialog(
     var selectedTags by remember(initial?.id) {
         mutableStateOf(initialTags.distinctBy { it.lowercase() })
     }
-    var showTagPicker by remember { mutableStateOf(false) }
-    var categoryMenuExpanded by remember { mutableStateOf(false) }
     var amountTouched by remember(initial?.id) { mutableStateOf(initial != null) }
     var typeTouched by remember(initial?.id) { mutableStateOf(initial != null) }
     var categoryTouched by remember(initial?.id) { mutableStateOf(initial != null) }
@@ -236,7 +159,6 @@ fun AddTransactionDialog(
     var lastAutoPrefill by remember(initial?.id) { mutableStateOf<QuickEntryPrefill?>(null) }
     var quickEntryTimePrecision by remember(initial?.id) { mutableStateOf(TimePrecision.NONE) }
     val amountFocusRequester = remember(initial?.id) { FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
     // 保存路径的三个状态：正在查 / 查到的疑似重复 / 待写入内容（命中后还要用它继续记账）。
     var checking by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -497,39 +419,6 @@ fun AddTransactionDialog(
     val isExpense = selectedType == TransactionType.EXPENSE
     val accentColor = if (isExpense) QingExpense else QingIncome
     val activeIds = remember(activeCategories) { activeCategories.map { it.id }.toSet() }
-    // 两级选择：第一行只放父分类；选中的父分类若有子分类，再在下面给一排
-    // 「可选细分」。选中父分类本身就是合法结果，不强制落到某个子分类。
-    val pickerState = remember(activeCategories, selectedCategory) {
-        buildCategoryPickerState(activeCategories, selectedCategory)
-    }
-    val selectedParent = pickerState.selectedParentKey?.let { key ->
-        activeCategories.firstOrNull { it.id == key }
-    }
-    val commonBase = remember(isExpense, pickerState.topLevel) {
-        val preferred = (if (isExpense) COMMON_EXPENSE_CATEGORIES else COMMON_INCOME_CATEGORIES)
-            .map { it.name }
-            .filter { key -> pickerState.topLevel.any { it.id == key } }
-        (preferred + pickerState.topLevel.map { it.id }).distinct().take(4)
-    }
-    val topCategoryIds = remember(commonBase, pickerState.selectedParentKey, pickerState.topLevel) {
-        val current = pickerState.selectedParentKey
-            ?.takeIf { key -> pickerState.topLevel.any { it.id == key } }
-            ?: commonBase.firstOrNull()
-            ?: TransactionCategory.OTHER.name
-        if (current in commonBase) {
-            commonBase
-        } else {
-            (listOf(current) + commonBase).distinct().take(4)
-        }
-    }
-    val topCategories = remember(topCategoryIds, activeCategories) {
-        val byId = activeCategories.associateBy { it.id }
-        topCategoryIds.mapNotNull { byId[it] }
-    }
-    val extraCategories = remember(topCategoryIds, pickerState.topLevel) {
-        val topSet = topCategoryIds.toSet()
-        pickerState.topLevel.filterNot { it.id in topSet }
-    }
 
     EntryPanelLayout(
         title = if (initial == null) tr("新建账单") else tr("编辑账单"),
@@ -560,88 +449,33 @@ fun AddTransactionDialog(
         // 现在打开先看到完整表单，点金额框才开始输入。
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(QingFieldSpec.FIELD_GAP_DP.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. 金额 + 右侧日期胶囊：金额与编辑页同一套字段组件
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    QingField(
-                        label = tr("金额（元）"),
-                        value = amountText,
-                        onValueChange = { raw ->
-                            if (raw.contains('-') || raw.contains('−')) {
-                                amountInputError = tr("金额不能为负数，请用支出/收入切换方向")
-                            } else {
-                                val candidate = raw.filter { c -> c.isDigit() || c == '.' }
-                                if (candidate.hasMoreThanTwoFractionDigits()) {
-                                    amountInputError = tr("金额最多保留两位小数")
-                                } else {
-                                    amountText = candidate
-                                    amountTouched = true
-                                    quickEntryPreview = quickEntryPreview?.copy(amountText = null)
-                                    amountInputError = null
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        textStyle = QingTypeTokens.rowAmount,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal,
-                            imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }),
-                        focusRequester = amountFocusRequester,
-                        leadingContent = {
-                            Text(
-                                text = "¥",
-                                style = QingTypeTokens.rowAmount,
-                                color = accentColor,
-                            )
-                        },
-                        placeholder = if (initialQuickEntry.isNotBlank()) tr("请输入金额") else "0.00",
-                        modifier = Modifier.weight(1f),
-                    )
-                    Surface(
-                        onClick = { showDatePicker = true },
-                        shape = RoundedCornerShape(50),
-                        color = QingSurface,
-                        border = BorderStroke(1.dp, QingOutline.copy(alpha = 0.75f)),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CalendarMonth,
-                                contentDescription = null,
-                                tint = QingPrimary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = formatCompactDate(timestamp),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = QingPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+            // 1. Hero 金额区 + 右侧日期胶囊（v1.49.4 原样）
+            EntryAmountHero(
+                amountText = amountText,
+                onValueChange = { raw ->
+                    if (raw.contains('-') || raw.contains('−')) {
+                        amountInputError = tr("金额不能为负数，请用支出/收入切换方向")
+                    } else {
+                        val candidate = raw.filter { c -> c.isDigit() || c == '.' }
+                        if (candidate.hasMoreThanTwoFractionDigits()) {
+                            amountInputError = tr("金额最多保留两位小数")
+                        } else {
+                            amountText = candidate
+                            amountTouched = true
+                            quickEntryPreview = quickEntryPreview?.copy(amountText = null)
+                            amountInputError = null
                         }
                     }
-                }
-                amountError?.let { error ->
-                    Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
-            }
+                },
+                amountError = amountError,
+                timestamp = timestamp,
+                onPickDate = { showDatePicker = true },
+                placeholder = if (initialQuickEntry.isNotBlank()) tr("请输入金额") else "0.00",
+                accentColor = accentColor,
+                focusRequester = amountFocusRequester,
+            )
 
             // 2. 一句话快记轻条（保留最详细的单条示例）
             QuickEntryBar(
@@ -653,11 +487,24 @@ fun AddTransactionDialog(
                 },
                 onSubmit = { raw -> applyQuickEntry(raw) },
                 previewContent = {
-                    quickEntryPreview?.let { preview ->
-                        Box(Modifier.journeyDrawerEntry()) {
-                            QuickEntryPreviewRow(
-                                prefill = preview,
-                                onDismiss = dismissQuickEntryPreview,
+                    if (quickEntryPreview != null || selectedTags.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            quickEntryPreview?.let { preview ->
+                                Box(Modifier.journeyDrawerEntry()) {
+                                    QuickEntryPreviewRow(
+                                        prefill = preview,
+                                        onDismiss = dismissQuickEntryPreview,
+                                    )
+                                }
+                            }
+                            // 已选标签与解析 chips 同一行样式，点掉即取消。
+                            EntryTagChipRow(
+                                selected = selectedTags,
+                                onRemove = { removed ->
+                                    selectedTags = selectedTags.filterNot {
+                                        it.equals(removed, ignoreCase = true)
+                                    }
+                                },
                             )
                         }
                     }
@@ -673,201 +520,55 @@ fun AddTransactionDialog(
                 },
             )
 
-            // 3. 常用分类图标条（4 个常用父分类 +「更多」内联展开全部父分类）
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    topCategories.forEach { cat ->
-                        CategoryTile(
-                            category = cat,
-                            selected = pickerState.selectedParentKey == cat.id,
-                            onClick = {
-                                selectedCategory = cat.id
-                                categoryTouched = true
-                                quickEntryPreview = quickEntryPreview?.copy(category = null)
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    MoreCategoriesTile(
-                        expanded = categoryMenuExpanded,
-                        onClick = { categoryMenuExpanded = !categoryMenuExpanded },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                // 选中的父分类若有子分类：第二级是可选的，点父分类本身也能保存。
-                if (selectedParent != null && pickerState.childOptions.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = tr("细分（可选）"),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = QingTextSecondary,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            SubdivisionChip(
-                                label = tr("只记在「%s」").format(tr(selectedParent.name)),
-                                selected = selectedCategory == selectedParent.id,
-                                onClick = {
-                                    selectedCategory = selectedParent.id
-                                    categoryTouched = true
-                                    quickEntryPreview = quickEntryPreview?.copy(category = null)
-                                },
-                            )
-                            pickerState.childOptions.forEach { child ->
-                                SubdivisionChip(
-                                    label = tr(child.name),
-                                    selected = selectedCategory == child.id,
-                                    onClick = {
-                                        selectedCategory = child.id
-                                        categoryTouched = true
-                                        quickEntryPreview = quickEntryPreview?.copy(category = null)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-                if (categoryMenuExpanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val gridItems: List<CategoryDefinition?> = extraCategories + listOf<CategoryDefinition?>(null)
-                        gridItems.chunked(5).forEach { rowItems ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                rowItems.forEach { item ->
-                                    if (item != null) {
-                                        CategoryTile(
-                                            category = item,
-                                            selected = pickerState.selectedParentKey == item.id,
-                                            onClick = {
-                                                selectedCategory = item.id
-                                                categoryTouched = true
-                                                quickEntryPreview = quickEntryPreview?.copy(category = null)
-                                                categoryMenuExpanded = false
-                                            },
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    } else {
-                                        ManageCategoriesTile(
-                                            onClick = { showCategoryManager = true },
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-                                }
-                                repeat(5 - rowItems.size) {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 4. 账户柔和胶囊（再点一次已选项即取消，去掉占位的「不填」）
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = tr("账户"),
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    softWrap = false,
-                    color = QingTextSecondary,
-                )
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ACCOUNT_PRESETS.forEach { preset ->
-                        AccountPill(
-                            label = tr(preset),
-                            selected = account == preset,
-                            onClick = {
-                                account = if (account == preset) "" else preset
-                                accountTouched = true
-                                quickEntryPreview = quickEntryPreview?.copy(account = null)
-                            },
-                        )
-                    }
-                    val custom = account.trim()
-                    if (custom.isNotEmpty() && custom !in ACCOUNT_PRESETS) {
-                        AccountPill(
-                            label = custom,
-                            selected = true,
-                            onClick = {
-                                account = ""
-                                accountTouched = true
-                                quickEntryPreview = quickEntryPreview?.copy(account = null)
-                            },
-                        )
-                    }
-                }
-            }
-
-            // 4b. 标签：多选，标签只做附加维度，不参与分类汇总。
-            TagSelectionField(
-                selected = selectedTags,
-                onAdd = { showTagPicker = true },
-                onRemove = { removed ->
-                    selectedTags = selectedTags.filterNot { it.equals(removed, ignoreCase = true) }
+            // 3. 分类图标网格 + 紧贴其下的标签行（同一套 tile，同一块）
+            EntryCategoryGrid(
+                activeCategories = activeCategories,
+                selectedCategory = selectedCategory,
+                isExpense = isExpense,
+                onSelect = { key ->
+                    selectedCategory = key
+                    categoryTouched = true
+                    quickEntryPreview = quickEntryPreview?.copy(category = null)
                 },
-                enabled = !saving,
+                onManageCategories = { showCategoryManager = true },
+                tags = availableTags,
+                selectedTags = selectedTags,
+                onToggleTag = { name ->
+                    selectedTags = toggleTagSelection(selectedTags, name)
+                },
             )
 
-            // 5. 商户 + 备注：与编辑页同一套字段（标签在框外、浅灰实底、聚焦描边）。
-            // 联想条与商户框包在同一个 Column 里：收起时是零高节点，放在父级
-            // spacedBy 里会多出一个 14dp 的空隙。
-            Column {
-                QingField(
-                    label = tr("商户/对方（可选）"),
-                    value = merchant,
-                    onValueChange = {
-                        merchant = it
-                        merchantTouched = true
-                        quickEntryPreview = quickEntryPreview?.copy(merchant = null)
-                    },
-                    singleLine = true,
-                )
-                // 商户联想：先给「你自己记过的商户」（前缀优先、同档按次数），内置品牌补足。
-                // 选中后按该商户的常用分类强制覆盖——用户要求「强制覆盖，但用户可以改」，
-                // 所以这里不判断当前分类是不是默认值，也不弹确认。
-                MerchantHistorySuggestions(
-                    query = merchant,
-                    onPick = { picked ->
-                        merchant = picked.name
-                        merchantTouched = true
-                        quickEntryPreview = quickEntryPreview?.copy(merchant = null)
-                    },
-                    onCategorySuggested = { categoryKey ->
-                        // 分类目录里没有这个 key（已删除）时不动，避免存进无效分类。
-                        if (categoryKey in activeIds) {
-                            selectedCategory = categoryKey
-                            categoryTouched = true
-                            quickEntryPreview = quickEntryPreview?.copy(category = null)
-                        }
-                    },
-                )
-            }
-            QingField(
-                label = tr("备注（可选）"),
-                value = note,
-                onValueChange = {
+            // 4. 账户柔和胶囊（再点一次已选项即取消，去掉占位的「不填」）
+            EntryAccountRow(
+                account = account,
+                onAccountChange = { value ->
+                    account = value
+                    accountTouched = true
+                    quickEntryPreview = quickEntryPreview?.copy(account = null)
+                },
+            )
+
+            // 5. 商户 + 备注合并分组卡片（v1.49.4 原样）
+            EntryMerchantNoteCard(
+                merchant = merchant,
+                onMerchantChange = { value ->
+                    merchant = value
+                    merchantTouched = true
+                    quickEntryPreview = quickEntryPreview?.copy(merchant = null)
+                },
+                note = note,
+                onNoteChange = {
                     note = it
                     noteTouched = true
                 },
-                singleLine = false,
-                minLines = QingFieldSpec.NOTE_MIN_LINES,
-                maxLines = QingFieldSpec.NOTE_MAX_LINES,
+                onMerchantCategorySuggested = { categoryKey ->
+                    // 分类目录里没有这个 key（已删除）时不动，避免存进无效分类。
+                    if (categoryKey in activeIds) {
+                        selectedCategory = categoryKey
+                        categoryTouched = true
+                        quickEntryPreview = quickEntryPreview?.copy(category = null)
+                    }
+                },
             )
         }
 
@@ -934,26 +635,6 @@ fun AddTransactionDialog(
         )
     }
 
-    if (showTagPicker) {
-        TagPickerSheet(
-            selected = selectedTags.toSet(),
-            tags = availableTags,
-            onToggle = { name ->
-                val existing = selectedTags.firstOrNull { it.equals(name, ignoreCase = true) }
-                selectedTags = if (existing != null) {
-                    selectedTags - existing
-                } else if (selectedTags.size < com.qingheng.app.data.tag.TagNames.MAX_TAGS_PER_TRANSACTION) {
-                    selectedTags + name
-                } else {
-                    selectedTags
-                }
-            },
-            onClear = { selectedTags = emptyList() },
-            onDismiss = { showTagPicker = false },
-            onCreateTag = onCreateTag,
-        )
-    }
-
     if (showCategoryManager) {
         CategoryManagerSheet(
             onDismiss = { showCategoryManager = false },
@@ -962,7 +643,6 @@ fun AddTransactionDialog(
             onCategoryCreated = { newId ->
                 selectedCategory = newId
                 categoryTouched = true
-                categoryMenuExpanded = false
             },
         )
     }
@@ -980,290 +660,6 @@ fun AddTransactionDialog(
     }
 }
 
-@Composable
-private fun TransactionTypeSegmentedPill(
-    selectedType: TransactionType,
-    onSelect: (TransactionType) -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = QingSurfaceVariant,
-    ) {
-        Row(
-            modifier = Modifier.padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            listOf(
-                TransactionType.EXPENSE to tr("支出"),
-                TransactionType.INCOME to tr("收入"),
-            ).forEach { (type, label) ->
-                val selected = selectedType == type
-                val activeColor = if (type == TransactionType.EXPENSE) QingExpense else QingIncome
-                val reduced = rememberReduceMotion()
-                val background by animateQingColor(
-                    targetValue = if (selected) QingSurface else Color.Transparent,
-                    animationSpec = QingMotionTokens.tweenSpec(reduced, QingMotionTokens.durationFast),
-                    label = "entryDirection",
-                )
-                Surface(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { onSelect(type) },
-                    shape = RoundedCornerShape(50),
-                    color = background,
-                    shadowElevation = if (selected) 1.dp else 0.dp,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) activeColor else QingTextSecondary,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CategoryTile(
-    category: CategoryDefinition,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) QingPrimaryContainer else QingSurfaceVariant.copy(alpha = 0.45f),
-        border = if (selected) BorderStroke(1.2.dp, QingPrimary) else null,
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            CategoryIcon(categoryKey = category.id, size = 24.dp)
-            Text(
-                text = tr(category.name),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) QingPrimary else QingText,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/** 两级选择里的子分类胶囊：可点选，也可点父分类那一枚回到「不细分」。 */
-@Composable
-private fun SubdivisionChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = if (selected) QingPrimaryContainer else QingSurfaceVariant.copy(alpha = 0.45f),
-        border = if (selected) BorderStroke(1.2.dp, QingPrimary) else BorderStroke(1.dp, QingOutline.copy(alpha = 0.5f)),
-    ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) QingPrimary else QingText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun ManageCategoriesTile(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = QingSurfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, QingOutline.copy(alpha = 0.6f)),
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Tune,
-                    contentDescription = null,
-                    tint = QingPrimary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Text(
-                text = tr("管理"),
-                style = MaterialTheme.typography.labelSmall,
-                color = QingPrimary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun MoreCategoriesTile(
-    expanded: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = QingSurfaceVariant.copy(alpha = 0.45f),
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = null,
-                    tint = QingTextSecondary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Text(
-                text = if (expanded) tr("收起") else tr("更多"),
-                style = MaterialTheme.typography.labelSmall,
-                color = QingTextSecondary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AccountPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = if (selected) QingPrimaryContainer else QingSurfaceVariant.copy(alpha = 0.55f),
-        border = if (selected) BorderStroke(1.dp, QingPrimary) else null,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) QingPrimary else QingTextSecondary,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-        )
-    }
-}
-
-@Composable
-private fun QuickEntryPreviewRow(
-    prefill: QuickEntryPrefill,
-    onDismiss: (QuickEntryPreviewField) -> Unit,
-) {
-    if (
-        prefill.amountText == null && prefill.category == null &&
-        prefill.merchant == null && prefill.account == null
-    ) return
-
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        prefill.amountText?.let { amount ->
-            val compactAmount = amount.removeSuffix(".00")
-            QuickEntryPreviewChip("¥$compactAmount") {
-                onDismiss(QuickEntryPreviewField.AMOUNT)
-            }
-        }
-        prefill.category?.let { category ->
-            QuickEntryPreviewChip(tr(category.displayName)) {
-                onDismiss(QuickEntryPreviewField.CATEGORY)
-            }
-        }
-        prefill.merchant?.let { value ->
-            QuickEntryPreviewChip(value) { onDismiss(QuickEntryPreviewField.MERCHANT) }
-        }
-        prefill.account?.let { value ->
-            QuickEntryPreviewChip(tr(value)) { onDismiss(QuickEntryPreviewField.ACCOUNT) }
-        }
-    }
-}
-
-@Composable
-private fun QuickEntryPreviewChip(label: String, onDismiss: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        shape = RoundedCornerShape(50),
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 9.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                modifier = Modifier.widthIn(max = 150.dp),
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-            IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = tr("移除"),
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-        }
-    }
-}
-
-private fun formatCompactDate(timestampMs: Long): String =
-    SimpleDateFormat("MM/dd", Locale.getDefault()).format(Date(timestampMs))
-
 /** 疑似重复弹框里的对方时间：日期 + 时分，够用来判断是不是同一笔。 */
 private fun formatDateTime(timestampMs: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestampMs))
@@ -1279,28 +675,3 @@ private fun saveDuplicateSourceLabel(source: String): String = when (source) {
 
 private fun String.hasMoreThanTwoFractionDigits(): Boolean =
     contains('.') && substringAfter('.').count { it.isDigit() } > 2
-
-private fun localDateToUtc(timestampMs: Long): Long {
-    val local = Calendar.getInstance().apply { timeInMillis = timestampMs }
-    return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-        clear()
-        set(
-            local.get(Calendar.YEAR),
-            local.get(Calendar.MONTH),
-            local.get(Calendar.DAY_OF_MONTH),
-        )
-    }.timeInMillis
-}
-
-private fun applyUtcDate(utcDateMs: Long, keepTimeFromMs: Long): Long {
-    val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-        timeInMillis = utcDateMs
-    }
-    val local = Calendar.getInstance().apply { timeInMillis = keepTimeFromMs }
-    local.set(
-        utc.get(Calendar.YEAR),
-        utc.get(Calendar.MONTH),
-        utc.get(Calendar.DAY_OF_MONTH),
-    )
-    return local.timeInMillis
-}

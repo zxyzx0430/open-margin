@@ -1,14 +1,15 @@
 package com.qingheng.app.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -76,19 +77,21 @@ fun LedgerFilterChip(
 }
 
 /**
- * 筛选芯片组：芯片按内容宽排列，一行放不下就整组换行，不挤压文字。
- * 首页两行筛选都走这里，保持同一套宽度策略。
+ * 筛选芯片组：所有芯片永远排在同一行，放不下时横向滚动，绝不换行。
+ * 「一行」本身就是验收点；这里不做「更多」折叠。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LedgerFilterRow(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    FlowRow(
-        modifier = modifier.selectableGroup(),
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         content()
     }

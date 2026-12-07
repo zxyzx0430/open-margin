@@ -312,6 +312,81 @@ class CatalogSyncTests(unittest.TestCase):
             {"旅行", "出差", "装修"},
         )
 
+    def test_tag_icon_round_trips_and_category_ops_reject_it(self):
+        created = self.catalog_push([self.op(
+            "catalog-tag-icon-create", "tag", "旅行",
+            create={"name": "旅行", "icon": "flight"},
+        )])["results"][0]
+        self.assertEqual(created["status"], "applied")
+        self.assertEqual(created["current"]["icon"], "flight")
+        self.assertEqual(self.tag("旅行")["icon"], "flight")
+        revision = created["current"]["revision"]
+
+        patched = self.catalog_push([self.op(
+            "catalog-tag-icon-patch", "tag", "旅行",
+            base_revision=revision,
+            base={"name": "旅行", "color_argb": None, "icon": "flight"},
+            patch={"icon": "gift"},
+        )])["results"][0]
+        self.assertEqual(patched["status"], "applied")
+        self.assertEqual(patched["current"]["icon"], "gift")
+        self.assertGreater(patched["current"]["revision"], revision)
+
+        # An old client's patch neither sends nor erases the icon.
+        renamed = self.catalog_push([self.op(
+            "catalog-tag-icon-old", "tag", "旅行",
+            base_revision=patched["current"]["revision"],
+            base={"name": "旅行", "color_argb": None},
+            patch={"name": "出差"},
+        )])["results"][0]
+        self.assertEqual(renamed["current"]["name"], "出差")
+        self.assertEqual(renamed["current"]["icon"], "gift")
+
+        rejected = self.client.post(
+            f"{self.catalog_path}/push",
+            json={"protocol": 1, "operations": [self.op(
+                "catalog-tag-icon-category", "category", "咖啡",
+                create={"name": "咖啡", "icon": "cafe"},
+            )]},
+            headers=self.headers,
+        )
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+
+    def test_tag_icon_travels_with_transaction_tag_refs(self):
+        pushed = self.sync_push(
+            "icon-tag-tx-000001", "android:icon-phone:1",
+            self.record(
+                tags=["旅行"],
+                tag_refs=[{"key": "旅行", "name": "旅行", "icon": "flight"}],
+            ),
+        )
+        self.assertEqual(pushed.status_code, 200, pushed.text)
+        pull = self.changes()
+        self.assertEqual(pull["items"][0]["record"]["tags"], ["旅行"])
+        self.assertEqual(
+            pull["items"][0]["record"]["tag_refs"],
+            [{"key": "旅行", "name": "旅行", "icon": "flight"}],
+        )
+
+        # A later old-client update names the tag without tag_refs; the icon
+        # already stored on the definition must survive.
+        updated = self.sync_push(
+            "icon-tag-tx-000002", "android:icon-phone:1",
+            self.record(tags=["旅行"]), revision=pull["head_revision"],
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        with core.db_connection() as db:
+            self.assertEqual(
+                db.execute("SELECT icon FROM tags WHERE name='旅行'").fetchone()[0],
+                "flight",
+            )
+        # Nothing about the tag set changed, so no new journal row is needed;
+        # the record a device pulls still carries the stored icon.
+        self.assertEqual(
+            self.changes()["items"][0]["record"]["tag_refs"],
+            [{"key": "旅行", "name": "旅行", "icon": "flight"}],
+        )
+
     # -- push semantics --------------------------------------------------
 
     def test_revision_conflicts_are_field_level_server_wins(self):
