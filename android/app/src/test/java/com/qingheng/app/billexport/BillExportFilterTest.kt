@@ -136,7 +136,9 @@ class BillExportFilterTest {
         val deleted = tx(99, "FOOD", "Cafe", 100, 9_000, syncDeleted = true)
         val withDeleted = snapshot.copy(transactions = snapshot.transactions + deleted)
 
-        assertSummary(BillExportFilter().summarize(withDeleted), count = 6, totalCents = 12_000)
+        val summary = BillExportFilter().summarize(withDeleted)
+        assertEquals(6, summary.count)
+        assertEquals(12_000L, summary.totals.grossCents)
     }
 
     @Test
