@@ -39,8 +39,8 @@ class LedgerMigration18To19Test {
                 assertEquals(2L, queryLong(connection, "SELECT COUNT(*) FROM tags WHERE icon = ''"))
                 assertEquals(
                     listOf(
-                        "1|咖啡|咖啡|咖啡|0|local",
-                        "2|工作|工作|工作|0|local",
+                        "1|咖啡|咖啡||3|local",
+                        "2|工作|work||2|catalog",
                     ),
                     queryStrings(
                         connection,
