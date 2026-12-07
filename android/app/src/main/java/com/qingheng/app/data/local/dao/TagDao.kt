@@ -8,11 +8,20 @@ import com.qingheng.app.data.local.entity.TagEntity
 import com.qingheng.app.data.local.entity.TransactionTagEntity
 import kotlinx.coroutines.flow.Flow
 
-/** One active tag plus how many ledger rows currently carry it. */
+/**
+ * One active tag plus the numbers the entry tag row needs:
+ * how many live ledger rows carry it and when it was last used.
+ *
+ * [lastUsedAtMs] is the newest linked transaction timestamp, not the tag's own
+ * updatedAtMs (a rename would otherwise look like fresh usage). Zero means the
+ * tag has never been attached to a live row.
+ */
 data class TagUsageRow(
     val id: Long,
     val name: String,
+    val icon: String = "",
     val usageCount: Int,
+    val lastUsedAtMs: Long = 0L,
 )
 
 /** One active transaction-tag link, flattened for UI-side filtering and summaries. */
@@ -46,19 +55,21 @@ interface TagDao {
     fun observeActive(): Flow<List<TagEntity>>
 
     /**
-     * Active tags with their live usage count. The manager uses the same query
-     * that backs the picker, so the "N transactions" subtitle cannot drift from
-     * the actual link table. Tombstoned ledger rows are not counted: deleting a
-     * transaction keeps its links, but the user no longer sees that row.
+     * Active tags with their live usage count and newest live transaction
+     * timestamp. The manager uses the same query that backs the picker, so the
+     * "N transactions" subtitle cannot drift from the actual link table.
+     * Tombstoned ledger rows are not counted: deleting a transaction keeps its
+     * links, but the user no longer sees that row.
      */
     @Query(
-        """SELECT t.id AS id, t.name AS name,
-                  COUNT(DISTINCT tr.id) AS usageCount
+        """SELECT t.id AS id, t.name AS name, t.icon AS icon,
+                  COUNT(DISTINCT tr.id) AS usageCount,
+                  COALESCE(MAX(tr.timestamp), 0) AS lastUsedAtMs
            FROM tags t
            LEFT JOIN transaction_tags tt ON tt.tagId = t.id
            LEFT JOIN transactions tr ON tr.id = tt.transactionId AND tr.syncDeleted = 0
            WHERE t.deletedAtMs IS NULL
-           GROUP BY t.id, t.name
+           GROUP BY t.id, t.name, t.icon
            ORDER BY t.name COLLATE NOCASE""",
     )
     fun observeActiveWithUsage(): Flow<List<TagUsageRow>>

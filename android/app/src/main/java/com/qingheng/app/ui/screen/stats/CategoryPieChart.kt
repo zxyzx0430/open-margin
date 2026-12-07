@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -192,6 +193,11 @@ fun CategoryPieChart(
     modifier: Modifier = Modifier,
     selectedCategory: String? = null,
     onSliceClick: (String?) -> Unit = {},
+    contentLabel: String = tr("分类占比"),
+    centerAmountPrefix: String = "",
+    // 分类块用 categoryColor；标签块没有自己的颜色列，由调用方注入一套
+    // 可区分的固定颜色，否则所有标签都会落到灰色兜底、环图分不出段。
+    colorOf: (String) -> Color = ::categoryColor,
 ) {
     if (stats.isEmpty() || totalCents <= 0L) return
     val slices = remember(stats, totalCents) { pieSlices(stats, totalCents) }
@@ -229,14 +235,14 @@ fun CategoryPieChart(
         ) }
     }
 
-    val sliceColors = slices.map { categoryColor(it.stat.categoryKey) }
+    val sliceColors = slices.map { colorOf(it.stat.categoryKey) }
     // 手势协程会活过多次重组，选中态与回调必须取最新值，否则第二次点同一个扇区取消不掉。
     val currentSelection by rememberUpdatedState(selectedCategory)
     val currentOnSliceClick by rememberUpdatedState(onSliceClick)
 
-    val description = remember(stats, totalCents, selectedSlice) {
+    val description = remember(stats, totalCents, selectedSlice, contentLabel) {
         buildString {
-            append(tr("分类占比"))
+            append(contentLabel)
             append(" · ")
             append(formatCny(totalCents))
             stats.maxByOrNull { it.totalCents }?.let {
@@ -320,6 +326,15 @@ fun CategoryPieChart(
                 textAlign = TextAlign.Center,
                 startDelayMillis = StatsAmountStartDelayMs,
                 animationKey = totalCents,
+                // 默认态可带单位前缀（标签块读作「标签合计 ¥X」）；选中某一段时
+                // 显示的是那一段自己的金额，前缀会让语义变成「合计」，所以去掉。
+                formatter = { cents ->
+                    if (selectedSlice == null && centerAmountPrefix.isNotEmpty()) {
+                        centerAmountPrefix + formatCny(cents)
+                    } else {
+                        formatCny(cents)
+                    }
+                },
             )
             Text(
                 text = if (selectedSlice != null) {

@@ -126,6 +126,44 @@ class TagFilterSummaryTest {
     }
 
     @Test
+    fun transactionsForTagAgreesWithTheSummaryRowItCameFrom() {
+        val rows = listOf(
+            transaction(id = 1L, amountCents = 1_200L),
+            transaction(id = 2L, amountCents = 800L),
+            // 以下三行会被同一个 isCounted 口径排除，弹窗与图例必须都不算它们。
+            transaction(id = 3L, amountCents = 5_000L, currency = "USD"),
+            transaction(id = 4L, amountCents = 9_000L, reviewStatus = "excluded"),
+            transaction(id = 6L, amountCents = 3_000L, type = TransactionType.INCOME, category = "SALARY"),
+        )
+        val tagNames = mapOf(
+            1L to listOf(" 出差 "),
+            2L to listOf("出差", "报销"),
+            3L to listOf("出差"),
+            4L to listOf("出差"),
+            6L to listOf("出差"),
+        )
+
+        val summary = TagSummaryPolicy.summarize(
+            rows,
+            TransactionType.EXPENSE,
+            tagNames,
+            StatsTransactionPolicy::matches,
+        )
+        val travel = summary.first { it.name == "出差" }
+        val drillRows = TagSummaryPolicy.transactionsForTag(
+            transactions = rows,
+            type = TransactionType.EXPENSE,
+            tagNamesByTransaction = tagNames,
+            tagName = travel.name,
+            isCounted = StatsTransactionPolicy::matches,
+        )
+
+        assertEquals(travel.count, drillRows.size)
+        assertEquals(travel.totalCents, drillRows.sumOf { it.amountCents })
+        assertEquals(listOf(1L, 2L), drillRows.map { it.id })
+    }
+
+    @Test
     fun applyingTagsDoesNotChangeCategoryTotals() {
         val rows = listOf(
             transaction(id = 1L, amountCents = 1_200L),

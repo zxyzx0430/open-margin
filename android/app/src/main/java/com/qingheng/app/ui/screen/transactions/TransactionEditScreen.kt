@@ -52,7 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.qingheng.app.capture.screenshot.ReceiptEvidenceStore
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.local.entity.ReviewStatus
-import com.qingheng.app.data.local.entity.TagEntity
+import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
 import com.qingheng.app.data.local.entity.TransactionType
@@ -88,7 +88,8 @@ fun TransactionEditScreen(
     onDelete: () -> Unit,
     onSave: (TransactionEditFields, List<String>, (Boolean) -> Unit) -> Unit,
     initialTags: List<String> = emptyList(),
-    availableTags: List<TagEntity> = emptyList(),
+    availableTags: List<TagUsageRow> = emptyList(),
+    onDeleteTag: (suspend (Long) -> Unit)? = null,
 ) {
     // 状态都以 initial.id 为 key：同步把新行刷进来时不会覆盖用户正在编辑的内容。
     var amountText by remember(initial.id) {
@@ -477,6 +478,12 @@ fun TransactionEditScreen(
                 onToggleTag = { name ->
                     tagsTouched = true
                     selectedTags = toggleTagSelection(selectedTags, name)
+                },
+                onDeleteTag = onDeleteTag,
+                onTagDeleted = { tag ->
+                    selectedTags = selectedTags.filterNot {
+                        it.equals(tag.name, ignoreCase = true)
+                    }
                 },
             )
             errors.category?.let {
