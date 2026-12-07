@@ -38,8 +38,9 @@ internal object BillExportRequestCodec {
     fun decode(encoded: String): BillExportRequest? {
         val reader = Reader(encoded)
         if (reader.readUntil(';') != VERSION) return null
+        val formatName = reader.readUntil(';') ?: return null
         val format = BillExportFormat.entries
-            .firstOrNull { it.name == reader.readUntil(';') } ?: return null
+            .firstOrNull { it.name == formatName } ?: return null
         val optionalColumns = when (reader.readUntil(';')) {
             "1" -> true
             "0" -> false
