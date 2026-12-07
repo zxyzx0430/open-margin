@@ -537,9 +537,7 @@ fun AddTransactionDialog(
                 onToggleTag = { name ->
                     selectedTags = toggleTagSelection(selectedTags, name)
                 },
-                onDeleteTag = onDeleteTag?.let { delete ->
-                    { tag: TagUsageRow -> delete(tag.id) }
-                },
+                onDeleteTag = onDeleteTag,
                 onTagDeleted = { tag ->
                     selectedTags = selectedTags.filterNot {
                         it.equals(tag.name, ignoreCase = true)

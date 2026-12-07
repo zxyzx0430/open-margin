@@ -307,7 +307,7 @@ internal fun EntryCategoryGrid(
     tags: List<TagUsageRow> = emptyList(),
     selectedTags: List<String> = emptyList(),
     onToggleTag: (String) -> Unit = {},
-    onDeleteTag: (suspend (TagUsageRow) -> Unit)? = null,
+    onDeleteTag: (suspend (Long) -> Unit)? = null,
     onTagDeleted: (TagUsageRow) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -768,7 +768,7 @@ private fun ReorderableTagRow(
     sortMode: Boolean,
     onSortModeChange: (Boolean) -> Unit,
     onToggleTag: (String) -> Unit,
-    onDeleteTag: (suspend (TagUsageRow) -> Unit)?,
+    onDeleteTag: (suspend (Long) -> Unit)?,
     deleteScope: CoroutineScope,
     onDeleted: (TagUsageRow) -> Unit,
     onOrderChange: (List<String>) -> Unit,
@@ -930,7 +930,7 @@ private fun ReorderableTagRow(
                         deleteError = null
                         deleteScope.launch {
                             try {
-                                delete(tag)
+                                delete(tag.id)
                                 pendingDelete = null
                                 onDeleted(tag)
                             } catch (error: CancellationException) {
