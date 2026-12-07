@@ -36,3 +36,22 @@ internal fun moveStoredId(ids: List<String>, fromIndex: Int, toIndex: Int): List
     if (fromIndex !in ids.indices || toIndex !in ids.indices) return ids
     return ids.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
 }
+
+/**
+ * Default order used before the user has ever dragged a row: most-used first,
+ * ties broken by the most recent use, then by name so equal inputs always
+ * produce the same order (no unstable shuffling between recompositions).
+ *
+ * A persisted manual order is applied on top of this by [applyStoredOrder];
+ * as soon as it exists it wins over usage counts.
+ */
+internal fun <T> defaultUsageOrder(
+    items: List<T>,
+    usageCount: (T) -> Int,
+    lastUsedAtMs: (T) -> Long,
+    nameOf: (T) -> String,
+): List<T> = items.sortedWith(
+    compareByDescending<T> { usageCount(it) }
+        .thenByDescending { lastUsedAtMs(it) }
+        .thenBy { nameOf(it).lowercase() },
+)

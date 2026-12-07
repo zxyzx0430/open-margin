@@ -510,10 +510,10 @@ object BillImportMapping {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
         return when (text.uppercase(Locale.ROOT)) {
-            "手动", "MANUAL" -> TransactionSource.MANUAL
-            "支付宝", "ALIPAY" -> TransactionSource.ALIPAY
-            "微信", "WECHAT" -> TransactionSource.WECHAT
-            "银行短信", "BANK_SMS" -> TransactionSource.BANK_SMS
+            "手动", "手动录入", "MANUAL" -> TransactionSource.MANUAL
+            "支付宝", "自动采集·支付宝", "ALIPAY" -> TransactionSource.ALIPAY
+            "微信", "自动采集·微信", "WECHAT" -> TransactionSource.WECHAT
+            "银行短信", "自动采集·银行短信", "BANK_SMS" -> TransactionSource.BANK_SMS
             "其他来源", "其他", "OTHER" -> TransactionSource.OTHER
             else -> null
         }

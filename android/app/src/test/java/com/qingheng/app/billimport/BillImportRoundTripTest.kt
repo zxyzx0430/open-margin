@@ -1,8 +1,11 @@
 package com.qingheng.app.billimport
 
 import com.qingheng.app.billexport.BillExport
+import com.qingheng.app.billexport.BillExportField
+import com.qingheng.app.billexport.BillExportFields
 import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.local.entity.TransactionCategory
+import com.qingheng.app.data.local.entity.TransactionSource
 import com.qingheng.app.ui.screen.billimport.BillImportMapping
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
@@ -55,6 +58,45 @@ class BillImportRoundTripTest {
         assertEquals(TransactionCategory.FOOD.name, categories.first { it.id == entity.category }.parentId)
         assertEquals("confirmed", entity.remoteReviewStatus)
         assertEquals("USD", entity.currency)
+        assertEquals("咖啡馆", entity.merchant)
+        assertEquals("微信", entity.account)
+        assertEquals(1_234L, entity.amountCents)
+    }
+
+    @Test
+    fun fieldSelectedDefaultExportImportsBackWithTheSameLedgerFields() {
+        val csv = BillExportFields.csv(
+            listOf(
+                record().copy(
+                    tags = listOf("出差"),
+                    parentCategory = "餐饮",
+                    reviewStatus = null,
+                    currency = "CNY",
+                ),
+            ),
+            BillExportField.DEFAULT_SELECTION,
+            TimeZone.getTimeZone("Asia/Shanghai"),
+        )
+
+        val preview = BillImportParser.parse(
+            csv.toByteArray(Charsets.UTF_8),
+            "清衡账单-20261201.csv",
+        )
+        val row = preview.validRows.single()
+
+        assertEquals(listOf("标签", "父分类", "币种"), preview.optionalColumns)
+        assertEquals(BillSource.WECHAT, row.source)
+        assertEquals("咖啡馆", row.merchant)
+        assertEquals("微信", row.account)
+        assertEquals("咖啡", row.sourceCategory)
+        assertEquals("餐饮", row.parentCategory)
+        assertEquals(listOf("出差"), row.tags)
+        assertEquals("CNY", row.currency)
+        assertEquals(1_234L, row.amountCents)
+
+        val entity = BillImportMapping.toTransactionEntity(row, categories)!!
+        assertEquals(TransactionSource.WECHAT.name, entity.source)
+        assertEquals("咖啡", entity.category)
         assertEquals("咖啡馆", entity.merchant)
         assertEquals("微信", entity.account)
         assertEquals(1_234L, entity.amountCents)

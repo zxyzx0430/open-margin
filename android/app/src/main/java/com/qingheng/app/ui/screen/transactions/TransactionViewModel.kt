@@ -12,9 +12,9 @@ import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryHierarchy
 import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
+import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.data.local.dao.TransactionDao
 import com.qingheng.app.data.local.entity.ReviewStatus
-import com.qingheng.app.data.local.entity.TagEntity
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
@@ -242,8 +242,8 @@ class TransactionViewModel @Inject constructor(
         .onEach { names -> pruneTagFilters(names) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
 
-    /** Tag rows with their icon key: the add/edit icon grids need more than names. */
-    val activeTags: StateFlow<List<TagEntity>> = tagRepository.observeActiveTags()
+    /** Tag rows with usage/icon: the add/edit icon grids need order and delete counts. */
+    val activeTags: StateFlow<List<TagUsageRow>> = tagRepository.observeActiveWithUsage()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
 
     /**
@@ -895,6 +895,19 @@ class TransactionViewModel @Inject constructor(
      */
     suspend fun createTag(rawName: String): String = withContext(Dispatchers.IO) {
         tagRepository.createTag(rawName).name
+    }
+
+    /**
+     * Tombstones a tag through the same repository path as the tag manager:
+     * unlink every ledger row, keep the rows, and let the existing catalog
+     * sync carry the tombstone to other devices.
+     *
+     * Exceptions are intentionally not swallowed here (unlike [launchWrite]):
+     * the entry form keeps its confirmation dialog open and shows the failure
+     * next to the delete button.
+     */
+    suspend fun deleteTag(tagId: Long) = withContext(Dispatchers.IO) {
+        tagRepository.deleteTag(tagId)
     }
 
     fun saveMerchantRule(merchant: String, categoryKey: String, updateHistory: Boolean = true) {

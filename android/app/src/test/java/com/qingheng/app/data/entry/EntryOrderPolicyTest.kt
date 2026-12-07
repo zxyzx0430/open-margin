@@ -7,6 +7,41 @@ class EntryOrderPolicyTest {
 
     private data class Row(val id: String, val label: String)
 
+    private data class UsageRow(
+        val id: String,
+        val name: String,
+        val usageCount: Int,
+        val lastUsedAtMs: Long,
+    )
+
+    @Test
+    fun defaultUsageOrderSortsByUseThenRecencyThenName() {
+        val rows = listOf(
+            UsageRow("a", "Beta", usageCount = 1, lastUsedAtMs = 10L),
+            UsageRow("b", "alpha", usageCount = 1, lastUsedAtMs = 20L),
+            UsageRow("c", "Gamma", usageCount = 3, lastUsedAtMs = 1L),
+            UsageRow("d", "Delta", usageCount = 1, lastUsedAtMs = 20L),
+        )
+
+        assertEquals(
+            listOf("c", "b", "d", "a"),
+            defaultUsageOrder(rows, { it.usageCount }, { it.lastUsedAtMs }, { it.name })
+                .map { it.id },
+        )
+    }
+
+    @Test
+    fun defaultUsageOrderIsDeterministicForEqualInputs() {
+        val rows = listOf(
+            UsageRow("x", "同名", usageCount = 0, lastUsedAtMs = 0L),
+            UsageRow("y", "同名", usageCount = 0, lastUsedAtMs = 0L),
+        )
+
+        val first = defaultUsageOrder(rows, { it.usageCount }, { it.lastUsedAtMs }, { it.name })
+        val second = defaultUsageOrder(rows, { it.usageCount }, { it.lastUsedAtMs }, { it.name })
+        assertEquals(first.map { it.id }, second.map { it.id })
+    }
+
     @Test
     fun storedIdsLeadAndUnknownRowsKeepTheirRelativeOrder() {
         val rows = listOf(Row("a", "A"), Row("b", "B"), Row("c", "C"), Row("d", "D"))

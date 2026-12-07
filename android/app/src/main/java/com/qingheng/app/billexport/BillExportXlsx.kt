@@ -17,9 +17,11 @@ import java.util.zip.ZipOutputStream
  * relationships, one worksheet and a tiny style table. Strings are inline
  * (`inlineStr`), so no shared-string table is written.
  *
- * Column contract (13 columns, Chinese headers):
- * 日期 (real date cell, `yyyy-mm-dd`), 时间, 类型, 金额（元）(numeric,
- * `¥#,##0.00`), 分类, 父分类, 商户, 账户, 来源, 标签, 审核状态, 币种, 备注.
+ * Columns are the user's selected [BillExportField]s in their fixed order:
+ * 日期 is a real date cell (`yyyy-mm-dd`), 金额 is numeric (`¥#,##0.00`), and
+ * the rest are text. Removing a field removes its column, so the total row's
+ * amount cell is placed at the amount column's runtime index instead of a
+ * hard-coded letter.
  *
  * The final row is `合计`; the amount cell holds [totalCents], which is the
  * caller's bill-page total ([com.qingheng.app.data.ledger.ledgerTotals]), not a
@@ -28,11 +30,6 @@ import java.util.zip.ZipOutputStream
  * preview uses the same figure, so the UI and the file agree.
  */
 internal object BillExportXlsx {
-    val headers: List<String> = listOf(
-        "日期", "时间", "类型", "金额（元）", "分类", "父分类",
-        "商户", "账户", "来源", "标签", "审核状态", "币种", "备注",
-    )
-
     private const val STYLE_DEFAULT = 0
     private const val STYLE_HEADER = 1
     private const val STYLE_CURRENCY = 2
@@ -41,50 +38,59 @@ internal object BillExportXlsx {
     /** Fixed 1980-01-01 timestamp keeps the zip bytes reproducible for tests. */
     private const val FIXED_ZIP_TIME_MS = 315_532_800_000L
 
+    fun headers(selection: Set<BillExportField>): List<String> =
+        BillExportFields.headers(selection)
+
     fun bytes(
         records: Iterable<BillExport.Record>,
+        selection: Set<BillExportField>,
         totalCents: Long,
         timeZone: TimeZone = TimeZone.getDefault(),
     ): ByteArray {
+        val fields = BillExportFields.ordered(selection)
+        require(fields.isNotEmpty()) { "At least one export field is required" }
         val list = records.toList()
-        val csvRows = BillExport.rows(list, timeZone, includeOptional = true)
-        val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.ROOT).apply {
-            this.timeZone = timeZone
-        }
+        val formatter = BillExportFieldFormatter(timeZone)
         val rows = ArrayList<String>(list.size + 2)
-        rows += row(1, headers.mapIndexed { index, header ->
-            inlineCell("${columnName(index)}1", header, STYLE_HEADER)
+        rows += row(1, fields.mapIndexed { index, field ->
+            inlineCell("${columnName(index)}1", field.zh, STYLE_HEADER)
         })
 
         list.forEachIndexed { index, record ->
             val rowNumber = index + 2
-            val cells = csvRows[index]
-            val values = listOf(
-                numberCell("A$rowNumber", excelDateSerial(record.timestampMs, timeZone).toString(), STYLE_DATE),
-                inlineCell("B$rowNumber", timeFormat.format(Date(record.timestampMs))),
-                inlineCell("C$rowNumber", cells[1]),
-                numberCell("D$rowNumber", BillExport.formatAmount(record.amountCents), STYLE_CURRENCY),
-                inlineCell("E$rowNumber", cells[3]),
-                inlineCell("F$rowNumber", cells[9]),
-                inlineCell("G$rowNumber", cells[4]),
-                inlineCell("H$rowNumber", cells[5]),
-                inlineCell("I$rowNumber", cells[6]),
-                inlineCell("J$rowNumber", cells[8]),
-                inlineCell("K$rowNumber", cells[10]),
-                inlineCell("L$rowNumber", cells[11]),
-                inlineCell("M$rowNumber", cells[7]),
-            )
+            val values = fields.mapIndexed { column, field ->
+                val reference = "${columnName(column)}$rowNumber"
+                when {
+                    field == BillExportField.DATE ->
+                        numberCell(
+                            reference,
+                            excelDateSerial(record.timestampMs, timeZone).toString(),
+                            STYLE_DATE,
+                        )
+                    field.numeric ->
+                        numberCell(reference, BillExport.formatAmount(record.amountCents), STYLE_CURRENCY)
+                    else -> inlineCell(reference, formatter.text(field, record))
+                }
+            }
             rows += row(rowNumber, values)
         }
 
         val totalRow = list.size + 2
-        rows += row(
-            totalRow,
-            listOf(
-                inlineCell("A$totalRow", "合计", STYLE_HEADER),
-                numberCell("D$totalRow", BillExport.formatAmount(totalCents), STYLE_CURRENCY),
-            ),
-        )
+        // 日期 is locked and always the first column, so the label can live
+        // there; every numeric column carries the total at its own index.
+        val totalCells = fields.mapIndexedNotNull { column, field ->
+            when {
+                column == 0 -> inlineCell(
+                    "${columnName(column)}$totalRow", "合计", STYLE_HEADER)
+                field.numeric -> numberCell(
+                    "${columnName(column)}$totalRow",
+                    BillExport.formatAmount(totalCents),
+                    STYLE_CURRENCY,
+                )
+                else -> null
+            }
+        }
+        rows += row(totalRow, totalCells)
 
         return zip(
             linkedMapOf(
@@ -93,7 +99,7 @@ internal object BillExportXlsx {
                 "xl/workbook.xml" to workbook(),
                 "xl/_rels/workbook.xml.rels" to workbookRelationships(),
                 "xl/styles.xml" to styles(),
-                "xl/worksheets/sheet1.xml" to worksheet(rows, totalRow),
+                "xl/worksheets/sheet1.xml" to worksheet(rows, totalRow, fields.size),
             ),
         )
     }
@@ -108,10 +114,10 @@ internal object BillExportXlsx {
         return "清衡账单-${dateFormat.format(date)}.xlsx"
     }
 
-    private fun worksheet(rows: List<String>, lastRow: Int): String =
+    private fun worksheet(rows: List<String>, lastRow: Int, columnCount: Int): String =
         """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<dimension ref="A1:M$lastRow"/>
+<dimension ref="A1:${columnName(columnCount - 1)}$lastRow"/>
 <sheetData>${rows.joinToString("")}</sheetData>
 </worksheet>"""
 

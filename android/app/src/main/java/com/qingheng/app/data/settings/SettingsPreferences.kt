@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.qingheng.app.billexport.BillExportField
 import com.qingheng.app.data.diagnostics.ServiceHealthLog
 import com.qingheng.app.data.merchant.MerchantRules
 import com.qingheng.app.notification.CategoryLearning
@@ -48,18 +49,18 @@ class SettingsPreferences @Inject constructor(
         context.settingsDataStore.data.first()[KEY_SUCCESS_NOTIFICATIONS] ?: true
 
     /**
-     * User-facing CSV export keeps the four optional columns by default.
-     * Turning it off must reproduce the frozen v1 eight-column bytes.
+     * Export field selection, stored as comma-separated [BillExportField]
+     * names. A missing value means the default combination; unknown names are
+     * ignored and the locked fields are always restored.
      */
-    fun observeCsvIncludeOptionalColumns(): Flow<Boolean> =
-        context.settingsDataStore.data.map { it[KEY_CSV_OPTIONAL_COLUMNS] ?: true }
-
-    suspend fun setCsvIncludeOptionalColumns(enabled: Boolean) {
-        context.settingsDataStore.edit { it[KEY_CSV_OPTIONAL_COLUMNS] = enabled }
+    internal suspend fun setExportFields(fields: Set<BillExportField>) {
+        context.settingsDataStore.edit {
+            it[KEY_EXPORT_FIELDS] = BillExportField.encodeStored(fields)
+        }
     }
 
-    suspend fun csvIncludeOptionalColumnsNow(): Boolean =
-        context.settingsDataStore.data.first()[KEY_CSV_OPTIONAL_COLUMNS] ?: true
+    internal suspend fun exportFieldsNow(): Set<BillExportField> =
+        BillExportField.parseStored(context.settingsDataStore.data.first()[KEY_EXPORT_FIELDS])
 
     /**
      * 采集自动合并的一次性纠正标记。只写 prefs，不动数据库结构；版本号变化
@@ -307,8 +308,7 @@ class SettingsPreferences @Inject constructor(
         private val KEY_KEEP_ALIVE = booleanPreferencesKey("keep_alive_enabled")
         private val KEY_SUCCESS_NOTIFICATIONS =
             booleanPreferencesKey("success_notifications_enabled")
-        private val KEY_CSV_OPTIONAL_COLUMNS =
-            booleanPreferencesKey("csv_include_optional_columns")
+        private val KEY_EXPORT_FIELDS = stringPreferencesKey("export_fields")
         private val KEY_MERCHANT_RULES = stringPreferencesKey("merchant_category_rules")
         private val KEY_CATEGORY_LEARNING = stringPreferencesKey("category_learning")
         private val KEY_CAPTURE_DUPLICATE_REPAIR =

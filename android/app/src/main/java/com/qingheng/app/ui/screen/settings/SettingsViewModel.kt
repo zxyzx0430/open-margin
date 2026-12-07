@@ -4,7 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.qingheng.app.billexport.BillExport
+import com.qingheng.app.billexport.BillExportField
+import com.qingheng.app.billexport.BillExportFields
 import com.qingheng.app.billexport.BillExportFilter
 import com.qingheng.app.billexport.BillExportFormat
 import com.qingheng.app.billexport.BillExportSnapshot
@@ -16,7 +17,6 @@ import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.data.settings.SettingsPreferences
 import com.qingheng.app.data.repository.TransactionRepository
 import com.qingheng.app.data.tag.TagRepository
-import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.notification.KeepAliveService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -31,6 +31,17 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+
+/**
+ * Outcome of a finished export. The sheet owns the localized success or
+ * failure message; the counts describe the file that was actually written.
+ */
+internal data class BillExportOutcome(
+    val count: Int,
+    val fieldCount: Int,
+    val uri: Uri?,
+    val failed: Boolean,
+)
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -51,13 +62,12 @@ class SettingsViewModel @Inject constructor(
         prefs.observeSuccessNotificationsEnabled()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
-    /** CSV export keeps the four optional columns unless the user turns them off. */
-    val csvIncludeOptionalColumns: StateFlow<Boolean> =
-        prefs.observeCsvIncludeOptionalColumns()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+    /** Reads the persisted export field selection; the sheet keeps a local copy. */
+    internal suspend fun loadExportFields(): Set<BillExportField> = prefs.exportFieldsNow()
 
-    fun setCsvIncludeOptionalColumns(enabled: Boolean) {
-        viewModelScope.launch { prefs.setCsvIncludeOptionalColumns(enabled) }
+    /** Persists the export field selection; the sheet keeps a local copy. */
+    internal fun setExportFields(fields: Set<BillExportField>) {
+        viewModelScope.launch { prefs.setExportFields(fields) }
     }
 
     val merchantRules: StateFlow<Map<String, String>> =
@@ -183,47 +193,52 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
-     * Writes the selected scope as CSV or XLSX. The file is read from a fresh
-     * snapshot so a ledger change between preview and save cannot produce a
-     * file that disagrees with the last preview more than the data changed.
+     * Writes the selected scope and fields as CSV or XLSX. The file is read
+     * from a fresh snapshot so a ledger change between preview and save cannot
+     * produce a file that disagrees with the last preview more than the data
+     * changed. The sheet turns [BillExportOutcome] into the localized message.
      */
     internal fun exportBills(
         uri: Uri,
         filter: BillExportFilter,
         format: BillExportFormat,
-        includeOptionalColumns: Boolean,
-        onResult: (String) -> Unit,
+        fields: Set<BillExportField>,
+        onResult: (BillExportOutcome) -> Unit,
     ) {
         viewModelScope.launch {
-            val message = try {
-                withContext(Dispatchers.IO) {
+            val outcome = try {
+                val count = withContext(Dispatchers.IO) {
                     val selection = filter.select(loadExportSnapshot())
                     val output = appContext.contentResolver.openOutputStream(uri, "wt")
                         ?: error("Unable to open document output stream")
                     output.use {
                         when (format) {
                             BillExportFormat.CSV -> it.write(
-                                BillExport.csvBytes(
-                                    selection.records,
-                                    includeOptional = includeOptionalColumns,
-                                ),
+                                BillExportFields.csvBytes(selection.records, fields),
                             )
                             BillExportFormat.XLSX -> it.write(
                                 BillExportXlsx.bytes(
                                     selection.records,
+                                    fields,
                                     totalCents = selection.totals.grossCents,
                                 ),
                             )
                         }
                     }
+                    selection.count
                 }
-                AppLanguage.tr(appContext, "账单已导出")
+                BillExportOutcome(
+                    count = count,
+                    fieldCount = fields.size,
+                    uri = uri,
+                    failed = false,
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                AppLanguage.tr(appContext, "账单导出失败")
+                BillExportOutcome(count = 0, fieldCount = fields.size, uri = null, failed = true)
             }
-            onResult(message)
+            onResult(outcome)
         }
     }
 

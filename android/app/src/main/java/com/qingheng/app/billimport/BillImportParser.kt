@@ -463,8 +463,12 @@ object BillImportParser {
     private fun isOpenMarginExport(headerRow: List<String>, columns: ColumnMap): Boolean {
         if (columns.status >= 0) return false
         val headers = headerRow.map(::normalizeHeader).toSet()
-        val hasTime = "时间" in headers || "time" in headers
-        val hasType = "类型" in headers || "type" in headers
+        // The field-selected export (1.49.6) writes 日期/收支类型 instead of the
+        // frozen v1 时间/类型; both header sets must import as Open Margin files.
+        val hasTime = "时间" in headers || "time" in headers ||
+            "日期" in headers || "date" in headers
+        val hasType = "类型" in headers || "type" in headers ||
+            "收支类型" in headers || "direction" in headers
         val hasAmount = "金额" in headers || "amount" in headers
         val hasMerchant = "商户" in headers || "merchant" in headers
         val hasOpenMarginCols = ("来源" in headers && "备注" in headers) ||
@@ -477,8 +481,8 @@ object BillImportParser {
         val text = ledgerSource?.trim().orEmpty()
         if (text.isEmpty()) return fallback
         return when (text.uppercase(Locale.ROOT)) {
-            "微信", "WECHAT" -> BillSource.WECHAT
-            "支付宝", "ALIPAY" -> BillSource.ALIPAY
+            "微信", "WECHAT", "自动采集·微信" -> BillSource.WECHAT
+            "支付宝", "ALIPAY", "自动采集·支付宝" -> BillSource.ALIPAY
             "钱迹", "QIANJI" -> BillSource.QIANJI
             "一木", "一木记账", "YIMU" -> BillSource.YIMU
             "鲨鱼", "鲨鱼记账", "SHARK" -> BillSource.SHARK
