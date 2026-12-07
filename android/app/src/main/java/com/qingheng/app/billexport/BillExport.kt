@@ -12,7 +12,11 @@ internal object BillExport {
     /** Frozen v1 contract: never add, remove or reorder these eight columns. */
     val headers = listOf("时间", "类型", "金额（元）", "分类", "商户", "账户", "来源", "备注")
 
-    /** Appended as columns 9-12 only when the user keeps optional columns on. */
+    /**
+     * Appended as columns 9-12 by the legacy v2 writer. The export sheet now
+     * builds its columns from [BillExportField]; this path is kept for the
+     * frozen v1/v2 contracts and their tests.
+     */
     val optionalHeaders = listOf("标签", "父分类", "审核状态", "币种")
 
     val headersV2: List<String> = headers + optionalHeaders
@@ -30,6 +34,8 @@ internal object BillExport {
         val parentCategory: String? = null,
         val reviewStatus: String? = null,
         val currency: String = "CNY",
+        /** Local ledger row id; exported only when the 账单 ID field is selected. */
+        val id: Long = 0,
     )
 
     private val typeLabels = mapOf("EXPENSE" to "支出", "INCOME" to "收入")
@@ -145,6 +151,10 @@ internal object BillExport {
 
     /** Integer cents converted without floating point and without locale-specific grouping. */
     fun formatAmount(amountCents: Long): String = BigDecimal.valueOf(amountCents, 2).toPlainString()
+
+    internal fun typeLabel(value: String): String = typeLabels[value] ?: value
+
+    internal fun categoryLabel(value: String): String = categoryLabels[value] ?: value
 
     fun defaultFileName(date: Date = Date(), timeZone: TimeZone = TimeZone.getDefault()): String {
         val dateFormat = SimpleDateFormat("yyyyMMdd", Locale.ROOT).apply {
