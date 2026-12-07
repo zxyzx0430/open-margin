@@ -1789,6 +1789,7 @@ internal object EnglishUiText {
         "说明: 该报告只含版本与设备信息，不含账单金额、商户、账户或日志内容。" to
             "Note: This report includes only the app version and device details; it contains no bill amounts, merchants, accounts, or log contents.",
         "导入 CSV、导出全部账单" to "Import CSV, export all bills",
+        "导入 CSV、按范围导出 CSV / Excel" to "Import CSV, export a filtered range as CSV or Excel",
         "清衡反馈" to "Qingheng feedback",
         "清衡诊断信息" to "Qingheng diagnostics",
         "清衡崩溃了，日志在这里" to "Open Margin crashed; the log is below.",

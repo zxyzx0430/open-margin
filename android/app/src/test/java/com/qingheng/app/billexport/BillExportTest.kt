@@ -81,6 +81,23 @@ class BillExportTest {
     }
 
     @Test
+    fun optionalColumnsOffMatchesTheFrozenV1Sha256() {
+        // Evidence for the v1 contract: the full-backup path and the new
+        // export sheet's "optional columns off" path both call csvBytes with
+        // includeOptional = false, so this hash pins the exact bytes.
+        val bytes = BillExport.csvBytes(
+            listOf(record),
+            TimeZone.getTimeZone("UTC"),
+            includeOptional = false,
+        )
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        assertEquals(
+            "3d8944dc7237186fd553224bf04fdd6dac9ee325800f89d4783b294edb48a20b",
+            digest.joinToString("") { "%02x".format(it) },
+        )
+    }
+
+    @Test
     fun optionalColumnsOnAppendExactlyFourColumnsAfterV1() {
         val text = BillExport.csv(listOf(record), TimeZone.getTimeZone("UTC"))
         val lines = text.removePrefix("﻿").split("\r\n")

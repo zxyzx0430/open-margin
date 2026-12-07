@@ -131,6 +131,8 @@ import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
+import com.qingheng.app.data.ledger.isLedgerTotalsCandidate
+import com.qingheng.app.data.ledger.ledgerTotals
 import com.qingheng.app.data.repository.CaptureMergePolicy
 import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.i18n.CalendarDateText
@@ -528,9 +530,7 @@ fun TransactionListScreen(
         visibleTransactions.groupBy { dayKey(it.timestamp) }.entries.toList()
     }
     val exactTotals = remember(exactDateTransactions) {
-        val valid = exactDateTransactions.filter { it.isLedgerTotalsCandidate() }
-        valid.filter { it.type == TransactionType.EXPENSE.name && it.category != TransactionCategory.TRANSFER.name }.sumOf { it.amountCents } to
-            valid.filter { it.type == TransactionType.INCOME.name }.sumOf { it.amountCents }
+        exactDateTransactions.ledgerTotals().let { it.expenseCents to it.incomeCents }
     }
     val shownExpense = if (exactDateFilter == null) periodExpense else exactTotals.first
     val shownIncome = if (exactDateFilter == null) periodIncome else exactTotals.second
@@ -540,9 +540,8 @@ fun TransactionListScreen(
         produceState<Pair<Long, Long>?>(null, allTransactions, heroMonth) {
             value = withContext(Dispatchers.Default) {
                 val (start, end) = BudgetMonth.range(heroMonth)
-                val items = allTransactions.filter { !it.syncDeleted && it.timestamp >= start && it.timestamp < end && it.isLedgerTotalsCandidate() }
-                items.filter { it.type == TransactionType.EXPENSE.name && it.category != TransactionCategory.TRANSFER.name }.sumOf { it.amountCents } to
-                    items.filter { it.type == TransactionType.INCOME.name }.sumOf { it.amountCents }
+                val items = allTransactions.filter { !it.syncDeleted && it.timestamp >= start && it.timestamp < end }
+                items.ledgerTotals().let { it.expenseCents to it.incomeCents }
             }
         }
     }

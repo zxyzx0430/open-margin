@@ -105,7 +105,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.qingheng.app.billexport.BillExport
 import com.qingheng.app.ui.components.rememberUpdateInstallController
 import com.qingheng.app.backup.webdav.WebDavPrefs
 import com.qingheng.app.backup.webdav.WebDavSettingsSnapshot
@@ -211,7 +210,6 @@ fun SettingsScreen(
 ) {
     val keepAlive by viewModel.keepAliveEnabled.collectAsState()
     val successNotifications by viewModel.successNotificationsEnabled.collectAsState()
-    val csvIncludeOptionalColumns by viewModel.csvIncludeOptionalColumns.collectAsState()
     val merchantRules by viewModel.merchantRules.collectAsState()
     val merchantRulesCorrupt by viewModel.merchantRulesCorrupt.collectAsState()
     val tags by viewModel.tags.collectAsState()
@@ -281,6 +279,7 @@ fun SettingsScreen(
     }
     var showExportGuide by remember { mutableStateOf(false) }
     var showImportExportSheet by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
     var showTagManager by remember { mutableStateOf(false) }
     var showSupportedScenarios by remember { mutableStateOf(false) }
@@ -292,8 +291,6 @@ fun SettingsScreen(
     val categoryCatalog = remember(context) { CategoryCatalog.get(context) }
     val allCatalogCategories by categoryCatalog.categories.collectAsState()
     val activeCategoryCount = remember(allCatalogCategories) { allCatalogCategories.count { !it.isDeleted } }
-    var exportFeedback by remember { mutableStateOf<String?>(null) }
-    var exportInProgress by remember { mutableStateOf(false) }
     var permissionRefreshKey by remember { mutableStateOf(0) }
     var permissionsExpanded by rememberSaveable { mutableStateOf(false) }
     var batteryOptimizationMissing by remember {
@@ -335,24 +332,10 @@ fun SettingsScreen(
         permissionRefreshKey++
     }
 
-    val exportDocumentLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/csv"),
-    ) { uri ->
-        if (uri != null) {
-            exportInProgress = true
-            exportFeedback = null
-            viewModel.exportBills(uri) { message ->
-                exportFeedback = message
-                exportInProgress = false
-            }
-        }
-    }
-
     fun dismissImportExportSheet() {
         if (!importViewModel.state.value.importing) {
             showImportExportSheet = false
             importViewModel.reset()
-            exportFeedback = null
         }
     }
 
@@ -576,9 +559,8 @@ fun SettingsScreen(
                     SettingsActionRow(
                         icon = Icons.Filled.FileUpload,
                         title = tr("导入 / 导出账单"),
-                        subtitle = tr("导入 CSV、导出全部账单"),
+                        subtitle = tr("导入 CSV、按范围导出 CSV / Excel"),
                         onClick = {
-                            exportFeedback = null
                             showImportExportSheet = true
                         },
                     )
@@ -727,15 +709,21 @@ fun SettingsScreen(
                 BillImportExportSheet(
                     onClose = { dismissImportExportSheet() },
                     onExportBills = {
-                        exportDocumentLauncher.launch(BillExport.defaultFileName())
+                        // 导出有自己的范围/格式面板，先把导入面板关掉再打开，
+                        // 避免两层 ModalBottomSheet 叠在一起。
+                        dismissImportExportSheet()
+                        showExportSheet = true
                     },
-                    exportFeedback = exportFeedback,
-                    exportInProgress = exportInProgress,
-                    includeOptionalColumns = csvIncludeOptionalColumns,
-                    onIncludeOptionalColumnsChanged = viewModel::setCsvIncludeOptionalColumns,
                     viewModel = importViewModel,
                 )
             }
+        }
+
+        if (showExportSheet) {
+            BillExportSheet(
+                viewModel = viewModel,
+                onDismiss = { showExportSheet = false },
+            )
         }
 
         detailDialog?.let { key ->

@@ -18,6 +18,7 @@ import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
 import com.qingheng.app.data.local.entity.TransactionType
+import com.qingheng.app.data.ledger.ledgerTotals
 import com.qingheng.app.data.repository.CaptureMergePolicy
 import com.qingheng.app.data.repository.TransactionRepository
 import com.qingheng.app.data.settings.SettingsPreferences
@@ -52,12 +53,6 @@ import javax.inject.Inject
 enum class LedgerTimeFilter { MONTH, YEAR, ALL }
 
 enum class LedgerLoadState { INITIAL, LOADING, READY }
-
-internal fun TransactionEntity.isLedgerTotalsCandidate(): Boolean =
-    currency == "CNY" &&
-        !syncDeleted &&
-        duplicateOfId == null &&
-        remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_LEDGER_TOTALS
 
 internal object LedgerFilter {
     fun parseAmountCents(query: String): Long? {
@@ -424,23 +419,12 @@ class TransactionViewModel @Inject constructor(
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
 
     val periodExpenseCents: StateFlow<Long> = periodTransactions
-        .map { list ->
-            list.filter {
-                it.type == TransactionType.EXPENSE.name &&
-                    it.category != TransactionCategory.TRANSFER.name &&
-                    it.isLedgerTotalsCandidate()
-            }.sumOf { it.amountCents }
-        }
+        .map { list -> list.ledgerTotals().expenseCents }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), 0L)
 
     val periodIncomeCents: StateFlow<Long> = periodTransactions
-        .map { list ->
-            list.filter {
-                it.type == TransactionType.INCOME.name &&
-                    it.isLedgerTotalsCandidate()
-            }.sumOf { it.amountCents }
-        }
+        .map { list -> list.ledgerTotals().incomeCents }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), 0L)
 
@@ -468,11 +452,11 @@ class TransactionViewModel @Inject constructor(
     internal val ledgerUiState: StateFlow<LedgerUiState> = combine(
         groupedLedgerRows, periodTransactions, allTransactions, ledgerLoadState, ledgerReviewRows,
     ) { rows, period, all, load, reviews ->
-        val valid = period.filter { it.isLedgerTotalsCandidate() }
+        val totals = period.ledgerTotals()
         LedgerUiState(
             rows, period, all, load, reviews,
-            valid.filter { it.type == TransactionType.EXPENSE.name && it.category != TransactionCategory.TRANSFER.name }.sumOf { it.amountCents },
-            valid.filter { it.type == TransactionType.INCOME.name }.sumOf { it.amountCents },
+            totals.expenseCents,
+            totals.incomeCents,
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), LedgerUiState())
 
