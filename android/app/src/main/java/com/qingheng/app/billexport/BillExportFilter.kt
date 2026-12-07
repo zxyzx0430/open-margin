@@ -46,7 +46,8 @@ internal data class BillExportSnapshot(
 /**
  * Scope selected before an export. Every dimension is optional; an empty set
  * means "no constraint" except [reviewStatuses], where an empty set means the
- * user deselected every status and therefore matches nothing.
+ * caller deselected every status and therefore matches nothing. The export
+ * sheet no longer exposes review status: by default every status is exported.
  *
  * Matching reuses the ledger's own predicates:
  * - categories: [CategoryHierarchy.filterKeysForAll] (a parent covers its
@@ -62,14 +63,17 @@ internal data class BillExportFilter(
     val categoryKeys: Set<String> = emptySet(),
     val tagNames: Set<String> = emptySet(),
     val accounts: Set<String> = emptySet(),
-    val reviewStatuses: Set<String> = DEFAULT_REVIEW_STATUSES,
+    val reviewStatuses: Set<String> = ALL_REVIEW_STATUSES,
     val minAmountCents: Long? = null,
     val maxAmountCents: Long? = null,
 ) {
     companion object {
-        /** 已确认 + 待核对（unverified）；excluded/duplicate 类默认不导出。 */
-        val DEFAULT_REVIEW_STATUSES: Set<String> =
-            setOf(ReviewStatus.UNVERIFIED, ReviewStatus.CONFIRMED)
+        /**
+         * 导出默认包含全部审核状态：面板已不提供状态筛选，导出不再替用户
+         * 丢掉 excluded / duplicate 等行。合计仍由 ledgerTotals() 的状态口径
+         * 决定，两者互不替代。
+         */
+        val ALL_REVIEW_STATUSES: Set<String> = ReviewStatus.STORED
     }
 }
 

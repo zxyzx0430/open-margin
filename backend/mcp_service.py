@@ -1150,9 +1150,14 @@ def export_transactions_csv(include_optional_columns: bool = True) -> dict:
     on, matching the App default) four columns are appended: 标签, 父分类,
     审核状态, 币种, and ``csv_contract_version`` is 2. Pass false to get the
     exact v1 bytes. The backend does not receive account or note fields from
-    the sync protocol, so those two columns are empty. Rows are newest first
-    and are not filtered by review status. The response includes row_count
-    and the SHA-256 of the exact CSV bytes.
+    the sync protocol, so those two columns are empty. Rows are newest first.
+
+    Review status is not a parameter and never filters rows: every status
+    (unverified, confirmed, excluded, transfer, refund, possible_duplicate and
+    duplicate) is returned. This is also the default of
+    GET /api/v1/export/standard-csv when its optional review_status parameter
+    is omitted; that parameter remains only for existing callers. The response
+    includes row_count and the SHA-256 of the exact CSV bytes.
     """
     import app as core
     import app_csv_export

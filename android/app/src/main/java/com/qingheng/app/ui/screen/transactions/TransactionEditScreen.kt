@@ -61,7 +61,6 @@ import com.qingheng.app.i18n.tr
 import com.qingheng.app.notification.CategoryClassifier
 import com.qingheng.app.ui.components.DateTimePickerTab
 import com.qingheng.app.ui.components.LedgerDateTimePickerDialog
-import com.qingheng.app.ui.components.QingFieldBox
 import com.qingheng.app.ui.components.QingFieldLabel
 import com.qingheng.app.ui.components.QingFieldSpec
 import com.qingheng.app.ui.components.QuickEntryBar
@@ -70,7 +69,6 @@ import com.qingheng.app.ui.components.WalletCardSurface
 import com.qingheng.app.ui.screen.capture.CaptureImagePreview
 import com.qingheng.app.ui.theme.QingExpense
 import com.qingheng.app.ui.theme.QingIncome
-import com.qingheng.app.ui.theme.QingRadiusTokens
 import com.qingheng.app.ui.theme.qingColors
 import com.qingheng.app.voice.VoiceTransactionParser
 import kotlinx.coroutines.delay
@@ -626,13 +624,19 @@ private fun <T> ChoiceField(
     Column(verticalArrangement = Arrangement.spacedBy(QingFieldSpec.LABEL_GAP_DP.dp)) {
         QingFieldLabel(label)
         Box(modifier = Modifier.fillMaxWidth()) {
-            QingFieldBox(
+            EntryCardSurface(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(QingRadiusTokens.radiusControl))
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable { expanded = true },
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = QingFieldSpec.CONTROL_MIN_HEIGHT_DP.dp)
+                        .padding(
+                            horizontal = QingFieldSpec.CONTROL_HORIZONTAL_PADDING_DP.dp,
+                            vertical = QingFieldSpec.CONTROL_VERTICAL_PADDING_DP.dp,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {

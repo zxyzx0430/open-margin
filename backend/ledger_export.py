@@ -59,7 +59,7 @@ from config import LOCAL_TIMEZONE
 
 MAX_FILTER_VALUES = 500
 
-DEFAULT_REVIEW_STATUSES = (review_status.UNVERIFIED, review_status.CONFIRMED)
+ALL_REVIEW_STATUSES = tuple(sorted(review_status.ALL))
 NOT_COUNTED_IN_TOTALS = frozenset({
     review_status.EXCLUDED,
     review_status.REFUND,
@@ -112,7 +112,7 @@ class ExportFilters:
     categories: tuple[str, ...] = ()
     tags: tuple[str, ...] = ()
     accounts: tuple[str, ...] = ()
-    review_statuses: tuple[str, ...] = DEFAULT_REVIEW_STATUSES
+    review_statuses: tuple[str, ...] = ALL_REVIEW_STATUSES
     min_amount_cents: int | None = None
     max_amount_cents: int | None = None
 
@@ -136,7 +136,9 @@ def filters_from_query(
         raise ExportFilterError(
             "min_amount_cents must not be greater than max_amount_cents")
 
-    statuses = DEFAULT_REVIEW_STATUSES if review_statuses is None \
+    # Omitting review_status means "every status": the App no longer sends
+    # this filter, while keeping the parameter preserves older callers.
+    statuses = ALL_REVIEW_STATUSES if review_statuses is None \
         else _statuses(review_statuses)
     return ExportFilters(
         start_ms=start_ms,

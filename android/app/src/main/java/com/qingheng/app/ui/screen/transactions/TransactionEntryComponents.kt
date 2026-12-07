@@ -3,6 +3,7 @@ package com.qingheng.app.ui.screen.transactions
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,22 +25,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +55,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -55,7 +67,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.qingheng.app.data.category.CategoryDefinition
+import com.qingheng.app.data.entry.EntryOrderStore
+import com.qingheng.app.data.entry.applyStoredOrder
 import com.qingheng.app.data.local.entity.TagEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.tag.TagNames
@@ -63,6 +78,7 @@ import com.qingheng.app.i18n.tr
 import com.qingheng.app.ui.components.CategoryIcon
 import com.qingheng.app.ui.components.CategoryIconCatalog
 import com.qingheng.app.ui.components.MerchantHistorySuggestions
+import com.qingheng.app.ui.components.QingGestureSheet
 import com.qingheng.app.ui.theme.QingExpense
 import com.qingheng.app.ui.theme.QingIncome
 import com.qingheng.app.ui.theme.QingMotionTokens
@@ -249,11 +265,26 @@ private fun EntryDatePill(timestamp: Long, onClick: () -> Unit) {
     }
 }
 
+/** 表单行标题的唯一排版：分类 / 标签 / 账户共用。 */
+@Composable
+internal fun EntryRowLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = QingTextSecondary,
+        maxLines = 1,
+        softWrap = false,
+    )
+}
+
 /**
- * The icon grid: four common parent categories plus an inline "more" tile,
- * an optional subdivision chip row, and — directly below, with the same tile
- * geometry — the tag row. Tags scroll horizontally; there is deliberately no
- * "more" tile for them.
+ * The icon grid: a labelled category row (four tiles plus "更多"), an optional
+ * subdivision chip row, and — directly below, with the same tile geometry — a
+ * labelled tag row. Both "更多" tiles open the same [EntryMoreSheet] component.
+ *
+ * Long-pressing a category or tag tile starts a drag reorder. The order is
+ * persisted by stable id in [EntryOrderStore], so both the new-bill and
+ * edit-bill forms render from the same local order.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -267,57 +298,57 @@ internal fun EntryCategoryGrid(
     selectedTags: List<String> = emptyList(),
     onToggleTag: (String) -> Unit = {},
 ) {
-    var categoryMenuExpanded by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val orderStore = remember(context) { EntryOrderStore.get(context) }
+    val storedCategoryOrder by orderStore.categoryOrder.collectAsState()
+    val storedTagOrder by orderStore.tagOrder.collectAsState()
+    var moreTarget by remember { mutableStateOf<EntryMoreTarget?>(null) }
+
     val pickerState = remember(activeCategories, selectedCategory) {
         buildCategoryPickerState(activeCategories, selectedCategory)
     }
     val selectedParent = pickerState.selectedParentKey?.let { key ->
         activeCategories.firstOrNull { it.id == key }
     }
-    val commonBase = remember(isExpense, pickerState.topLevel) {
+    // Default order keeps the v1.49.4 preference (common categories first);
+    // a stored order then overrides it without dropping unknown/new rows.
+    val defaultTopIds = remember(isExpense, pickerState.topLevel) {
         val preferred = (if (isExpense) COMMON_EXPENSE_CATEGORIES else COMMON_INCOME_CATEGORIES)
             .filter { key -> pickerState.topLevel.any { it.id == key } }
-        (preferred + pickerState.topLevel.map { it.id }).distinct().take(4)
+        (preferred + pickerState.topLevel.map { it.id }).distinct()
     }
-    val topCategoryIds = remember(commonBase, pickerState.selectedParentKey, pickerState.topLevel) {
+    val orderedTopLevel = remember(defaultTopIds, pickerState.topLevel, storedCategoryOrder) {
+        val byId = pickerState.topLevel.associateBy { it.id }
+        applyStoredOrder(defaultTopIds.mapNotNull(byId::get), storedCategoryOrder) { it.id }
+    }
+    val topCategories = remember(orderedTopLevel, pickerState.selectedParentKey) {
+        val base = orderedTopLevel.take(4)
         val current = pickerState.selectedParentKey
-            ?.takeIf { key -> pickerState.topLevel.any { it.id == key } }
-            ?: commonBase.firstOrNull()
-            ?: "OTHER"
-        if (current in commonBase) {
-            commonBase
+            ?.takeIf { key -> orderedTopLevel.any { it.id == key } }
+        if (current == null || base.any { it.id == current }) {
+            base
         } else {
-            (listOf(current) + commonBase).distinct().take(4)
+            (listOfNotNull(orderedTopLevel.firstOrNull { it.id == current }) + base).take(4)
         }
     }
-    val topCategories = remember(topCategoryIds, activeCategories) {
-        val byId = activeCategories.associateBy { it.id }
-        topCategoryIds.mapNotNull { byId[it] }
-    }
-    val extraCategories = remember(topCategoryIds, pickerState.topLevel) {
-        val topSet = topCategoryIds.toSet()
-        pickerState.topLevel.filterNot { it.id in topSet }
+    val orderedTags = remember(tags, storedTagOrder) {
+        applyStoredOrder(tags, storedTagOrder) { it.id.toString() }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            topCategories.forEach { category ->
-                EntryCategoryTile(
-                    category = category,
-                    selected = pickerState.selectedParentKey == category.id,
-                    onClick = { onSelect(category.id) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            EntryMoreCategoriesTile(
-                expanded = categoryMenuExpanded,
-                onClick = { categoryMenuExpanded = !categoryMenuExpanded },
-                modifier = Modifier.weight(1f),
-            )
-        }
+        EntryRowLabel(tr("分类"))
+        ReorderableCategoryRow(
+            categories = topCategories,
+            selectedKey = pickerState.selectedParentKey,
+            onSelect = onSelect,
+            onOrderChange = { visibleIds ->
+                // Persist the whole top-level order: the dragged prefix first,
+                // then every hidden category in its previous relative order.
+                val rest = orderedTopLevel.map { it.id }.filterNot { it in visibleIds }
+                orderStore.setCategoryOrder(visibleIds + rest)
+            },
+            onMore = { moreTarget = EntryMoreTarget.CATEGORY },
+        )
         // 选中的父分类若有子分类：第二级是可选的，点父分类本身也能保存。
         if (selectedParent != null && pickerState.childOptions.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -345,80 +376,411 @@ internal fun EntryCategoryGrid(
                 }
             }
         }
-        if (categoryMenuExpanded) {
-            val manageCategories = onManageCategories
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val gridItems: List<CategoryDefinition?> =
-                    if (manageCategories != null) {
-                        extraCategories + listOf<CategoryDefinition?>(null)
-                    } else {
-                        extraCategories.map { it as CategoryDefinition? }
-                    }
-                gridItems.chunked(5).forEach { rowItems ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        rowItems.forEach { item ->
-                            if (item != null) {
-                                EntryCategoryTile(
-                                    category = item,
-                                    selected = pickerState.selectedParentKey == item.id,
-                                    onClick = {
-                                        onSelect(item.id)
-                                        categoryMenuExpanded = false
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            } else if (manageCategories != null) {
-                                EntryManageCategoriesTile(
-                                    onClick = manageCategories,
-                                    modifier = Modifier.weight(1f),
-                                )
+        if (tags.isNotEmpty()) {
+            EntryRowLabel(tr("标签"))
+            ReorderableTagRow(
+                tags = orderedTags,
+                selectedTags = selectedTags,
+                onToggleTag = onToggleTag,
+                onOrderChange = orderStore::setTagOrder,
+                onMore = { moreTarget = EntryMoreTarget.TAG },
+            )
+        }
+    }
+
+    when (moreTarget) {
+        EntryMoreTarget.CATEGORY -> EntryMoreSheet(
+            title = tr("全部分类"),
+            groups = categoryMoreGroups(orderedTopLevel, pickerState.selectedParentKey),
+            onItemClick = { item ->
+                onSelect(item.key)
+                moreTarget = null
+            },
+            onManage = onManageCategories?.let { manage ->
+                {
+                    moreTarget = null
+                    manage()
+                }
+            },
+            onDismiss = { moreTarget = null },
+        )
+        EntryMoreTarget.TAG -> EntryMoreSheet(
+            title = tr("全部标签"),
+            groups = tagMoreGroups(orderedTags, selectedTags),
+            onItemClick = { item -> onToggleTag(item.key) },
+            onDismiss = { moreTarget = null },
+        )
+        null -> Unit
+    }
+}
+
+private enum class EntryMoreTarget { CATEGORY, TAG }
+
+private data class EntryMoreItem(
+    val key: String,
+    val label: String,
+    val selected: Boolean,
+    val categoryKey: String? = null,
+    val tagIconKey: String? = null,
+)
+
+private data class EntryMoreGroup(
+    val title: String,
+    val items: List<EntryMoreItem>,
+)
+
+@Composable
+private fun categoryMoreGroups(
+    categories: List<CategoryDefinition>,
+    selectedKey: String?,
+): List<EntryMoreGroup> {
+    val selected = categories.filter { it.id == selectedKey }
+    val rest = categories.filterNot { it.id == selectedKey }
+    fun items(rows: List<CategoryDefinition>, checked: Boolean) = rows.map { category ->
+        EntryMoreItem(
+            key = category.id,
+            label = tr(category.name),
+            selected = checked,
+            categoryKey = category.id,
+        )
+    }
+    return listOf(
+        EntryMoreGroup(tr("已选"), items(selected, true)),
+        EntryMoreGroup(tr("全部分类"), items(rest, false)),
+    )
+}
+
+@Composable
+private fun tagMoreGroups(
+    tags: List<TagEntity>,
+    selectedTags: List<String>,
+): List<EntryMoreGroup> {
+    val selected = tags.filter { isTagSelected(selectedTags, it.name) }
+    val rest = tags.filterNot { isTagSelected(selectedTags, it.name) }
+    fun items(rows: List<TagEntity>, checked: Boolean) = rows.map { tag ->
+        EntryMoreItem(
+            key = tag.name,
+            label = tag.name,
+            selected = checked,
+            tagIconKey = tagIconKey(tag),
+        )
+    }
+    return listOf(
+        EntryMoreGroup(tr("已选"), items(selected, true)),
+        EntryMoreGroup(tr("全部标签"), items(rest, false)),
+    )
+}
+
+/**
+ * Shared "更多" sheet for categories and tags: same five-column tile geometry
+ * as the inline rows, same selected tile, and group titles only when more than
+ * one group actually has items (a single tag group never shows an empty title).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EntryMoreSheet(
+    title: String,
+    groups: List<EntryMoreGroup>,
+    onItemClick: (EntryMoreItem) -> Unit,
+    onManage: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    QingGestureSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = tr("关闭"),
+                    )
+                }
+            }
+            val nonEmpty = groups.filter { it.items.isNotEmpty() }
+            val showGroupTitles = nonEmpty.size > 1
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (nonEmpty.isEmpty()) {
+                    Text(
+                        text = tr("还没有可选项"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = QingTextSecondary,
+                        modifier = Modifier.padding(vertical = 16.dp),
+                    )
+                }
+                nonEmpty.forEach { group ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (showGroupTitles) EntryRowLabel(group.title)
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val tileWidth = (maxWidth - 8.dp * 4) / 5
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                group.items.forEach { item ->
+                                    EntryIconTile(
+                                        label = item.label,
+                                        selected = item.selected,
+                                        onClick = { onItemClick(item) },
+                                        modifier = Modifier.width(tileWidth),
+                                        icon = {
+                                            if (item.categoryKey != null) {
+                                                CategoryIcon(
+                                                    categoryKey = item.categoryKey,
+                                                    size = 24.dp,
+                                                )
+                                            } else {
+                                                EntryTagIcon(
+                                                    iconKey = item.tagIconKey
+                                                        ?: DEFAULT_TAG_ICON_KEY,
+                                                    size = 24.dp,
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
                             }
-                        }
-                        repeat(5 - rowItems.size) {
-                            Spacer(Modifier.weight(1f))
                         }
                     }
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (onManage != null) {
+                    TextButton(onClick = onManage) {
+                        Text(tr("管理分类"))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = onDismiss, shape = RoundedCornerShape(14.dp)) {
+                    Text(tr("完成"))
+                }
+            }
         }
-        if (tags.isNotEmpty()) {
-            EntryTagTileRow(
-                tags = tags,
-                selectedTags = selectedTags,
-                onToggleTag = onToggleTag,
+    }
+}
+
+@Composable
+private fun ReorderableCategoryRow(
+    categories: List<CategoryDefinition>,
+    selectedKey: String?,
+    onSelect: (String) -> Unit,
+    onOrderChange: (List<String>) -> Unit,
+    onMore: () -> Unit,
+) {
+    val orderState = remember(categories) { mutableStateOf(categories) }
+    val latestCategories by rememberUpdatedState(categories)
+    val draggingIdState = remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val tileWidth = (maxWidth - 8.dp * 4) / 5
+        val tileWidthPx = with(LocalDensity.current) { tileWidth.toPx() }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            orderState.value.forEach { category ->
+                key(category.id) {
+                    val dragging = draggingIdState.value == category.id
+                    EntryCategoryTile(
+                    category = category,
+                    selected = selectedKey == category.id,
+                    onClick = { onSelect(category.id) },
+                    modifier = Modifier
+                        .width(tileWidth)
+                        .zIndex(if (dragging) 1f else 0f)
+                        .graphicsLayer {
+                            translationX = if (dragging) dragOffset else 0f
+                        }
+                        .pointerInput(category.id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    draggingIdState.value = category.id
+                                    dragOffset = 0f
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    if (draggingIdState.value == category.id) {
+                                        dragOffset += amount.x
+                                        val currentOrder = orderState.value
+                                        val current = currentOrder
+                                            .indexOfFirst { it.id == category.id }
+                                        if (current >= 0) {
+                                            val threshold = tileWidthPx / 2f
+                                            val target = when {
+                                                dragOffset > threshold &&
+                                                    current < currentOrder.lastIndex ->
+                                                    current + 1
+                                                dragOffset < -threshold && current > 0 ->
+                                                    current - 1
+                                                else -> current
+                                            }
+                                            if (target != current) {
+                                                orderState.value =
+                                                    currentOrder.toMutableList().apply {
+                                                        add(target, removeAt(current))
+                                                    }
+                                                dragOffset +=
+                                                    if (target > current) -tileWidthPx
+                                                    else tileWidthPx
+                                            }
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (draggingIdState.value == category.id) {
+                                        draggingIdState.value = null
+                                        dragOffset = 0f
+                                        val changed = orderState.value.map { it.id } !=
+                                            latestCategories.map { it.id }
+                                        if (changed) {
+                                            onOrderChange(orderState.value.map { it.id })
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    draggingIdState.value = null
+                                    dragOffset = 0f
+                                    orderState.value = latestCategories
+                                },
+                            )
+                        },
+                    )
+                }
+            }
+            EntryMoreCategoriesTile(
+                expanded = false,
+                onClick = onMore,
+                modifier = Modifier.width(tileWidth),
             )
         }
     }
 }
 
 @Composable
-private fun EntryTagTileRow(
+private fun ReorderableTagRow(
     tags: List<TagEntity>,
     selectedTags: List<String>,
     onToggleTag: (String) -> Unit,
+    onOrderChange: (List<String>) -> Unit,
+    onMore: () -> Unit,
 ) {
+    val orderState = remember(tags) { mutableStateOf(tags) }
+    val latestTags by rememberUpdatedState(tags)
+    val draggingIdState = remember { mutableStateOf<Long?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        // Same five-column geometry as the category row above, so a tag tile
-        // is exactly the size of a category tile on the same screen.
         val tileWidth = (maxWidth - 8.dp * 4) / 5
+        val tileWidthPx = with(LocalDensity.current) { tileWidth.toPx() }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            tags.forEach { tag ->
-                EntryIconTile(
+            orderState.value.forEach { tag ->
+                key(tag.id) {
+                    val dragging = draggingIdState.value == tag.id
+                    EntryIconTile(
                     label = tag.name,
                     selected = isTagSelected(selectedTags, tag.name),
                     onClick = { onToggleTag(tag.name) },
-                    modifier = Modifier.width(tileWidth),
+                    modifier = Modifier
+                        .width(tileWidth)
+                        .zIndex(if (dragging) 1f else 0f)
+                        .graphicsLayer {
+                            translationX = if (dragging) dragOffset else 0f
+                        }
+                        .pointerInput(tag.id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    draggingIdState.value = tag.id
+                                    dragOffset = 0f
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    if (draggingIdState.value == tag.id) {
+                                        dragOffset += amount.x
+                                        val currentOrder = orderState.value
+                                        val current = currentOrder
+                                            .indexOfFirst { it.id == tag.id }
+                                        if (current >= 0) {
+                                            val threshold = tileWidthPx / 2f
+                                            val target = when {
+                                                dragOffset > threshold &&
+                                                    current < currentOrder.lastIndex ->
+                                                    current + 1
+                                                dragOffset < -threshold && current > 0 ->
+                                                    current - 1
+                                                else -> current
+                                            }
+                                            if (target != current) {
+                                                orderState.value =
+                                                    currentOrder.toMutableList().apply {
+                                                        add(target, removeAt(current))
+                                                    }
+                                                dragOffset +=
+                                                    if (target > current) -tileWidthPx
+                                                    else tileWidthPx
+                                            }
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (draggingIdState.value == tag.id) {
+                                        draggingIdState.value = null
+                                        dragOffset = 0f
+                                        val changed = orderState.value.map { it.id } !=
+                                            latestTags.map { it.id }
+                                        if (changed) {
+                                            onOrderChange(
+                                                orderState.value.map { it.id.toString() },
+                                            )
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    draggingIdState.value = null
+                                    dragOffset = 0f
+                                    orderState.value = latestTags
+                                },
+                            )
+                        },
                     icon = { EntryTagIcon(iconKey = tagIconKey(tag), size = 24.dp) },
-                )
+                    )
+                }
             }
+            EntryMoreCategoriesTile(
+                expanded = false,
+                onClick = onMore,
+                modifier = Modifier.width(tileWidth),
+            )
         }
     }
 }
@@ -521,48 +883,6 @@ private fun EntrySubdivisionChip(
 }
 
 @Composable
-private fun EntryManageCategoriesTile(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = QingSurfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, QingOutline.copy(alpha = 0.6f)),
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Tune,
-                    contentDescription = null,
-                    tint = QingPrimary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Text(
-                text = tr("管理"),
-                style = MaterialTheme.typography.labelSmall,
-                color = QingPrimary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
 private fun EntryMoreCategoriesTile(
     expanded: Boolean,
     onClick: () -> Unit,
@@ -619,13 +939,7 @@ internal fun EntryAccountRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = tr("账户"),
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            softWrap = false,
-            color = QingTextSecondary,
-        )
+        EntryRowLabel(tr("账户"))
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -676,6 +990,26 @@ private fun EntryAccountPill(
     }
 }
 
+/**
+ * The single card container used by the entry form: white surface, 16dp
+ * corners, 1dp outline. The merchant/note card and the edit page's dropdown
+ * fields both use this, so there is no second grey-filled field style.
+ */
+@Composable
+internal fun EntryCardSurface(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = QingSurface,
+        border = BorderStroke(1.dp, QingOutline.copy(alpha = 0.7f)),
+    ) {
+        content()
+    }
+}
+
 /** 商户 + 备注合并分组卡片（v1.49.4 原样）。 */
 @Composable
 internal fun EntryMerchantNoteCard(
@@ -685,12 +1019,7 @@ internal fun EntryMerchantNoteCard(
     onNoteChange: (String) -> Unit,
     onMerchantCategorySuggested: (String) -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = QingSurface,
-        border = BorderStroke(1.dp, QingOutline.copy(alpha = 0.7f)),
-    ) {
+    EntryCardSurface {
         Column(modifier = Modifier.fillMaxWidth()) {
             CompactCardTextField(
                 value = merchant,

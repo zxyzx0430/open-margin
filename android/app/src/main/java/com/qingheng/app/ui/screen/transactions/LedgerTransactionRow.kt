@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import com.qingheng.app.ui.theme.rememberReduceMotion
 
@@ -41,6 +42,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -185,13 +187,35 @@ internal fun LedgerTransactionRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                text = model.merchant.ifBlank { tr(categoryDisplayName(model.categoryKey)) },
-                style = QingTypeTokens.body,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = model.merchant.ifBlank { tr(categoryDisplayName(model.categoryKey)) },
+                    style = QingTypeTokens.body,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (model.tags.isNotEmpty()) {
+                    // Same merchant line, so tags never add a row of height.
+                    // The width cap keeps the merchant readable; anything
+                    // wider is clipped, never wrapped or shown in a popup.
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = 132.dp)
+                            .clipToBounds(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        model.tags.forEach { tag ->
+                            LedgerTagBadge(tag)
+                        }
+                    }
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -247,6 +271,25 @@ internal fun LedgerTransactionRow(
     }
 }
 
+/** Small inline tag chip; one line, ellipsized, never wraps. */
+@Composable
+private fun LedgerTagBadge(tag: String) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Text(
+            text = "#$tag",
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 /** 来源标注：每笔都显示一个来源，优先看扫描/导入前缀，其次看来源字段。 */
 internal fun ledgerTransactionSourceTag(transaction: TransactionEntity): String = tr(ledgerSourceTagKey(transaction))
 
@@ -290,9 +333,14 @@ internal data class LedgerRowUiModel(
     val timeText: String,
     val eventTimeNeedsConfirmation: Boolean,
     val amount: String,
+    val tags: List<String> = emptyList(),
 ) {
     companion object {
-        fun from(transaction: TransactionEntity, timeText: String): LedgerRowUiModel = LedgerRowUiModel(
+        fun from(
+            transaction: TransactionEntity,
+            timeText: String,
+            tags: List<String> = emptyList(),
+        ): LedgerRowUiModel = LedgerRowUiModel(
             id = transaction.id,
             merchant = transaction.merchant,
             merchantIconKey = transaction.merchantIconKey,
@@ -307,6 +355,7 @@ internal data class LedgerRowUiModel(
             eventTimeNeedsConfirmation = transaction.eventTimeNeedsConfirmation,
             amount = if (transaction.currency == "CNY") formatCny(transaction.amountCents)
                 else transaction.currency + " " + "%.2f".format(Locale.CHINA, transaction.amountCents / 100.0),
+            tags = tags,
         )
     }
 }

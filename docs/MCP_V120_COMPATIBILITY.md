@@ -193,7 +193,7 @@
 只读，返回 `csv` 文本、`row_count`、`sha256`（对 UTF-8 字节，含 BOM）、`columns` 与 `timezone`。列名、列序、中文标签、金额两位小数、RFC 4180 引号、UTF-8 BOM、CRLF 和“按时间倒序”与 Android `BillExport.kt` 一致：`时间,类型,金额（元）,分类,商户,账户,来源,备注`。
 
 - 后端 `transactions` 没有 `account` / `note` 列（同步协议从不上传本地备注），所以这两列固定为空；其余列来自同一账本行。
-- 不按审核状态、重复标记或来源过滤，与 App“导出全部账单”一致。
+- 不按审核状态、重复标记或来源过滤，与 App“导出全部账单”一致。MCP 工具没有审核状态参数，不传即返回全部状态；HTTP `GET /api/v1/export/standard-csv` 的 `review_status` 参数缺省时同样返回全部状态（该参数保留以兼容既有调用方，App 已不再传）。
 - 单次最多 100,000 行；超过时返回错误，不会截断。
 
 ### 备份导出 / 恢复 `export_backup` / `restore_backup`（2026-12）

@@ -61,7 +61,6 @@ import androidx.compose.ui.unit.dp
 import com.qingheng.app.billexport.BillExport
 import com.qingheng.app.billexport.BillExportFilter
 import com.qingheng.app.billexport.BillExportFormat
-import com.qingheng.app.billexport.BillExportLabels
 import com.qingheng.app.billexport.BillExportRequest
 import com.qingheng.app.billexport.BillExportRequestCodec
 import com.qingheng.app.billexport.BillExportSnapshot
@@ -71,7 +70,6 @@ import com.qingheng.app.billexport.summarize
 import com.qingheng.app.data.MoneyAmount
 import com.qingheng.app.data.budget.BudgetMonth
 import com.qingheng.app.data.category.CategoryDefinition
-import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.i18n.CalendarDateText
 import com.qingheng.app.ui.components.LedgerDateTimePickerDialog
@@ -160,7 +158,6 @@ internal fun BillExportSheet(
     var categoryKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var tagNames by remember { mutableStateOf<Set<String>>(emptySet()) }
     var accounts by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var statuses by remember { mutableStateOf(BillExportFilter.DEFAULT_REVIEW_STATUSES) }
     var minAmount by remember { mutableStateOf("") }
     var maxAmount by remember { mutableStateOf("") }
     var picker by remember { mutableStateOf<ExportPicker?>(null) }
@@ -186,7 +183,7 @@ internal fun BillExportSheet(
 
     val filter = remember(
         preset, customRange, merchants, categoryKeys, tagNames, accounts,
-        statuses, minCents, maxCents,
+        minCents, maxCents,
     ) {
         val range = exportRangeMs(preset, customRange)
         BillExportFilter(
@@ -196,7 +193,6 @@ internal fun BillExportSheet(
             categoryKeys = categoryKeys,
             tagNames = tagNames,
             accounts = accounts,
-            reviewStatuses = statuses,
             minAmountCents = minCents,
             maxAmountCents = maxCents,
         )
@@ -269,7 +265,6 @@ internal fun BillExportSheet(
         categoryKeys = emptySet()
         tagNames = emptySet()
         accounts = emptySet()
-        statuses = BillExportFilter.DEFAULT_REVIEW_STATUSES
         minAmount = ""
         maxAmount = ""
     }
@@ -341,7 +336,6 @@ internal fun BillExportSheet(
                     selectedCategories = categoryKeys.size,
                     selectedTags = tagNames.size,
                     selectedAccounts = accounts.size,
-                    selectedStatuses = statuses,
                     minAmount = minAmount,
                     maxAmount = maxAmount,
                     amountInvalid = amountInvalid,
@@ -350,9 +344,6 @@ internal fun BillExportSheet(
                     onOpenPicker = { requested ->
                         pickerQuery = ""
                         picker = requested
-                    },
-                    onToggleStatus = { status ->
-                        statuses = if (status in statuses) statuses - status else statuses + status
                     },
                     onMinAmount = { minAmount = it },
                     onMaxAmount = { maxAmount = it },
@@ -413,14 +404,12 @@ private fun ColumnScope.ExportRangeStep(
     selectedCategories: Int,
     selectedTags: Int,
     selectedAccounts: Int,
-    selectedStatuses: Set<String>,
     minAmount: String,
     maxAmount: String,
     amountInvalid: Boolean,
     onPreset: (ExportTimePreset) -> Unit,
     onPickDate: (ExportDateEnd) -> Unit,
     onOpenPicker: (ExportPicker) -> Unit,
-    onToggleStatus: (String) -> Unit,
     onMinAmount: (String) -> Unit,
     onMaxAmount: (String) -> Unit,
     onClear: () -> Unit,
@@ -493,19 +482,6 @@ private fun ColumnScope.ExportRangeStep(
             value = selectionLabel(selectedAccounts, bilingual("全部账户", "All accounts")),
             onClick = { onOpenPicker(ExportPicker.ACCOUNT) },
         )
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
-        ExportSectionTitle("审核状态", "Review status")
-        LedgerFilterRow {
-            BillExportLabels.reviewStatuses.forEach { (status, label) ->
-                LedgerFilterChip(
-                    label = label,
-                    selected = status in selectedStatuses,
-                    onClick = { onToggleStatus(status) },
-                )
-            }
-        }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
@@ -1029,14 +1005,6 @@ private fun ExportPreviewCard(loading: Boolean, preview: BillExportSummary?) {
                 },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = bilingual(
-                    "与账单页同一口径：非人民币、退款、排除和重复不计入合计；转账分类的支出也不计入。",
-                    "Same rule as the bill page: foreign currency, refunds, excluded and duplicate rows are not totaled; TRANSFER expenses are excluded.",
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = QingTextSecondary,
             )
         }
     }

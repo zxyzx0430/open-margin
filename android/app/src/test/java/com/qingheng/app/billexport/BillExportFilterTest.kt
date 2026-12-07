@@ -12,10 +12,10 @@ import org.junit.Test
  * Shared fixture with the backend export tests (backend/test_export_filters.py).
  * Both sides must keep these counts and totals in sync.
  *
- * Default review statuses are unverified + confirmed, so rows 4 (possible
- * duplicate) and 5 (excluded) are out of every unqualified query. Row 7 is USD
- * and row 8 is a TRANSFER-category expense: both export as rows but do not add
- * to the bill-page total.
+ * The default filter now exports every review status, so rows 4 (possible
+ * duplicate) and 5 (excluded) are included as rows. They still do not add to
+ * the bill-page total. Row 7 is USD and row 8 is a TRANSFER-category expense:
+ * both export as rows but do not add to the total either.
  */
 class BillExportFilterTest {
 
@@ -49,24 +49,24 @@ class BillExportFilterTest {
     )
 
     @Test
-    fun defaultScopeExportsEveryStatusButNotExcludedOnes() {
-        assertSummary(BillExportFilter(), count = 6, totalCents = 12_000)
+    fun defaultScopeExportsEveryReviewStatus() {
+        assertSummary(BillExportFilter(), count = 8, totalCents = 12_000)
         assertEquals(
-            listOf(1L, 2L, 3L, 6L, 7L, 8L),
+            listOf(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L),
             BillExportFilter().filtered(snapshot).map { it.id },
         )
     }
 
     @Test
     fun tagFilterIsAUnionOfSelectedTags() {
-        assertSummary(BillExportFilter(tagNames = setOf("出差")), count = 2, totalCents = 3_000)
+        assertSummary(BillExportFilter(tagNames = setOf("出差")), count = 3, totalCents = 3_000)
         // An unknown tag matches nothing rather than falling back to "all".
         assertSummary(BillExportFilter(tagNames = setOf("不存在")), count = 0, totalCents = 0)
     }
 
     @Test
     fun parentCategoryCoversItsChildren() {
-        assertSummary(BillExportFilter(categoryKeys = setOf("FOOD")), count = 2, totalCents = 3_000)
+        assertSummary(BillExportFilter(categoryKeys = setOf("FOOD")), count = 4, totalCents = 3_000)
         assertSummary(BillExportFilter(categoryKeys = setOf("FOOD_COFFEE")), count = 1, totalCents = 1_000)
     }
 
@@ -74,29 +74,29 @@ class BillExportFilterTest {
     fun selectingSeveralCategoriesUnionsTheirBranches() {
         assertSummary(
             BillExportFilter(categoryKeys = setOf("FOOD", "TRANSPORT")),
-            count = 4,
+            count = 6,
             totalCents = 6_000,
         )
     }
 
     @Test
     fun merchantMatchingIgnoresCaseAndSurroundingSpace() {
-        assertSummary(BillExportFilter(merchants = setOf(" cafe ")), count = 1, totalCents = 1_000)
+        assertSummary(BillExportFilter(merchants = setOf(" cafe ")), count = 3, totalCents = 1_000)
     }
 
     @Test
     fun accountFilterUsesTheEffectiveAccount() {
-        // Rows 1 and 7 come from WECHAT and resolve to 微信; row 7 is USD, so
-        // it is exported but not summed.
-        assertSummary(BillExportFilter(accounts = setOf("微信")), count = 2, totalCents = 1_000)
-        assertSummary(BillExportFilter(accounts = setOf("支付宝")), count = 1, totalCents = 2_000)
+        // Rows 1, 4 and 7 come from WECHAT and resolve to 微信; rows 4 and 7
+        // do not add to the total (possible duplicate / USD).
+        assertSummary(BillExportFilter(accounts = setOf("微信")), count = 3, totalCents = 1_000)
+        assertSummary(BillExportFilter(accounts = setOf("支付宝")), count = 2, totalCents = 2_000)
     }
 
     @Test
     fun amountRangeIsInclusive() {
         assertSummary(
             BillExportFilter(minAmountCents = 2_000, maxAmountCents = 6_000),
-            count = 3,
+            count = 5,
             totalCents = 11_000,
         )
     }
@@ -105,7 +105,7 @@ class BillExportFilterTest {
     fun timeRangeIsHalfOpen() {
         assertSummary(
             BillExportFilter(startMs = 2_000, endMs = 5_000),
-            count = 2,
+            count = 3,
             totalCents = 5_000,
         )
     }
@@ -137,7 +137,7 @@ class BillExportFilterTest {
         val withDeleted = snapshot.copy(transactions = snapshot.transactions + deleted)
 
         val summary = BillExportFilter().summarize(withDeleted)
-        assertEquals(6, summary.count)
+        assertEquals(8, summary.count)
         assertEquals(12_000L, summary.totals.grossCents)
     }
 
@@ -145,7 +145,7 @@ class BillExportFilterTest {
     fun selectionBuildsTheSameRecordsTheCsvWriterUses() {
         val selection = BillExportFilter(tagNames = setOf("出差")).select(snapshot)
 
-        assertEquals(2, selection.count)
+        assertEquals(3, selection.count)
         assertEquals(3_000L, selection.totals.grossCents)
         val first = selection.records.first()
         assertEquals(listOf("出差"), first.tags)

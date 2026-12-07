@@ -163,6 +163,17 @@ class EnglishUiTextTest {
     }
 
     @Test
+    fun entryMoreSheetLabelsTranslate() {
+        val expected = mapOf(
+            "全部标签" to "All tags",
+            "已选" to "Selected",
+            "管理分类" to "Manage categories",
+            "还没有可选项" to "No options yet",
+        )
+        expected.forEach { (key, value) -> assertEquals(value, EnglishUiText.translate(key)) }
+    }
+
+    @Test
     fun notificationReplayDiagnosticNamesThePlatformOrderIdIdentity() {
         val summary = "该支付平台的相同订单号已记录，重复通知已跳过"
         val detail = "Exact order ID already recorded for the same payment platform; notification replay skipped"
