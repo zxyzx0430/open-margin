@@ -15,6 +15,7 @@ import com.qingheng.app.data.local.DatabaseOpenGuard
 import com.qingheng.app.data.merchant.MerchantRules
 import com.qingheng.app.data.repository.TransactionRepository
 import com.qingheng.app.data.settings.SettingsPreferences
+import com.qingheng.app.data.tag.TagRepository
 import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.capture.screenshot.ScreenshotWatchController
 import com.qingheng.app.notification.CaptureHealthWorker
@@ -48,6 +49,7 @@ class BookkeepingApplication : Application() {
     @Inject lateinit var transactionRepository: TransactionRepository
     @Inject lateinit var transactionDiagnostics: TransactionDiagnostics
     @Inject lateinit var database: BookkeepingDatabase
+    @Inject lateinit var tagRepository: TagRepository
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -79,6 +81,10 @@ class BookkeepingApplication : Application() {
             // upgrade must leave a readable message (and the original file)
             // instead of surfacing later as an unrelated empty-looking state.
             verifyDatabaseOpens()
+            // Six built-in tags on the first run against an empty tag table.
+            // The marker is written even when nothing was inserted, so deleting
+            // every tag later never brings the presets back.
+            seedBuiltInTagsOnce()
             // Catalog identity migration (plan §7.3): adopt transaction-only
             // category strings and normalize the proven built-in labels once.
             // Failure writes no version marker, so the next start retries; it
@@ -108,6 +114,22 @@ class BookkeepingApplication : Application() {
         runCatching { ScreenshotWatchController.start(this) }
         // 观察者可能在上次进程里被 MIUI 静默丢掉回调：启动时按 _ID 水位补扫一次。
         runCatching { ScreenshotWatchController.catchUp(this) }
+    }
+
+    /**
+     * Writes the six built-in tags once, only into a completely empty tag
+     * table. A failed write leaves the marker unset so the next cold start
+     * retries; a successful one (including "the table already had tags")
+     * persists the marker, which is what makes deletion final.
+     */
+    private suspend fun seedBuiltInTagsOnce() {
+        val prefs = getSharedPreferences(TAG_PRESET_PREFS, MODE_PRIVATE)
+        if (prefs.getBoolean(TAG_PRESET_SEEDED, false)) return
+        runCatching { tagRepository.seedBuiltInTagsIfEmpty() }
+            .onSuccess {
+                prefs.edit().putBoolean(TAG_PRESET_SEEDED, true).commit()
+            }
+            .onFailure { Log.w(TAG, "内置标签初始化失败，下次启动重试", it) }
     }
 
     /**
@@ -233,5 +255,7 @@ class BookkeepingApplication : Application() {
 
     private companion object {
         const val TAG = "BookkeepingApplication"
+        const val TAG_PRESET_PREFS = "tag_presets"
+        const val TAG_PRESET_SEEDED = "built_ins_seeded_v1"
     }
 }

@@ -169,10 +169,8 @@ internal object EnglishUiText {
         "本月标签支出" to "Tag spending this month",
         "本月标签收入" to "Tag income this month",
         "%d 个标签" to "%d tags",
-        "人民币支出，排除已排除、疑似重复、重复和外币账目；一笔账有多个标签时分别计入。" to
-            "CNY spending only. Excludes excluded, possible-duplicate, duplicate, and foreign-currency transactions. A transaction with several tags counts in each.",
-        "人民币收入，排除已排除、疑似重复、重复和外币账目；一笔账有多个标签时分别计入。" to
-            "CNY income only. Excludes excluded, possible-duplicate, duplicate, and foreign-currency transactions. A transaction with several tags counts in each.",
+        "一笔账单有多个标签时会分别计入两个标签" to
+            "When a bill has multiple tags, it is counted under each of them.",
         "两级分类：父分类下可再分子分类；账单可以只记在父分类。「其他」和「转账」保底保留。" to "Two levels: parents can contain subcategories, and an entry can stay on the parent. “Other” and “Transfer” are always kept.",
         "最多两级；已经有子分类的分类不能再移到别的分类下。" to "Two levels at most. A category that already has subcategories cannot be moved under another category.",
         "分类不能成为自己的父分类" to "A category cannot be its own parent",

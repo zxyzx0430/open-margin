@@ -368,7 +368,11 @@ internal class BidirectionalSyncClient(
             // The keyed form lets a newer server follow a renamed tag without
             // guessing by name. Old servers ignore the extra field.
             put("tag_refs",SyncPayloadPolicy.tagRefsJson(tagEntities.map { entity ->
-                TagRef(key=entity.key.ifBlank { entity.name },name=entity.name)
+                TagRef(
+                    key=entity.key.ifBlank { entity.name },
+                    name=entity.name,
+                    icon=entity.icon,
+                )
             }))
             when(val parent=SyncPayloadPolicy.parentField(record.category,categoryParents())) {
                 is SyncPayloadPolicy.ParentField.Omit -> Unit

@@ -34,6 +34,8 @@ class CategoryFields(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=45)
     icon_key: str | None = Field(default=None, max_length=64)
+    # Tag-only optional decoration; rejected for category operations below.
+    icon: str | None = Field(default=None, max_length=64)
     color_argb: int | None = Field(default=None, ge=-(2**31), le=2**32 - 1)
     parent_key: str | None = Field(default=None, min_length=1, max_length=45)
     hidden: bool | None = None
@@ -82,6 +84,10 @@ class Operation(BaseModel):
                 for name in ("icon_key", "parent_key", "hidden"):
                     if name in value.model_fields_set:
                         raise ValueError(f"tag operations do not support {name}")
+        else:
+            for value in (self.base, self.patch, self.create):
+                if value is not None and "icon" in value.model_fields_set:
+                    raise ValueError("category operations do not support icon")
         return self
 
 
@@ -152,6 +158,7 @@ def _tag_view(row) -> dict:
         "key": row["key"] or row["name"],
         "name": row["name"],
         "color_argb": row["color_argb"],
+        "icon": row["icon"] or "",
         "deleted_at_ms": row["deleted_at_ms"],
         "revision": int(row["revision"]),
         "created_by": row["created_by"],
@@ -597,6 +604,12 @@ def _create_tag(db: sqlite3.Connection, operation: Operation, row) -> dict:
     assert create is not None and create.name is not None
     name = lc.normalize_tag_name(create.name)
     color = lc._validate_tag_color(create.color_argb)
+    # None means "the client sent no icon", so an existing row keeps its own;
+    # an explicit empty string is the wire form of "no icon yet".
+    icon = (
+        lc.normalize_tag_icon(create.icon)
+        if "icon" in create.model_fields_set else None
+    )
     exclude = int(row["id"]) if row is not None else None
     if _active_tag_name(db, name, exclude) is not None:
         # A different key already owns this name. Adopting it would split the
@@ -614,23 +627,25 @@ def _create_tag(db: sqlite3.Connection, operation: Operation, row) -> dict:
                            _tag_view(row))
         db.execute(
             """UPDATE tags SET name=?,name_fold=?,color_argb=?,
+                 icon=CASE WHEN ? IS NULL THEN icon ELSE ? END,
                  created_by='catalog',updated_at_ms=? WHERE id=?""",
-            (name, fold, color, stamp, row["id"]),
+            (name, fold, color, icon, icon, stamp, row["id"]),
         )
     elif row is not None:
         db.execute(
             """UPDATE tags SET name=?,name_fold=?,color_argb=?,
+                 icon=CASE WHEN ? IS NULL THEN icon ELSE ? END,
                  deleted_at_ms=NULL,created_by='catalog',updated_at_ms=?,
                  key=CASE WHEN key='' THEN ? ELSE key END WHERE id=?""",
             (name, fold, color if color is not None else row["color_argb"],
-             stamp, name, row["id"]),
+             icon, icon, stamp, name, row["id"]),
         )
     else:
         db.execute(
             """INSERT INTO tags(name,key,name_fold,color_argb,created_at_ms,
-                 updated_at_ms,created_by)
-               VALUES(?,?,?,?,?,?,'catalog')""",
-            (name, operation.key, fold, color, stamp, stamp),
+                 updated_at_ms,created_by,icon)
+               VALUES(?,?,?,?,?,?,'catalog',?)""",
+            (name, operation.key, fold, color, stamp, stamp, icon or ""),
         )
     row = _tag_row(db, operation.key)
     if row is None:
@@ -649,11 +664,15 @@ def _merge_tag(db: sqlite3.Connection, operation: Operation, row) -> dict:
     patch = operation.patch
     assert patch is not None
     current_revision = int(row["revision"])
-    current = {"name": row["name"], "color_argb": row["color_argb"]}
+    current = {
+        "name": row["name"],
+        "color_argb": row["color_argb"],
+        "icon": row["icon"] or "",
+    }
     final = dict(current)
     conflicts: list[str] = []
 
-    for field in ("name", "color_argb"):
+    for field in ("name", "color_argb", "icon"):
         if field not in patch.model_fields_set:
             continue
         value = getattr(patch, field)
@@ -661,6 +680,9 @@ def _merge_tag(db: sqlite3.Connection, operation: Operation, row) -> dict:
             raise lc.CatalogError("tag name cannot be empty")
         if field == "name" and value is not None:
             value = lc.normalize_tag_name(value)
+        if field == "icon":
+            # An explicit null and an empty string both mean "no icon".
+            value = lc.normalize_tag_icon(value)
         if value == current[field]:
             continue
         if operation.base_revision == current_revision:
@@ -671,6 +693,8 @@ def _merge_tag(db: sqlite3.Connection, operation: Operation, row) -> dict:
         base_value = getattr(base, field) if has_base else None
         if field == "name" and base_value is not None:
             base_value = lc.normalize_tag_name(base_value)
+        if field == "icon" and has_base:
+            base_value = lc.normalize_tag_icon(base_value)
         if has_base and base_value == current[field]:
             final[field] = value
         elif has_base and base_value == value:
@@ -690,7 +714,9 @@ def _merge_tag(db: sqlite3.Connection, operation: Operation, row) -> dict:
     else:
         fold = row["name_fold"] or lc.catalog_name_fold(row["name"])
 
-    if not renamed and final["color_argb"] == current["color_argb"]:
+    if (not renamed
+            and final["color_argb"] == current["color_argb"]
+            and final["icon"] == current["icon"]):
         status = "conflict" if conflicts else "applied"
         extra = {"conflicts": conflicts} if conflicts else {}
         return _result(operation, status, current_revision, _tag_view(row),
@@ -698,8 +724,9 @@ def _merge_tag(db: sqlite3.Connection, operation: Operation, row) -> dict:
 
     stamp = _now_ms()
     db.execute(
-        "UPDATE tags SET name=?,name_fold=?,color_argb=?,updated_at_ms=? WHERE id=?",
-        (final["name"], fold, final["color_argb"], stamp, row_id),
+        """UPDATE tags SET name=?,name_fold=?,color_argb=?,icon=?,
+             updated_at_ms=? WHERE id=?""",
+        (final["name"], fold, final["color_argb"], final["icon"], stamp, row_id),
     )
     if renamed:
         db.execute(

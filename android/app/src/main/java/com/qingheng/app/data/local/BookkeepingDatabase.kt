@@ -30,7 +30,7 @@ import com.qingheng.app.data.local.entity.TransactionTagEntity
         TagEntity::class,
         TransactionTagEntity::class,
     ],
-    version = 18,
+    version = 19,
     exportSchema = false  // 不导出 schema 文件；正式上线建议开
 )
 abstract class BookkeepingDatabase : RoomDatabase() {
@@ -79,6 +79,7 @@ abstract class BookkeepingDatabase : RoomDatabase() {
                     MIGRATION_15_16,
                     MIGRATION_16_17,
                     MIGRATION_17_18,
+                    MIGRATION_18_19,
                 )
                 .build()
 
@@ -101,6 +102,27 @@ abstract class BookkeepingDatabase : RoomDatabase() {
             } catch (failure: Exception) {
                 runCatching { database.close() }
                 throw DatabaseOpenGuard.readable(failure)
+            }
+        }
+
+        /**
+         * v19: tag icon key. Additive only; every existing row gets the empty
+         * string, which the UI renders as the default tag icon. No destructive
+         * fallback, exactly like the previous catalog migrations.
+         */
+        val MIGRATION_18_19_STATEMENTS = listOf(
+            "ALTER TABLE `tags` ADD COLUMN `icon` TEXT NOT NULL DEFAULT ''",
+        )
+
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.beginTransaction()
+                try {
+                    MIGRATION_18_19_STATEMENTS.forEach { db.execSQL(it) }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
             }
         }
 

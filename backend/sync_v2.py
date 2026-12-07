@@ -25,6 +25,7 @@ from ledger_catalog import (
     ensure_category,
     resolve_ledger_category,
     set_transaction_tags,
+    tag_identity,
 )
 from review_status import ReviewStatusValue
 
@@ -256,6 +257,19 @@ def record_from_payload(payload):
     return record
 
 
+class RecordTagRef(BaseModel):
+    """Optional keyed tag entry from a newer client.
+
+    Membership is still decided by ``Record.tags``; this only carries the
+    immutable key and the optional icon so the tag definition can be decorated
+    without changing what the transaction is tagged with. Old clients and old
+    journals never send it.
+    """
+    key: str | None = Field(default=None, max_length=45)
+    name: str = Field(min_length=1, max_length=24)
+    icon: str | None = Field(default=None, max_length=64)
+
+
 class Record(BaseModel):
     timestamp_ms: int = Field(gt=946684800000,lt=4102444800000)
     amount_cents: int = Field(gt=0,le=100_000_000_000)
@@ -268,6 +282,7 @@ class Record(BaseModel):
     # Optional 1.49.4 fields. None/omitted keeps the operation byte-compatible
     # with old clients: an old update must not clear tags or a category parent.
     tags: list[str] | None = Field(default=None, max_length=20)
+    tag_refs: list[RecordTagRef] | None = Field(default=None, max_length=20)
     category_parent_id: str | None = Field(default=None, min_length=1, max_length=45)
     # Refund links are managed by the dedicated server workflow, but a captured
     # refund is still a first-class review decision: accept and persist every
@@ -338,7 +353,7 @@ def mutation_hash(operation:Mutation) -> str:
         # protocol, while distinguishing an explicit false from omission.
         # The same rule applies to the 1.49.4 optional fields: an old client
         # retry must hash exactly like it did before these fields existed.
-        for field in ("event_time_needs_confirmation","tags","category_parent_id"):
+        for field in ("event_time_needs_confirmation","tags","tag_refs","category_parent_id"):
             if field not in operation.record.model_fields_set:
                 payload["record"].pop(field,None)
     canonical=json.dumps(payload,sort_keys=True,separators=(",",":"),
@@ -445,7 +460,15 @@ def push(body:Mutations):
                         else:
                             ensure_category(db,stored_category)
                         if "tags" in record.model_fields_set:
-                            set_transaction_tags(db,transaction_id,record.tags or [])
+                            icons = {}
+                            for ref in record.tag_refs or []:
+                                if ref.icon:
+                                    icons[tag_identity(
+                                        " ".join(ref.name.strip().split())
+                                    )] = ref.icon
+                            set_transaction_tags(
+                                db,transaction_id,record.tags or [],icons=icons
+                            )
                     except (CatalogError,sqlite3.IntegrityError) as exc:
                         raise HTTPException(422,str(exc)) from exc
                 else:

@@ -77,6 +77,8 @@ object TagNames {
 data class TagRef(
     val key: String,
     val name: String,
+    /** Empty when the peer predates tag icons; local value is then kept. */
+    val icon: String = "",
 )
 
 /** One tag row from `GET /api/v2/sync/catalog`; already JSON-decoded. */
@@ -84,6 +86,7 @@ data class TagCatalogRow(
     val key: String,
     val name: String,
     val colorArgb: Long? = null,
+    val icon: String = "",
     val deletedAtMs: Long? = null,
     val revision: Long = 0L,
     val createdBy: String? = null,
@@ -150,6 +153,29 @@ class TagRepository internal constructor(
 
     suspend fun activeTags(): List<TagEntity> = tagDao.active()
 
+    /**
+     * Writes the six built-in tags once, and only when the tag table — including
+     * tombstones — is completely empty. The caller owns the persistent
+     * "already seeded" marker so deleting every tag later never brings them
+     * back. Runs atomically so a crash cannot leave a half-seeded table.
+     */
+    suspend fun seedBuiltInTagsIfEmpty(nowMs: Long = System.currentTimeMillis()): Boolean =
+        transactionRunner.run {
+            if (tagDao.countAll() > 0) return@run false
+            for (preset in TagPresets.BUILT_INS) {
+                tagDao.insert(
+                    TagEntity(
+                        name = preset.name,
+                        key = preset.name,
+                        icon = preset.iconKey,
+                        createdAtMs = nowMs,
+                        updatedAtMs = nowMs,
+                    ),
+                )
+            }
+            true
+        }
+
     suspend fun usageCount(tagId: Long): Int = tagDao.usageCount(tagId)
 
     suspend fun transactionIdsForTag(rawName: String): List<Long> =
@@ -160,8 +186,13 @@ class TagRepository internal constructor(
      * old row keeps its device-local id and any stale links harmless, matching
      * what attaching a previously deleted name already does in [ensureTagId].
      */
-    suspend fun createTag(rawName: String, nowMs: Long = System.currentTimeMillis()): TagEntity {
+    suspend fun createTag(
+        rawName: String,
+        icon: String = "",
+        nowMs: Long = System.currentTimeMillis(),
+    ): TagEntity {
         val name = TagNames.normalizeName(rawName)
+        val iconKey = icon.trim()
         return transactionRunner.run {
             val existing = tagDao.findByName(name)
             when {
@@ -175,13 +206,23 @@ class TagRepository internal constructor(
                         throw IllegalArgumentException("标签名称已存在")
                     }
                     val id = tagDao.insert(
-                        TagEntity(name = name, createdAtMs = nowMs, updatedAtMs = nowMs),
+                        TagEntity(
+                            name = name,
+                            icon = iconKey,
+                            createdAtMs = nowMs,
+                            updatedAtMs = nowMs,
+                        ),
                     )
-                    TagEntity(id = id, name = name, createdAtMs = nowMs, updatedAtMs = nowMs)
+                    TagEntity(id = id, name = name, icon = iconKey, createdAtMs = nowMs, updatedAtMs = nowMs)
                 }
                 existing.deletedAtMs != null -> {
                     tagDao.restore(existing.id, nowMs)
-                    existing.copy(deletedAtMs = null, updatedAtMs = nowMs)
+                    if (iconKey.isNotEmpty()) tagDao.updateIcon(existing.id, iconKey, nowMs)
+                    existing.copy(
+                        deletedAtMs = null,
+                        icon = iconKey.ifEmpty { existing.icon },
+                        updatedAtMs = nowMs,
+                    )
                 }
                 else -> throw IllegalArgumentException("标签名称已存在")
             }
@@ -272,18 +313,23 @@ class TagRepository internal constructor(
             if (resolved.size >= TagNames.MAX_TAGS_PER_TRANSACTION) break
             val name = runCatching { TagNames.normalizeName(ref.name) }.getOrNull() ?: continue
             val key = ref.key.trim().ifEmpty { name }
+            val icon = ref.icon.trim()
             if (!seenNames.add(name.lowercase())) continue
             if (!seenKeys.add(key)) continue
             val byKey = tagDao.findByKey(key)
             val tag = byKey ?: tagDao.findByName(name)
             if (tag != null) {
                 if (tag.deletedAtMs != null) continue
-                resolved += tag
+                if (icon.isNotEmpty() && icon != tag.icon) {
+                    tagDao.updateIcon(tag.id, icon, nowMs)
+                }
+                resolved += if (icon.isNotEmpty()) tag.copy(icon = icon) else tag
             } else {
                 val id = tagDao.insert(
                     TagEntity(
                         name = name,
                         key = key,
+                        icon = icon,
                         createdAtMs = nowMs,
                         updatedAtMs = nowMs,
                         createdBy = "transaction",
@@ -293,6 +339,7 @@ class TagRepository internal constructor(
                     id = id,
                     name = name,
                     key = key,
+                    icon = icon,
                     createdAtMs = nowMs,
                     updatedAtMs = nowMs,
                     createdBy = "transaction",
@@ -357,6 +404,7 @@ class TagRepository internal constructor(
                         name = name,
                         key = key,
                         colorArgb = row.colorArgb,
+                        icon = row.icon.trim(),
                         createdAtMs = nowMs,
                         updatedAtMs = nowMs,
                         serverRevision = row.revision,
@@ -377,6 +425,7 @@ class TagRepository internal constructor(
                     key = key,
                     name = local.name,
                     colorArgb = local.colorArgb,
+                    icon = local.icon,
                     deletedAtMs = row.deletedAtMs,
                     serverRevision = row.revision,
                     createdBy = row.createdBy?.takeIf { it.isNotBlank() } ?: local.createdBy,
@@ -398,6 +447,7 @@ class TagRepository internal constructor(
                 key = key,
                 name = name,
                 colorArgb = row.colorArgb ?: local.colorArgb,
+                icon = row.icon.trim().ifEmpty { local.icon },
                 deletedAtMs = null,
                 serverRevision = row.revision,
                 createdBy = row.createdBy?.takeIf { it.isNotBlank() } ?: local.createdBy,

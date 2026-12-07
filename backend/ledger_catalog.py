@@ -34,6 +34,7 @@ _log = logging.getLogger(__name__)
 
 MAX_CATEGORY_KEY_LENGTH = 45
 MAX_TAG_NAME_LENGTH = 24
+MAX_TAG_ICON_LENGTH = 64
 MAX_TAGS_PER_TRANSACTION = 20
 
 # Built-in keys are the enum-style names already stored in transactions.category.
@@ -74,6 +75,24 @@ def normalize_tag_name(raw: str) -> str:
     if any(ord(ch) < 32 for ch in name):
         raise CatalogError("tag name contains control characters")
     return name
+
+
+def normalize_tag_icon(raw: str | None) -> str:
+    """Trim an optional icon key; empty means "use the default tag icon".
+
+    The server does not own the client icon catalog, so the only checks are
+    shape-level: bounded length and no control characters.
+    """
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise CatalogError("tag icon must be text")
+    icon = raw.strip()
+    if len(icon) > MAX_TAG_ICON_LENGTH:
+        raise CatalogError(f"tag icon is limited to {MAX_TAG_ICON_LENGTH} characters")
+    if any(ord(ch) < 32 for ch in icon):
+        raise CatalogError("tag icon contains control characters")
+    return icon
 
 
 def tag_identity(name: str) -> str:
@@ -187,7 +206,8 @@ def schema(db: sqlite3.Connection) -> None:
              key TEXT NOT NULL DEFAULT '',
              name_fold TEXT NOT NULL DEFAULT '',
              revision INTEGER NOT NULL DEFAULT 1,
-             created_by TEXT NOT NULL DEFAULT 'unknown'
+             created_by TEXT NOT NULL DEFAULT 'unknown',
+             icon TEXT NOT NULL DEFAULT ''
            )"""
     )
     _add_columns(db, "tags", {
@@ -195,6 +215,7 @@ def schema(db: sqlite3.Connection) -> None:
         "name_fold": "TEXT NOT NULL DEFAULT ''",
         "revision": "INTEGER NOT NULL DEFAULT 1",
         "created_by": "TEXT NOT NULL DEFAULT 'unknown'",
+        "icon": "TEXT NOT NULL DEFAULT ''",
     })
     # Keys are the immutable sync identity. The partial index excludes the
     # legacy default so an un-migrated row never blocks the upgrade.
@@ -336,9 +357,15 @@ def schema(db: sqlite3.Connection) -> None:
             AFTER INSERT ON tags
             BEGIN {bump} END"""
     )
+    # Rebuilt (not IF NOT EXISTS) because icon joined the OF list: an old
+    # database already has this trigger, and without the drop its icon-only
+    # updates would never bump `revision`, so the catalog snapshot would hide
+    # the new icons from other devices. DDL is transactional and _init() runs
+    # in one transaction, so no other connection sees the gap.
+    db.execute("DROP TRIGGER IF EXISTS tags_catalog_revision_update")
     db.execute(
-        f"""CREATE TRIGGER IF NOT EXISTS tags_catalog_revision_update
-            AFTER UPDATE OF name,color_argb,deleted_at_ms ON tags
+        f"""CREATE TRIGGER tags_catalog_revision_update
+            AFTER UPDATE OF name,color_argb,icon,deleted_at_ms ON tags
             BEGIN
               UPDATE tags SET revision=CASE
                 WHEN NEW.revision IS OLD.revision THEN OLD.revision+1
@@ -800,6 +827,7 @@ def ensure_tag(
     raw_name: str,
     *,
     color_argb: int | None = None,
+    icon: str | None = None,
     now_ms: int | None = None,
 ) -> int:
     """Resolve an implicit tag write by name, never reviving a tombstone.
@@ -808,8 +836,13 @@ def ensure_tag(
     ``旅行`` still reaches a tag now displayed as ``出差``. If every candidate is
     tombstoned the caller must drop the tag and warn; only an explicit
     ``create_tag`` may revive it.
+
+    ``icon`` is optional metadata from a newer client. None means "this peer
+    has no icon to contribute" and leaves an existing row untouched; an empty
+    string is the same because "no icon" is the column default.
     """
     name = normalize_tag_name(raw_name)
+    icon_value = normalize_tag_icon(icon)
     fold = catalog_name_fold(name)
     row = db.execute(
         """SELECT * FROM tags
@@ -827,13 +860,20 @@ def ensure_tag(
     if row is not None:
         if row["deleted_at_ms"] is not None:
             raise DeletedTagError("tag was deleted; create it explicitly")
+        if icon_value and icon_value != row["icon"]:
+            # The catalog revision trigger watches `icon`, so this row is
+            # republished to other devices without touching any transaction.
+            db.execute(
+                "UPDATE tags SET icon=?,updated_at_ms=? WHERE id=?",
+                (icon_value, _now_ms(now_ms), row["id"]),
+            )
         return int(row["id"])
     stamp = _now_ms(now_ms)
     cursor = db.execute(
         """INSERT INTO tags(name,key,name_fold,color_argb,created_at_ms,
-             updated_at_ms,created_by)
-           VALUES(?,?,?,?,?,?,'transaction')""",
-        (name, name, fold, color_argb, stamp, stamp),
+             updated_at_ms,created_by,icon)
+           VALUES(?,?,?,?,?,?,'transaction',?)""",
+        (name, name, fold, color_argb, stamp, stamp, icon_value),
     )
     return int(cursor.lastrowid)
 
@@ -865,6 +905,7 @@ def _tag_payload(row) -> dict:
         "id": int(row["id"]),
         "name": row["name"],
         "color_argb": row["color_argb"],
+        "icon": row["icon"],
         "created_at_ms": int(row["created_at_ms"]),
         "updated_at_ms": int(row["updated_at_ms"]),
     }
@@ -908,6 +949,7 @@ def create_tag(
     raw_name: str,
     *,
     color_argb: int | None = None,
+    icon: str | None = None,
     now_ms: int | None = None,
 ) -> dict:
     """Create a tag, or explicitly revive the tombstone of the same key.
@@ -915,9 +957,11 @@ def create_tag(
     The key is the sync identity, matching the Android catalog; the display
     name may change later through ``rename_tag``. A live duplicate is rejected.
     A tombstoned key is reused on an explicit create because deletion is
-    terminal only for implicit tagging and old clients.
+    terminal only for implicit tagging and old clients. ``icon`` is optional
+    and, when empty, keeps whatever the revived row already had.
     """
     name = normalize_tag_name(raw_name)
+    icon_value = normalize_tag_icon(icon)
     fold = catalog_name_fold(name)
     color = _validate_tag_color(color_argb)
     alias = db.execute(
@@ -946,20 +990,21 @@ def create_tag(
     if row is not None:
         db.execute(
             """UPDATE tags SET name=?,name_fold=?,color_argb=?,deleted_at_ms=NULL,
-               created_by='catalog',updated_at_ms=?,key=CASE WHEN key='' THEN ?
-                 ELSE key END
+               created_by='catalog',updated_at_ms=?,
+               icon=CASE WHEN ?='' THEN icon ELSE ? END,
+               key=CASE WHEN key='' THEN ? ELSE key END
                WHERE id=?""",
             (name, fold, color if color is not None else row["color_argb"],
-             stamp, name, row["id"]),
+             stamp, icon_value, icon_value, name, row["id"]),
         )
         return {"created": True, "revived": True,
                 "tag": _tag_payload(db.execute(
                     "SELECT * FROM tags WHERE id=?", (row["id"],)).fetchone())}
     cursor = db.execute(
         """INSERT INTO tags(name,key,name_fold,color_argb,created_at_ms,
-             updated_at_ms,created_by)
-           VALUES(?,?,?,?,?,?,'catalog')""",
-        (name, name, fold, color, stamp, stamp),
+             updated_at_ms,created_by,icon)
+           VALUES(?,?,?,?,?,?,'catalog',?)""",
+        (name, name, fold, color, stamp, stamp, icon_value),
     )
     return {"created": True, "revived": False,
             "tag": _tag_payload(db.execute(
@@ -1169,12 +1214,17 @@ def set_transaction_tags(
     tx_id: int,
     raw_names: Iterable[str],
     *,
+    icons: dict[str, str] | None = None,
     now_ms: int | None = None,
 ) -> None:
     """Replace one transaction's tag links without touching money columns.
 
     Only real additions/removals are written, so a retry with the same tags
     does not emit an extra sync revision.
+
+    ``icons`` is optional metadata keyed by [tag_identity] (the same ASCII-only
+    fold the tags table uses). It only decorates a tag definition; membership
+    is still decided solely by name, which keeps old-client semantics intact.
     """
     names: list[str] = []
     seen: set[str] = set()
@@ -1191,7 +1241,11 @@ def set_transaction_tags(
     wanted: set[int] = set()
     for name in names:
         try:
-            wanted.add(ensure_tag(db, name, now_ms=now_ms))
+            wanted.add(ensure_tag(
+                db, name,
+                icon=(icons or {}).get(tag_identity(name)),
+                now_ms=now_ms,
+            ))
         except DeletedTagError:
             # Deletion wins for implicit writes. The transaction itself still
             # saves with its other tags; an explicit create_tag is the only
@@ -1222,16 +1276,19 @@ def category_parent_id(db: sqlite3.Connection, key: str) -> str | None:
 
 
 def enrich_records(db: sqlite3.Connection, records: list[dict | None]) -> None:
-    """Attach the current tags and category parent to journal records.
+    """Attach the current tags, tag icons and category parent to journal records.
 
     Journal payloads store only the fields old clients already understand.
     Tags and parents are joined at read time so a tag change or a category
     re-parent is visible on the next pull without rewriting history.
+    ``tag_refs`` carries the same set with immutable keys and the optional
+    icon, and is only present when at least one tag has an icon; an old client
+    keeps reading ``tags`` alone and sees no wire change otherwise.
     """
     event_ids = [record["event_id"] for record in records if record]
     transaction_ids: dict[str, int] = {}
     categories: dict[str, str | None] = {}
-    tags_by_tx: dict[int, list[str]] = {}
+    tags_by_tx: dict[int, list[dict]] = {}
     if event_ids:
         placeholders = ",".join("?" for _ in event_ids)
         for row in db.execute(
@@ -1245,7 +1302,8 @@ def enrich_records(db: sqlite3.Connection, records: list[dict | None]) -> None:
         if ids:
             id_placeholders = ",".join("?" for _ in ids)
             for row in db.execute(
-                f"""SELECT tt.tx_id AS tx_id,t.name AS name
+                f"""SELECT tt.tx_id AS tx_id,t.`key` AS tag_key,
+                           t.name AS name,t.icon AS icon
                     FROM transaction_tags tt
                     JOIN tags t ON t.id=tt.tag_id
                     WHERE tt.tx_id IN ({id_placeholders})
@@ -1253,7 +1311,11 @@ def enrich_records(db: sqlite3.Connection, records: list[dict | None]) -> None:
                     ORDER BY t.name""",
                 ids,
             ):
-                tags_by_tx.setdefault(int(row["tx_id"]), []).append(row["name"])
+                tags_by_tx.setdefault(int(row["tx_id"]), []).append({
+                    "key": row["tag_key"] or row["name"],
+                    "name": row["name"],
+                    "icon": row["icon"] or "",
+                })
     parent_by_key = {
         row["id"]: row["parent_id"]
         for row in db.execute("SELECT id,parent_id FROM categories")
@@ -1263,7 +1325,20 @@ def enrich_records(db: sqlite3.Connection, records: list[dict | None]) -> None:
             continue
         event_id = record.get("event_id")
         tx_id = transaction_ids.get(event_id)
-        record["tags"] = tags_by_tx.get(tx_id, []) if tx_id is not None else []
+        refs = tags_by_tx.get(tx_id, []) if tx_id is not None else []
+        record["tags"] = [ref["name"] for ref in refs]
+        # Emit the keyed form only when it actually carries icon data. A ledger
+        # without tag icons then keeps the exact old pull body, so the
+        # old-client byte-compatibility contract stays intact; a client that
+        # needs keys already sends them on push and can fall back to `tags`.
+        tag_refs = []
+        for ref in refs:
+            entry = {"key": ref["key"], "name": ref["name"]}
+            if ref["icon"]:
+                entry["icon"] = ref["icon"]
+            tag_refs.append(entry)
+        if any(ref["icon"] for ref in refs):
+            record["tag_refs"] = tag_refs
         category = categories.get(event_id, record.get("category"))
         if category in parent_by_key:
             # The category is known to this ledger: null explicitly means

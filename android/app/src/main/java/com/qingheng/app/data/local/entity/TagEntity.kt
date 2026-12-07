@@ -40,6 +40,12 @@ data class TagEntity(
      */
     @ColumnInfo(defaultValue = "''")
     val key: String = name,
+    /**
+     * Icon key from `CategoryIconCatalog`. Empty means "use the default tag
+     * icon"; old rows and servers that predate the field stay readable.
+     */
+    @ColumnInfo(defaultValue = "''")
+    val icon: String = "",
     @ColumnInfo(defaultValue = "0")
     val serverRevision: Long = 0,
     @ColumnInfo(defaultValue = "0")

@@ -745,11 +745,7 @@ private fun TagSummaryCard(
                 )
             }
             Text(
-                text = if (type == TransactionType.EXPENSE) {
-                    tr("人民币支出，排除已排除、疑似重复、重复和外币账目；一笔账有多个标签时分别计入。")
-                } else {
-                    tr("人民币收入，排除已排除、疑似重复、重复和外币账目；一笔账有多个标签时分别计入。")
-                },
+                text = tr("一笔账单有多个标签时会分别计入两个标签"),
                 style = MaterialTheme.typography.bodySmall,
                 color = QingTextSecondary,
             )

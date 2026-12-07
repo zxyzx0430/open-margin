@@ -6,12 +6,18 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+// Optional package-name suffix for side-by-side installs (for example `.test`
+// on the CI runner). Unset — the default for every local, push and Play build
+// — keeps the production id untouched.
+val openMarginAppIdSuffix =
+    (project.findProperty("openMarginAppIdSuffix") as String?) ?: ""
+
 android {
     namespace = "com.qingheng.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.qingheng.app"
+        applicationId = "com.qingheng.app$openMarginAppIdSuffix"
         minSdk = 24
         targetSdk = 35
         versionCode = 75
