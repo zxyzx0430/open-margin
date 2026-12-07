@@ -143,6 +143,33 @@ class TestExportFilters(unittest.TestCase):
 
         self.assertEqual([1_000, 7_000], [int(row[0]) for row in rows[1:]])
 
+    def test_case_folding_handles_non_ascii_merchants_and_tags(self):
+        with core.db_connection() as db:
+            db.execute(
+                """INSERT INTO transactions(
+                     event_id,timestamp_ms,amount_cents,currency,direction,
+                     source,merchant,category,review_status)
+                   VALUES('accent',9000,900,'CNY','EXPENSE','MANUAL','CAFÉ','FOOD','confirmed')""")
+            tx_id = db.execute(
+                "SELECT id FROM transactions WHERE event_id='accent'").fetchone()[0]
+            db.execute("INSERT INTO tags(name,key) VALUES('ReiseÖ','ReiseÖ')")
+            tag_id = db.execute(
+                "SELECT id FROM tags WHERE name='ReiseÖ'").fetchone()[0]
+            db.execute(
+                "INSERT INTO transaction_tags(tx_id,tag_id) VALUES(?,?)",
+                (tx_id, tag_id),
+            )
+
+        for merchant in ("CAFÉ", "café"):
+            with self.subTest(merchant=merchant):
+                rows = self._csv_rows({"merchant": merchant})
+                self.assertEqual(["9000"], [row[0] for row in rows[1:]])
+
+        for tag in ("ReiseÖ", "reiseö"):
+            with self.subTest(tag=tag):
+                rows = self._csv_rows({"tag": tag})
+                self.assertEqual(["9000"], [row[0] for row in rows[1:]])
+
     def test_row_limit_is_reported_as_422_instead_of_truncating(self):
         with patch.object(ledger_export, "MAX_ROWS", 2):
             response = self.client.get(

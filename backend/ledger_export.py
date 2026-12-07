@@ -232,7 +232,16 @@ def expand_category_keys(db: sqlite3.Connection, keys: tuple[str, ...]) -> tuple
     return tuple(expanded)
 
 
+def _sqlite_unicode_lower(value):
+    """SQLite's built-in LOWER() only folds ASCII; this folds like Python."""
+    return value.lower() if isinstance(value, str) else value
+
+
 def fetch_rows(db: sqlite3.Connection, filters: ExportFilters) -> list[sqlite3.Row]:
+    # Fold stored merchant/tag names with the same Unicode rules as
+    # ``_values(..., fold=True)``; SQLite's LOWER() leaves e.g. É untouched,
+    # so a stored "CAFÉ" would never match the caller's "café".
+    db.create_function("unicode_lower", 1, _sqlite_unicode_lower, deterministic=True)
     where: list[str] = []
     params: list[object] = []
     if filters.start_ms is not None:
@@ -243,7 +252,7 @@ def fetch_rows(db: sqlite3.Connection, filters: ExportFilters) -> list[sqlite3.R
         params.append(filters.end_ms)
     if filters.merchants:
         where.append(
-            f"LOWER(TRIM(merchant)) IN ({_placeholders(filters.merchants)})")
+            f"unicode_lower(TRIM(merchant)) IN ({_placeholders(filters.merchants)})")
         params.extend(filters.merchants)
     categories = expand_category_keys(db, filters.categories)
     if categories:
@@ -254,7 +263,7 @@ def fetch_rows(db: sqlite3.Connection, filters: ExportFilters) -> list[sqlite3.R
             "id IN (SELECT tt.tx_id FROM transaction_tags tt"
             " INNER JOIN tags t ON t.id = tt.tag_id"
             " WHERE t.deleted_at_ms IS NULL"
-            f" AND LOWER(t.name) IN ({_placeholders(filters.tags)}))")
+            f" AND unicode_lower(t.name) IN ({_placeholders(filters.tags)}))")
         params.extend(filters.tags)
     if filters.accounts:
         normalized = tuple(normalize_account(value) for value in filters.accounts)
