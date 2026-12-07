@@ -279,7 +279,7 @@ fun SettingsScreen(
     }
     var showExportGuide by remember { mutableStateOf(false) }
     var showImportExportSheet by remember { mutableStateOf(false) }
-    var showExportSheet by remember { mutableStateOf(false) }
+    var showExportSheet by rememberSaveable { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
     var showTagManager by remember { mutableStateOf(false) }
     var showSupportedScenarios by remember { mutableStateOf(false) }

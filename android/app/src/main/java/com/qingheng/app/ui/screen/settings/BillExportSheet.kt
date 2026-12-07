@@ -47,6 +47,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +63,7 @@ import com.qingheng.app.billexport.BillExportFilter
 import com.qingheng.app.billexport.BillExportFormat
 import com.qingheng.app.billexport.BillExportLabels
 import com.qingheng.app.billexport.BillExportRequest
+import com.qingheng.app.billexport.BillExportRequestCodec
 import com.qingheng.app.billexport.BillExportSnapshot
 import com.qingheng.app.billexport.BillExportSummary
 import com.qingheng.app.billexport.BillExportXlsx
@@ -122,6 +125,16 @@ private fun bilingual(zh: String, en: String): String =
     if (AppLanguage.current() == AppLanguage.ENGLISH) en else zh
 
 /**
+ * Keeps an in-flight export alive when Android recreates the activity while
+ * the system document picker is in front: the launcher re-registers with the
+ * same saved key, and this request tells the result callback what to write.
+ */
+private val BillExportRequestSaver = Saver<BillExportRequest?, String>(
+    save = { request -> request?.let(BillExportRequestCodec::encode) ?: "" },
+    restore = { encoded -> BillExportRequestCodec.decode(encoded) },
+)
+
+/**
  * Export flow: choose scope, see the exact "N 笔 · 合计 ¥X" preview, then pick
  * CSV or Excel. The sheet owns the document launchers so both entry points
  * (Settings and the ledger toolbar) share one flow.
@@ -157,7 +170,9 @@ internal fun BillExportSheet(
     val includeOptionalColumns by viewModel.csvIncludeOptionalColumns.collectAsState()
     var exporting by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
-    var pendingRequest by remember { mutableStateOf<BillExportRequest?>(null) }
+    var pendingRequest by rememberSaveable(stateSaver = BillExportRequestSaver) {
+        mutableStateOf<BillExportRequest?>(null)
+    }
 
     val minCents = remember(minAmount) {
         minAmount.takeIf { it.isNotBlank() }?.let(MoneyAmount::cents)

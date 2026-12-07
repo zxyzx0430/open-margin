@@ -257,7 +257,7 @@ fun RootNavigation(
     var voiceRequest by remember { mutableStateOf<VoiceEntryRequest?>(null) }
     // 账单页与设置页共用同一个导入 / 导出底部面板
     var showBillImportSheet by remember { mutableStateOf(false) }
-    var showBillExportSheet by remember { mutableStateOf(false) }
+    var showBillExportSheet by rememberSaveable { mutableStateOf(false) }
     val billImportViewModel: BillImportViewModel = hiltViewModel()
     val billSettingsViewModel: SettingsViewModel = hiltViewModel()
 
