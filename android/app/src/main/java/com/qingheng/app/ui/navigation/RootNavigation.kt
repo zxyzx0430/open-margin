@@ -97,14 +97,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.qingheng.app.billexport.BillExport
 import com.qingheng.app.ui.screen.billimport.BillImportExportSheet
 import com.qingheng.app.ui.screen.billimport.BillImportViewModel
+import com.qingheng.app.ui.screen.settings.BillExportSheet
 import com.qingheng.app.ui.screen.settings.SettingsViewModel
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -259,23 +257,9 @@ fun RootNavigation(
     var voiceRequest by remember { mutableStateOf<VoiceEntryRequest?>(null) }
     // 账单页与设置页共用同一个导入 / 导出底部面板
     var showBillImportSheet by remember { mutableStateOf(false) }
+    var showBillExportSheet by rememberSaveable { mutableStateOf(false) }
     val billImportViewModel: BillImportViewModel = hiltViewModel()
     val billSettingsViewModel: SettingsViewModel = hiltViewModel()
-    val csvIncludeOptionalColumns by billSettingsViewModel.csvIncludeOptionalColumns.collectAsState()
-    var billExportFeedback by remember { mutableStateOf<String?>(null) }
-    var billExportInProgress by remember { mutableStateOf(false) }
-    val billExportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/csv"),
-    ) { uri ->
-        if (uri != null) {
-            billExportInProgress = true
-            billExportFeedback = null
-            billSettingsViewModel.exportBills(uri) { message ->
-                billExportFeedback = message
-                billExportInProgress = false
-            }
-        }
-    }
 
     // Full-height page canvas behind floating chrome, independent of blur tier.
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -630,7 +614,6 @@ fun RootNavigation(
                     if (!billImportViewModel.state.value.importing) {
                         showBillImportSheet = false
                         billImportViewModel.reset()
-                        billExportFeedback = null
                     }
                 },
                 sheetState = sheetState,
@@ -640,17 +623,25 @@ fun RootNavigation(
                         if (!billImportViewModel.state.value.importing) {
                             showBillImportSheet = false
                             billImportViewModel.reset()
-                            billExportFeedback = null
                         }
                     },
-                    onExportBills = { billExportLauncher.launch(BillExport.defaultFileName()) },
-                    exportFeedback = billExportFeedback,
-                    exportInProgress = billExportInProgress,
-                    includeOptionalColumns = csvIncludeOptionalColumns,
-                    onIncludeOptionalColumnsChanged = billSettingsViewModel::setCsvIncludeOptionalColumns,
+                    onExportBills = {
+                        if (!billImportViewModel.state.value.importing) {
+                            showBillImportSheet = false
+                            billImportViewModel.reset()
+                            showBillExportSheet = true
+                        }
+                    },
                     viewModel = billImportViewModel,
                 )
             }
+        }
+
+        if (showBillExportSheet) {
+            BillExportSheet(
+                viewModel = billSettingsViewModel,
+                onDismiss = { showBillExportSheet = false },
+            )
         }
 
         // 录音面板是和 FAB 同一个窗口的覆盖层（不是 Dialog）：达到长按阈值后仍允许
@@ -661,6 +652,7 @@ fun RootNavigation(
         val detailEntry = allTransactions.firstOrNull { it.id == detailId }
         val tagNamesByTransaction by transactionViewModel.tagNamesByTransaction.collectAsState()
         val availableTags by transactionViewModel.activeTagNames.collectAsState()
+        val availableTagEntities by transactionViewModel.activeTags.collectAsState()
         var detailEditing by remember(detailId) { mutableStateOf(false) }
         val anchor = remember(detailId, detailAvatarOrigin, ledgerOriginId, receiptRows) {
             if (detailAvatarOrigin != null && ledgerOriginId == detailId) {
@@ -697,6 +689,7 @@ fun RootNavigation(
                     onSaveTags = { current, tags -> transactionViewModel.updateTags(current, tags) },
                     initialTags = tagNamesByTransaction[detailId]?.toList().orEmpty(),
                     availableTags = availableTags,
+                    availableTagEntities = availableTagEntities,
                     onCreateTag = transactionViewModel::createTag,
                     onToggleExclude = { current ->
                         transactionViewModel.setReviewStatus(

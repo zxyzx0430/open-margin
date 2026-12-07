@@ -68,6 +68,9 @@ internal object CatalogSyncProtocol {
             } else {
                 null
             },
+            // Optional on the wire: an old server omits it, so an empty string
+            // must not erase an icon the row already has locally.
+            icon = obj.optString("icon").trim(),
             deletedAtMs = if (obj.has("deleted_at_ms") && !obj.isNull("deleted_at_ms")) {
                 obj.optLong("deleted_at_ms").takeIf { it > 0L }
             } else {

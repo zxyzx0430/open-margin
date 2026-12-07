@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.qingheng.app.capture.screenshot.ReceiptEvidenceStore
 import com.qingheng.app.data.local.entity.ReviewStatus
+import com.qingheng.app.data.local.entity.TagEntity
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
@@ -132,6 +133,7 @@ fun TransactionDetailScreen(
     val transaction by detailViewModel.transaction.collectAsState()
     val tagNamesByTransaction by transactionViewModel.tagNamesByTransaction.collectAsState()
     val availableTags by transactionViewModel.activeTagNames.collectAsState()
+    val availableTagEntities by transactionViewModel.activeTags.collectAsState()
     // 行内动作（标签、状态、时间、删除）写库失败时的统一可见提示。
     val writeFailure by transactionViewModel.writeFailure.collectAsState()
     val displayedEntry = if (transaction.loaded) transaction.entry else initialEntry
@@ -141,6 +143,7 @@ fun TransactionDetailScreen(
         onDeleted = onDeleted,
         initialTags = displayedEntry?.id?.let { tagNamesByTransaction[it]?.toList() }.orEmpty(),
         availableTags = availableTags,
+        availableTagEntities = availableTagEntities,
         historyProvider = transactionViewModel::freshRuleHistory,
         animateReceipt = initialEntry != null,
         loadingEntry = !transaction.loaded && initialEntry == null,
@@ -211,6 +214,7 @@ fun TransactionDetailScreenContent(
     onApplyMerchantIcon: ((TransactionEntity, String?, String?, Boolean) -> Unit)? = null,
     initialTags: List<String> = emptyList(),
     availableTags: List<String> = emptyList(),
+    availableTagEntities: List<TagEntity> = emptyList(),
     onSaveTags: ((TransactionEntity, List<String>) -> Unit)? = null,
     onCreateTag: (suspend (String) -> String)? = null,
 ) {
@@ -253,8 +257,7 @@ fun TransactionDetailScreenContent(
             TransactionEditScreen(
                 initial = entry,
                 initialTags = initialTags,
-                availableTags = availableTags,
-                onCreateTag = onCreateTag,
+                availableTags = availableTagEntities,
                 onCancel = { editing = false },
                 onDelete = { confirmingDelete = true },
                 onSave = { fields, tags, onResult ->

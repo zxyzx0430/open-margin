@@ -156,8 +156,8 @@ class EnglishUiTextTest {
             "没有账目使用这个标签，删除不会影响现有流水。" to
                 "No transactions use this tag. Deleting it will not affect existing entries.",
             "本月标签支出" to "Tag spending this month",
-            "人民币支出，排除已排除、疑似重复、重复和外币账目；一笔账有多个标签时分别计入。" to
-                "CNY spending only. Excludes excluded, possible-duplicate, duplicate, and foreign-currency transactions. A transaction with several tags counts in each.",
+            "一笔账单有多个标签时会分别计入两个标签" to
+                "When a bill has multiple tags, it is counted under each of them.",
         )
         expected.forEach { (key, value) -> assertEquals(value, EnglishUiText.translate(key)) }
     }
@@ -308,6 +308,7 @@ class EnglishUiTextTest {
             "账单导入" to "Bill import",
             "导入 / 导出账单" to "Import / Export bills",
             "导入 CSV、导出全部账单" to "Import CSV, export all bills",
+            "导入 CSV、按范围导出 CSV / Excel" to "Import CSV, export a filtered range as CSV or Excel",
             "支持微信/支付宝 CSV、XLSX 或文本；确认前不写入账本" to
                 "Supports WeChat/Alipay CSV, XLSX or text; nothing is written until you confirm.",
             "选择账单文件" to "Choose bill file",

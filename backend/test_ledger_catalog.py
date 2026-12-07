@@ -1104,6 +1104,87 @@ class CatalogCrudTests(unittest.TestCase):
             self.assertEqual(swapped["removed"], ["STRASSE"])
             self.assertEqual(swapped["tags"], ["Straße"])
 
+    def test_tag_icon_is_optional_and_never_erased_by_old_writers(self):
+        with core.db_connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            created = ledger_catalog.create_tag(db, "咖啡", icon="cafe")
+            self.assertEqual(created["tag"]["icon"], "cafe")
+
+            def icon_and_revision():
+                row = db.execute(
+                    "SELECT icon,revision FROM tags WHERE name='咖啡'"
+                ).fetchone()
+                return row["icon"], int(row["revision"])
+
+            icon, revision = icon_and_revision()
+            # An unchanged icon is a real no-op: no wasted catalog revision.
+            ledger_catalog.ensure_tag(db, "咖啡", icon="cafe")
+            self.assertEqual(icon_and_revision(), (icon, revision))
+
+            # An icon-only update bumps the revision the snapshot guard reads,
+            # otherwise other devices would never refresh their copy.
+            ledger_catalog.ensure_tag(db, "咖啡", icon="gift")
+            icon, bumped = icon_and_revision()
+            self.assertEqual(icon, "gift")
+            self.assertGreater(bumped, revision)
+
+            # None and "" both mean "this writer knows no icon".
+            ledger_catalog.ensure_tag(db, "咖啡", icon="")
+            ledger_catalog.ensure_tag(db, "咖啡", icon=None)
+            self.assertEqual(icon_and_revision()[0], "gift")
+
+            # Implicit tag writes can decorate the definition, and a later
+            # names-only old-client push must keep it.
+            tx = db.execute(
+                """INSERT INTO transactions
+                   (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                    category,merchant,review_status)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("test:tag-icon:1", 1791756000000, 500, "CNY", "EXPENSE",
+                 "MANUAL", "FOOD", "icon shop", "confirmed"),
+            ).lastrowid
+            ledger_catalog.set_transaction_tags(
+                db, tx, ["工作"],
+                icons={ledger_catalog.tag_identity("工作"): "school"},
+            )
+            self.assertEqual(
+                db.execute("SELECT icon FROM tags WHERE name='工作'").fetchone()[0],
+                "school",
+            )
+            ledger_catalog.set_transaction_tags(db, tx, ["工作"], icons={})
+            self.assertEqual(
+                db.execute("SELECT icon FROM tags WHERE name='工作'").fetchone()[0],
+                "school",
+            )
+
+            ledger_catalog.set_transaction_tags(db, tx, ["工作", "无图标"])
+            tagged = {"event_id": "test:tag-icon:1"}
+            ledger_catalog.enrich_records(db, [tagged])
+            self.assertEqual(tagged["tags"], ["工作", "无图标"])
+            self.assertEqual(
+                tagged["tag_refs"],
+                [
+                    {"key": "工作", "name": "工作", "icon": "school"},
+                    {"key": "无图标", "name": "无图标"},
+                ],
+            )
+
+            # With no icon anywhere the keyed form is omitted entirely, so an
+            # old client sees the exact pre-icon pull body.
+            plain = db.execute(
+                """INSERT INTO transactions
+                   (event_id,timestamp_ms,amount_cents,currency,direction,source,
+                    category,merchant,review_status)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("test:tag-icon:2", 1791756000000, 600, "CNY", "EXPENSE",
+                 "MANUAL", "FOOD", "plain shop", "confirmed"),
+            ).lastrowid
+            ledger_catalog.set_transaction_tags(db, plain, ["无图标"])
+            untagged = {"event_id": "test:tag-icon:2"}
+            ledger_catalog.enrich_records(db, [untagged])
+            self.assertEqual(untagged["tags"], ["无图标"])
+            self.assertNotIn("tag_refs", untagged)
+
 
 if __name__ == "__main__":
     unittest.main()

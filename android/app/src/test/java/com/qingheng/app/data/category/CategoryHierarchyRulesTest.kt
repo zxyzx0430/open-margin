@@ -62,6 +62,21 @@ class CategoryHierarchyRulesTest {
     }
 
     @Test
+    fun multiSelectionExpandsEachParentAndKeepsUnknownChildrenReachable() {
+        assertNull(CategoryHierarchy.filterKeysForAll(categories, emptySet()))
+        assertEquals(
+            setOf("FOOD", "COFFEE", "DINING", "TRANSPORT"),
+            CategoryHierarchy.filterKeysForAll(categories, setOf("FOOD", "TRANSPORT")),
+        )
+        // ORPHAN's parent is missing, so it stays an exact key instead of
+        // collapsing into a branch that has no catalog row.
+        assertEquals(
+            setOf("FOOD", "COFFEE", "DINING", "ORPHAN"),
+            CategoryHierarchy.filterKeysForAll(categories, setOf("FOOD", "ORPHAN")),
+        )
+    }
+
+    @Test
     fun childBudgetsFoldIntoParentWithoutDroppingAmounts() {
         val folded = CategoryHierarchy.foldBudgets(
             mapOf(

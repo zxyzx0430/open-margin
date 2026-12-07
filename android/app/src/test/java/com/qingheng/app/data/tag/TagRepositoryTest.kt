@@ -55,11 +55,14 @@ class TagRepositoryTest {
         override suspend fun findByKey(key: String): TagEntity? =
             tags.values.firstOrNull { it.key == key }
 
+        override suspend fun countAll(): Int = tags.size
+
         override suspend fun applyCatalogRow(
             id: Long,
             key: String,
             name: String,
             colorArgb: Long?,
+            icon: String,
             deletedAtMs: Long?,
             serverRevision: Long,
             createdBy: String,
@@ -69,12 +72,17 @@ class TagRepositoryTest {
                 key = key,
                 name = name,
                 colorArgb = colorArgb,
+                icon = icon,
                 deletedAtMs = deletedAtMs,
                 serverRevision = serverRevision,
                 pendingSync = false,
                 createdBy = createdBy,
                 updatedAtMs = nowMs,
             )
+        }
+
+        override suspend fun updateIcon(id: Long, icon: String, nowMs: Long) {
+            tags[id] = tags.getValue(id).copy(icon = icon, updatedAtMs = nowMs)
         }
 
         override suspend fun insert(tag: TagEntity): Long {
@@ -425,5 +433,77 @@ class TagRepositoryTest {
         assertEquals("工作", implicit.key)
         assertEquals("transaction", implicit.createdBy)
         assertTrue(dao.dirtyTransactions.isEmpty())
+    }
+
+    @Test
+    fun builtInTagsAreSeededOnceAndOnlyIntoAClosedEmptyTable() = runBlocking {
+        val dao = FakeTagDao()
+        val repo = repository(dao)
+
+        assertTrue(repo.seedBuiltInTagsIfEmpty(nowMs = 1_000L))
+        assertEquals(TagPresets.BUILT_INS.size, dao.tags.size)
+        for (preset in TagPresets.BUILT_INS) {
+            val seeded = dao.tags.values.first { it.name == preset.name }
+            assertEquals(preset.iconKey, seeded.icon)
+            assertEquals("a seeded tag is a normal catalog identity", preset.name, seeded.key)
+            assertEquals(1_000L, seeded.updatedAtMs)
+        }
+
+        // The marker lives outside the repository; even without it, a second
+        // call must not duplicate or re-add anything to a non-empty table.
+        assertTrue(!repo.seedBuiltInTagsIfEmpty(nowMs = 2_000L))
+        assertEquals(TagPresets.BUILT_INS.size, dao.tags.size)
+
+        // Tombstones count as "the user already had tags": deleting every tag
+        // must never resurrect the preset set.
+        val tombstoned = FakeTagDao()
+        tombstoned.addTag("出差", deletedAtMs = 1L)
+        assertTrue(!repository(tombstoned).seedBuiltInTagsIfEmpty(nowMs = 2_000L))
+    }
+
+    @Test
+    fun syncedTagRefIconUpdatesTheRowButAnEmptyIconKeepsIt() = runBlocking {
+        val dao = FakeTagDao()
+        val tag = dao.addTag("咖啡")
+        dao.tags[tag.id] = tag.copy(key = "coffee", icon = "cafe")
+        val repo = repository(dao)
+
+        repo.replaceRefsFromSync(
+            transactionId = 7L,
+            refs = listOf(
+                // An old peer sends no icon; the local icon must survive.
+                TagRef(key = "coffee", name = "咖啡", icon = ""),
+                TagRef(key = "gift", name = "礼物", icon = "gift"),
+            ),
+        )
+
+        assertEquals("cafe", dao.tags.getValue(tag.id).icon)
+        val implicit = dao.tags.values.first { it.name == "礼物" }
+        assertEquals("gift", implicit.icon)
+    }
+
+    @Test
+    fun catalogSnapshotKeepsTheLocalIconWhenTheServerOmitsIt() = runBlocking {
+        val dao = FakeTagDao()
+        val repo = repository(dao)
+        repo.applyCatalog(
+            listOf(TagCatalogRow(key = "coffee", name = "咖啡", icon = "cafe", revision = 1)),
+        )
+        val tag = dao.tags.values.single()
+        assertEquals("cafe", tag.icon)
+
+        repo.applyCatalog(
+            listOf(TagCatalogRow(key = "coffee", name = "咖啡豆", icon = "", revision = 2)),
+        )
+        assertEquals(
+            "an old server row without icon must not erase the local icon",
+            "cafe",
+            dao.tags.getValue(tag.id).icon,
+        )
+
+        repo.applyCatalog(
+            listOf(TagCatalogRow(key = "coffee", name = "咖啡豆", icon = "gift", revision = 3)),
+        )
+        assertEquals("gift", dao.tags.getValue(tag.id).icon)
     }
 }

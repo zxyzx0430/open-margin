@@ -74,19 +74,25 @@ class CatalogSyncProtocolTest {
     }
 
     @Test
-    fun `tag rows carry key name color revision and tombstone`() {
+    fun `tag rows carry key name color icon revision and tombstone`() {
         val row = CatalogSyncProtocol.parseTagRow(
             JSONObject(
-                """{"key":"coffee","name":"咖啡","color_argb":9,
+                """{"key":"coffee","name":"咖啡","color_argb":9,"icon":"cafe",
                     "deleted_at_ms":1234,"revision":3,"created_by":"server"}""",
             ),
         )!!
         assertEquals("coffee", row.key)
         assertEquals("咖啡", row.name)
         assertEquals(9L, row.colorArgb)
+        assertEquals("cafe", row.icon)
         assertEquals(1234L, row.deletedAtMs)
         assertEquals(3L, row.revision)
         assertEquals("server", row.createdBy)
+        assertEquals(
+            "an old server without the icon field reads as empty, never as a crash",
+            "",
+            CatalogSyncProtocol.parseTagRow(JSONObject().put("key", "tea"))!!.icon,
+        )
         assertNull(CatalogSyncProtocol.parseTagRow(JSONObject().put("key", "")))
     }
 

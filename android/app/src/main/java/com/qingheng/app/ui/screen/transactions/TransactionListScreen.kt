@@ -131,6 +131,8 @@ import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
+import com.qingheng.app.data.ledger.isLedgerTotalsCandidate
+import com.qingheng.app.data.ledger.ledgerTotals
 import com.qingheng.app.data.repository.CaptureMergePolicy
 import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.i18n.CalendarDateText
@@ -241,6 +243,7 @@ fun TransactionListScreen(
     val merchantFilter = filters.merchant
     val tagFilters = filters.tags
     val activeTagNames by viewModel.activeTagNames.collectAsStateWithLifecycle()
+    val activeTags by viewModel.activeTags.collectAsStateWithLifecycle()
     val dateRangeFilter = filters.dateRange
     val timeFilter = filters.time
     val budgetMonth = filters.month
@@ -528,9 +531,7 @@ fun TransactionListScreen(
         visibleTransactions.groupBy { dayKey(it.timestamp) }.entries.toList()
     }
     val exactTotals = remember(exactDateTransactions) {
-        val valid = exactDateTransactions.filter { it.isLedgerTotalsCandidate() }
-        valid.filter { it.type == TransactionType.EXPENSE.name && it.category != TransactionCategory.TRANSFER.name }.sumOf { it.amountCents } to
-            valid.filter { it.type == TransactionType.INCOME.name }.sumOf { it.amountCents }
+        exactDateTransactions.ledgerTotals().let { it.expenseCents to it.incomeCents }
     }
     val shownExpense = if (exactDateFilter == null) periodExpense else exactTotals.first
     val shownIncome = if (exactDateFilter == null) periodIncome else exactTotals.second
@@ -540,9 +541,8 @@ fun TransactionListScreen(
         produceState<Pair<Long, Long>?>(null, allTransactions, heroMonth) {
             value = withContext(Dispatchers.Default) {
                 val (start, end) = BudgetMonth.range(heroMonth)
-                val items = allTransactions.filter { !it.syncDeleted && it.timestamp >= start && it.timestamp < end && it.isLedgerTotalsCandidate() }
-                items.filter { it.type == TransactionType.EXPENSE.name && it.category != TransactionCategory.TRANSFER.name }.sumOf { it.amountCents } to
-                    items.filter { it.type == TransactionType.INCOME.name }.sumOf { it.amountCents }
+                val items = allTransactions.filter { !it.syncDeleted && it.timestamp >= start && it.timestamp < end }
+                items.ledgerTotals().let { it.expenseCents to it.incomeCents }
             }
         }
     }
@@ -847,24 +847,13 @@ fun TransactionListScreen(
                 },
                 "filters" to {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // 两行同一套：内容宽 + FlowRow，放不下整组换行，不再用 weight
-                        // 把第一行拉成等宽分段控件。分组层级靠位置，不靠宽度。
+                        // 单行筛选：全部 / 支出 / 收入 / 商户 / 分类 / 标签，随后是
+                        // 已有的账户、日期筛选。任何屏宽都不换行，放不下就横向滚动。
                         LedgerFilterRow(modifier = Modifier.fillMaxWidth()) {
-                            accountFilter?.let { activeAccount ->
-                                LedgerFilterChip(
-                                    label = accountFilterLabel(activeAccount),
-                                    selected = true,
-                                    leadingIcon = Icons.Default.Close,
-                                    onClick = {
-                                        viewModel.setAccountFilter(null)
-                                        activeDrilldown = activeDrilldown?.copy(account = null)
-                                    },
-                                )
-                            }
                             LedgerFilterChip(
-                                label = categoryFilter?.let { tr(categoryDisplayName(it)) } ?: tr("分类"),
-                                selected = categoryFilter != null,
-                                onClick = { showCategorySheet = true },
+                                label = tr("全部"),
+                                selected = typeFilter == null,
+                                onClick = { viewModel.setTypeFilter(null) },
                             )
                             LedgerFilterChip(
                                 label = tr("支出"),
@@ -886,6 +875,45 @@ fun TransactionListScreen(
                                     )
                                 },
                             )
+                            // Date range and merchant are their own dimensions: they
+                            // stack with category/type/account instead of replacing them.
+                            // Tapping an active chip reopens its sheet, where the same
+                            // dimension can be cleared without touching the others.
+                            LedgerFilterChip(
+                                label = merchantFilter ?: tr("商户"),
+                                selected = merchantFilter != null,
+                                onClick = { showMerchantSheet = true },
+                            )
+                            LedgerFilterChip(
+                                label = categoryFilter?.let { tr(categoryDisplayName(it)) } ?: tr("分类"),
+                                selected = categoryFilter != null,
+                                onClick = { showCategorySheet = true },
+                            )
+                            LedgerFilterChip(
+                                label = when (tagFilters.size) {
+                                    0 -> tr("标签")
+                                    1 -> "#" + tagFilters.first()
+                                    else -> tr("标签 · %d").format(tagFilters.size)
+                                },
+                                selected = tagFilters.isNotEmpty(),
+                                onClick = { showTagSheet = true },
+                            )
+                            accountFilter?.let { activeAccount ->
+                                LedgerFilterChip(
+                                    label = accountFilterLabel(activeAccount),
+                                    selected = true,
+                                    leadingIcon = Icons.Default.Close,
+                                    onClick = {
+                                        viewModel.setAccountFilter(null)
+                                        activeDrilldown = activeDrilldown?.copy(account = null)
+                                    },
+                                )
+                            }
+                            LedgerFilterChip(
+                                label = dateRangeFilter?.let(::dateRangeChipLabel) ?: tr("日期"),
+                                selected = dateRangeFilter != null,
+                                onClick = { showDateRangeSheet = true },
+                            )
                             if (filterActive) {
                                 LedgerFilterChip(
                                     label = tr("清空"),
@@ -897,31 +925,6 @@ fun TransactionListScreen(
                                     },
                                 )
                             }
-                        }
-                        // Date range and merchant are their own dimensions: they
-                        // stack with category/type/account instead of replacing them.
-                        // Tapping an active chip reopens its sheet, where the same
-                        // dimension can be cleared without touching the others.
-                        LedgerFilterRow(modifier = Modifier.fillMaxWidth()) {
-                            LedgerFilterChip(
-                                label = dateRangeFilter?.let(::dateRangeChipLabel) ?: tr("日期"),
-                                selected = dateRangeFilter != null,
-                                onClick = { showDateRangeSheet = true },
-                            )
-                            LedgerFilterChip(
-                                label = merchantFilter ?: tr("商户"),
-                                selected = merchantFilter != null,
-                                onClick = { showMerchantSheet = true },
-                            )
-                            LedgerFilterChip(
-                                label = when (tagFilters.size) {
-                                    0 -> tr("标签")
-                                    1 -> "#" + tagFilters.first()
-                                    else -> tr("标签 · %d").format(tagFilters.size)
-                                },
-                                selected = tagFilters.isNotEmpty(),
-                                onClick = { showTagSheet = true },
-                            )
                         }
                     }
                 },
@@ -1085,8 +1088,7 @@ fun TransactionListScreen(
             },
             initialQuickEntry = addDialogQuickEntry,
             initialDiagnosticAttemptId = addDialogDiagnosticAttemptId,
-            availableTags = activeTagNames,
-            onCreateTag = viewModel::createTag,
+            availableTags = activeTags,
             // 手动新建和语音预填共用这一条保存路径：先查疑似重复，再入账。
             // 方向/币种/时间精度都一起传下去：不同方向的同金额、不同币种的同数字金额
             // 不是同一笔；时间精度决定同商户窗口（1 小时 / 12 小时）。
