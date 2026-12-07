@@ -171,6 +171,14 @@ internal object EnglishUiText {
         "%d 个标签" to "%d tags",
         "一笔账单有多个标签时会分别计入两个标签" to
             "When a bill has multiple tags, it is counted under each of them.",
+        "本月标签占比" to "Tag share this month",
+        "标签合计" to "Tag total",
+        "该标签支出" to "Tag spending",
+        "该标签收入" to "Tag income",
+        "该标签暂无记录" to "No transactions with this tag",
+        "该标签被 %d 笔账单使用，删除后这些账单不再带此标签" to
+            "This tag is used by %d bills. Deleting it removes the tag from those bills.",
+        "删除失败" to "Delete failed",
         "两级分类：父分类下可再分子分类；账单可以只记在父分类。「其他」和「转账」保底保留。" to "Two levels: parents can contain subcategories, and an entry can stay on the parent. “Other” and “Transfer” are always kept.",
         "最多两级；已经有子分类的分类不能再移到别的分类下。" to "Two levels at most. A category that already has subcategories cannot be moved under another category.",
         "分类不能成为自己的父分类" to "A category cannot be its own parent",

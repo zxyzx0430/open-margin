@@ -119,7 +119,7 @@ import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.subscription.MonthlyForecastPoint
-import com.qingheng.app.data.tag.TagSummaryRow
+import com.qingheng.app.data.tag.TagSummaryPolicy
 import com.qingheng.app.i18n.AppLanguage
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.ui.components.AnimatedAmountText
@@ -127,10 +127,14 @@ import com.qingheng.app.ui.components.AnimatedPercentText
 import com.qingheng.app.ui.components.AnimatedTrendBadge
 import com.qingheng.app.ui.components.AutoSizeAmountText
 import com.qingheng.app.ui.components.CategoryIcon
+import com.qingheng.app.ui.components.CategoryIconCatalog
 import com.qingheng.app.ui.components.categoryDisplayName
 import com.qingheng.app.ui.components.MonthPickerDialog
 import com.qingheng.app.ui.components.SectionHeader
 import com.qingheng.app.ui.components.formatCny
+import com.qingheng.app.ui.screen.transactions.DEFAULT_TAG_ICON_KEY
+import com.qingheng.app.ui.screen.transactions.LedgerRowUiModel
+import com.qingheng.app.ui.screen.transactions.LedgerTransactionRow
 import com.qingheng.app.ui.theme.QingBackground
 import com.qingheng.app.ui.theme.QingIncome
 import com.qingheng.app.ui.theme.QingMint
@@ -192,6 +196,11 @@ fun StatsScreen(
     } else {
         emptyList()
     }
+    // 标签弹窗的账单明细必须和标签汇总走同一份关系表，否则会出现
+    // 「行里 2 笔、弹窗 3 笔」。这里收藏的是标签名到账单 id 的实时映射。
+    val tagNamesByTransaction by viewModel.tagNamesByTransaction.collectAsState()
+    val tagUsage by viewModel.tagUsage.collectAsState()
+    val tagUsageByName = remember(tagUsage) { tagUsage.associateBy { it.name } }
     val selectedMonth by viewModel.selectedMonth.collectAsState()
     val dailyAverage = if (isFinancial) viewModel.dailyAverageCents.collectAsState().value else viewModel.dailyAverageCents.value
     val comparison = if (isFinancial) viewModel.previousComparison.collectAsState().value else viewModel.previousComparison.value
@@ -298,9 +307,21 @@ fun StatsScreen(
     var showMonthPicker by remember { mutableStateOf(false) }
     var showDayPicker by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
+    // 环图高亮与账单弹窗是两个状态：点扇区只高亮，点图例才开弹窗。
+    var highlightedTag by remember { mutableStateOf<String?>(null) }
+    var openedTag by remember(selectedMonth, viewingType, period) { mutableStateOf<String?>(null) }
     var selectedTrendDay by remember(selectedMonth, viewingType, period) { mutableStateOf<Int?>(null) }
     var accountsExpanded by remember(selectedMonth, selectedYear, selectedDate, viewingType, period) {
         mutableStateOf(false)
+    }
+    // 标签被删除或换月后，不让已经不存在的标签继续占着高亮/弹窗状态。
+    LaunchedEffect(tagStats) {
+        if (highlightedTag != null && tagStats.none { it.name == highlightedTag }) {
+            highlightedTag = null
+        }
+        if (openedTag != null && tagStats.none { it.name == openedTag }) {
+            openedTag = null
+        }
     }
 
     fun ledgerDrilldown(
@@ -418,7 +439,12 @@ fun StatsScreen(
                                         onCategoryClick = { selectedCategory = it },
                                     )
                                     if (period == StatsPeriod.MONTH && tagStats.isNotEmpty()) {
-                                        TagSummaryCard(stats = tagStats, type = viewingType)
+                                        TagShareCard(
+                                            stats = tagStats,
+                                            selectedKey = highlightedTag,
+                                            onSelectedKeyChange = { highlightedTag = it },
+                                            onTagClick = { openedTag = it.name },
+                                        )
                                     }
                                     if (isAccountMostlyUncategorized) {
                                         CollapsedAccountDistributionHint()
@@ -573,15 +599,31 @@ fun StatsScreen(
         )
     }
 
+    val detailPeriodText = when (period) {
+        StatsPeriod.DAY -> statsDateLabel(selectedDate)
+        StatsPeriod.YEAR -> yearLabel(selectedYear)
+        StatsPeriod.MONTH -> monthLabel(selectedMonth)
+    }
+
     selectedCategory?.let { category ->
-        CategoryDetailDialog(
-            categoryKey = category,
-            month = selectedMonth,
-            period = period,
-            year = selectedYear,
-            selectedDate = selectedDate,
+        val rows = remember(periodTransactions, category, viewingType) {
+            periodTransactions
+                .filter { StatsTransactionPolicy.matches(it, viewingType) && it.category == category }
+                .sortedByDescending { it.timestamp }
+        }
+        StatsBillDetailDialog(
+            title = tr(categoryDisplayName(category)),
+            icon = { CategoryIcon(categoryKey = category, size = 40.dp) },
+            monthText = detailPeriodText,
+            rows = rows,
             type = viewingType,
-            transactions = periodTransactions,
+            totalLabel = if (viewingType == TransactionType.INCOME) {
+                tr("该分类收入")
+            } else {
+                tr("该分类支出")
+            },
+            emptyText = tr("该分类暂无记录"),
+            tagNamesByTransaction = tagNamesByTransaction,
             onDismiss = { selectedCategory = null },
             onOpenLedger = { onOpenLedger(ledgerDrilldown(category = category)) },
             onOpenOtherCleanup = if (category == TransactionCategory.OTHER.name) {
@@ -592,13 +634,39 @@ fun StatsScreen(
             } else {
                 null
             },
-            onOpenTransaction = { id ->
-                // 先导航、再关面板：导航是同一帧完成的（详情路由无转场动画），
-                // 面板跟着统计页一起离开组合，中间不会露出「面板已关、详情还没来」
-                // 的统计页帧。返回时统计页重新组合，面板状态已丢，不会自己弹回来。
-                onOpenTransaction(id)
-                selectedCategory = null
+            // 详情现在是盖在统计页上的 sheet，弹窗不需要关闭：返回时统计页与
+            // 弹窗都还在原来的位置，不会跳回页面顶部。
+            onOpenTransaction = onOpenTransaction,
+        )
+    }
+
+    openedTag?.let { tagName ->
+        val rows = remember(periodTransactions, viewingType, tagName, tagNamesByTransaction) {
+            TagSummaryPolicy.transactionsForTag(
+                transactions = periodTransactions,
+                type = viewingType,
+                tagNamesByTransaction = tagNamesByTransaction,
+                tagName = tagName,
+                isCounted = StatsTransactionPolicy::matches,
+            ).sortedByDescending { it.timestamp }
+        }
+        StatsBillDetailDialog(
+            title = "#$tagName",
+            icon = { StatsTagAvatar(iconKey = tagUsageByName[tagName]?.icon.orEmpty()) },
+            monthText = detailPeriodText,
+            rows = rows,
+            type = viewingType,
+            totalLabel = if (viewingType == TransactionType.INCOME) {
+                tr("该标签收入")
+            } else {
+                tr("该标签支出")
             },
+            emptyText = tr("该标签暂无记录"),
+            tagNamesByTransaction = tagNamesByTransaction,
+            onDismiss = { openedTag = null },
+            // 账单页 drilldown 目前没有标签维度；先隐藏入口，不越界改台账筛选。
+            onOpenLedger = null,
+            onOpenTransaction = onOpenTransaction,
         )
     }
 
@@ -709,75 +777,8 @@ private fun CollapsedAccountDistributionHint() {
     }
 }
 
-/**
- * Monthly per-tag totals. This card is intentionally separate from the
- * category donut: tags are an extra dimension, so they must never change how
- * the category totals are bucketed.
- */
-@Composable
-private fun TagSummaryCard(
-    stats: List<TagSummaryRow>,
-    type: TransactionType,
-) {
-    WalletCardSurface(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (type == TransactionType.EXPENSE) {
-                        tr("本月标签支出")
-                    } else {
-                        tr("本月标签收入")
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = tr("%d 个标签").format(stats.size),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = QingTextSecondary,
-                )
-            }
-            Text(
-                text = tr("一笔账单有多个标签时会分别计入两个标签"),
-                style = MaterialTheme.typography.bodySmall,
-                color = QingTextSecondary,
-            )
-            stats.forEach { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "#${row.name}",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = tr("%d 笔").format(row.count),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = QingTextSecondary,
-                    )
-                    Text(
-                        text = formatCny(row.totalCents),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
-    }
-}
+/** 账户分布列表的金额列定宽（右侧还有 16dp 箭头，故比图例列窄）。 */
+private val AccountAmountColumnWidth = 88.dp
 
 @Composable
 private fun AccountDistributionCard(
@@ -2088,13 +2089,41 @@ private fun CategoryDonutCard(
     }
     // 环图与图例共用同一个选中分类：点扇区高亮、点图例行去账单，两者互不抢状态。
     var selectedCategory by remember(drilldownParentKey, stats) { mutableStateOf<String?>(null) }
-    val (revealModifier, revealed) = rememberViewportReveal()
-    WalletCardSurface(modifier = Modifier.fillMaxWidth().then(revealModifier)) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (drilldownParent != null) {
+    StatsShareCard(
+        title = tr("分类占比"),
+        stats = visibleStats,
+        totalCents = visibleTotal,
+        centerLabel = if (drilldownParent != null) {
+            "${tr(drilldownParent.name)} · ${tr("子分类")}"
+        } else if (type == TransactionType.INCOME) {
+            tr("总收入")
+        } else {
+            tr("总支出")
+        },
+        selectedKey = selectedCategory,
+        onSelectedKeyChange = { clicked ->
+            // 只有父层才有「点父下钻」；子层的点击保持原来的选中/取消行为。
+            if (drilldownParent == null && clicked != null &&
+                CategoryHierarchy.hasChildren(activeCategories, clicked)
+            ) {
+                selectedCategory = null
+                drilldownParentKey = clicked
+            } else {
+                selectedCategory = clicked
+            }
+        },
+        onRowClick = { stat ->
+            when {
+                drilldownParent == null &&
+                    CategoryHierarchy.hasChildren(activeCategories, stat.categoryKey) -> {
+                    selectedCategory = null
+                    drilldownParentKey = stat.categoryKey
+                }
+                else -> onCategoryClick(stat.categoryKey)
+            }
+        },
+        customHeader = if (drilldownParent != null) {
+            {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2119,171 +2148,23 @@ private fun CategoryDonutCard(
                         Text(tr("返回"))
                     }
                 }
+            }
+        } else {
+            null
+        },
+        emptyHint = if (drilldownParent != null) tr("这个父分类下暂无账目。") else null,
+        labelOf = { stat ->
+            if (drilldownParent != null && stat.categoryKey == drilldownParent.id) {
+                tr("「%s」未细分").format(tr(drilldownParent.name))
             } else {
-                SectionHeader(tr("分类占比"))
+                null
             }
-            CategoryPieChart(
-                stats = visibleStats,
-                totalCents = visibleTotal,
-                centerLabel = if (drilldownParent != null) {
-                    "${tr(drilldownParent.name)} · ${tr("子分类")}"
-                } else if (type == TransactionType.INCOME) {
-                    tr("总收入")
-                } else {
-                    tr("总支出")
-                },
-                // 环外不再有引线与标签，高度按圆环本体给：短边一半减去留白就是半径。
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(200.dp),
-                selectedCategory = selectedCategory,
-                onSliceClick = { clicked ->
-                    // 只有父层才有「点父下钻」；子层的点击保持原来的选中/取消行为。
-                    if (drilldownParent == null && clicked != null &&
-                        CategoryHierarchy.hasChildren(activeCategories, clicked)
-                    ) {
-                        selectedCategory = null
-                        drilldownParentKey = clicked
-                    } else {
-                        selectedCategory = clicked
-                    }
-                },
-            )
-            if (drilldownParent != null && visibleStats.isEmpty()) {
-                Text(
-                    text = tr("这个父分类下暂无账目。"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = QingTextSecondary,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 12.dp),
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                // 级联而不是齐滚：20 行金额同时跳数字像老虎机，逐行错开 60ms
-                // 才读得出「从多到少」的顺序。
-                visibleStats.forEachIndexed { index, stat ->
-                    val isDirectBucket = drilldownParent != null &&
-                        stat.categoryKey == drilldownParent.id
-                    val drillable = drilldownParent == null &&
-                        CategoryHierarchy.hasChildren(activeCategories, stat.categoryKey)
-                    CategoryLegendRow(
-                        stat = stat,
-                        selected = stat.categoryKey == selectedCategory,
-                        revealed = revealed,
-                        index = index,
-                        label = if (isDirectBucket) {
-                            tr("「%s」未细分").format(tr(drilldownParent.name))
-                        } else {
-                            null
-                        },
-                        showsDrilldown = drillable,
-                        onClick = {
-                            when {
-                                drillable -> {
-                                    selectedCategory = null
-                                    drilldownParentKey = stat.categoryKey
-                                }
-                                else -> onCategoryClick(stat.categoryKey)
-                            }
-                        },
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** 账户分布列表的金额列定宽（右侧还有 16dp 箭头，故比图例列窄）。 */
-private val AccountAmountColumnWidth = 88.dp
-
-/** 百分比列定宽。必须是定值：区间宽会让每行框宽随内容浮动，右边缘就齐不了。 */
-private val PercentColumnWidth = 52.dp
-
-/** 金额列定宽。按最长可能值（¥88888.88）留够，宁可有富余也不能随内容浮动。 */
-private val AmountColumnWidth = 96.dp
-
-/**
- * 图例行：色块 + 分类名 + 百分比 + 金额。
- *
- * 色块用的是 [categoryColor]，和扇区同一份颜色映射，不在这里另算一遍，
- * 否则图例颜色和饼图对不上时用户就只能靠猜。选中分类时整行铺一层 surfaceVariant，
- * 环图与图例互相指认。
- */
-@Composable
-private fun CategoryLegendRow(
-    stat: CategoryStat,
-    selected: Boolean,
-    onClick: () -> Unit,
-    revealed: Boolean = true,
-    index: Int = 0,
-    label: String? = null,
-    showsDrilldown: Boolean = false,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 40.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) QingSurfaceVariant else Color.Transparent)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 2.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(RoundedCornerShape(50))
-                .background(categoryColor(stat.categoryKey)),
-        )
-        Text(
-            text = label ?: tr(categoryDisplayName(stat.categoryKey)),
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        // 两列宽度必须是**定值**，不能是 widthIn 区间。
-        //
-        // widthIn(min = 48.dp, max = 52.dp) 看着像"够宽就行"，实际每行的框宽
-        // 仍会随内容在 48~52 之间浮动：contentAlignment = CenterEnd 只保证内容
-        // 贴住「自己这个框」的右边，框与框的右边缘并不齐。
-        // 截图实测：¥2.00 比 ¥4.00 左移 27px，两者字形宽度一模一样；
-        // 百分比列的 4.3% 同样比 48.4% 左偏。宽度钉死后右边缘才是常量。
-        Box(
-            modifier = Modifier.width(PercentColumnWidth),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            Text(
-                text = categoryPercentText(stat.percentage),
-                style = MaterialTheme.typography.labelMedium,
-                color = QingTextSecondary,
-                maxLines = 1,
-            )
-        }
-        Box(
-            modifier = Modifier.width(AmountColumnWidth),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            AnimatedAmountText(
-                targetCents = if (revealed) stat.totalCents else 0L,
-                style = MaterialTheme.typography.bodyMedium,
-                color = QingText,
-                fontWeight = FontWeight.SemiBold,
-                startDelayMillis = StatsAmountStartDelayMs +
-                    QingMotionTokens.staggerDelayMillis(index).toLong(),
-            )
-        }
-        if (showsDrilldown) {
-            Icon(
-                imageVector = Icons.Filled.KeyboardArrowRight,
-                contentDescription = tr("查看子分类"),
-                tint = QingTextSecondary,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
+        },
+        showsRowArrow = { stat ->
+            drilldownParent == null &&
+                CategoryHierarchy.hasChildren(activeCategories, stat.categoryKey)
+        },
+    )
 }
 
 @Composable
@@ -2568,37 +2449,28 @@ private fun EmptyStatsCard(
     }
 }
 
+/**
+ * 分类图例与标签图例共用的账单弹窗：标题 + 账单列表 + 合计。
+ *
+ * 两个入口只决定标题、图标、合计文案和「在账单中查看」是否可点，布局与
+ * 交互完全一致；列表行复用首页的 [LedgerTransactionRow]，不在这里另写一套行样式。
+ */
 @Composable
-private fun CategoryDetailDialog(
-    categoryKey: String,
-    month: String,
-    period: StatsPeriod,
-    year: Int,
-    selectedDate: StatsDate,
+private fun StatsBillDetailDialog(
+    title: String,
+    icon: (@Composable () -> Unit)?,
+    monthText: String,
+    rows: List<TransactionEntity>,
     type: TransactionType,
-    transactions: List<TransactionEntity>,
+    totalLabel: String,
+    emptyText: String,
+    tagNamesByTransaction: Map<Long, Set<String>>,
     onDismiss: () -> Unit,
-    onOpenLedger: () -> Unit,
-    onOpenOtherCleanup: (() -> Unit)? = null,
     onOpenTransaction: (Long) -> Unit,
+    onOpenLedger: (() -> Unit)? = null,
+    onOpenOtherCleanup: (() -> Unit)? = null,
 ) {
-    val rows = remember(transactions, categoryKey, type) {
-        transactions
-            .filter {
-                it.type == type.name &&
-                    it.category == categoryKey &&
-                    it.currency == "CNY" &&
-                    it.duplicateOfId == null &&
-                    it.remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_STATS
-            }
-            .sortedByDescending { it.timestamp }
-    }
     val total = rows.sumOf { it.amountCents }
-    val monthText = when (period) {
-        StatsPeriod.DAY -> statsDateLabel(selectedDate)
-        StatsPeriod.YEAR -> yearLabel(year)
-        StatsPeriod.MONTH -> monthLabel(month)
-    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -2616,14 +2488,14 @@ private fun CategoryDetailDialog(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CategoryIcon(categoryKey = categoryKey, size = 40.dp)
+                    icon?.invoke()
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(start = 10.dp),
+                            .padding(start = if (icon != null) 10.dp else 0.dp),
                     ) {
                         Text(
-                            text = tr(categoryDisplayName(categoryKey)),
+                            text = title,
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -2644,11 +2516,7 @@ private fun CategoryDetailDialog(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = if (type == TransactionType.INCOME) {
-                                tr("该分类收入")
-                            } else {
-                                tr("该分类支出")
-                            },
+                            text = totalLabel,
                             style = MaterialTheme.typography.labelMedium,
                             color = QingTextSecondary,
                         )
@@ -2660,7 +2528,7 @@ private fun CategoryDetailDialog(
                         )
                     }
                 }
-                if (onOpenOtherCleanup != null) {
+                if (onOpenOtherCleanup != null && onOpenLedger != null) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2698,7 +2566,7 @@ private fun CategoryDetailDialog(
                             )
                         }
                     }
-                } else {
+                } else if (onOpenLedger != null) {
                     Button(
                         onClick = onOpenLedger,
                         modifier = Modifier
@@ -2717,7 +2585,7 @@ private fun CategoryDetailDialog(
                             .weight(1f),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(tr("该分类暂无记录"), color = QingTextSecondary)
+                        Text(emptyText, color = QingTextSecondary)
                     }
                 } else {
                     LazyColumn(
@@ -2728,9 +2596,11 @@ private fun CategoryDetailDialog(
                         contentPadding = PaddingValues(bottom = 48.dp),
                     ) {
                         items(rows, key = { it.id }) { transaction ->
-                            CategoryDetailTransactionRow(
+                            StatsBillRow(
                                 transaction = transaction,
-                                type = type,
+                                tags = tagNamesByTransaction[transaction.id]
+                                    ?.sorted()
+                                    .orEmpty(),
                                 onClick = { onOpenTransaction(transaction.id) },
                             )
                         }
@@ -2738,6 +2608,43 @@ private fun CategoryDetailDialog(
                 }
             }
         }
+    }
+}
+
+/** 弹窗里的账单行：与首页完全同一条 [LedgerTransactionRow]，连标签徽章也一样。 */
+@Composable
+private fun StatsBillRow(
+    transaction: TransactionEntity,
+    tags: List<String>,
+    onClick: () -> Unit,
+) {
+    val timeText = remember(transaction.timestamp) {
+        SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(transaction.timestamp))
+    }
+    val model = remember(transaction, timeText, tags) {
+        LedgerRowUiModel.from(transaction, timeText, tags)
+    }
+    LedgerTransactionRow(model = model, onClick = onClick)
+}
+
+/** 标签弹窗头部的小图标：与新建账单标签瓦片同一种底色与默认图标。 */
+@Composable
+private fun StatsTagAvatar(iconKey: String) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(QingPrimaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = CategoryIconCatalog.iconForKey(
+                iconKey.trim().ifEmpty { DEFAULT_TAG_ICON_KEY },
+            ),
+            contentDescription = null,
+            tint = QingPrimary,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
@@ -2883,57 +2790,6 @@ private fun DayDetailDialog(
             }
         }
     }
-}
-
-@Composable
-private fun CategoryDetailTransactionRow(
-    transaction: TransactionEntity,
-    type: TransactionType,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(
-                role = Role.Button,
-                onClickLabel = tr("查看账单详情"),
-                onClick = onClick,
-            )
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-                .format(Date(transaction.timestamp)),
-            style = MaterialTheme.typography.labelSmall,
-            color = QingTextSecondary,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = transaction.merchant.ifBlank { tr("未知商户") },
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = transaction.note,
-                style = MaterialTheme.typography.labelSmall,
-                color = QingTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text(
-            text = (if (type == TransactionType.EXPENSE) "−" else "+") +
-                formatCny(transaction.amountCents),
-            style = MaterialTheme.typography.titleSmall,
-            color = if (type == TransactionType.EXPENSE) QingAmountExpense else QingAmountIncome,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-    HorizontalDivider(color = QingOutline)
 }
 
 @Composable

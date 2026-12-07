@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,12 +42,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,7 +75,8 @@ import androidx.compose.ui.zIndex
 import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.entry.EntryOrderStore
 import com.qingheng.app.data.entry.applyStoredOrder
-import com.qingheng.app.data.local.entity.TagEntity
+import com.qingheng.app.data.entry.defaultUsageOrder
+import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.tag.TagNames
 import com.qingheng.app.i18n.tr
@@ -91,6 +96,9 @@ import com.qingheng.app.ui.theme.QingText
 import com.qingheng.app.ui.theme.QingTextSecondary
 import com.qingheng.app.ui.theme.animateQingColor
 import com.qingheng.app.ui.theme.rememberReduceMotion
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -125,8 +133,10 @@ private val COMMON_INCOME_CATEGORIES = listOf(
  */
 internal const val DEFAULT_TAG_ICON_KEY = "star"
 
-internal fun tagIconKey(tag: TagEntity): String =
-    tag.icon.trim().ifEmpty { DEFAULT_TAG_ICON_KEY }
+internal fun tagIconKey(icon: String): String =
+    icon.trim().ifEmpty { DEFAULT_TAG_ICON_KEY }
+
+internal fun tagIconKey(tag: TagUsageRow): String = tagIconKey(tag.icon)
 
 /**
  * Adds or removes one tag name case-insensitively, bounded by the same 20-tag
@@ -294,15 +304,26 @@ internal fun EntryCategoryGrid(
     isExpense: Boolean,
     onSelect: (String) -> Unit,
     onManageCategories: (() -> Unit)? = null,
-    tags: List<TagEntity> = emptyList(),
+    tags: List<TagUsageRow> = emptyList(),
     selectedTags: List<String> = emptyList(),
     onToggleTag: (String) -> Unit = {},
+    onDeleteTag: (suspend (TagUsageRow) -> Unit)? = null,
+    onTagDeleted: (TagUsageRow) -> Unit = {},
 ) {
     val context = LocalContext.current
     val orderStore = remember(context) { EntryOrderStore.get(context) }
     val storedCategoryOrder by orderStore.categoryOrder.collectAsState()
     val storedTagOrder by orderStore.tagOrder.collectAsState()
     var moreTarget by remember { mutableStateOf<EntryMoreTarget?>(null) }
+    var tagSortMode by remember { mutableStateOf(false) }
+    // 删除协程必须比标签行活得久：删掉最后一个标签时 ReorderableTagRow 会
+    // 立刻离开组合，若用它自己的 rememberCoroutineScope，删除成功后清选择的
+    // 那一步会被取消，保存时又把刚删的标签重新建出来。
+    val tagDeleteScope = rememberCoroutineScope()
+    // 标签被删光后不要留下一个看不见的排序态，下次有新标签时又自己冒出来。
+    LaunchedEffect(tags.isEmpty()) {
+        if (tags.isEmpty()) tagSortMode = false
+    }
 
     val pickerState = remember(activeCategories, selectedCategory) {
         buildCategoryPickerState(activeCategories, selectedCategory)
@@ -331,8 +352,30 @@ internal fun EntryCategoryGrid(
             (listOfNotNull(orderedTopLevel.firstOrNull { it.id == current }) + base).take(4)
         }
     }
-    val orderedTags = remember(tags, storedTagOrder) {
-        applyStoredOrder(tags, storedTagOrder) { it.id.toString() }
+    // 默认顺序 = 使用次数降序，同次数按最近使用时间；一旦用户拖动过，
+    // EntryOrderStore 里的本机手动顺序就整体覆盖它（applyStoredOrder）。
+    val usageOrderedTags = remember(tags) {
+        defaultUsageOrder(
+            items = tags,
+            usageCount = { it.usageCount },
+            lastUsedAtMs = { it.lastUsedAtMs },
+            nameOf = { it.name },
+        )
+    }
+    val orderedTags = remember(usageOrderedTags, storedTagOrder) {
+        applyStoredOrder(usageOrderedTags, storedTagOrder) { it.id.toString() }
+    }
+    // 一行只有 4 个标签位 + 「更多」；已选标签无论排第几都必须占一个位置，
+    // 否则会出现「在更多里选了却看不见」。选中超过 4 个时全部显示，行内可横向滚动。
+    val visibleTags = remember(orderedTags, selectedTags) {
+        val chosen = LinkedHashSet<Long>()
+        orderedTags.filter { isTagSelected(selectedTags, it.name) }.forEach { chosen += it.id }
+        val slots = maxOf(4, chosen.size)
+        for (tag in orderedTags) {
+            if (chosen.size >= slots) break
+            chosen += tag.id
+        }
+        orderedTags.filter { it.id in chosen }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -377,12 +420,48 @@ internal fun EntryCategoryGrid(
             }
         }
         if (tags.isNotEmpty()) {
-            EntryRowLabel(tr("标签"))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EntryRowLabel(tr("标签"))
+                Spacer(Modifier.weight(1f))
+                if (tagSortMode) {
+                    Text(
+                        text = tr("完成"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = QingPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { tagSortMode = false }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
             ReorderableTagRow(
-                tags = orderedTags,
+                tags = visibleTags,
                 selectedTags = selectedTags,
+                sortMode = tagSortMode,
+                onSortModeChange = { tagSortMode = it },
                 onToggleTag = onToggleTag,
-                onOrderChange = orderStore::setTagOrder,
+                onDeleteTag = onDeleteTag,
+                deleteScope = tagDeleteScope,
+                onDeleted = { tag ->
+                    // 墓碑后本机顺序里的旧 id 也该清掉，避免以后新建标签复用了
+                    // 同一个 id 时被旧位置拎走。
+                    if (tag.id.toString() in storedTagOrder) {
+                        orderStore.setTagOrder(storedTagOrder - tag.id.toString())
+                    }
+                    onTagDeleted(tag)
+                },
+                onOrderChange = { visibleIds ->
+                    // Persist the whole tag order: the dragged visible prefix
+                    // first, then every hidden tag in its previous relative order.
+                    val rest = orderedTags.map { it.id.toString() }
+                        .filterNot { it in visibleIds }
+                    orderStore.setTagOrder(visibleIds + rest)
+                },
                 onMore = { moreTarget = EntryMoreTarget.TAG },
             )
         }
@@ -452,12 +531,12 @@ private fun categoryMoreGroups(
 
 @Composable
 private fun tagMoreGroups(
-    tags: List<TagEntity>,
+    tags: List<TagUsageRow>,
     selectedTags: List<String>,
 ): List<EntryMoreGroup> {
     val selected = tags.filter { isTagSelected(selectedTags, it.name) }
     val rest = tags.filterNot { isTagSelected(selectedTags, it.name) }
-    fun items(rows: List<TagEntity>, checked: Boolean) = rows.map { tag ->
+    fun items(rows: List<TagUsageRow>, checked: Boolean) = rows.map { tag ->
         EntryMoreItem(
             key = tag.name,
             label = tag.name,
@@ -684,9 +763,14 @@ private fun ReorderableCategoryRow(
 
 @Composable
 private fun ReorderableTagRow(
-    tags: List<TagEntity>,
+    tags: List<TagUsageRow>,
     selectedTags: List<String>,
+    sortMode: Boolean,
+    onSortModeChange: (Boolean) -> Unit,
     onToggleTag: (String) -> Unit,
+    onDeleteTag: (suspend (TagUsageRow) -> Unit)?,
+    deleteScope: CoroutineScope,
+    onDeleted: (TagUsageRow) -> Unit,
     onOrderChange: (List<String>) -> Unit,
     onMore: () -> Unit,
 ) {
@@ -694,6 +778,9 @@ private fun ReorderableTagRow(
     val latestTags by rememberUpdatedState(tags)
     val draggingIdState = remember { mutableStateOf<Long?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
+    var pendingDelete by remember { mutableStateOf<TagUsageRow?>(null) }
+    var deleting by remember { mutableStateOf(false) }
+    var deleteError by remember { mutableStateOf<String?>(null) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val tileWidth = (maxWidth - 8.dp * 4) / 5
@@ -707,73 +794,102 @@ private fun ReorderableTagRow(
             orderState.value.forEach { tag ->
                 key(tag.id) {
                     val dragging = draggingIdState.value == tag.id
-                    EntryIconTile(
-                    label = tag.name,
-                    selected = isTagSelected(selectedTags, tag.name),
-                    onClick = { onToggleTag(tag.name) },
-                    modifier = Modifier
-                        .width(tileWidth)
-                        .zIndex(if (dragging) 1f else 0f)
-                        .graphicsLayer {
-                            translationX = if (dragging) dragOffset else 0f
-                        }
-                        .pointerInput(tag.id) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    draggingIdState.value = tag.id
-                                    dragOffset = 0f
-                                },
-                                onDrag = { change, amount ->
-                                    change.consume()
-                                    if (draggingIdState.value == tag.id) {
-                                        dragOffset += amount.x
-                                        val currentOrder = orderState.value
-                                        val current = currentOrder
-                                            .indexOfFirst { it.id == tag.id }
-                                        if (current >= 0) {
-                                            val threshold = tileWidthPx / 2f
-                                            val target = when {
-                                                dragOffset > threshold &&
-                                                    current < currentOrder.lastIndex ->
-                                                    current + 1
-                                                dragOffset < -threshold && current > 0 ->
-                                                    current - 1
-                                                else -> current
-                                            }
-                                            if (target != current) {
-                                                orderState.value =
-                                                    currentOrder.toMutableList().apply {
-                                                        add(target, removeAt(current))
-                                                    }
-                                                dragOffset +=
-                                                    if (target > current) -tileWidthPx
-                                                    else tileWidthPx
+                    Box(
+                        modifier = Modifier
+                            .width(tileWidth)
+                            .zIndex(if (dragging) 1f else 0f)
+                            .graphicsLayer {
+                                translationX = if (dragging) dragOffset else 0f
+                            }
+                            .pointerInput(tag.id) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        // 长按本身就进入排序态；重复设为 true 是幂等的。
+                                        onSortModeChange(true)
+                                        draggingIdState.value = tag.id
+                                        dragOffset = 0f
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        if (draggingIdState.value == tag.id) {
+                                            dragOffset += amount.x
+                                            val currentOrder = orderState.value
+                                            val current = currentOrder
+                                                .indexOfFirst { it.id == tag.id }
+                                            if (current >= 0) {
+                                                val threshold = tileWidthPx / 2f
+                                                val target = when {
+                                                    dragOffset > threshold &&
+                                                        current < currentOrder.lastIndex ->
+                                                        current + 1
+                                                    dragOffset < -threshold && current > 0 ->
+                                                        current - 1
+                                                    else -> current
+                                                }
+                                                if (target != current) {
+                                                    orderState.value =
+                                                        currentOrder.toMutableList().apply {
+                                                            add(target, removeAt(current))
+                                                        }
+                                                    dragOffset +=
+                                                        if (target > current) -tileWidthPx
+                                                        else tileWidthPx
+                                                }
                                             }
                                         }
-                                    }
-                                },
-                                onDragEnd = {
-                                    if (draggingIdState.value == tag.id) {
+                                    },
+                                    onDragEnd = {
+                                        if (draggingIdState.value == tag.id) {
+                                            draggingIdState.value = null
+                                            dragOffset = 0f
+                                            val changed = orderState.value.map { it.id } !=
+                                                latestTags.map { it.id }
+                                            if (changed) {
+                                                onOrderChange(
+                                                    orderState.value.map { it.id.toString() },
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = {
                                         draggingIdState.value = null
                                         dragOffset = 0f
-                                        val changed = orderState.value.map { it.id } !=
-                                            latestTags.map { it.id }
-                                        if (changed) {
-                                            onOrderChange(
-                                                orderState.value.map { it.id.toString() },
-                                            )
-                                        }
-                                    }
-                                },
-                                onDragCancel = {
-                                    draggingIdState.value = null
-                                    dragOffset = 0f
-                                    orderState.value = latestTags
-                                },
-                            )
-                        },
-                    icon = { EntryTagIcon(iconKey = tagIconKey(tag), size = 24.dp) },
-                    )
+                                        orderState.value = latestTags
+                                    },
+                                )
+                            },
+                    ) {
+                        EntryIconTile(
+                            label = tag.name,
+                            selected = isTagSelected(selectedTags, tag.name),
+                            // 排序态下的点击留给拖动与删除角标，避免整理顺序时误改选中。
+                            onClick = { if (!sortMode) onToggleTag(tag.name) },
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = { EntryTagIcon(iconKey = tagIconKey(tag), size = 24.dp) },
+                        )
+                        if (sortMode && onDeleteTag != null) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 4.dp, y = (-4).dp)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.error)
+                                    .clickable {
+                                        deleteError = null
+                                        pendingDelete = tag
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = tr("删除标签"),
+                                    tint = MaterialTheme.colorScheme.onError,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
             EntryMoreCategoriesTile(
@@ -782,6 +898,60 @@ private fun ReorderableTagRow(
                 modifier = Modifier.width(tileWidth),
             )
         }
+    }
+
+    pendingDelete?.let { tag ->
+        val delete = onDeleteTag
+        AlertDialog(
+            onDismissRequest = { if (!deleting) pendingDelete = null },
+            title = { Text(tr("删除标签「%s」？").format(tag.name)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        // 文案由需求钉死：N 必须与当前实际使用笔数一致。
+                        tr("该标签被 %d 笔账单使用，删除后这些账单不再带此标签")
+                            .format(tag.usageCount),
+                    )
+                    deleteError?.let { message ->
+                        Text(
+                            text = tr(message),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !deleting && delete != null,
+                    onClick = {
+                        if (delete == null) return@TextButton
+                        deleting = true
+                        deleteError = null
+                        deleteScope.launch {
+                            try {
+                                delete(tag)
+                                pendingDelete = null
+                                onDeleted(tag)
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                deleteError = error.message ?: tr("删除失败")
+                            } finally {
+                                deleting = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(tr("删除标签"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !deleting, onClick = { pendingDelete = null }) {
+                    Text(tr("取消"))
+                }
+            },
+        )
     }
 }
 

@@ -34,7 +34,7 @@ import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import androidx.compose.ui.platform.LocalContext
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.local.entity.TransactionCategory
-import com.qingheng.app.data.local.entity.TagEntity
+import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.ui.screen.settings.CategoryManagerSheet
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
@@ -76,7 +76,8 @@ fun AddTransactionDialog(
     onDismiss: () -> Unit,
     initial: TransactionEntity? = null,
     initialTags: List<String> = emptyList(),
-    availableTags: List<TagEntity> = emptyList(),
+    availableTags: List<TagUsageRow> = emptyList(),
+    onDeleteTag: (suspend (Long) -> Unit)? = null,
     onConfirm: suspend (
         amountCents: Long,
         type: TransactionType,
@@ -535,6 +536,14 @@ fun AddTransactionDialog(
                 selectedTags = selectedTags,
                 onToggleTag = { name ->
                     selectedTags = toggleTagSelection(selectedTags, name)
+                },
+                onDeleteTag = onDeleteTag?.let { delete ->
+                    { tag: TagUsageRow -> delete(tag.id) }
+                },
+                onTagDeleted = { tag ->
+                    selectedTags = selectedTags.filterNot {
+                        it.equals(tag.name, ignoreCase = true)
+                    }
                 },
             )
 

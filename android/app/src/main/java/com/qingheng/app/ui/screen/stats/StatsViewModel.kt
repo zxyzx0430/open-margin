@@ -13,6 +13,7 @@ import com.qingheng.app.data.budget.MonthComparison
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.category.CategoryHierarchy
+import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.SubscriptionEntity
 import com.qingheng.app.data.local.entity.TransactionCategory
@@ -632,16 +633,29 @@ class StatsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
 
     /**
+     * One live tag-name snapshot per ledger row. The tag share card and its
+     * drill-down dialog both read this map, so the summary and the dialog use
+     * the exact same links instead of two independently collected flows.
+     */
+    val tagNamesByTransaction: StateFlow<Map<Long, Set<String>>> = tagRepository.observeLinks()
+        .map { links ->
+            links.groupBy({ it.transactionId }, { it.name })
+                .mapValues { (_, names) -> names.toSet() }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyMap())
+
+    /** Active tags with usage/icon, used for the tag dialog's avatar. */
+    val tagUsage: StateFlow<List<TagUsageRow>> = tagRepository.observeActiveWithUsage()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
+
+    /**
      * 按标签汇总。标签与分类是两个正交维度：这里只读标签关系和交易行，
      * 不会改变 [StatsAggregation.categoryStats] 的任何分桶。
      */
     val tagStats: StateFlow<List<TagSummaryRow>> = combine(
         currentRangeRows,
         _viewingType,
-        tagRepository.observeLinks().map { links ->
-            links.groupBy({ it.transactionId }, { it.name })
-                .mapValues { (_, names) -> names.toSet() }
-        },
+        tagNamesByTransaction,
     ) { rows, type, tagNames ->
         TagSummaryPolicy.summarize(rows, type, tagNames, StatsTransactionPolicy::matches)
     }.flowOn(Dispatchers.Default)
