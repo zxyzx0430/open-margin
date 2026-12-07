@@ -42,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -604,8 +605,9 @@ private fun ReorderableCategoryRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             orderState.value.forEach { category ->
-                val dragging = draggingIdState.value == category.id
-                EntryCategoryTile(
+                key(category.id) {
+                    val dragging = draggingIdState.value == category.id
+                    EntryCategoryTile(
                     category = category,
                     selected = selectedKey == category.id,
                     onClick = { onSelect(category.id) },
@@ -668,7 +670,8 @@ private fun ReorderableCategoryRow(
                                 },
                             )
                         },
-                )
+                    )
+                }
             }
             EntryMoreCategoriesTile(
                 expanded = false,
@@ -702,8 +705,9 @@ private fun ReorderableTagRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             orderState.value.forEach { tag ->
-                val dragging = draggingIdState.value == tag.id
-                EntryIconTile(
+                key(tag.id) {
+                    val dragging = draggingIdState.value == tag.id
+                    EntryIconTile(
                     label = tag.name,
                     selected = isTagSelected(selectedTags, tag.name),
                     onClick = { onToggleTag(tag.name) },
@@ -769,7 +773,8 @@ private fun ReorderableTagRow(
                             )
                         },
                     icon = { EntryTagIcon(iconKey = tagIconKey(tag), size = 24.dp) },
-                )
+                    )
+                }
             }
             EntryMoreCategoriesTile(
                 expanded = false,
