@@ -11,10 +11,12 @@ import unittest
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 import app as core
+import ledger_export
 import xlsx_reader
 
 ROWS = (
@@ -140,6 +142,12 @@ class TestExportFilters(unittest.TestCase):
         rows = self._csv_rows({"account": "微信"})
 
         self.assertEqual([1_000, 7_000], [int(row[0]) for row in rows[1:]])
+
+    def test_row_limit_is_reported_as_422_instead_of_truncating(self):
+        with patch.object(ledger_export, "MAX_ROWS", 2):
+            response = self.client.get(
+                "/api/v1/export/standard-csv", headers=self.admin)
+        self.assertEqual(422, response.status_code)
 
     def test_invalid_review_status_is_422(self):
         response = self.client.get(

@@ -42,6 +42,8 @@ from xml.sax.saxutils import escape as _xml_escape
 from zoneinfo import ZoneInfo
 
 import review_status
+# The label maps and cell encoders are the App-compatible CSV contract's own
+# helpers; reusing them keeps the xlsx cells from drifting away from CSV.
 from app_csv_export import (
     CATEGORY_LABELS,
     MAX_ROWS,

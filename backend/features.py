@@ -171,18 +171,18 @@ def attach(api, core):
                 review_statuses=review_status,
                 min_amount_cents=min_amount_cents, max_amount_cents=max_amount_cents,
             )
+            with core.db_connection() as db:
+                rows = ledger_export.fetch_rows(db, filters)
+                if format == "xlsx":
+                    payload = ledger_export.to_xlsx(
+                        db, rows, ledger_export.summarize(rows))
+                    return Response(
+                        payload,
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": 'attachment; filename="finance-transactions.xlsx"'},
+                    )
         except ledger_export.ExportFilterError as exc:
             raise HTTPException(422, str(exc)) from exc
-        with core.db_connection() as db:
-            rows = ledger_export.fetch_rows(db, filters)
-            if format == "xlsx":
-                payload = ledger_export.to_xlsx(
-                    db, rows, ledger_export.summarize(rows))
-                return Response(
-                    payload,
-                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    headers={"Content-Disposition": 'attachment; filename="finance-transactions.xlsx"'},
-                )
         return Response(
             ledger_export.to_csv(rows),
             media_type="text/csv; charset=utf-8",
