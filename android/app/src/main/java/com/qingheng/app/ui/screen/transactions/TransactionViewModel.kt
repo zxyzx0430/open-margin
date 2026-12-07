@@ -441,15 +441,22 @@ class TransactionViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
 
     internal val groupedLedgerRows: StateFlow<LedgerRows> =
-        displayedTransactions.map { rows ->
-            val format = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
-            val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-            LedgerRows(
-                rows,
-                rows.groupBy { format.format(java.util.Date(it.timestamp)) }.entries.toList(),
-                rows.associate { it.id to LedgerRowUiModel.from(it, time.format(java.util.Date(it.timestamp))) },
-            )
-        }.flowOn(Dispatchers.Default)
+        combine(displayedTransactions, tagNamesByTransaction) { rows, tags -> rows to tags }
+            .map { (rows, tags) ->
+                val format = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+                val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                LedgerRows(
+                    rows,
+                    rows.groupBy { format.format(java.util.Date(it.timestamp)) }.entries.toList(),
+                    rows.associate { transaction ->
+                        transaction.id to LedgerRowUiModel.from(
+                            transaction,
+                            time.format(java.util.Date(transaction.timestamp)),
+                            tags[transaction.id].orEmpty().toList(),
+                        )
+                    },
+                )
+            }.flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), LedgerRows())
 
     // Coherent data snapshot: totals derive from the exact same period list.

@@ -36,14 +36,14 @@ TAGGED = {"t1", "t2", "t4"}
 
 # name -> (query params, expected row count, expected total cents)
 CASES = {
-    "default": ({}, 6, 12_000),
-    "tag": ({"tag": "出差"}, 2, 3_000),
-    "parent_category": ({"category": "FOOD"}, 2, 3_000),
+    "default": ({}, 8, 12_000),
+    "tag": ({"tag": "出差"}, 3, 3_000),
+    "parent_category": ({"category": "FOOD"}, 4, 3_000),
     "child_category": ({"category": "FOOD_COFFEE"}, 1, 1_000),
-    "merchant_case_insensitive": ({"merchant": " cafe "}, 1, 1_000),
-    "source_account": ({"account": "微信"}, 2, 1_000),
-    "amount_range": ({"min_amount_cents": 2_000, "max_amount_cents": 6_000}, 3, 11_000),
-    "time_half_open": ({"start_ms": 2_000, "end_ms": 5_000}, 2, 5_000),
+    "merchant_case_insensitive": ({"merchant": " cafe "}, 3, 1_000),
+    "source_account": ({"account": "微信"}, 3, 1_000),
+    "amount_range": ({"min_amount_cents": 2_000, "max_amount_cents": 6_000}, 5, 11_000),
+    "time_half_open": ({"start_ms": 2_000, "end_ms": 5_000}, 3, 5_000),
     "excluded_only": ({"review_status": "excluded"}, 1, 0),
     "confirmed_only": ({"review_status": "confirmed"}, 5, 10_000),
 }
@@ -124,24 +124,33 @@ class TestExportFilters(unittest.TestCase):
                 self.assertEqual(f"{total_cents // 100}.{total_cents % 100:02d}",
                                  sheet[-1][3])
 
-    def test_default_scope_drops_possible_duplicates_and_excluded_rows(self):
+    def test_default_scope_includes_every_review_status(self):
+        # Omitting review_status exports all statuses, including excluded and
+        # possible duplicates. Totals still follow the bill-page rule.
         timestamps = [int(row[0]) for row in self._csv_rows()[1:]]
 
-        self.assertEqual([1_000, 2_000, 3_000, 6_000, 7_000, 8_000], timestamps)
+        self.assertEqual(
+            [1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 7_000, 8_000],
+            timestamps,
+        )
+        sheet = self._xlsx_rows()
+        self.assertEqual("合计", sheet[-1][0])
+        self.assertEqual("120.00", sheet[-1][3])
 
     def test_tag_filter_is_a_union(self):
-        self.assertEqual(2, len(self._csv_rows({"tag": "出差"})) - 1)
+        self.assertEqual(3, len(self._csv_rows({"tag": "出差"})) - 1)
         self.assertEqual(0, len(self._csv_rows({"tag": "不存在"})) - 1)
 
     def test_parent_category_includes_active_children(self):
         rows = self._csv_rows({"category": "FOOD"})
 
-        self.assertEqual({2_000, 1_000}, {int(row[0]) for row in rows[1:]})
+        self.assertEqual({1_000, 2_000, 4_000, 5_000}, {int(row[0]) for row in rows[1:]})
 
     def test_account_filter_uses_the_source_derived_account(self):
         rows = self._csv_rows({"account": "微信"})
 
-        self.assertEqual([1_000, 7_000], [int(row[0]) for row in rows[1:]])
+        self.assertEqual([1_000, 4_000, 7_000], [int(row[0]) for row in rows[1:]])
+        self.assertEqual(2, len(self._csv_rows({"account": "支付宝"})) - 1)
 
     def test_case_folding_handles_non_ascii_merchants_and_tags(self):
         with core.db_connection() as db:
