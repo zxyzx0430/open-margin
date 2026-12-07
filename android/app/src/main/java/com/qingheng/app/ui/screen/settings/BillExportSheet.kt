@@ -1083,10 +1083,10 @@ private fun ExportPreviewCard(
                 color = QingTextSecondary,
             )
             Text(
-                text = when {
-                    loading || preview == null ->
-                        bilingual("正在统计…", "Preparing…")
-                    fieldCount != null -> String.format(
+                text = if (loading || preview == null) {
+                    bilingual("正在统计…", "Preparing…")
+                } else if (fieldCount != null) {
+                    String.format(
                         Locale.ROOT,
                         bilingual(
                             "%d 个字段 · 将导出 %d 笔 · 合计 %s",
@@ -1096,7 +1096,8 @@ private fun ExportPreviewCard(
                         preview.count,
                         formatCny(preview.totals.grossCents),
                     )
-                    else -> String.format(
+                } else {
+                    String.format(
                         Locale.ROOT,
                         bilingual("将导出 %d 笔 · 合计 %s", "Export %d transactions · Total %s"),
                         preview.count,

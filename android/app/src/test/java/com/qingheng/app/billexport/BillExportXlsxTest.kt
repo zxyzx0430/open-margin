@@ -171,9 +171,10 @@ class BillExportXlsxTest {
     @Test
     fun legacySelectionStillUsesThePillOrderInXlsx() {
         // Only the CSV writer has the byte-identical legacy contract; the xlsx
-        // column order always follows the on-screen field order.
+        // column order always follows the on-screen field order, which puts
+        // 账户 before 商户 and 备注 before 来源.
         assertEquals(
-            listOf("日期", "金额", "收支类型", "分类", "商户", "账户", "来源", "备注"),
+            listOf("日期", "金额", "收支类型", "分类", "账户", "商户", "备注", "来源"),
             BillExportXlsx.headers(BillExportField.LEGACY_SELECTION),
         )
     }

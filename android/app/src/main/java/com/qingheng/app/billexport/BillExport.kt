@@ -12,7 +12,11 @@ internal object BillExport {
     /** Frozen v1 contract: never add, remove or reorder these eight columns. */
     val headers = listOf("时间", "类型", "金额（元）", "分类", "商户", "账户", "来源", "备注")
 
-    /** Appended as columns 9-12 only when the user keeps optional columns on. */
+    /**
+     * Appended as columns 9-12 by the legacy v2 writer. The export sheet now
+     * builds its columns from [BillExportField]; this path is kept for the
+     * frozen v1/v2 contracts and their tests.
+     */
     val optionalHeaders = listOf("标签", "父分类", "审核状态", "币种")
 
     val headersV2: List<String> = headers + optionalHeaders

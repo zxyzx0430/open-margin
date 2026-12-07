@@ -55,7 +55,7 @@ internal object BillExportRequestCodec {
         val reviewStatuses = reader.readSet() ?: return null
         val fieldNames = reader.readSet() ?: return null
         if (!reader.atEnd()) return null
-        val fields = fieldNames.mapNotNullTo(mutableSetOf()) { name ->
+        val fields = fieldNames.mapNotNullTo(mutableSetOf<BillExportField>()) { name ->
             BillExportField.entries.firstOrNull { it.name == name }
         }
         return BillExportRequest(
