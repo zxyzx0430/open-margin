@@ -82,9 +82,9 @@ class BillExportTest {
 
     @Test
     fun optionalColumnsOffMatchesTheFrozenV1Sha256() {
-        // Evidence for the v1 contract: the full-backup path and the new
-        // export sheet's "optional columns off" path both call csvBytes with
-        // includeOptional = false, so this hash pins the exact bytes.
+        // Evidence for the v1 contract: the full-backup path and the export
+        // sheet's 旧版 8 列 preset (via BillExportFields) both call csvBytes
+        // with includeOptional = false, so this hash pins the exact bytes.
         val bytes = BillExport.csvBytes(
             listOf(record),
             TimeZone.getTimeZone("UTC"),

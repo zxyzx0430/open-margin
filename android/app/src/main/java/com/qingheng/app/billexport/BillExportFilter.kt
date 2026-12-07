@@ -10,7 +10,10 @@ import com.qingheng.app.data.tag.TagFilterPolicy
 import com.qingheng.app.ui.screen.stats.AccountNormalization
 import java.util.Locale
 
-internal enum class BillExportFormat { CSV, XLSX }
+internal enum class BillExportFormat(val mimeType: String) {
+    CSV("text/csv"),
+    XLSX("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+}
 
 /** Snapshot read once when the export sheet opens; the actual export re-reads it. */
 internal data class BillExportSnapshot(
@@ -93,7 +96,7 @@ internal data class BillExportSelection(
 internal data class BillExportRequest(
     val filter: BillExportFilter,
     val format: BillExportFormat,
-    val includeOptionalColumns: Boolean,
+    val fields: Set<BillExportField>,
 )
 
 internal fun BillExportFilter.matches(
@@ -166,6 +169,7 @@ internal fun BillExportFilter.select(snapshot: BillExportSnapshot): BillExportSe
             parentCategory = definition?.parentId?.let(categoryById::get)?.name,
             reviewStatus = transaction.remoteReviewStatus,
             currency = transaction.currency,
+            id = transaction.id,
         )
     }
     return BillExportSelection(rows, records, rows.ledgerTotals())

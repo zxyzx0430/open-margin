@@ -148,6 +148,7 @@ class BillExportFilterTest {
         assertEquals(3, selection.count)
         assertEquals(3_000L, selection.totals.grossCents)
         val first = selection.records.first()
+        assertEquals(1L, first.id)
         assertEquals(listOf("出差"), first.tags)
         assertEquals("餐饮", first.parentCategory)
         assertEquals(ReviewStatus.CONFIRMED, first.reviewStatus)

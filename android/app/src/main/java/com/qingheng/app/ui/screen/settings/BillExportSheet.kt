@@ -1,11 +1,16 @@
 package com.qingheng.app.ui.screen.settings
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -26,10 +31,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,7 +51,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -52,6 +60,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -59,6 +68,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.qingheng.app.billexport.BillExport
+import com.qingheng.app.billexport.BillExportField
 import com.qingheng.app.billexport.BillExportFilter
 import com.qingheng.app.billexport.BillExportFormat
 import com.qingheng.app.billexport.BillExportRequest
@@ -76,7 +86,6 @@ import com.qingheng.app.ui.components.LedgerDateTimePickerDialog
 import com.qingheng.app.ui.components.LedgerFilterChip
 import com.qingheng.app.ui.components.LedgerFilterRow
 import com.qingheng.app.ui.components.QingGestureSheet
-import com.qingheng.app.ui.components.QingSwitch
 import com.qingheng.app.ui.components.formatCny
 import com.qingheng.app.ui.screen.transactions.LedgerDateRange
 import com.qingheng.app.ui.screen.transactions.LedgerDateRangePolicy
@@ -134,14 +143,16 @@ private val BillExportRequestSaver = Saver<BillExportRequest?, String>(
 
 /**
  * Export flow: choose scope, see the exact "N 笔 · 合计 ¥X" preview, then pick
- * CSV or Excel. The sheet owns the document launchers so both entry points
- * (Settings and the ledger toolbar) share one flow.
+ * CSV or Excel and the columns on the same screen. The sheet owns the document
+ * launchers so both entry points (Settings and the ledger toolbar) share one
+ * flow. Field selection is shared by both formats and persisted on every tap.
  */
 @Composable
 internal fun BillExportSheet(
     viewModel: SettingsViewModel,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     var snapshot by remember { mutableStateOf<BillExportSnapshot?>(null) }
     var loading by remember { mutableStateOf(true) }
     var loadFailed by remember { mutableStateOf(false) }
@@ -164,11 +175,25 @@ internal fun BillExportSheet(
     var pickerQuery by remember { mutableStateOf("") }
     var dateEnd by remember { mutableStateOf<ExportDateEnd?>(null) }
     var format by remember { mutableStateOf(BillExportFormat.CSV) }
-    val includeOptionalColumns by viewModel.csvIncludeOptionalColumns.collectAsState()
+    // null until the persisted selection is read; export waits for it so a slow
+    // DataStore read cannot silently export the default combination instead.
+    var fields by remember { mutableStateOf<Set<BillExportField>?>(null) }
+    LaunchedEffect(Unit) {
+        fields = runCatching { viewModel.loadExportFields() }
+            .getOrDefault(BillExportField.DEFAULT_SELECTION)
+    }
     var exporting by remember { mutableStateOf(false) }
-    var feedback by remember { mutableStateOf<String?>(null) }
+    var outcome by remember { mutableStateOf<BillExportOutcome?>(null) }
+    var exportedFormat by remember { mutableStateOf<BillExportFormat?>(null) }
     var pendingRequest by rememberSaveable(stateSaver = BillExportRequestSaver) {
         mutableStateOf<BillExportRequest?>(null)
+    }
+
+    fun updateFields(next: Set<BillExportField>) {
+        // sanitize re-adds the two locked fields, so no path can drop them.
+        val sanitized = BillExportField.sanitize(next)
+        fields = sanitized
+        viewModel.setExportFields(sanitized)
     }
 
     val minCents = remember(minAmount) {
@@ -207,51 +232,33 @@ internal fun BillExportSheet(
         }
     }
 
-    val csvLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/csv"),
-    ) { uri ->
-        val request = pendingRequest
+    fun handleExportResult(uri: Uri?, request: BillExportRequest?) {
         pendingRequest = null
-        if (uri != null && request != null) {
-            exporting = true
-            feedback = null
-            viewModel.exportBills(
-                uri,
-                request.filter,
-                request.format,
-                request.includeOptionalColumns,
-            ) { message ->
-                feedback = message
-                exporting = false
-            }
+        if (uri == null || request == null) return
+        exporting = true
+        outcome = null
+        viewModel.exportBills(uri, request.filter, request.format, request.fields) { result ->
+            outcome = result
+            exportedFormat = request.format
+            exporting = false
         }
     }
+
+    val csvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri -> handleExportResult(uri, pendingRequest) }
     val xlsxLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         ),
-    ) { uri ->
-        val request = pendingRequest
-        pendingRequest = null
-        if (uri != null && request != null) {
-            exporting = true
-            feedback = null
-            viewModel.exportBills(
-                uri,
-                request.filter,
-                request.format,
-                request.includeOptionalColumns,
-            ) { message ->
-                feedback = message
-                exporting = false
-            }
-        }
-    }
+    ) { uri -> handleExportResult(uri, pendingRequest) }
 
     fun launchExport() {
         if (amountInvalid || preview == null) return
-        val request = BillExportRequest(filter, format, includeOptionalColumns)
+        val selected = fields ?: return
+        val request = BillExportRequest(filter, format, selected)
         pendingRequest = request
+        outcome = null
         when (format) {
             BillExportFormat.CSV -> csvLauncher.launch(BillExport.defaultFileName())
             BillExportFormat.XLSX -> xlsxLauncher.launch(BillExportXlsx.defaultFileName())
@@ -354,13 +361,28 @@ internal fun BillExportSheet(
                 )
                 else -> ExportFormatStep(
                     format = format,
-                    includeOptionalColumns = includeOptionalColumns,
+                    fields = fields,
                     preview = preview,
                     loading = loading || preview == null,
                     exporting = exporting,
-                    feedback = feedback,
+                    outcome = outcome,
+                    exportedFormat = exportedFormat,
                     onFormat = { format = it },
-                    onIncludeOptionalColumns = viewModel::setCsvIncludeOptionalColumns,
+                    onToggleField = { field ->
+                        if (field.locked) {
+                            Toast.makeText(
+                                context,
+                                bilingual(
+                                    "日期和金额是账单行必需，不能去掉",
+                                    "Date and amount are required for every bill and cannot be removed.",
+                                ),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } else {
+                            updateFields(fields.orEmpty().toggle(field))
+                        }
+                    },
+                    onPresetFields = ::updateFields,
                     onBack = { step = ExportStep.RANGE },
                     onExport = ::launchExport,
                     onClose = onDismiss,
@@ -552,17 +574,22 @@ private fun ColumnScope.ExportRangeStep(
 @Composable
 private fun ColumnScope.ExportFormatStep(
     format: BillExportFormat,
-    includeOptionalColumns: Boolean,
+    fields: Set<BillExportField>?,
     preview: BillExportSummary?,
     loading: Boolean,
     exporting: Boolean,
-    feedback: String?,
+    outcome: BillExportOutcome?,
+    exportedFormat: BillExportFormat?,
     onFormat: (BillExportFormat) -> Unit,
-    onIncludeOptionalColumns: (Boolean) -> Unit,
+    onToggleField: (BillExportField) -> Unit,
+    onPresetFields: (Set<BillExportField>) -> Unit,
     onBack: () -> Unit,
     onExport: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val context = LocalContext.current
+    var fieldMenuOpen by remember { mutableStateOf(false) }
+
     ExportHeader(
         title = bilingual("选择导出格式", "Choose export format"),
         showBack = true,
@@ -578,7 +605,11 @@ private fun ColumnScope.ExportFormatStep(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ExportPreviewCard(loading = loading, preview = preview)
+        ExportPreviewCard(
+            loading = loading || fields == null,
+            preview = preview,
+            fieldCount = fields?.size,
+        )
         Text(
             text = bilingual(
                 "CSV 适合再导入或写脚本；Excel 适合直接发给别人看。",
@@ -591,8 +622,8 @@ private fun ColumnScope.ExportFormatStep(
             selected = format == BillExportFormat.CSV,
             title = "CSV",
             subtitle = bilingual(
-                "通用表格格式，可继续导入清衡；可选标签、父分类、审核状态、币种四列。",
-                "Universal table format that can be imported back. Optional tags, parent category, review status and currency columns.",
+                "通用表格格式，可继续导入清衡。",
+                "Universal table format that can be imported back.",
             ),
             onClick = { onFormat(BillExportFormat.CSV) },
         )
@@ -605,43 +636,68 @@ private fun ColumnScope.ExportFormatStep(
             ),
             onClick = { onFormat(BillExportFormat.XLSX) },
         )
-        if (format == BillExportFormat.CSV) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = !exporting) {
-                        onIncludeOptionalColumns(!includeOptionalColumns)
-                    }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ExportSectionTitle("导出字段", "Export fields")
+            Spacer(Modifier.weight(1f))
+            Box {
+                IconButton(
+                    onClick = { fieldMenuOpen = true },
+                    enabled = !exporting,
+                    modifier = Modifier.size(32.dp),
                 ) {
-                    Text(
-                        text = bilingual(
-                            "CSV 含标签、父分类、审核状态、币种",
-                            "CSV includes tags, parent category, review status, currency",
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = bilingual(
-                            "关闭后只导出旧的 8 列，表头和前 8 列与历史文件逐字节一致。",
-                            "Turning it off exports the frozen 8 columns, byte-identical to older files.",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = QingTextSecondary,
+                    Icon(
+                        Icons.Filled.MoreHoriz,
+                        contentDescription = bilingual("字段组合", "Field presets"),
                     )
                 }
-                QingSwitch(
-                    checked = includeOptionalColumns,
-                    onCheckedChange = onIncludeOptionalColumns,
-                    enabled = !exporting,
-                )
+                DropdownMenu(
+                    expanded = fieldMenuOpen,
+                    onDismissRequest = { fieldMenuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(bilingual("默认组合", "Default")) },
+                        onClick = {
+                            fieldMenuOpen = false
+                            onPresetFields(BillExportField.DEFAULT_SELECTION)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(bilingual("全选", "Select all")) },
+                        onClick = {
+                            fieldMenuOpen = false
+                            onPresetFields(BillExportField.ALL_SELECTION)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(bilingual("旧版 8 列", "Legacy 8 columns")) },
+                        onClick = {
+                            fieldMenuOpen = false
+                            // 只有恰好这 8 个字段时 CSV 才复用冻结的 v1 写入器，
+                            // 表头与前 8 列和历史文件逐字节一致；其它组合不保证。
+                            onPresetFields(BillExportField.LEGACY_SELECTION)
+                        },
+                    )
+                }
+            }
+        }
+        BillExportField.FIXED_ORDER.chunked(4).forEach { rowFields ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowFields.forEach { field ->
+                    ExportFieldPill(
+                        field = field,
+                        selected = fields?.contains(field) == true,
+                        enabled = !exporting && fields != null,
+                        onClick = { onToggleField(field) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
         if (preview?.count == 0) {
@@ -663,20 +719,58 @@ private fun ColumnScope.ExportFormatStep(
                 CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
             }
         }
-        feedback?.let { message ->
+        outcome?.let { completed ->
             Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (message.contains(
-                        AppLanguage.tr("账单导出失败"),
-                        ignoreCase = true,
+                text = if (completed.failed) {
+                    bilingual("账单导出失败", "Export failed")
+                } else {
+                    String.format(
+                        Locale.ROOT,
+                        bilingual(
+                            "已导出 %d 个字段 · %d 笔",
+                            "Exported %d fields · %d rows",
+                        ),
+                        completed.fieldCount,
+                        completed.count,
                     )
-                ) {
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (completed.failed) {
                     MaterialTheme.colorScheme.error
                 } else {
                     MaterialTheme.colorScheme.primary
                 },
             )
+            val uri = completed.uri
+            val mimeType = exportedFormat?.mimeType
+            if (!completed.failed && uri != null && mimeType != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = { openExportedFile(context, uri, mimeType) },
+                    ) {
+                        Text(bilingual("打开", "Open"))
+                    }
+                    TextButton(
+                        onClick = { shareExportedFile(context, uri, mimeType) },
+                    ) {
+                        Text(bilingual("分享", "Share"))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onClose) {
+                        Text(bilingual("完成", "Done"))
+                    }
+                }
+            } else {
+                TextButton(
+                    onClick = onClose,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(bilingual("完成", "Done"))
+                }
+            }
         }
     }
 
@@ -694,7 +788,7 @@ private fun ColumnScope.ExportFormatStep(
         }
         Button(
             onClick = onExport,
-            enabled = !exporting && !loading && preview != null,
+            enabled = !exporting && !loading && preview != null && fields != null,
             modifier = Modifier.weight(2f),
         ) {
             Text(
@@ -707,14 +801,6 @@ private fun ColumnScope.ExportFormatStep(
                 textAlign = TextAlign.Center,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
-    if (feedback != null && !exporting) {
-        TextButton(
-            onClick = onClose,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(bilingual("完成", "Done"))
         }
     }
 }
@@ -976,7 +1062,11 @@ private fun ExportAmountField(
 }
 
 @Composable
-private fun ExportPreviewCard(loading: Boolean, preview: BillExportSummary?) {
+private fun ExportPreviewCard(
+    loading: Boolean,
+    preview: BillExportSummary?,
+    fieldCount: Int? = null,
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -993,10 +1083,20 @@ private fun ExportPreviewCard(loading: Boolean, preview: BillExportSummary?) {
                 color = QingTextSecondary,
             )
             Text(
-                text = if (loading || preview == null) {
-                    bilingual("正在统计…", "Preparing…")
-                } else {
-                    String.format(
+                text = when {
+                    loading || preview == null ->
+                        bilingual("正在统计…", "Preparing…")
+                    fieldCount != null -> String.format(
+                        Locale.ROOT,
+                        bilingual(
+                            "%d 个字段 · 将导出 %d 笔 · 合计 %s",
+                            "%d fields · Export %d transactions · Total %s",
+                        ),
+                        fieldCount,
+                        preview.count,
+                        formatCny(preview.totals.grossCents),
+                    )
+                    else -> String.format(
                         Locale.ROOT,
                         bilingual("将导出 %d 笔 · 合计 %s", "Export %d transactions · Total %s"),
                         preview.count,
@@ -1006,6 +1106,66 @@ private fun ExportPreviewCard(loading: Boolean, preview: BillExportSummary?) {
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
+        }
+    }
+}
+
+/**
+ * One column toggle. Selected styling intentionally matches [ExportFormatCard]:
+ * tinted fill, green border and a check mark (top-right so four pills fit per
+ * row). Locked fields still emit [onClick] so the sheet can explain why they
+ * cannot be removed.
+ */
+@Composable
+private fun ExportFieldPill(
+    field: BillExportField,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .clickable(enabled = enabled, role = Role.Checkbox, onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) QingPrimary.copy(alpha = 0.10f) else qingColors.surfaceElevated,
+        border = BorderStroke(1.dp, if (selected) QingPrimary else qingColors.strokeHairline),
+    ) {
+        Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(end = if (selected) 10.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                if (field.locked) {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = bilingual("必选字段", "Required field"),
+                        tint = QingTextSecondary,
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
+                Text(
+                    text = bilingual(field.zh, field.en),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (selected) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = QingPrimary,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(12.dp),
+                )
+            }
         }
     }
 }
@@ -1068,6 +1228,39 @@ private fun selectionLabel(count: Int, allLabel: String): String =
 
 private fun Set<String>.toggle(value: String): Set<String> =
     if (value in this) this - value else this + value
+
+private fun Set<BillExportField>.toggle(field: BillExportField): Set<BillExportField> =
+    if (field in this) this - field else this + field
+
+/** Opens the freshly written document; a missing viewer shows a hint instead of crashing. */
+private fun openExportedFile(context: Context, uri: Uri, mimeType: String) {
+    val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, mimeType)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { context.startActivity(intent) }.onFailure {
+        Toast.makeText(
+            context,
+            bilingual("没有可打开此文件的应用", "No app can open this file"),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+}
+
+/** Shares the freshly written document through the system chooser. */
+private fun shareExportedFile(context: Context, uri: Uri, mimeType: String) {
+    val send = Intent(Intent.ACTION_SEND)
+        .setType(mimeType)
+        .putExtra(Intent.EXTRA_STREAM, uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val chooser = Intent.createChooser(send, bilingual("分享账单", "Share bills"))
+    runCatching { context.startActivity(chooser) }.onFailure {
+        Toast.makeText(
+            context,
+            bilingual("没有可分享此文件的应用", "No app can share this file"),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+}
 
 private fun exportRangeMs(
     preset: ExportTimePreset,

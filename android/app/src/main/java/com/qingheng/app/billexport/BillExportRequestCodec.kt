@@ -10,20 +10,22 @@ package com.qingheng.app.billexport
  * no matter how many bills are exported.
  *
  * Layout (all strings are length-prefixed, so values may contain `;` or `:`):
- * `v1;FORMAT;0|1;start;end;min;max;` followed by five sets, each written as
- * `count;` plus `count` items of `length:value`. Absent bounds use
- * [NO_VALUE]; decoding anything malformed returns null instead of throwing.
+ * `v2;FORMAT;start;end;min;max;` followed by six sets (the five filter sets
+ * and the selected export fields), each written as `count;` plus `count`
+ * items of `length:value`. Absent bounds use [NO_VALUE]; decoding anything
+ * malformed returns null instead of throwing. v1 (the optional-columns flag)
+ * is intentionally rejected so a pending export from an older build cannot
+ * silently drop the field selection.
  */
 internal object BillExportRequestCodec {
 
-    private const val VERSION = "v1"
+    private const val VERSION = "v2"
     private const val NO_VALUE = Long.MIN_VALUE
     private const val MAX_ITEMS = 10_000
 
     fun encode(request: BillExportRequest): String = buildString {
         append(VERSION).append(';')
         append(request.format.name).append(';')
-        append(if (request.includeOptionalColumns) 1 else 0).append(';')
         append(request.filter.startMs ?: NO_VALUE).append(';')
         append(request.filter.endMs ?: NO_VALUE).append(';')
         append(request.filter.minAmountCents ?: NO_VALUE).append(';')
@@ -33,6 +35,7 @@ internal object BillExportRequestCodec {
         appendSet(request.filter.tagNames)
         appendSet(request.filter.accounts)
         appendSet(request.filter.reviewStatuses)
+        appendSet(request.fields.map { it.name }.toSet())
     }
 
     fun decode(encoded: String): BillExportRequest? {
@@ -41,11 +44,6 @@ internal object BillExportRequestCodec {
         val formatName = reader.readUntil(';') ?: return null
         val format = BillExportFormat.entries
             .firstOrNull { it.name == formatName } ?: return null
-        val optionalColumns = when (reader.readUntil(';')) {
-            "1" -> true
-            "0" -> false
-            else -> return null
-        }
         val startMs = reader.readLong() ?: return null
         val endMs = reader.readLong() ?: return null
         val minAmountCents = reader.readLong() ?: return null
@@ -55,7 +53,11 @@ internal object BillExportRequestCodec {
         val tagNames = reader.readSet() ?: return null
         val accounts = reader.readSet() ?: return null
         val reviewStatuses = reader.readSet() ?: return null
+        val fieldNames = reader.readSet() ?: return null
         if (!reader.atEnd()) return null
+        val fields = fieldNames.mapNotNullTo(mutableSetOf()) { name ->
+            BillExportField.entries.firstOrNull { it.name == name }
+        }
         return BillExportRequest(
             filter = BillExportFilter(
                 startMs = startMs.takeUnless { it == NO_VALUE },
@@ -69,7 +71,7 @@ internal object BillExportRequestCodec {
                 maxAmountCents = maxAmountCents.takeUnless { it == NO_VALUE },
             ),
             format = format,
-            includeOptionalColumns = optionalColumns,
+            fields = BillExportField.sanitize(fields),
         )
     }
 

@@ -30,6 +30,8 @@ internal object BillExport {
         val parentCategory: String? = null,
         val reviewStatus: String? = null,
         val currency: String = "CNY",
+        /** Local ledger row id; exported only when the 账单 ID field is selected. */
+        val id: Long = 0,
     )
 
     private val typeLabels = mapOf("EXPENSE" to "支出", "INCOME" to "收入")
@@ -145,6 +147,10 @@ internal object BillExport {
 
     /** Integer cents converted without floating point and without locale-specific grouping. */
     fun formatAmount(amountCents: Long): String = BigDecimal.valueOf(amountCents, 2).toPlainString()
+
+    internal fun typeLabel(value: String): String = typeLabels[value] ?: value
+
+    internal fun categoryLabel(value: String): String = categoryLabels[value] ?: value
 
     fun defaultFileName(date: Date = Date(), timeZone: TimeZone = TimeZone.getDefault()): String {
         val dateFormat = SimpleDateFormat("yyyyMMdd", Locale.ROOT).apply {
