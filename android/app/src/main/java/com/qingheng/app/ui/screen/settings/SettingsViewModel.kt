@@ -5,6 +5,11 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qingheng.app.billexport.BillExport
+import com.qingheng.app.billexport.BillExportFilter
+import com.qingheng.app.billexport.BillExportFormat
+import com.qingheng.app.billexport.BillExportSnapshot
+import com.qingheng.app.billexport.BillExportXlsx
+import com.qingheng.app.billexport.select
 import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.local.dao.TransactionDao
 import com.qingheng.app.data.local.dao.TagUsageRow
@@ -167,38 +172,49 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun exportBills(uri: Uri, onResult: (String) -> Unit) {
+    /** Snapshot used by the export sheet's live preview. */
+    internal suspend fun loadExportSnapshot(): BillExportSnapshot = withContext(Dispatchers.IO) {
+        BillExportSnapshot(
+            transactions = transactionDao.observeAll().first(),
+            tagsByTransaction = tagRepository.observeLinks().first()
+                .groupBy({ it.transactionId }, { it.name }),
+            categories = CategoryCatalog.get(appContext).activeCategories(),
+        )
+    }
+
+    /**
+     * Writes the selected scope as CSV or XLSX. The file is read from a fresh
+     * snapshot so a ledger change between preview and save cannot produce a
+     * file that disagrees with the last preview more than the data changed.
+     */
+    internal fun exportBills(
+        uri: Uri,
+        filter: BillExportFilter,
+        format: BillExportFormat,
+        includeOptionalColumns: Boolean,
+        onResult: (String) -> Unit,
+    ) {
         viewModelScope.launch {
             val message = try {
                 withContext(Dispatchers.IO) {
-                    val includeOptional = prefs.csvIncludeOptionalColumnsNow()
-                    val tagsByTransaction = tagRepository.observeLinks().first()
-                        .groupBy({ it.transactionId }, { it.name })
-                    val categories = CategoryCatalog.get(appContext).activeCategories()
-                    val categoryById = categories.associateBy { it.id }
-                    val records = transactionDao.observeAll().first().map { transaction ->
-                        val definition = categoryById[transaction.category]
-                        BillExport.Record(
-                            timestampMs = transaction.timestamp,
-                            type = transaction.type,
-                            amountCents = transaction.amountCents,
-                            category = transaction.category,
-                            merchant = transaction.merchant,
-                            account = transaction.account,
-                            source = transaction.source,
-                            note = transaction.note,
-                            tags = tagsByTransaction[transaction.id].orEmpty(),
-                            parentCategory = definition?.parentId
-                                ?.let(categoryById::get)
-                                ?.name,
-                            reviewStatus = transaction.remoteReviewStatus,
-                            currency = transaction.currency,
-                        )
-                    }
+                    val selection = filter.select(loadExportSnapshot())
                     val output = appContext.contentResolver.openOutputStream(uri, "wt")
                         ?: error("Unable to open document output stream")
                     output.use {
-                        it.write(BillExport.csvBytes(records, includeOptional = includeOptional))
+                        when (format) {
+                            BillExportFormat.CSV -> it.write(
+                                BillExport.csvBytes(
+                                    selection.records,
+                                    includeOptional = includeOptionalColumns,
+                                ),
+                            )
+                            BillExportFormat.XLSX -> it.write(
+                                BillExportXlsx.bytes(
+                                    selection.records,
+                                    totalCents = selection.totals.grossCents,
+                                ),
+                            )
+                        }
                     }
                 }
                 AppLanguage.tr(appContext, "账单已导出")

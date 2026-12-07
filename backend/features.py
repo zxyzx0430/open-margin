@@ -1,7 +1,5 @@
 """Subscription tracking and candidate discovery; no external transfers or charges."""
 import calendar
-import csv
-import io
 import re
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -152,20 +150,41 @@ def attach(api, core):
                           for r in recent]}
 
     @api.get("/api/v1/export/standard-csv",dependencies=[Depends(core.admin_auth)])
-    def export_standard_csv():
+    def export_standard_csv(
+        format: str = Query("csv", pattern="^(csv|xlsx)$"),
+        start_ms: int | None = Query(None, ge=0),
+        end_ms: int | None = Query(None, ge=0),
+        merchant: list[str] | None = Query(None),
+        category: list[str] | None = Query(None),
+        tag: list[str] | None = Query(None),
+        account: list[str] | None = Query(None),
+        review_status: list[str] | None = Query(None),
+        min_amount_cents: int | None = Query(None, ge=0),
+        max_amount_cents: int | None = Query(None, ge=0),
+    ):
         from fastapi.responses import Response
-        with core.db_connection() as db:
-            rows=db.execute("""SELECT timestamp_ms,amount_cents,currency,direction,source,merchant,category
-                   FROM transactions ORDER BY timestamp_ms ASC LIMIT 100000""").fetchall()
-        output=io.StringIO()
-        writer=csv.writer(output)
-        writer.writerow(["timestamp_ms","amount_cents","currency","direction","source","merchant","category"])
-        for row in rows:
-            cells=list(row)
-            for col in (5,6):
-                if str(cells[col]).startswith(("=","+","-","@")):
-                    cells[col]="'"+str(cells[col])
-            writer.writerow(cells)
-        return Response("\ufeff"+output.getvalue(),media_type="text/csv; charset=utf-8",
-                        headers={"Content-Disposition":'attachment; filename="finance-transactions.csv"'},
-                        )
+        import ledger_export
+        try:
+            filters = ledger_export.filters_from_query(
+                start_ms=start_ms, end_ms=end_ms,
+                merchants=merchant, categories=category, tags=tag, accounts=account,
+                review_statuses=review_status,
+                min_amount_cents=min_amount_cents, max_amount_cents=max_amount_cents,
+            )
+            with core.db_connection() as db:
+                rows = ledger_export.fetch_rows(db, filters)
+                if format == "xlsx":
+                    payload = ledger_export.to_xlsx(
+                        db, rows, ledger_export.summarize(rows))
+                    return Response(
+                        payload,
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": 'attachment; filename="finance-transactions.xlsx"'},
+                    )
+        except ledger_export.ExportFilterError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return Response(
+            ledger_export.to_csv(rows),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="finance-transactions.csv"'},
+        )

@@ -59,6 +59,29 @@ object CategoryHierarchy {
         selectedKey: String?,
     ): Set<String>? {
         if (selectedKey == null) return null
+        return keysForOne(categories, selectedKey)
+    }
+
+    /**
+     * Union of [filterKeysFor] for a multi-select. Selecting several parents
+     * keeps every branch they cover; selecting a parent together with one of
+     * its children is the same set as selecting the parent alone. `null` (or
+     * an empty selection) means "all categories".
+     */
+    fun filterKeysForAll(
+        categories: List<CategoryDefinition>,
+        selectedKeys: Collection<String>,
+    ): Set<String>? {
+        if (selectedKeys.isEmpty()) return null
+        val keys = linkedSetOf<String>()
+        selectedKeys.forEach { key -> keys += keysForOne(categories, key) }
+        return keys
+    }
+
+    private fun keysForOne(
+        categories: List<CategoryDefinition>,
+        selectedKey: String,
+    ): Set<String> {
         val target = categories.firstOrNull { !it.isDeleted && it.id == selectedKey }
             ?: return setOf(selectedKey)
         if (target.parentId != null) return setOf(target.id)

@@ -248,10 +248,6 @@ fun BillImportScreen(
 internal fun BillImportExportSheet(
     onClose: () -> Unit,
     onExportBills: () -> Unit,
-    exportFeedback: String?,
-    exportInProgress: Boolean,
-    includeOptionalColumns: Boolean,
-    onIncludeOptionalColumnsChanged: (Boolean) -> Unit,
     viewModel: BillImportViewModel,
     backupViewModel: FullBackupViewModel = hiltViewModel(),
 ) {
@@ -371,7 +367,7 @@ internal fun BillImportExportSheet(
                 // 1. 导入与搬家区
                 MigrationSectionCard(
                     loading = state.loading,
-                    disabled = sheetBusy || exportInProgress,
+                    disabled = sheetBusy,
                     error = state.error,
                     onPickBillFile = {
                         billLauncher.launch(
@@ -388,18 +384,14 @@ internal fun BillImportExportSheet(
                 BackupSectionCard(
                     includeEvidence = backupState.includeEvidence,
                     onIncludeEvidenceChanged = backupViewModel::setIncludeEvidence,
-                    includeOptionalColumns = includeOptionalColumns,
-                    onIncludeOptionalColumnsChanged = onIncludeOptionalColumnsChanged,
-                    exportCsvInProgress = exportInProgress,
-                    exportCsvFeedback = exportFeedback,
                     exportZipInProgress = backupState.exportingZip,
                     exportZipFeedback = backupState.exportFeedback,
                     exportZipError = backupState.exportError,
                     inspectingZip = backupState.inspectingZip,
                     restoreResult = backupState.restoreResult,
                     restoreError = backupState.restoreError,
-                    disabled = sheetBusy || state.loading || exportInProgress,
-                    onExportCsv = onExportBills,
+                    disabled = sheetBusy || state.loading,
+                    onExportBills = onExportBills,
                     onExportZip = {
                         zipExportLauncher.launch(FullBackupManager.defaultZipFileName())
                     },
@@ -551,10 +543,6 @@ private fun MigrationSectionCard(
 private fun BackupSectionCard(
     includeEvidence: Boolean,
     onIncludeEvidenceChanged: (Boolean) -> Unit,
-    includeOptionalColumns: Boolean,
-    onIncludeOptionalColumnsChanged: (Boolean) -> Unit,
-    exportCsvInProgress: Boolean,
-    exportCsvFeedback: String?,
     exportZipInProgress: Boolean,
     exportZipFeedback: String?,
     exportZipError: String?,
@@ -562,7 +550,7 @@ private fun BackupSectionCard(
     restoreResult: BackupRestoreResult?,
     restoreError: String?,
     disabled: Boolean,
-    onExportCsv: () -> Unit,
+    onExportBills: () -> Unit,
     onExportZip: () -> Unit,
     onImportZip: () -> Unit,
 ) {
@@ -584,72 +572,25 @@ private fun BackupSectionCard(
                 fontWeight = FontWeight.SemiBold,
             )
             OutlinedButton(
-                onClick = onExportCsv,
+                onClick = onExportBills,
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !disabled,
             ) {
                 Text(
-                    bilingual("导出账单 CSV", "Export bills CSV"),
+                    bilingual("导出账单（CSV / Excel）", "Export bills (CSV / Excel)"),
                     maxLines = 2,
                     textAlign = TextAlign.Center,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (exportCsvInProgress) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                }
-            }
-            exportCsvFeedback?.let { message ->
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = !disabled) {
-                        onIncludeOptionalColumnsChanged(!includeOptionalColumns)
-                    }
-                    .padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = bilingual(
-                            "CSV 含标签、父分类、审核状态、币种",
-                            "CSV includes tags, parent category, review status, currency",
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = bilingual(
-                            "默认开启。关闭后只导出旧的 8 列，表头和前 8 列与历史文件逐字节一致。",
-                            "On by default. Turning it off exports the frozen 8 columns only, byte-identical to older files.",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = QingTextSecondary,
-                    )
-                }
-                QingSwitch(
-                    checked = includeOptionalColumns,
-                    onCheckedChange = onIncludeOptionalColumnsChanged,
-                    enabled = !disabled,
-                )
-            }
+            Text(
+                text = bilingual(
+                    "可选择时间、商户、分类、标签、账户和审核状态，保存前显示笔数与合计。",
+                    "Choose time, merchant, category, tag, account and review status; the count and total are previewed before saving.",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = QingTextSecondary,
+            )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
 

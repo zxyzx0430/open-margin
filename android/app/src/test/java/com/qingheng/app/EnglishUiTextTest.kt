@@ -308,6 +308,7 @@ class EnglishUiTextTest {
             "账单导入" to "Bill import",
             "导入 / 导出账单" to "Import / Export bills",
             "导入 CSV、导出全部账单" to "Import CSV, export all bills",
+            "导入 CSV、按范围导出 CSV / Excel" to "Import CSV, export a filtered range as CSV or Excel",
             "支持微信/支付宝 CSV、XLSX 或文本；确认前不写入账本" to
                 "Supports WeChat/Alipay CSV, XLSX or text; nothing is written until you confirm.",
             "选择账单文件" to "Choose bill file",
