@@ -33,7 +33,11 @@ class ScreenshotWatchControllerTest {
     @Test fun pendingImagesNeverQualifyForWatermark() {
         assertFalse(isMediaRowReady(1))
         assertTrue(isMediaRowReady(0))
-        assertEquals(listOf(102L, 103L), nextIdsToScan(101L, listOf(100L, 102L, 103L)))
+        val nowMs = 1_800_000_000_000L
+        assertEquals(
+            listOf(102L, 103L),
+            nextIdsToScan(101L, listOf(100L, 102L, 103L).map { CatchUpRow(it, nowMs) }, nowMs),
+        )
         // On a pending row, the sequential worker stops before 103 and keeps 101 as watermark.
         assertEquals(101L, watermarkAfterMediaRow(101L, 102L, false))
         assertEquals(102L, watermarkAfterMediaRow(101L, 102L, true))

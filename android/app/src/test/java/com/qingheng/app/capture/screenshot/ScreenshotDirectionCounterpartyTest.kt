@@ -75,6 +75,7 @@ class ScreenshotDirectionCounterpartyTest {
                 blockAt("使用零钱支付", 40),
                 blockAt("¥48.00", 70),
                 blockAt("对方已收到", 100),
+                blockAt("支付成功", 130),
             ),
         )
         assertEquals(
@@ -84,6 +85,7 @@ class ScreenshotDirectionCounterpartyTest {
                 blockAt("使用零钱支付", 40),
                 blockAt("¥48.00", 70),
                 blockAt("已收款方", 100),
+                blockAt("支付成功", 130),
             ),
         )
         assertEquals(
@@ -93,6 +95,7 @@ class ScreenshotDirectionCounterpartyTest {
                 blockAt("使用零钱支付", 40),
                 blockAt("¥48.00", 70),
                 blockAt("对方已领取", 100),
+                blockAt("支付成功", 130),
             ),
         )
     }
@@ -137,6 +140,7 @@ class ScreenshotDirectionCounterpartyTest {
                 blockAt("微信支付", 10),
                 blockAt("付款给 商店", 40),
                 blockAt("-¥18.00", 70),
+                blockAt("支付成功", 100),
             ),
         )
     }

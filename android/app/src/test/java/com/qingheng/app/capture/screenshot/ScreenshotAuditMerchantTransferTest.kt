@@ -100,6 +100,9 @@ class ScreenshotAuditMerchantTransferTest {
             block("使用中国银行储蓄卡(4041)支付", 70),
             block("¥18.00", 100),
             block("账单详情 >", 130),
+            // ZXY-21: the merchant is still read from a real detail page, but the
+            // amount region itself now needs completion evidence.
+            block("支付成功", 160),
         )
 
         val draft = ScreenshotPageInterpreter.interpret(blocks, capturedAt, zone).drafts.single()
@@ -116,6 +119,7 @@ class ScreenshotAuditMerchantTransferTest {
             block("廖工@百顺装修.设计.建材", 70),
             block("使用零钱支付", 100),
             block("¥48.00", 130),
+            block("支付成功", 160),
         )
 
         val draft = ScreenshotPageInterpreter.interpret(blocks, capturedAt, zone).drafts.single()
@@ -131,6 +135,7 @@ class ScreenshotAuditMerchantTransferTest {
             block("7-11", 40),
             block("使用中国银行储蓄卡(4041)支付", 70),
             block("¥ 8.00", 100),
+            block("支付成功", 130),
         )
 
         val draft = ScreenshotPageInterpreter.interpret(blocks, capturedAt, zone).drafts.single()
@@ -244,7 +249,7 @@ class ScreenshotAuditMerchantTransferTest {
     }
 
     @Test
-    fun `two stacked transfer bubbles stay two independent candidates`() {
+    fun `two stacked transfer bubbles are capped to one page candidate`() {
         val blocks = listOf(
             blockAt("在吗", 60, 120, 220),
             blockAt("¥200.00", 500, 200, 720),
@@ -257,22 +262,20 @@ class ScreenshotAuditMerchantTransferTest {
 
         val evidence = ScreenshotPageInterpreter.interpret(blocks, capturedAt, zone)
 
-        assertEquals(2, evidence.drafts.size)
-        assertEquals(
-            setOf(CaptureCandidate.DIRECTION_EXPENSE, CaptureCandidate.DIRECTION_INCOME),
-            evidence.drafts.map { it.direction }.toSet(),
-        )
-        assertTrue(evidence.drafts.all { it.kind == CaptureCandidate.KIND_TRANSFER })
-        assertTrue(evidence.drafts.all { it.amountCents == 20_000L })
-        assertEquals(2, evidence.drafts.map { it.index }.distinct().size)
+        // ZXY-21: a chat screenshot is not a bill list, so the per-image cap
+        // allows one candidate. The two bubbles are still parsed separately and
+        // the first completed region is kept; their amounts are never merged.
+        assertEquals(1, evidence.drafts.size)
+        val draft = evidence.drafts.single()
+        assertEquals(CaptureCandidate.DIRECTION_EXPENSE, draft.direction)
+        assertEquals(CaptureCandidate.KIND_TRANSFER, draft.kind)
+        assertEquals(20_000L, draft.amountCents)
 
         val result = plan(blocks)
-        assertEquals(2, result.decisions.size)
-        // Two settled transfers in opposite directions are two real rows; both
-        // require confirmation; neither may be merged into the other.
-        assertTrue(result.decisions.all { it.action == Action.ASK_USER })
+        assertEquals(1, result.decisions.size)
+        assertEquals(Action.ASK_USER, result.decisions.single().action)
         assertTrue(result.bookings.isEmpty())
-        assertEquals(2, result.needsConfirmation.size)
+        assertEquals(1, result.needsConfirmation.size)
     }
 
     /**

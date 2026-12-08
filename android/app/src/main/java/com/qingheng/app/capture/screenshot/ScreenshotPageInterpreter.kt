@@ -164,6 +164,15 @@ object ScreenshotPageInterpreter {
     private const val MERCHANT_LOOKUP_LINES = 7
 
     /**
+     * Product cap (ZXY-21): a single receipt / detail page describes exactly one
+     * transaction, so it may contribute at most one candidate.
+     */
+    internal const val MAX_SINGLE_PAGE_CANDIDATES = 1
+
+    /** Product cap (ZXY-21): a settled bill list may contribute at most ten rows. */
+    internal const val MAX_BILL_LIST_ROWS = 10
+
+    /**
      * The footer a bill-list card prints under its amount. A detail page is
      * already open, so it never prints one below the amount.
      */
@@ -558,13 +567,67 @@ object ScreenshotPageInterpreter {
         }
         val reconciled = futureDebitCard.containsValue(true) ||
             deductionCard.containsValue(true) || refundCard.containsValue(true)
+        // ZXY-21 root fix: an amount region must prove a completed transaction
+        // before it may become a candidate. A product page, a tier price list or
+        // a checkout total carries money but no completion evidence; the old
+        // code turned every such amount line into a "please confirm" card.
+        // Evidence is read per card, so a status word or order number printed
+        // elsewhere on the page can never borrow another region's amount.
+        val noEvidenceDropped = mutableSetOf<Int>()
+        drafts = drafts.filter { draft ->
+            val blocks = cards.firstOrNull { it.index == draft.index }?.blocks.orEmpty()
+            val keep = hasTransactionEvidence(draft, blocks)
+            if (!keep) noEvidenceDropped += draft.index
+            keep
+        }
+        if (drafts.isEmpty()) {
+            return ScreenshotPageEvidence(
+                platform = platform,
+                pageType = pageType,
+                transactionLike = false,
+                drafts = emptyList(),
+                reason = "no completion evidence",
+            )
+        }
+        // Every evidenced region is kept for the ambiguity checks below, even
+        // when the product cap will drop some of them. A second completed amount
+        // is still proof that the page is ambiguous: silently keeping only the
+        // first one would turn a conflicting page into a confidently booked row.
+        val evidenceDrafts = drafts
+        // Product caps (ZXY-21): a structurally settled bill list may print up
+        // to ten rows; every other page shape is one transaction. When the cap
+        // forces a choice, a settled transaction wins over a not-yet-settled
+        // placeholder (待付款 / 处理中 / 先用后付); equal states keep page order.
+        val billListPage = settledRowCards.isNotEmpty() || pageType == PAGE_LIST
+        val cap = if (billListPage) MAX_BILL_LIST_ROWS else MAX_SINGLE_PAGE_CANDIDATES
+        if (evidenceDrafts.size > cap) {
+            val orderedForCap = evidenceDrafts.sortedByDescending {
+                it.completionStatus == CaptureCandidate.COMPLETION_COMPLETED
+            }
+            drafts = orderedForCap.take(cap)
+        }
+        // Conflict detection must not be polluted by amount regions that carried
+        // no transaction evidence at all (a price list's decoy ¥). Over-cap rows
+        // are different: they still count as competing evidence. When nothing was
+        // dropped the old page-wide content is used unchanged, so every
+        // pre-existing page keeps its previous answer.
+        val conflictContent = if (noEvidenceDropped.isEmpty()) {
+            content
+        } else {
+            cards.filter { it.index !in noEvidenceDropped }.flatMap { it.blocks }
+        }
         // A single receipt can contain several numeric fields; OCR geometry alone
         // cannot turn each number into a separate settled transaction. Mixed
         // polarity or competing payment/refund labels require independent card
         // evidence, not just proximity to a shared page status.
-        val mixedDirections = drafts.map { it.direction }.filter {
+        val mixedDirections = evidenceDrafts.map { it.direction }.filter {
             it != CaptureCandidate.DIRECTION_UNKNOWN
         }.distinct().size > 1
+        // Competing role labels and refund/reversal words are ambiguity signals
+        // even when the competing amount region itself had no bound status.
+        // They are read from the whole page; only the generic "two different
+        // amounts" check below uses [conflictContent], so a price decoy cannot
+        // turn a single real receipt into a conflict.
         val mixedRefundAndPayment = content.any { it.text.contains("退款") } &&
             content.any { block -> COMPLETED_MARKERS.any(block.text::contains) }
         val incomingRole = Regex("""(?:收入|实收|收款金额)\s*[:：]?\s*[¥￥]?\s*[0-9]""")
@@ -585,26 +648,27 @@ object ScreenshotPageInterpreter {
                     listOf("收入", "支出", "实收", "实付", "应付", "订单信息", "交易信息", "已退款")
                         .none { name.trim() == it }
                 }
-        val independentlyIdentified = drafts.all { draft ->
+        val independentlyIdentified = evidenceDrafts.all { draft ->
             hasIndependentIdentity(draft) ||
                 (draft.kind == CaptureCandidate.KIND_REFUND &&
                     cards.first { it.index == draft.index }.blocks.any { it.text.contains(REFUND_AMOUNT_LABEL) })
         }
-        val distinctAmounts = countDistinctAmounts(content) > 1
+        val distinctAmounts = countDistinctAmounts(conflictContent) > 1
         val roleConflict = opposingAmountLabels && rawDistinctAmounts > 1 &&
-            (drafts.size < 2 || !independentlyIdentified)
+            (evidenceDrafts.size < 2 || !independentlyIdentified)
         // Reversal and settlement words may coexist in a genuine multi-card
         // page, but not establish two amounts without independently bound identities.
         val unresolvedReversal = positiveSettlement && refundOrReversal && rawDistinctAmounts > 1 &&
-            (drafts.size < 2 || !independentlyIdentified) &&
+            (evidenceDrafts.size < 2 || !independentlyIdentified) &&
             labelledRefundAmounts.isEmpty()
         val conflicting = roleConflict || unresolvedReversal || (distinctAmounts && (
-            (!reconciled && drafts.size == 1) ||
-                (drafts.size > 1 && (mixedDirections || mixedRefundAndPayment || opposingAmountLabels) &&
+            (!reconciled && evidenceDrafts.size == 1) ||
+                (evidenceDrafts.size > 1 &&
+                    (mixedDirections || mixedRefundAndPayment || opposingAmountLabels) &&
                     !independentlyIdentified) ||
-                (drafts.size > 1 && !reconciled && drafts.none {
+                (evidenceDrafts.size > 1 && !reconciled && evidenceDrafts.none {
                     hasIndependentIdentity(it)
-                } && content.all { hasGeometry(it) })
+                } && conflictContent.all { hasGeometry(it) })
             ))
         return ScreenshotPageEvidence(
             platform = platform,
@@ -1215,6 +1279,35 @@ object ScreenshotPageInterpreter {
         )
     }
 
+    /**
+     * Does this amount region prove it is a transaction record at all?
+     *
+     * This is the ZXY-21 gate: a product page, a price tier or a checkout total
+     * carries money but no transaction state, and must not become a candidate.
+     *
+     * The card (not the page) is the semantic region: both the amount and the
+     * evidence come from the same card, so a `¥` printed in a banner cannot
+     * pick up an unrelated status word. Accepted evidence:
+     *  - any explicit status word read on the card. Completed states book;
+     *    pending / created / cancelled / failed states keep the pre-existing
+     *    WAIT_FOR_EVIDENCE route (waiting correlation), not a confirmation tap;
+     *  - an order / transaction reference on the card;
+     *  - a settled bill-list row, whose completion is inferred from the list
+     *    structure itself (per-row 账单详情 footer or payment sentence);
+     *  - a chat transfer bubble, where 待接收 is an explicit state even though
+     *    it is not a COMPLETED marker. That flow is a direction pick /
+     *    waiting-correlation feature, not a detail receipt.
+     */
+    private fun hasTransactionEvidence(
+        draft: TransactionDraft,
+        blocks: List<TextBlock>,
+    ): Boolean {
+        if (draft.completionStatus != CaptureCandidate.COMPLETION_UNKNOWN) return true
+        if (!draft.orderId.isNullOrBlank()) return true
+        if (draft.settledBillRow || draft.completionInferredFromList) return true
+        return transferBubbleOf(blocks.joinToString("\n") { it.text }) != null
+    }
+
     private fun supportedReceiptStructure(segment: List<TextBlock>, amount: TextBlock): Boolean {
         if (!ReceiptAmountField.isSettled(ReceiptAmountField.parse(amount.text)?.role)) return false
         if (segment.count { amountOf(it.text) != null } != 1) return false
@@ -1427,8 +1520,18 @@ object ScreenshotPageInterpreter {
         val markers = COMPLETED_MARKERS + REFUND_COMPLETED_MARKERS + PENDING_MARKERS +
             CREATED_MARKERS + CANCELLED_MARKERS + FAILED_MARKERS
         if (inlineStatusAmount.matches(value) && amountOf(value) != null) return true
-        val statusValue = value.replace(Regex("^(?:交易|支付|缴费|到账)状态\\s*[:：]?\\s*"), "")
+        // `交易处理中` / `支付状态 处理中` print the same state word as `处理中`.
+        // The prefix carries no extra meaning; dropping it here keeps a pending
+        // transaction recognisable without loosening any other status word.
+        val statusValue = value.replace(Regex("^(?:交易|支付|缴费|到账)(?:状态)?\\s*[:：]?\\s*"), "")
         if (statusValue != value && statusValue in markers) return true
+        // OCR may merge the result and the counterparty's receipt into one row:
+        // `交易状态 支付成功，对方已收款`. The success word is still this card's
+        // own status, not a question or a help sentence.
+        if (COUNTERPARTY_RECEIVED_MARKERS.any(value::contains) &&
+            listOf("支付成功", "付款成功", "交易成功", "转账成功").any(value::contains) &&
+            listOf("？", "?", "未收到", "未到账", "未成功", "失败").none(value::contains)
+        ) return true
         if (Regex("^[\\p{L}]{1,16}(?:自动扣款|免密支付扣款|缴费)成功$").matches(value) &&
             listOf("预计", "等待", "如", "若", "点击", "查看", "模拟", "未").none(value::contains)) return true
         return markers.any { marker ->

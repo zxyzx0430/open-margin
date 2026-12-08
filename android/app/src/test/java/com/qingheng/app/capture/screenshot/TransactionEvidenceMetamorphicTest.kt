@@ -41,15 +41,19 @@ class TransactionEvidenceMetamorphicTest {
         }
     }
 
-    @Test fun independentCardsAreNotCollapsedByDifferentAmounts() {
+    @Test fun independentCardsKeepTheirOwnAmountUnderThePageCap() {
         for (i in 1..12) {
             val first = i * 113 + 403
             val second = i * 179 + 928
             val lines = listOf("微信支付", "云松饭店", "-¥" + money(first), "支付成功",
                 "白石茶馆", "-¥" + money(second), "支付成功")
             val p = plan(lines, seed = i)
-            assertEquals(2, p.bookings.size)
-            assertEquals(setOf(first.toLong(), second.toLong()), p.decisions.map { it.draft.amountCents }.toSet())
+            // ZXY-21 caps a non-list page at one candidate. The kept candidate
+            // still carries exactly its own amount: different amounts are never
+            // summed or swapped into the other card's money.
+            assertEquals(1, p.decisions.size)
+            assertEquals(first.toLong(), p.decisions.single().draft.amountCents)
+            assertEquals(1, p.bookings.size)
         }
     }
 

@@ -223,7 +223,7 @@ class ScreenshotBillListAutoBookTest {
     // ---- the rule must not leak into a detail page ----
 
     @Test
-    fun `a single amount card keeps asking even with a bill footer`() {
+    fun `a single amount card with a bill footer but no status yields no candidate`() {
         val blocks = listOf(
             blockAt("微信支付", 20, 10, 160),
             blockAt("祐迎迎生鲜超市(岭南店)", 190, 60, 640),
@@ -232,21 +232,18 @@ class ScreenshotBillListAutoBookTest {
             blockAt("账单详情 >", 370, 240, 500),
         )
 
+        // One amount card is a detail page, not a list: there is no second row
+        // from which to infer settlement, and no status word, so ZXY-21 drops it.
         val evidence = ScreenshotPageInterpreter.interpret(blocks, capturedAt, zone)
-        val draft = evidence.drafts.single()
-        assertEquals(CaptureCandidate.COMPLETION_UNKNOWN, draft.completionStatus)
-        assertFalse(draft.completionExplicit)
-        assertFalse(draft.settledBillRow)
-        assertFalse(draft.completionInferredFromList)
+        assertTrue(evidence.drafts.isEmpty())
 
         val result = plan(blocks)
-        assertEquals(Action.ASK_USER, result.decisions.single().action)
-        assertEquals(CaptureCandidate.TIER_MEDIUM, result.decisions.single().tier)
+        assertTrue(result.decisions.isEmpty())
         assertTrue(result.bookings.isEmpty())
     }
 
     @Test
-    fun `a detail page with labelled sub totals is never read as a list`() {
+    fun `a detail page with labelled sub totals yields no candidate`() {
         // Alipay detail page: the big amount and the 实付 amount are two cards,
         // both labelled. They are one transaction's parts, not two list rows.
         val blocks = listOf(
@@ -257,13 +254,11 @@ class ScreenshotBillListAutoBookTest {
         )
 
         val evidence = ScreenshotPageInterpreter.interpret(blocks, capturedAt, zone)
-        assertEquals(2, evidence.drafts.size)
-        assertTrue(evidence.drafts.none { it.settledBillRow })
-        assertTrue(evidence.drafts.all { it.completionStatus == CaptureCandidate.COMPLETION_UNKNOWN })
+        assertTrue(evidence.drafts.isEmpty())
 
         val result = plan(blocks)
         assertTrue(result.bookings.isEmpty())
-        assertTrue(result.decisions.none { it.action == Action.AUTO_BOOK })
+        assertTrue(result.decisions.isEmpty())
     }
 
     // ---- transfer rows still ask; settled refund / red packet / withdrawal rows auto-book ----
@@ -316,13 +311,13 @@ class ScreenshotBillListAutoBookTest {
         )
 
         val evidence = ScreenshotPageInterpreter.interpret(blocks, capturedAt, zone)
-        assertEquals(1, evidence.drafts.size)
-        assertFalse(evidence.drafts.single().amountUnambiguous)
-        assertFalse(evidence.drafts.single().settledBillRow)
+        // No geometry means one page-level card with two amounts, no per-row
+        // settlement and no status word: no completion evidence, no candidate.
+        assertTrue(evidence.drafts.isEmpty())
 
         val result = plan(blocks)
         assertTrue(result.bookings.isEmpty())
-        assertTrue(result.decisions.none { it.action == Action.AUTO_BOOK })
+        assertTrue(result.decisions.isEmpty())
     }
 
     @Test

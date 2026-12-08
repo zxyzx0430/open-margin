@@ -114,7 +114,7 @@ class ScreenshotV1475RegressionTest {
     }
 
     @Test
-    fun `payment plus withdrawal initiated keeps withdrawal booked as expense`() {
+    fun `payment records while an unfinished withdrawal initiation is dropped`() {
         val blocks = listOf(
             b("周一16:43", top = 155, left = 280, right = 420, height = 28),
             b("烘焙坊", top = 248, left = 122, right = 235, height = 34),
@@ -131,12 +131,13 @@ class ScreenshotV1475RegressionTest {
             b("2026-11-23 17:49:27", top = 1055, left = 220, right = 460, height = 28),
         )
         val result = plan(blocks)
-        assertEquals(2, result.decisions.size)
-        val withdrawal = result.decisions[1]
-        assertEquals(CaptureCandidate.KIND_WITHDRAWAL, withdrawal.draft.kind)
-        assertEquals(CaptureCandidate.DIRECTION_EXPENSE, withdrawal.draft.direction)
-        assertEquals(49900L, withdrawal.draft.amountCents)
-        assertEquals(Action.ASK_USER, withdrawal.action)
+        // ZXY-21: 零钱提现发起 states no completion word, so it produces no
+        // candidate. The separately completed payment still books.
+        assertEquals(1, result.decisions.size)
+        val payment = result.decisions.single()
+        assertEquals(700L, payment.draft.amountCents)
+        assertEquals(Action.AUTO_BOOK, payment.action)
+        assertEquals(listOf(700L), result.bookings.map { it.draft.amountCents })
     }
 
     @Test
