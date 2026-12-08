@@ -253,37 +253,32 @@ class ScreenshotPageInterpreterSampleShapeTest {
     }
 
     @Test
-    fun `two merchant payments stay two independent completed drafts`() {
+    fun `two merchant payments are capped to the first completed one`() {
         val blocks = twoMerchantPage()
         val result = plan(blocks)
-        assertEquals(2, result.decisions.size)
-        val byAmount = result.decisions.associateBy { it.draft.amountCents }
-        assertEquals(setOf(4800L, 1790L), byAmount.keys)
-
-        val starbucks = byAmount.getValue(4800L).draft
-        val luckin = byAmount.getValue(1790L).draft
+        // ZXY-21: this is a single detail page, not a structurally settled bill
+        // list, so only the first completed region may become a candidate.
+        assertEquals(1, result.decisions.size)
+        val starbucks = result.decisions.single().draft
+        assertEquals(4800L, starbucks.amountCents)
         assertEquals(listOf("星巴克咖啡"), starbucks.merchantCandidates)
-        assertEquals(listOf("瑞幸咖啡"), luckin.merchantCandidates)
         assertEquals(CaptureCandidate.COMPLETION_COMPLETED, starbucks.completionStatus)
-        assertEquals(CaptureCandidate.COMPLETION_COMPLETED, luckin.completionStatus)
-        assertTrue(result.decisions.all { it.action == Action.AUTO_BOOK })
-        assertEquals(2, result.bookings.size)
-        assertEquals(2, result.decisions.map { it.draft.pageIdentity }.distinct().size)
+        assertEquals(Action.AUTO_BOOK, result.decisions.single().action)
+        assertEquals(1, result.bookings.size)
     }
 
     @Test
-    fun `cancelled and received transfers stay separate`() {
+    fun `a completed transfer wins the page cap over a cancelled one`() {
         val blocks = transferChatPage()
         val result = plan(blocks)
-        assertEquals(2, result.decisions.size)
-
-        val cancelled = result.decisions.first { it.draft.completionStatus == CaptureCandidate.COMPLETION_CANCELLED }
-        val received = result.decisions.first { it.draft.completionStatus == CaptureCandidate.COMPLETION_COMPLETED }
-        assertEquals(listOf("张三"), cancelled.draft.merchantCandidates)
+        // ZXY-21 keeps one candidate for this page. The cap prefers a settled
+        // transaction over an unfinished/cancelled one, so the received transfer
+        // survives and the cancelled sibling does not.
+        assertEquals(1, result.decisions.size)
+        val received = result.decisions.single()
         assertEquals(listOf("李四"), received.draft.merchantCandidates)
-        assertEquals(20_000L, cancelled.draft.amountCents)
         assertEquals(20_000L, received.draft.amountCents)
-        assertEquals(Action.WAIT_FOR_EVIDENCE, cancelled.action)
+        assertEquals(CaptureCandidate.COMPLETION_COMPLETED, received.draft.completionStatus)
         // 已收款 is a settled incoming transfer in a known direction: it is
         // settled, but still requires confirmation.
         assertEquals(CaptureCandidate.KIND_TRANSFER, received.draft.kind)
@@ -307,20 +302,21 @@ class ScreenshotPageInterpreterSampleShapeTest {
         )
         val result = plan(mixed)
 
-        assertEquals(2, result.decisions.size)
-        val future = result.decisions.single { it.draft.amountCents == 965L }
-        val paid = result.decisions.single { it.draft.amountCents == 1800L }
-        assertEquals(Action.WAIT_FOR_EVIDENCE, future.action)
-        assertEquals(CaptureCandidate.COMPLETION_CREATED, future.draft.completionStatus)
+        // ZXY-21 keeps one candidate and prefers the settled payment over the
+        // future-debit placeholder, so the completed payment is not lost.
+        assertEquals(1, result.decisions.size)
+        val paid = result.decisions.single()
+        assertEquals(1800L, paid.draft.amountCents)
         assertEquals(Action.AUTO_BOOK, paid.action)
         assertEquals(CaptureCandidate.COMPLETION_COMPLETED, paid.draft.completionStatus)
         assertEquals(listOf(1800L), result.bookings.map { it.draft.amountCents })
     }
 
     @Test
-    fun `refund card beside an ordinary payment keeps both cards typed`() {
+    fun `refund card beside an ordinary payment is capped to the first card`() {
         // One page, two independent transactions: an incoming refund and a normal
-        // merchant payment. The refund must not retype or hide the payment.
+        // merchant payment. Both are parsed and typed independently, but the
+        // ZXY-21 per-page cap keeps only the first completed region.
         val blocks = listOf(
             block("微信支付", 10),
             block("退款成功", 40),
@@ -332,18 +328,14 @@ class ScreenshotPageInterpreterSampleShapeTest {
         )
         val result = plan(blocks)
 
-        assertEquals(2, result.decisions.size)
-        val refund = result.decisions.single { it.draft.amountCents == 185L }
-        val payment = result.decisions.single { it.draft.amountCents == 1800L }
+        assertEquals(1, result.decisions.size)
+        val refund = result.decisions.single()
+        assertEquals(185L, refund.draft.amountCents)
         assertEquals(CaptureCandidate.KIND_REFUND, refund.draft.kind)
         assertEquals(CaptureCandidate.DIRECTION_INCOME, refund.draft.direction)
         assertEquals(CaptureCandidate.COMPLETION_COMPLETED, refund.draft.completionStatus)
-        assertEquals(CaptureCandidate.KIND_PAYMENT, payment.draft.kind)
-        assertEquals(CaptureCandidate.DIRECTION_EXPENSE, payment.draft.direction)
-        assertEquals(CaptureCandidate.COMPLETION_COMPLETED, payment.draft.completionStatus)
         assertEquals(Action.ASK_USER, refund.action)
-        assertEquals(Action.AUTO_BOOK, payment.action)
-        assertEquals(listOf(1800L), result.bookings.map { it.draft.amountCents })
+        assertTrue(result.bookings.isEmpty())
     }
 
     @Test
@@ -384,11 +376,11 @@ class ScreenshotPageInterpreterSampleShapeTest {
         )
         val result = plan(blocks)
 
-        assertEquals(2, result.decisions.size)
-        val future = result.decisions.single { it.draft.amountCents == 965L }
-        val paid = result.decisions.single { it.draft.amountCents == 1800L }
-        assertEquals(CaptureCandidate.COMPLETION_CREATED, future.draft.completionStatus)
-        assertEquals(Action.WAIT_FOR_EVIDENCE, future.action)
+        // The separate completed payment survives the one-candidate cap; the
+        // future-debit placeholder is the one dropped.
+        assertEquals(1, result.decisions.size)
+        val paid = result.decisions.single()
+        assertEquals(1800L, paid.draft.amountCents)
         assertEquals(CaptureCandidate.COMPLETION_COMPLETED, paid.draft.completionStatus)
         assertEquals(Action.AUTO_BOOK, paid.action)
         assertEquals(listOf(1800L), result.bookings.map { it.draft.amountCents })
@@ -443,23 +435,22 @@ class ScreenshotPageInterpreterSampleShapeTest {
     }
 
     @Test
-    fun `the same two shop page with real boxes keeps one card per shop`() {
+    fun `the same two shop page with real boxes keeps the completed shop`() {
         val result = plan(twoShopPage(withBoxes = true))
 
-        assertEquals(2, result.decisions.size)
-        val paid = result.decisions.single { it.draft.amountCents == 1000L }
-        val cancelled = result.decisions.single { it.draft.amountCents == 2000L }
+        // Both shops are still split by their own boxes; the ZXY-21 cap keeps
+        // the completed payment and drops the cancelled sibling.
+        assertEquals(1, result.decisions.size)
+        val paid = result.decisions.single()
+        assertEquals(1000L, paid.draft.amountCents)
         assertEquals(listOf("店铺A"), paid.draft.merchantCandidates)
         assertEquals(CaptureCandidate.COMPLETION_COMPLETED, paid.draft.completionStatus)
         assertEquals(Action.AUTO_BOOK, paid.action)
-        assertEquals(listOf("店铺B"), cancelled.draft.merchantCandidates)
-        assertEquals(CaptureCandidate.COMPLETION_CANCELLED, cancelled.draft.completionStatus)
-        assertEquals(Action.WAIT_FOR_EVIDENCE, cancelled.action)
         assertEquals(listOf(1000L), result.bookings.map { it.draft.amountCents })
     }
 
     @Test
-    fun `a bare cancellation with unknown bounds is not trusted either way`() {
+    fun `a bare cancellation with unknown bounds is not a candidate`() {
         val blocks = listOf(
             TextBlock(text = "微信支付"),
             TextBlock(text = "转账给 张三"),
@@ -467,12 +458,11 @@ class ScreenshotPageInterpreterSampleShapeTest {
             TextBlock(text = "已取消"),
         )
 
-        val decision = plan(blocks).decisions.single()
-
-        // No box means no proof the word belongs to this amount: the user
-        // decides instead of the app cancelling or booking it on a guess.
-        assertEquals(CaptureCandidate.COMPLETION_UNKNOWN, decision.draft.completionStatus)
-        assertEquals(Action.ASK_USER, decision.action)
+        // No box means no proof the word belongs to this amount. With no bound
+        // completion evidence ZXY-21 creates no candidate at all, instead of
+        // asking the user to interpret an unattributable status.
+        assertTrue(ScreenshotPageInterpreter.interpret(blocks, capturedAt, zone).drafts.isEmpty())
+        assertTrue(plan(blocks).decisions.isEmpty())
     }
 
     @Test
@@ -514,17 +504,19 @@ class ScreenshotPageInterpreterSampleShapeTest {
     }
 
     @Test
-    fun `far generic cancelled bubble without nearby payment status remains unknown`() {
+    fun `far generic cancelled bubble without nearby payment status yields no candidate`() {
         val blocks = listOf(
             blockAt("微信支付", 20, 10, 140),
             blockAt("转账给 张三", 20, 40, 140),
             blockAt("¥200.00", 20, 70, 140),
             blockAt("已取消", 280, 70, 430),
         )
-        val decision = plan(blocks).decisions.single()
-
-        assertEquals(CaptureCandidate.COMPLETION_UNKNOWN, decision.draft.completionStatus)
-        assertEquals(Action.ASK_USER, decision.action)
+        // The cancellation is too far from the amount to bind, and there is no
+        // other completion evidence: ZXY-21 drops the whole region rather than
+        // asking the user about a status nobody can attribute.
+        val evidence = ScreenshotPageInterpreter.interpret(blocks, capturedAt, zone)
+        assertTrue(evidence.drafts.isEmpty())
+        assertTrue(plan(blocks).decisions.isEmpty())
     }
 
     @Test

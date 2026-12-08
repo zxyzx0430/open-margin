@@ -41,6 +41,9 @@ class ScreenshotImportDuplicateHintTest {
 
     private fun block(text: String, top: Int) = TextBlock(text = text, top = top, bottom = top + 20)
 
+    private fun blockAt(text: String, left: Int, top: Int, right: Int) =
+        TextBlock(text = text, left = left, top = top, right = right, bottom = top + 20)
+
     private fun localTime(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long =
         Calendar.getInstance(zone).apply {
             clear()
@@ -69,17 +72,19 @@ class ScreenshotImportDuplicateHintTest {
     )
 
     /**
-     * 同一张截图里两条完全相同的支付：金额、方向、商户都一样，只是先后两行。
-     * 第二行必须只降级为确认，不再写第二笔。
+     * 同一张账单列表里两条完全相同的支付：金额、方向、商户都一样，只是先后两行。
+     * 列表页可以保留到 10 条候选，第二行必须只降级为确认，不再写第二笔。
+     * （ZXY-21 之后，单笔详情页最多 1 条候选，同图重复只在列表页上还可能出现。）
      */
-    private fun samePaymentTwice() = listOf(
-        block("微信支付", 10),
-        block("-¥12.00", 40),
-        block("收款方 便利店", 60),
-        block("交易成功", 75),
-        block("-¥12.00", 130),
-        block("收款方 便利店", 150),
-        block("交易成功", 165),
+    private fun samePaymentTwice() = listOf(blockAt("微信支付", 20, 10, 160)) +
+        billRow(top = 100) +
+        billRow(top = 400)
+
+    private fun billRow(top: Int) = listOf(
+        blockAt("便利店", 190, top, 640),
+        blockAt("使用零钱支付", 210, top + 50, 670),
+        blockAt("-¥12.00", 350, top + 100, 530),
+        blockAt("账单详情 >", 370, top + 150, 500),
     )
 
     /** 另一条通道（通知/短信/无障碍/手工）写下的账本行：没有截图 provenance。 */
@@ -217,11 +222,14 @@ class ScreenshotImportDuplicateHintTest {
 
     @Test
     fun `a medium confidence review is not labelled a duplicate`() {
+        // Completion evidence is present, but the page never says whether money
+        // left or arrived, so the draft is asked instead of booked.
         val medium = listOf(
             block("支付宝", 10),
             block("账单详情", 40),
             block("¥28.00", 80),
-            block("收款方 星巴克", 120),
+            block("商品说明", 120),
+            block("交易成功", 150),
         )
         val decision = ScreenshotImportPipeline.plan(
             request = request(),
@@ -244,6 +252,7 @@ class ScreenshotImportDuplicateHintTest {
             block("支付宝", 10),
             block("¥18.00", 40),
             block("商品说明", 80),
+            block("交易成功", 110),
         )
         val decision = ScreenshotImportPipeline.plan(
             request = request(),
@@ -273,40 +282,37 @@ class ScreenshotImportDuplicateHintTest {
         assertTrue(photoPlan.decisions.isEmpty())
         assertTrue(photoPlan.bookings.isEmpty())
 
-        // 真正的 IGNORE 决策（同一张卡片上有两个不同金额，读不准）：仍然不进
-        // 账本，也不该显示「疑似重复」——它跟重复无关。
+        // 读不出完成状态的两个金额：ZXY-21 之后连候选都不生成，因此也不会有
+        // 任何「疑似重复」提示。它跟重复无关。
         val twoAmounts = listOf(
             TextBlock(text = "支付宝"),
             TextBlock(text = "¥18.00"),
             TextBlock(text = "¥28.00"),
             TextBlock(text = "商品说明"),
         )
-        val decision = ScreenshotImportPipeline.plan(
+        val twoAmountPlan = ScreenshotImportPipeline.plan(
             request = request(),
             blocks = twoAmounts,
             existing = emptyList(),
             timeZone = zone,
-        ).decisions.single()
+        )
 
-        assertFalse("两个不同金额不能被当成一笔唯一的钱", decision.draft.amountUnambiguous)
-        assertEquals(Action.IGNORE, decision.action)
-        assertEquals(DuplicateHint.NONE, decision.duplicateHint)
-        assertNull(likelyDuplicateNoticeText(candidateOf(decision)))
+        assertTrue("没有完成证据就不生成候选", twoAmountPlan.decisions.isEmpty())
+        assertTrue(twoAmountPlan.bookings.isEmpty())
     }
 
     // ---------- 排队中的候选也要保住标记 ----------
 
     @Test
-    fun `a queued duplicate keeps its hint when the card is finally stored`() {
+    fun `a pending duplicate keeps its hint when the card is finally stored`() {
         val draft = ScreenshotPageInterpreter.interpret(wechatMerchantSuccess(), capturedAt, zone)
             .drafts.single()
         val decision = CandidateDecision(
             index = 1,
             tier = CaptureCandidate.TIER_HIGH,
             action = Action.ASK_USER,
-            reason = "queued behind the previous confirmation",
+            reason = "needs user confirmation",
             draft = draft,
-            queued = true,
             matchedTransactionId = 77L,
             duplicateHint = DuplicateHint.CROSS_CHANNEL,
         )
@@ -320,21 +326,20 @@ class ScreenshotImportDuplicateHintTest {
     }
 
     @Test
-    fun `a queued candidate with no duplicate keeps the pipeline reason`() {
+    fun `a pending candidate with no duplicate keeps the pipeline reason`() {
         val draft = ScreenshotPageInterpreter.interpret(wechatMerchantSuccess(), capturedAt, zone)
             .drafts.single()
         val decision = CandidateDecision(
             index = 1,
             tier = CaptureCandidate.TIER_MEDIUM,
             action = Action.ASK_USER,
-            reason = "queued behind the previous confirmation",
+            reason = "needs user confirmation",
             draft = draft,
-            queued = true,
         )
 
         val candidate = candidateOf(decision)
         assertEquals(DuplicateHint.NONE, decision.duplicateHint)
-        assertEquals("queued behind the previous confirmation", candidate.reason)
+        assertEquals("needs user confirmation", candidate.reason)
         assertNull(likelyDuplicateNoticeText(candidate))
     }
 

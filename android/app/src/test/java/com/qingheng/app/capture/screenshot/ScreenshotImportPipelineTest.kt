@@ -95,12 +95,17 @@ class ScreenshotImportPipelineTest {
         assertTrue(plan.decisions.none { it.action == Action.AUTO_BOOK })
     }
 
-    /** Alipay merchant payment without an explicit completion marker. */
+    /**
+     * Alipay bill detail without an explicit completion word. The order number
+     * is what proves this amount region is a real transaction (ZXY-21); without
+     * it the page now yields no candidate, which is the point of the rule.
+     */
     private fun alipayMedium() = listOf(
         block("支付宝", 10),
         block("账单详情", 40),
         block("¥28.00", 80),
         block("收款方 星巴克", 120),
+        block("订单号 2026111922001456789012", 160),
     )
 
     @Test
@@ -177,14 +182,19 @@ class ScreenshotImportPipelineTest {
         assertEquals(FailureReason.UNKNOWN_PAGE, plan.failure)
         assertTrue(plan.bookings.isEmpty())
 
+        // A product page with an amount but no completion evidence is not a
+        // transaction at all: ZXY-21 produces no candidate.
         val amountOnly = listOf(block("支付宝", 10), block("¥18.00", 40), block("商品说明", 80))
-        val unknownDirection = ScreenshotImportPipeline.plan(request(), amountOnly, emptyList())
-        // 平台已知、金额唯一、只有方向读不出来：这是交易，进待确认让用户选方向，
-        // 不再静默 IGNORE；bookings 仍然为空（ASK_USER 从不写账）。
-        assertEquals(
-            Action.ASK_USER,
-            unknownDirection.decisions.single().action,
-        )
+        val noEvidence = ScreenshotImportPipeline.plan(request(), amountOnly, emptyList())
+        assertEquals(FailureReason.NOT_TRANSACTION, noEvidence.failure)
+        assertTrue(noEvidence.decisions.isEmpty())
+        assertTrue(noEvidence.bookings.isEmpty())
+
+        // With completion evidence the same known platform, unique amount and
+        // unreadable direction still asks the user instead of vanishing.
+        val completedUnknownDirection = amountOnly + block("交易成功", 110)
+        val unknownDirection = ScreenshotImportPipeline.plan(request(), completedUnknownDirection, emptyList())
+        assertEquals(Action.ASK_USER, unknownDirection.decisions.single().action)
         assertTrue(unknownDirection.bookings.isEmpty())
     }
 
@@ -361,7 +371,7 @@ class ScreenshotImportPipelineTest {
     }
 
     @Test
-    fun `one image with several drafts decides each independently`() {
+    fun `a detail page with several amounts keeps at most one transaction`() {
         val mixed = listOf(
             block("微信支付", 10),
             block("¥12.00", 40),
@@ -372,16 +382,16 @@ class ScreenshotImportPipelineTest {
             block("转账处理中", 150),
         )
         val plan = ScreenshotImportPipeline.plan(request(), mixed, emptyList(), timeZone = zone)
-        assertEquals(2, plan.decisions.size)
-        val booked = plan.decisions.first { it.action == Action.AUTO_BOOK }
-        val waited = plan.decisions.first { it.action == Action.WAIT_FOR_EVIDENCE }
-        assertEquals(1200L, booked.draft.amountCents)
-        assertEquals(3000L, waited.draft.amountCents)
+        // ZXY-21 cap: this is not a structurally settled bill list, so the page
+        // contributes exactly one candidate (the first evidenced region).
+        assertEquals(1, plan.decisions.size)
+        assertEquals(1200L, plan.decisions.single().draft.amountCents)
+        assertEquals(Action.AUTO_BOOK, plan.decisions.single().action)
         assertEquals(1, plan.bookings.size)
     }
 
     @Test
-    fun `several medium drafts ask one at a time`() {
+    fun `a detail page without completion evidence asks nothing`() {
         val twoMedium = listOf(
             block("微信支付", 10),
             block("¥11.00", 40),
@@ -390,28 +400,27 @@ class ScreenshotImportPipelineTest {
             block("收款方 B店", 120),
         )
         val plan = ScreenshotImportPipeline.plan(request(), twoMedium, emptyList(), timeZone = zone)
-        val asked = plan.needsConfirmation
-        assertEquals(2, asked.size)
-        assertFalse(asked.first().queued)
-        assertTrue(asked.last().queued)
-        assertEquals(asked.first().index, ScreenshotImportPipeline.nextConfirmation(plan.decisions)?.index)
+        assertTrue("no completion evidence means no candidate", plan.decisions.isEmpty())
+        assertTrue(plan.needsConfirmation.isEmpty())
         assertTrue(plan.bookings.isEmpty())
     }
 
     @Test
-    fun `queued preview candidates remain non-writable`() {
-        val twoMedium = listOf(
+    fun `preview keeps the single capped candidate non-writable`() {
+        val mixed = listOf(
             block("微信支付", 10),
-            block("¥11.00", 40),
-            block("收款方 A店", 60),
-            block("¥22.00", 100),
-            block("收款方 B店", 120),
+            block("¥12.00", 40),
+            block("收款方 便利店", 60),
+            block("交易成功", 70),
+            block("¥30.00", 120),
+            block("收款方 李四", 140),
+            block("转账处理中", 150),
         )
         val plan = ScreenshotImportPipeline.plan(
-            request(), twoMedium, emptyList(), previewOnly = true, timeZone = zone,
+            request(), mixed, emptyList(), previewOnly = true, timeZone = zone,
         )
 
-        assertEquals(2, plan.needsConfirmation.size)
+        assertEquals(1, plan.needsConfirmation.size)
         assertTrue(plan.needsConfirmation.all { !it.ledgerWriteAllowed })
         assertTrue(plan.bookings.isEmpty())
     }
@@ -469,11 +478,12 @@ class ScreenshotImportPipelineTest {
 
     @Test
     fun `same amount same merchant within two minutes asks instead of linking`() {
-        // No order id on this page, so nothing proves this is the row the
-        // notification capture stored a minute earlier. Two real payments to one
-        // shop can look exactly like this, so the candidate goes to review and
-        // is never linked silently. Only an equal order id may link.
-        val page = alipayMedium() + block("2026-11-19 12:40", 160)
+        // The page's own order id does not match the earlier row, so nothing
+        // proves this is the transaction the notification capture stored a
+        // minute earlier. Two real payments to one shop can look exactly like
+        // this, so the candidate goes to review and is never linked silently.
+        // Only an equal order id may link.
+        val page = alipayMedium() + block("2026-11-19 12:40", 220)
         val pageTime = ScreenshotPageInterpreter.interpret(page, capturedAt, zone)
             .drafts.first().eventTimeMs!!
         val existing = listOf(

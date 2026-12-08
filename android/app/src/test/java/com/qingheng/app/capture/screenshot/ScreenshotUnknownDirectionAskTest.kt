@@ -48,11 +48,15 @@ class ScreenshotUnknownDirectionAskTest {
         imageFingerprint = FINGERPRINT,
     )
 
-    /** 支付宝页面上有一笔钱和一行说明，但没有任何方向词。 */
+    /**
+     * 支付宝页面上有一笔已经完成的钱，但没有任何方向词。ZXY-21 之后，完成证据
+     * 是生成候选的前提；方向读不出来再单独问用户。
+     */
     private fun directionUnknownPage() = listOf(
         block("支付宝", 10),
         block("¥18.00", 40),
         block("商品说明", 80),
+        block("交易成功", 110),
     )
 
     /** 风景照 / 聊天截图：没有平台、没有金额。 */
@@ -161,6 +165,7 @@ class ScreenshotUnknownDirectionAskTest {
             TextBlock(text = "¥18.00"),
             TextBlock(text = "¥28.00"),
             TextBlock(text = "商品说明"),
+            TextBlock(text = "交易成功"),
         )
         val plan = plan(twoAmounts)
         val decision = plan.decisions.single()

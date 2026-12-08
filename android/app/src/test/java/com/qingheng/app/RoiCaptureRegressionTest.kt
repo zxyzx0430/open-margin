@@ -122,10 +122,13 @@ class RoiCaptureRegressionTest {
         assertEquals("INCOME",p.bookings.single().draft.direction)
     }
 
-    @Test fun independentReceiptsWithDifferentOrdersAreNotCollapsed() {
+    @Test fun independentReceiptsOnOnePageAreCappedToOneOwnAmount() {
         val p = plan(listOf("微信支付","云溪花屋","支付成功","-￥21.00","订单号 ABCDE12345",
             "山间书屋","支付成功","-￥31.00","订单号 ABCDE12346"))
-        assertEquals(setOf(2100L,3100L),p.bookings.map { it.draft.amountCents }.toSet())
+        // ZXY-21 caps a single page at one candidate. The kept receipt still
+        // carries exactly its own amount; the two orders are never summed.
+        assertEquals(1,p.bookings.size)
+        assertEquals(2100L,p.bookings.single().draft.amountCents)
     }
 
     @Test fun grossDiscountAndRepeatedStatusNeverCreateExtraLedgerEntries() {

@@ -9,15 +9,19 @@ import org.junit.Test
 import java.util.TimeZone
 
 /**
- * R4: OCR boxes are optional, and a missing box must never delete money.
+ * OCR boxes are optional, and a missing box is never a position.
  *
- * A page that carries a box for some lines and none for others used to drop
- * every un-boxed line, so a real transaction amount vanished from a page that
- * also had boxed amounts. These tests pin the geometry contract:
+ * These tests pin the geometry contract that survived ZXY-21:
  *  - every amount line anchors its own card, with or without a box;
  *  - a missing or degenerate box is never read as a position, so it can never
  *    attract the status word of another card;
  *  - a page with no usable geometry at all keeps its old page-level shape.
+ *
+ * ZXY-21 changed what happens to an amount that cannot borrow a status: it
+ * used to become an "unknown completion" review card (missing box must not
+ * delete money), and now it yields no candidate at all. Money is not silently
+ * booked either way; the difference is that a page with no completion evidence
+ * no longer costs the user a confirmation tap.
  */
 class ScreenshotAuditGeometryTest {
 
@@ -49,7 +53,7 @@ class ScreenshotAuditGeometryTest {
         ScreenshotPageInterpreter.interpret(blocks, capturedAt, zone)
 
     @Test
-    fun `two boxed payments stay two drafts`() {
+    fun `a detail page with two completed amounts keeps the first one`() {
         val blocks = listOf(
             block("微信支付", 10),
             block("星巴克咖啡", 40),
@@ -61,13 +65,16 @@ class ScreenshotAuditGeometryTest {
         )
 
         val evidence = evidenceOf(blocks)
-        assertEquals(2, evidence.drafts.size)
-        assertEquals(setOf(4800L, 1790L), evidence.drafts.mapNotNull { it.amountCents }.toSet())
+        // ZXY-21 per-image cap: this is not a settled bill list, so it is a
+        // single detail page and may contribute only one candidate.
+        assertEquals(1, evidence.drafts.size)
+        assertEquals(4800L, evidence.drafts.single().amountCents)
         assertFalse(evidence.conflictingFields)
 
         val result = plan(blocks)
-        assertEquals(setOf(4800L, 1790L), result.decisions.mapNotNull { it.draft.amountCents }.toSet())
-        assertEquals(2, result.bookings.size)
+        assertEquals(1, result.decisions.size)
+        assertEquals(4800L, result.decisions.single().draft.amountCents)
+        assertEquals(1, result.bookings.size)
     }
 
     @Test
@@ -92,7 +99,7 @@ class ScreenshotAuditGeometryTest {
     }
 
     @Test
-    fun `an unboxed amount beside a boxed amount is never dropped`() {
+    fun `an unboxed amount without status cannot borrow the boxed amount status`() {
         val blocks = listOf(
             block("微信支付", 10),
             unplaced("-¥10.00"),
@@ -101,22 +108,21 @@ class ScreenshotAuditGeometryTest {
         )
 
         val evidence = evidenceOf(blocks)
-        assertEquals(setOf(1000L, 2000L), evidence.drafts.mapNotNull { it.amountCents }.toSet())
-        // No box, no proof: the unboxed amount must not borrow the neighbour's
-        // 支付成功, so it reaches review instead of being silently completed.
-        assertEquals(
-            CaptureCandidate.COMPLETION_UNKNOWN,
-            evidence.drafts.single { it.amountCents == 1000L }.completionStatus,
-        )
+        // The unboxed amount has no status of its own and is not a settled list
+        // row, so it has no completion evidence and yields no candidate. The
+        // boxed amount keeps its own 支付成功.
+        assertEquals(listOf(2000L), evidence.drafts.mapNotNull { it.amountCents })
         assertEquals(
             CaptureCandidate.COMPLETION_COMPLETED,
-            evidence.drafts.single { it.amountCents == 2000L }.completionStatus,
+            evidence.drafts.single().completionStatus,
         )
 
         val result = plan(blocks)
-        assertEquals(setOf(1000L, 2000L), result.decisions.mapNotNull { it.draft.amountCents }.toSet())
-        assertEquals(Action.ASK_USER, result.decisions.single { it.draft.amountCents == 1000L }.action)
-        assertEquals(Action.AUTO_BOOK, result.decisions.single { it.draft.amountCents == 2000L }.action)
+        assertEquals(listOf(2000L), result.decisions.mapNotNull { it.draft.amountCents })
+        // The surviving amount has no merchant / order id, so the single-receipt
+        // rule still asks instead of auto booking. The geometry rule is what the
+        // test pins: the unboxed ¥10 must not borrow the ¥20 status.
+        assertEquals(Action.ASK_USER, result.decisions.single().action)
     }
 
     @Test
@@ -135,18 +141,15 @@ class ScreenshotAuditGeometryTest {
         )
 
         val evidence = evidenceOf(blocks)
-        assertEquals(setOf(1000L, 2000L), evidence.drafts.mapNotNull { it.amountCents }.toSet())
         // 支付成功 sits right under the degenerate box; if that box counted as
-        // geometry it would steal the word and auto book the ¥10.
-        assertEquals(
-            CaptureCandidate.COMPLETION_UNKNOWN,
-            evidence.drafts.single { it.amountCents == 1000L }.completionStatus,
-        )
+        // geometry it would steal the word and auto book the ¥10. It does not,
+        // and the ¥10 has no evidence of its own, so only the ¥20 survives.
+        assertEquals(listOf(2000L), evidence.drafts.mapNotNull { it.amountCents })
         assertEquals(
             CaptureCandidate.COMPLETION_COMPLETED,
-            evidence.drafts.single { it.amountCents == 2000L }.completionStatus,
+            evidence.drafts.single().completionStatus,
         )
-        assertEquals(Action.ASK_USER, plan(blocks).decisions.single { it.draft.amountCents == 1000L }.action)
+        assertEquals(Action.AUTO_BOOK, plan(blocks).decisions.single().action)
     }
 
     @Test
@@ -164,15 +167,11 @@ class ScreenshotAuditGeometryTest {
         )
 
         val evidence = evidenceOf(blocks)
-        assertEquals(setOf(1000L, 2000L), evidence.drafts.mapNotNull { it.amountCents }.toSet())
-        assertEquals(
-            CaptureCandidate.COMPLETION_UNKNOWN,
-            evidence.drafts.single { it.amountCents == 1000L }.completionStatus,
-        )
+        assertEquals(listOf(2000L), evidence.drafts.mapNotNull { it.amountCents })
         assertEquals(
             CaptureCandidate.COMPLETION_COMPLETED,
-            evidence.drafts.single { it.amountCents == 2000L }.completionStatus,
+            evidence.drafts.single().completionStatus,
         )
-        assertEquals(Action.ASK_USER, plan(blocks).decisions.single { it.draft.amountCents == 1000L }.action)
+        assertEquals(Action.AUTO_BOOK, plan(blocks).decisions.single().action)
     }
 }

@@ -16,47 +16,50 @@ class ScreenshotAuditInterpreterTest {
 
     @Test
     fun `success inside a note cannot establish completion`() {
-        val draft = page(
+        // ZXY-21: a status word in a note is not evidence, so the page now
+        // yields no candidate at all instead of a review card.
+        val evidence = page(
             TextBlock("微信支付", 0, 10, 300, 30),
             TextBlock("付款给 商店", 0, 40, 300, 60),
             TextBlock("-¥20.00", 0, 70, 300, 90),
             TextBlock("备注 支付成功", 0, 100, 300, 120),
-        ).drafts.single()
-        assertEquals(CaptureCandidate.COMPLETION_UNKNOWN, draft.completionStatus)
+        )
+        assertTrue(evidence.drafts.isEmpty())
+        assertFalse(evidence.transactionLike)
     }
 
     @Test
     fun `success inside help question cannot establish completion`() {
-        val draft = page(
+        val evidence = page(
             TextBlock("支付宝", 0, 10, 300, 30),
             TextBlock("付款给 商店", 0, 40, 300, 60),
             TextBlock("-¥20.00", 0, 70, 300, 90),
             TextBlock("支付成功但对方未收到？", 0, 100, 300, 120),
-        ).drafts.single()
-        assertEquals(CaptureCandidate.COMPLETION_UNKNOWN, draft.completionStatus)
+        )
+        assertTrue(evidence.drafts.isEmpty())
     }
 
     @Test
     fun `remote status is not attached by vertical card grouping alone`() {
-        val draft = page(
+        val evidence = page(
             TextBlock("微信支付", 0, 10, 300, 30),
             TextBlock("付款给 商店", 0, 40, 300, 60),
             TextBlock("-¥20.00", 0, 70, 300, 90),
             TextBlock("支付成功", 0, 800, 300, 820),
-        ).drafts.single()
-        assertEquals(CaptureCandidate.COMPLETION_UNKNOWN, draft.completionStatus)
+        )
+        assertTrue(evidence.drafts.isEmpty())
     }
     @Test
     fun `remote refund status is not enough to mark refund complete`() {
-        val draft = page(
+        val evidence = page(
             TextBlock("微信支付", 0, 10, 300, 30),
             TextBlock("退款金额 ¥20.00", 0, 70, 300, 90),
             TextBlock("退款成功", 0, 800, 300, 820),
-        ).drafts.single()
-        assertEquals(CaptureCandidate.COMPLETION_UNKNOWN, draft.completionStatus)
+        )
+        assertTrue(evidence.drafts.isEmpty())
     }
     @Test
-    fun `note success requests confirmation instead of automatic booking`() {
+    fun `note success does not produce a candidate`() {
         val plan = ScreenshotImportPipeline.plan(
             request = ScreenshotIntakeRequest(
                 source = IntakeSource.SHARE,
@@ -74,18 +77,18 @@ class ScreenshotAuditInterpreterTest {
             existing = emptyList(),
             timeZone = zone,
         )
-        assertEquals(com.qingheng.app.notification.capture.ScreenshotCapturePolicy.Action.ASK_USER,
-            plan.decisions.single().action)
+        assertTrue(plan.decisions.isEmpty())
+        assertTrue(plan.bookings.isEmpty())
     }
     @Test
     fun `nearby payment success cannot bind a distant refund success`() {
-        val draft = page(
+        val evidence = page(
             TextBlock("微信支付", 0, 10, 300, 30),
             TextBlock("退款金额 ¥20.00", 0, 70, 300, 90),
             TextBlock("支付成功", 0, 100, 300, 120),
             TextBlock("退款成功", 0, 800, 300, 820),
-        ).drafts.single()
-        assertEquals(CaptureCandidate.COMPLETION_UNKNOWN, draft.completionStatus)
+        )
+        assertTrue(evidence.drafts.isEmpty())
     }
 
     @Test
@@ -132,15 +135,17 @@ class ScreenshotAuditInterpreterTest {
     }
 
     @Test
-    fun `standalone platform name still supports uncertain detail review`() {
+    fun `standalone platform name alone is not enough without completion evidence`() {
         val evidence = page(
             TextBlock("微信", 0, 10, 300, 30),
             TextBlock("商店", 0, 40, 300, 60),
             TextBlock("¥20.00", 0, 70, 300, 90),
         )
         assertEquals(CaptureCandidate.PLATFORM_WECHAT, evidence.platform)
-        assertEquals(2000L, evidence.drafts.single().amountCents)
-        assertFalse(evidence.drafts.single().completionExplicit)
+        assertTrue(
+            "只有平台名和金额、没有完成证据，不再生成待确认卡片",
+            evidence.drafts.isEmpty(),
+        )
     }
 
     @Test

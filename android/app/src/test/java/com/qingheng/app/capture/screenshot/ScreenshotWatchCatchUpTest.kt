@@ -44,6 +44,11 @@ class ScreenshotWatchCatchUpTest {
 
     // ---- 兜底扫描的水位 ----
 
+    private val nowMs = 1_800_000_000_000L
+
+    private fun recent(id: Long) = CatchUpRow(id, nowMs - 60_000L)
+    private fun old(id: Long) = CatchUpRow(id, nowMs - CATCH_UP_WINDOW_MS - 60_000L)
+
     @Test
     fun `first scan takes the current maximum as baseline and never backfills`() {
         val baseline = resolveBaselineId(stored = null, maxAvailableId = 900L)
@@ -52,7 +57,7 @@ class ScreenshotWatchCatchUpTest {
         assertEquals(
             "首轮不回溯：已有的 900 张一张都不扫",
             emptyList<Long>(),
-            nextIdsToScan(baseline, (1L..900L).toList()),
+            nextIdsToScan(baseline, (1L..900L).map(::recent), nowMs),
         )
     }
 
@@ -70,29 +75,72 @@ class ScreenshotWatchCatchUpTest {
     fun `only ids above the watermark are scanned, oldest first`() {
         assertEquals(
             listOf(6L, 7L, 9L),
-            nextIdsToScan(lastScannedId = 5L, availableIds = listOf(9L, 3L, 6L, 5L, 7L, 7L)),
+            nextIdsToScan(
+                lastScannedId = 5L,
+                rows = listOf(9L, 3L, 6L, 5L, 7L, 7L).map(::recent),
+                nowMs = nowMs,
+            ),
         )
     }
 
     @Test
-    fun `one scan handles at most five images`() {
+    fun `one scan handles at most one hundred images`() {
         assertEquals(
-            listOf(11L, 12L, 13L, 14L, 15L),
-            nextIdsToScan(lastScannedId = 10L, availableIds = (11L..30L).toList()),
+            (11L..110L).toList(),
+            nextIdsToScan(
+                lastScannedId = 10L,
+                rows = (11L..300L).map(::recent),
+                nowMs = nowMs,
+            ),
         )
     }
 
     @Test
     fun `a handled id moves the watermark so it is never scanned again`() {
-        val available = (11L..30L).toList()
-        val first = nextIdsToScan(lastScannedId = 10L, availableIds = available)
+        val available = (11L..300L).map(::recent)
+        val first = nextIdsToScan(lastScannedId = 10L, rows = available, nowMs = nowMs)
 
-        assertEquals(listOf(11L, 12L, 13L, 14L, 15L), first)
-        assertTrue("同一批 _ID 不能第二次进队列", nextIdsToScan(first.last(), first).isEmpty())
+        assertEquals((11L..110L).toList(), first)
+        assertTrue(
+            "同一批 _ID 不能第二次进队列",
+            nextIdsToScan(first.last(), first.map(::recent), nowMs).isEmpty(),
+        )
         assertEquals(
             "水位推进后从下一张继续，不跳过也不回头",
-            listOf(16L, 17L, 18L, 19L, 20L),
-            nextIdsToScan(first.last(), available),
+            (111L..210L).toList(),
+            nextIdsToScan(first.last(), available, nowMs),
+        )
+    }
+
+    /**
+     * R5 / R6: a watermark that is far behind must still be bounded by the
+     * seven-day window and the 100-image cap in a single scan.
+     */
+    @Test
+    fun `a stale watermark is bounded by the seven day window and one hundred images`() {
+        val rows = (1L..300L).map(::recent) + listOf(old(301L), old(302L))
+
+        val selected = nextIdsToScan(lastScannedId = 0L, rows = rows, nowMs = nowMs)
+
+        assertEquals(
+            "一次最多 100 张，按 _ID 从小到大",
+            (1L..100L).toList(),
+            selected,
+        )
+        assertTrue(
+            "超过 7 天的旧图一律不补扫",
+            nextIdsToScan(lastScannedId = 299L, rows = rows, nowMs = nowMs).none {
+                it == 301L || it == 302L
+            },
+        )
+        assertTrue(
+            "已经处理过的 _ID 不再进队列",
+            nextIdsToScan(
+                lastScannedId = 0L,
+                rows = rows,
+                nowMs = nowMs,
+                processedIds = (1L..50L).toSet(),
+            ).none { it in 1L..50L },
         )
     }
 }

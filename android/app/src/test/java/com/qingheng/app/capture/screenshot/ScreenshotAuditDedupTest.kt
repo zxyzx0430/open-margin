@@ -152,8 +152,9 @@ class ScreenshotAuditDedupTest {
             TextBlock(text = "支付宝", top = 10, bottom = 30),
             TextBlock(text = "账单详情", top = 40, bottom = 60),
             TextBlock(text = "¥28.00", top = 80, bottom = 100),
-            TextBlock(text = "收款方 星巴克", top = 120, bottom = 140),
-            TextBlock(text = "2026-11-19 12:40", top = 160, bottom = 180),
+            TextBlock(text = "交易成功", top = 120, bottom = 140),
+            TextBlock(text = "收款方 星巴克", top = 150, bottom = 170),
+            TextBlock(text = "2026-11-19 12:40", top = 190, bottom = 210),
         )
         val pageTime = ScreenshotPageInterpreter.interpret(page, capturedAt, zone).drafts.single().eventTimeMs!!
         val existing = listOf(fingerprint(eventTimeMs = pageTime + THIRTY_SECONDS))

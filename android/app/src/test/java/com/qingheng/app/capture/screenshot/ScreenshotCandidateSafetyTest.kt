@@ -25,9 +25,13 @@ class ScreenshotCandidateSafetyTest {
         assertTrue(p.decisions.all { it.action == Action.IGNORE })
     }
 
-    @Test fun independentPaymentsRemainIndependent() {
+    @Test fun independentPaymentsAreCappedToOnePerPage() {
         val p = plan("微信支付", "长河饭店", "-¥17.20", "支付成功", "春山茶馆", "-¥32.50", "支付成功")
-        assertEquals(2, p.bookings.size)
+        // ZXY-21: a page that is not a settled bill list contributes one
+        // candidate, and the kept region keeps its own amount instead of being
+        // merged with the other shop's money.
+        assertEquals(1, p.bookings.size)
+        assertEquals(1720L, p.decisions.single().draft.amountCents)
     }
 
     @Test fun transferReceiptUsesPayerAndNeverAutoBooks() {

@@ -17,6 +17,17 @@ object ScreenshotWatchSettings {
     private const val PREFS = "screenshot_watch"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_LAST_SCANNED_ID = "last_scanned_media_id"
+    private const val KEY_PROCESSED_IDS = "processed_media_ids"
+
+    /**
+     * Bounded history of MediaStore `_ID`s the watcher already looked at. The
+     * watermark is the primary stop condition; this set is the second lock for
+     * the cases that can move the watermark backwards (MediaStore re-numbering,
+     * a restored backup, a re-enabled watcher). Seven days at a few dozen
+     * screenshots a day stays well inside this cap; the oldest ids are dropped
+     * first, and by then they are far outside the seven-day window anyway.
+     */
+    private const val MAX_PROCESSED_IDS = 1000
 
     fun isAvailable(): Boolean = BuildConfig.SCREENSHOT_WATCHER_AVAILABLE
 
@@ -52,6 +63,24 @@ object ScreenshotWatchSettings {
 
     fun setLastScannedId(context: Context, id: Long) {
         prefs(context).edit().putLong(KEY_LAST_SCANNED_ID, id).apply()
+    }
+
+    /**
+     * MediaStore ids this install has already looked at (read, ingested or
+     * deliberately skipped). Persisted so the same screenshot is not scanned
+     * again after a restart, even if the watermark has to be rebuilt.
+     */
+    fun processedImageIds(context: Context): Set<Long> {
+        val raw = prefs(context).getString(KEY_PROCESSED_IDS, null) ?: return emptySet()
+        return raw.split(',').mapNotNull { it.toLongOrNull() }.toSet()
+    }
+
+    /** Record one handled id, keeping only the newest [MAX_PROCESSED_IDS]. */
+    fun markImageProcessed(context: Context, id: Long) {
+        val ids = processedImageIds(context)
+        if (id in ids) return
+        val newest = (ids + id).sorted().takeLast(MAX_PROCESSED_IDS)
+        prefs(context).edit().putString(KEY_PROCESSED_IDS, newest.joinToString(",")).apply()
     }
 
     private fun prefs(context: Context) =

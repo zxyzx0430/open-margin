@@ -84,7 +84,6 @@ object ScreenshotImportPipeline {
 
         val decisions = mutableListOf<CandidateDecision>()
         val draftsSeenHere = mutableListOf<TransactionDraft>()
-        var mediumAsked = false
         evidence.drafts.forEach { draft ->
             val dedup = deduplicate(draft, existing)
             val assessment = ScreenshotCapturePolicy.assess(
@@ -159,20 +158,6 @@ object ScreenshotImportPipeline {
                 }
                 Action.AUTO_BOOK -> reason = "high confidence; auto booked"
                 Action.ASK_USER -> {
-                    if (mediumAsked) {
-                        decisions += CandidateDecision(
-                            index = draft.index,
-                            tier = assessment.tier,
-                            action = action,
-                            reason = "queued behind the previous confirmation",
-                            draft = draft,
-                            queued = true,
-                            ledgerWriteAllowed = allowAuto && !previewOnly,
-                            duplicateHint = duplicateHint,
-                        )
-                        return@forEach
-                    }
-                    mediumAsked = true
                     reason = when {
                         crossSource != null -> "same amount already recorded from another channel"
                         sameImageRepeat -> "same amount appears twice in this screenshot"
@@ -301,7 +286,7 @@ object ScreenshotImportPipeline {
         }
     }
 
-    /** Next medium-confidence candidate to ask about; the rest stay queued. */
+    /** First medium-confidence candidate to ask about, in page order. */
     fun nextConfirmation(decisions: List<CandidateDecision>): CandidateDecision? =
         decisions.filter { it.action == Action.ASK_USER }.minByOrNull { it.index }
 

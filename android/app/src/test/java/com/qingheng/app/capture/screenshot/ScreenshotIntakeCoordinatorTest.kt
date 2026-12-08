@@ -162,6 +162,17 @@ class ScreenshotIntakeCoordinatorTest {
 
     private fun block(text: String, top: Int) = TextBlock(text = text, top = top, right = 300, bottom = top + 20)
 
+    private fun blockAt(text: String, left: Int, top: Int, right: Int) =
+        TextBlock(text = text, left = left, top = top, right = right, bottom = top + 20)
+
+    /** One settled bill-list row: merchant, payment method, amount, row footer. */
+    private fun billRow(merchant: String, amount: String, top: Int) = listOf(
+        blockAt(merchant, 190, top, 640),
+        blockAt("使用零钱支付", 210, top + 50, 670),
+        blockAt(amount, 350, top + 110, 530),
+        blockAt("账单详情 >", 370, top + 175, 500),
+    )
+
     private fun transferPage(status: String) = listOf(
         block("微信支付", 10),
         block("转账给 张三", 40),
@@ -620,9 +631,14 @@ class ScreenshotIntakeCoordinatorTest {
         }
     }
 
+    /**
+     * ZXY-21: a single/detail page keeps at most one candidate. When the page
+     * also shows an unfinished transfer, the completed card wins and the
+     * waiting sibling is never stored, so this import has nothing to settle.
+     */
     @Test
-    fun `a sibling card from the same import never settles the card this import created`() = runBlocking {
-        val dir = Files.createTempDirectory("intake-sibling").toFile()
+    fun `a capped single page keeps only the completed card and stores no waiting sibling`() = runBlocking {
+        val dir = Files.createTempDirectory("intake-capped-sibling").toFile()
         try {
             val store = CaptureCandidateStore(dir)
             val page = listOf(
@@ -642,11 +658,54 @@ class ScreenshotIntakeCoordinatorTest {
                 bytes = ByteArray(64) { (it % 13).toByte() },
             )
 
-            // Nothing was superseded: the only match was this import's own card.
+            assertEquals(0, outcome.waiting)
+            assertEquals(0, outcome.superseded)
+            assertEquals(1, outcome.pending)
+            val stored = store.latest().single()
+            assertEquals(CaptureCandidate.STATUS_PENDING, stored.status)
+            assertEquals(CaptureCandidate.COMPLETION_COMPLETED, stored.completionStatus)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    /**
+     * A structurally settled bill list may still produce several candidates
+     * (up to ten), so the sibling rule is reachable there: the first row is
+     * still processing, the next two carry the same amount and merchant and
+     * are settled. Those settled siblings must not close the waiting card this
+     * same import just stored.
+     */
+    @Test
+    fun `a sibling card from the same import never settles the card this import created`() = runBlocking {
+        val dir = Files.createTempDirectory("intake-sibling").toFile()
+        try {
+            val store = CaptureCandidateStore(dir)
+            val page = listOf(blockAt("微信支付", 20, 10, 160)) +
+                listOf(
+                    blockAt("店铺一", 190, 100, 640),
+                    blockAt("支付处理中", 210, 150, 670),
+                    blockAt("¥ 200.00", 350, 210, 530),
+                ) +
+                billRow("店铺一", "¥ 200.00", 360) +
+                billRow("店铺一", "¥ 200.00", 620)
+
+            val outcome = ingestPage(
+                ScreenshotIntakeCoordinator(store),
+                capturedAt,
+                page,
+                bytes = ByteArray(64) { (it % 13).toByte() },
+            )
+
+            // Nothing was superseded: every match was this import's own card.
             assertEquals(0, outcome.superseded)
             assertEquals(1, outcome.waiting)
             assertEquals(
-                listOf(CaptureCandidate.STATUS_PENDING, CaptureCandidate.STATUS_WAITING),
+                listOf(
+                    CaptureCandidate.STATUS_PENDING,
+                    CaptureCandidate.STATUS_PENDING,
+                    CaptureCandidate.STATUS_WAITING,
+                ),
                 store.latest().map { it.status }.sorted(),
             )
         } finally {

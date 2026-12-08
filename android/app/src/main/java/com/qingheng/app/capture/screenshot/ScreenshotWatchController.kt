@@ -119,14 +119,31 @@ object ScreenshotWatchController {
     }
 
     /**
-     * Fallback scan: import up to [MAX_CATCH_UP_IMAGES] screenshots whose
-     * MediaStore `_ID` is newer than the last one handled.
+     * Fallback scan: import at most [MAX_CATCH_UP_IMAGES] screenshots that the
+     * watcher has not handled yet.
      *
-     * Unlike the observer path this does not look at DATE_ADDED: the watermark
-     * already proves the row is new to us, and an old row with a fresh id (a
-     * restored backup) must not be dropped just because its timestamp is older
-     * than this process. The first scan only records the current maximum id, so
-     * turning the watcher on never OCRs the album.
+     * A row is eligible when both hold:
+     *  - its MediaStore `_ID` is newer than the persisted watermark, and
+     *  - its `DATE_ADDED` is inside [CATCH_UP_WINDOW_MS] (the last seven days).
+     *
+     * `DATE_ADDED` is deliberate. It is the moment the file entered this
+     * device's MediaStore, so a screenshot taken weeks ago and restored onto a
+     * new phone carries a fresh `DATE_ADDED` and remains eligible for a later
+     * backfill once the watermark points before it — the original "a restored
+     * backup must not be dropped" requirement stays intact. A screenshot that
+     * has simply sat in the album for more than seven days is skipped: the
+     * product asked for a seven-day backfill, not an album scan. `DATE_TAKEN`
+     * (EXIF capture time) would fail the restore case, and the maximum of the
+     * two would still backfill stale album rows, so neither is used.
+     *
+     * The first scan only records the current maximum id, so turning the
+     * watcher on never OCRs the album; a restore that also loses the app's
+     * stored watermark therefore starts from that new baseline, exactly as a
+     * fresh install does.
+     *
+     * One invocation processes one batch of at most [MAX_CATCH_UP_IMAGES]; the
+     * persisted watermark and processed-id set carry the rest to the next
+     * trigger, so no image is handled twice.
      */
     fun catchUp(context: Context) {
         val appContext = context.applicationContext
@@ -139,10 +156,7 @@ object ScreenshotWatchController {
         }
         scope.launch {
             try {
-                do {
-                    catchUpAgain.set(false)
-                    val hasMore = runCatching { scanMissed(appContext) }.getOrDefault(false)
-                } while (hasMore || catchUpAgain.getAndSet(false))
+                runCatching { scanMissed(appContext) }
             } finally {
                 catchingUp.set(false)
                 // Catch the race between the last scan and clearing catchingUp.
@@ -151,9 +165,9 @@ object ScreenshotWatchController {
         }
     }
 
-    private suspend fun scanMissed(context: Context): Boolean {
+    private suspend fun scanMissed(context: Context) {
         val stored = ScreenshotWatchSettings.lastScannedId(context)
-        val maxId = maxImageId(context) ?: return false
+        val maxId = maxImageId(context) ?: return
         if (stored == null) {
             val initial = resolveBaselineId(null, maxId)
             ScreenshotWatchSettings.setLastScannedId(context, initial)
@@ -163,15 +177,18 @@ object ScreenshotWatchController {
                 event = ServiceHealthLog.EVENT_SCAN_MISSED,
                 summary = "初始化相册监听水位: baseline=$initial",
             )
-            return false
+            return
         }
         val lastScannedId = resolveBaselineId(stored, maxId)
         if (lastScannedId != stored) ScreenshotWatchSettings.setLastScannedId(context, lastScannedId)
-        val allAfter = imageIdsAfter(context, lastScannedId)
+        val nowMs = System.currentTimeMillis()
+        val rows = imageRowsAfter(context, lastScannedId, nowMs - CATCH_UP_WINDOW_MS)
+        val processed = ScreenshotWatchSettings.processedImageIds(context)
         val ids = nextIdsToScan(
             lastScannedId = lastScannedId,
-            availableIds = allAfter,
-            limit = MAX_CATCH_UP_IMAGES,
+            rows = rows,
+            nowMs = nowMs,
+            processedIds = processed,
         )
         var scanned = 0
         var skipped = 0
@@ -188,6 +205,9 @@ object ScreenshotWatchController {
             if (result.read) {
                 watermark = watermarkAfterMediaRow(watermark, id, result.read)
                 ScreenshotWatchSettings.setLastScannedId(context, watermark)
+                // Processed once, remembered across launches: a watermark reset
+                // or a MediaStore re-numbering must not OCR the same file again.
+                ScreenshotWatchSettings.markImageProcessed(context, id)
                 if (result.ingested) scanned++ else skipped++
                 if (result.retriedUnreadable) unreadableRetries++
             } else {
@@ -195,15 +215,25 @@ object ScreenshotWatchController {
                 break // preserve contiguous watermark until pending row is complete
             }
         }
+        // Every row in this slice was already processed (or fell outside the
+        // window): jump the watermark past the slice so the same rows are not
+        // queried on every launch. This is safe even when the query filled its
+        // cap: the query returns the OLDEST rows above the watermark, so every
+        // row between the watermark and `rows.max()` was seen and rejected.
+        if (ids.isEmpty() && rows.isNotEmpty()) {
+            val highest = rows.maxOf { it.id }
+            ScreenshotWatchSettings.setLastScannedId(context, maxOf(lastScannedId, highest))
+            watermark = maxOf(watermark, highest)
+        }
         ServiceHealthLog.record(
             context = context,
             channel = ServiceHealthLog.CHANNEL_SCREENSHOT,
             event = ServiceHealthLog.EVENT_SCAN_MISSED,
-            summary = "相册补扫 $lastScannedId->$maxId: scanned=$scanned, skipped=$skipped, retry=$unreadableRetries",
+            summary = "相册补扫 $lastScannedId->$maxId: scanned=$scanned, skipped=$skipped, " +
+                "retry=$unreadableRetries, rows=${rows.size}",
             detail = (listOfNotNull(if (unreadRows > 0) "unread=$unreadRows" else null) + outcomes)
                 .joinToString(" | ").takeIf { it.isNotBlank() },
         )
-        return allAfter.size > ids.size && unreadRows == 0
     }
 
     private data class IngestAttemptResult(
@@ -324,17 +354,31 @@ object ScreenshotWatchController {
         )?.use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
     }.getOrNull()
 
-    /** Ids above the watermark, oldest first; capped so one scan stays bounded. */
-    private fun imageIdsAfter(context: Context, lastScannedId: Long): List<Long> = runCatching {
+    /**
+     * Rows above the watermark whose `DATE_ADDED` is inside the window, oldest
+     * first. The date predicate lives in the query, not in a post-filter: an
+     * old backlog must never fill [MAX_QUERY_ROWS] and hide newer rows behind
+     * it. [CatchUpRow.dateAddedMs] is converted from MediaStore's seconds.
+     */
+    private fun imageRowsAfter(
+        context: Context,
+        lastScannedId: Long,
+        sinceMs: Long,
+    ): List<CatchUpRow> = runCatching {
+        val sinceSeconds = (sinceMs / 1000L).coerceAtLeast(0L)
         context.contentResolver.query(
             includePending(MediaStore.Images.Media.EXTERNAL_CONTENT_URI),
-            arrayOf(MediaStore.Images.Media._ID),
-            "${MediaStore.Images.Media._ID} > ?",
-            arrayOf(lastScannedId.toString()),
+            arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_ADDED),
+            "${MediaStore.Images.Media._ID} > ? AND ${MediaStore.Images.Media.DATE_ADDED} >= ?",
+            arrayOf(lastScannedId.toString(), sinceSeconds.toString()),
             "${MediaStore.Images.Media._ID} ASC",
         )?.use { cursor ->
+            val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+            val dateIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
             buildList {
-                while (size < MAX_QUERY_ROWS && cursor.moveToNext()) add(cursor.getLong(0))
+                while (size < MAX_QUERY_ROWS && cursor.moveToNext()) {
+                    add(CatchUpRow(cursor.getLong(idIndex), cursor.getLong(dateIndex) * 1000L))
+                }
             }
         }.orEmpty()
     }.getOrDefault(emptyList())
@@ -374,15 +418,28 @@ object ScreenshotWatchController {
     }
 
     private val SCREENSHOT_HINTS = listOf("screenshot", "screen_shot", "screencap", "截图", "屏幕截图")
-    /** Reading more than this from a burst is pointless: one scan imports five. */
-    private const val MAX_QUERY_ROWS = 64
+    /**
+     * How many rows one query may read. A little above the 100-per-scan cap so
+     * rows that are already processed can be skipped without hiding newer ones.
+     */
+    private const val MAX_QUERY_ROWS = 256
 }
 
 /**
- * How many screenshots one fallback scan may import. The first scan only takes a
- * baseline watermark, so this cap is about bursts, not about the album.
+ * Product decision (ZXY-21): the fallback scan only backfills screenshots from
+ * the last seven days. Older album rows are not turned into candidates.
  */
-internal const val MAX_CATCH_UP_IMAGES = 5
+internal const val CATCH_UP_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
+
+/**
+ * Product decision (ZXY-21): one fallback scan handles at most 100 screenshots.
+ * The first scan only takes a baseline watermark, so this cap is about the
+ * backlog after a while, not about the whole album.
+ */
+internal const val MAX_CATCH_UP_IMAGES = 100
+
+/** One MediaStore row the fallback scan may consider. */
+internal data class CatchUpRow(val id: Long, val dateAddedMs: Long)
 
 /** Pending images are not readable and must never advance the watermark. */
 internal fun isMediaRowReady(isPending: Int): Boolean = isPending != 1
@@ -424,19 +481,35 @@ internal fun resolveWatchState(
 }
 
 /**
- * Ids the fallback scan may handle now: strictly newer than [lastScannedId],
- * oldest first, deduplicated, at most [limit]. Pure so the ordering, the cap and
- * the idempotence are testable without a MediaStore.
+ * Ids one fallback scan may handle now, oldest first:
+ *  - strictly newer than [lastScannedId] (the persisted watermark),
+ *  - added to MediaStore within [windowMs] of [nowMs],
+ *  - not already in [processedIds] (persisted across launches),
+ *  - at most [limit], deduplicated.
+ *
+ * Pure so the seven-day window, the 100-image cap and the idempotence are
+ * testable without a MediaStore. Rows with an unreadable/zero DATE_ADDED are
+ * treated as old and excluded.
  */
 internal fun nextIdsToScan(
     lastScannedId: Long,
-    availableIds: List<Long>,
+    rows: List<CatchUpRow>,
+    nowMs: Long,
+    processedIds: Set<Long> = emptySet(),
     limit: Int = MAX_CATCH_UP_IMAGES,
-): List<Long> = availableIds
-    .filter { it > lastScannedId }
-    .distinct()
-    .sorted()
-    .take(limit.coerceAtLeast(0))
+    windowMs: Long = CATCH_UP_WINDOW_MS,
+): List<Long> {
+    val oldest = nowMs - windowMs
+    return rows.asSequence()
+        .filter { it.id > lastScannedId }
+        .filter { it.dateAddedMs >= oldest }
+        .filter { it.id !in processedIds }
+        .distinctBy { it.id }
+        .sortedBy { it.id }
+        .take(limit.coerceAtLeast(0))
+        .map { it.id }
+        .toList()
+}
 
 /**
  * Watermark a scan should start after.
