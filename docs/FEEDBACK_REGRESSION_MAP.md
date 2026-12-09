@@ -88,7 +88,7 @@
 3. **场景**：用户在确认页确认或自动入账后，账本里仍是截图时刻，而不是页面上的 10:25。
    **卡在哪**：`android/app/src/main/java/com/qingheng/app/ui/screen/capture/CaptureReviewMapping.kt:220`：
    `timestamp = candidate.eventTimeMs?.takeIf { it in 1L..CaptureCandidate.MAX_CENTS } ?: candidate.capturedAtMs`。
-   `MAX_CENTS = 100_000_000_000L`，而当前 epoch 毫秒约 `1.79e12`，任何真实页面时间都必然越界，于是静默回退到 `capturedAtMs`。现有 `CaptureReviewMappingTest` 只走 `eventTimeMs == capturedAtMs` 的回退路径，所以看不出这个分支从未生效。
+   `MAX_CENTS = 100_000_000_000L`，而当前 epoch 毫秒约 `1.79e12`，任何真实页面时间都必然越界，于是静默回退到 `capturedAtMs`。现有 `CaptureReviewMappingTest` 的候选都没有传 `eventTimeMs`，也没有断言 `entity.timestamp`，所以这条映射从未被验证。
    **需要什么改动**：把金额上限换成时间合理性上限（例如 `1L..now + 允许偏差`），或直接信任解释器已标注来源的 `eventTimeMs`。这是产品逻辑修复。
 
 ## 验证
