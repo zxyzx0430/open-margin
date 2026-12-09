@@ -15,6 +15,32 @@ import backup_snapshot
 import import_operations
 import mcp_service
 
+
+def _unwrap(body):
+    """Return the business payload of one tool call.
+
+    Tools answer with the uniform envelope; these tests assert on the payload,
+    so unwrap here instead of repeating it at every call site.
+    """
+    from test_support import unwrap
+    return unwrap(body)
+
+
+class _Svc:
+    """Proxy that calls the real tools and hands back the payload."""
+
+    def __getattr__(self, name):
+        import mcp_service
+        target = getattr(mcp_service, name)
+        if not callable(target):
+            return target
+        def call(*args, **kwargs):
+            return _unwrap(target(*args, **kwargs))
+        return call
+
+
+svc = _Svc()
+
 TS = 1791756000000
 
 
@@ -26,6 +52,22 @@ class MCPBackupTest(unittest.TestCase):
         core.ADMIN_TOKEN = "test-admin-key-1234567890"
         self.original_backup_dir = backup_snapshot.BACKUP_DIR
         backup_snapshot.BACKUP_DIR = self.root / "backups"
+        # Isolate the backup sources to this temp dir. Without this the test
+        # picks up whatever wallos/oauth databases another test module left in
+        # the shared data dir, so the manifest depends on execution order.
+        # The tool builds its source list from config/oauth_support, so those
+        # are what must be redirected — patching backup_snapshot alone leaves
+        # the real deployment paths in play.
+        import config as deployment
+        import oauth_support
+        self.original_sources = backup_snapshot.SOURCES
+        backup_snapshot.SOURCES = {"transactions": core.DB}
+        self.original_oauth_db = backup_snapshot.OAUTH_DB
+        backup_snapshot.OAUTH_DB = self.root / "no-oauth.sqlite3"
+        self.original_wallos_db = deployment.WALLOS_DB
+        deployment.WALLOS_DB = self.root / "no-wallos.db"
+        self.original_support_oauth_db = oauth_support.OAUTH_DB
+        oauth_support.OAUTH_DB = self.root / "no-oauth.sqlite3"
         with core.db_connection() as db:
             for index in range(3):
                 db.execute("""INSERT INTO transactions
@@ -37,6 +79,12 @@ class MCPBackupTest(unittest.TestCase):
 
     def tearDown(self):
         backup_snapshot.BACKUP_DIR = self.original_backup_dir
+        backup_snapshot.SOURCES = self.original_sources
+        backup_snapshot.OAUTH_DB = self.original_oauth_db
+        import config as deployment
+        import oauth_support
+        deployment.WALLOS_DB = self.original_wallos_db
+        oauth_support.OAUTH_DB = self.original_support_oauth_db
         self.tmp.cleanup()
 
     def count(self):
@@ -80,7 +128,7 @@ class MCPBackupTest(unittest.TestCase):
                 backup_snapshot._lock_source(self.root / "finance.sqlite3", "transactions")
 
     def test_export_archive_has_manifest_and_ledger_digest(self):
-        result = mcp_service.export_backup()
+        result = svc.export_backup()
         self.assertIn("archive_base64", result, result)
         data = base64.b64decode(result["archive_base64"])
         self.assertEqual(hashlib.sha256(data).hexdigest(), result["sha256"])
@@ -150,7 +198,7 @@ class MCPBackupTest(unittest.TestCase):
             db.execute("UPDATE tags SET name='被改过的标签' WHERE id=?", (coffee,))
             db.execute("INSERT INTO tags(name,created_at_ms,updated_at_ms) VALUES('本地多出',1,2)")
 
-        result = mcp_service.restore_backup(
+        result = svc.restore_backup(
             base64.b64encode(data).decode(), confirm=True,
             archive_sha256=info["sha256"])
 
@@ -198,7 +246,7 @@ class MCPBackupTest(unittest.TestCase):
             archive.writestr("manifest.json", json.dumps(manifest))
 
         before_transactions = self.digest()
-        result = mcp_service.restore_backup(
+        result = svc.restore_backup(
             base64.b64encode(output.getvalue()).decode(), confirm=True)
 
         self.assertTrue(result["restored"], result)
@@ -215,7 +263,7 @@ class MCPBackupTest(unittest.TestCase):
     def test_restore_without_confirm_is_rejected_and_changes_nothing(self):
         data, info = self.make_archive()
         before = self.digest()
-        result = mcp_service.restore_backup(base64.b64encode(data).decode(), confirm=False)
+        result = svc.restore_backup(base64.b64encode(data).decode(), confirm=False)
         self.assertFalse(result["restored"])
         self.assertIn("confirm=true", result["error"])
         self.assertEqual(self.digest(), before)
@@ -233,7 +281,7 @@ class MCPBackupTest(unittest.TestCase):
         self.assertEqual(self.count(), 3)
         self.assertNotEqual(self.digest(), expected)
 
-        result = mcp_service.restore_backup(
+        result = svc.restore_backup(
             base64.b64encode(data).decode(), confirm=True,
             archive_sha256=info["sha256"])
         self.assertTrue(result["restored"], result)
@@ -262,7 +310,7 @@ class MCPBackupTest(unittest.TestCase):
 
     def test_corrupt_archive_is_rejected_before_any_write(self):
         before = self.digest()
-        result = mcp_service.restore_backup(
+        result = svc.restore_backup(
             base64.b64encode(b"this is not a zip").decode(), confirm=True)
         self.assertFalse(result["restored"])
         self.assertIn("valid zip", result["error"])
@@ -287,7 +335,7 @@ class MCPBackupTest(unittest.TestCase):
         with zipfile.ZipFile(output, "w") as archive:
             archive.writestr("transactions.sqlite3", bad_db)
             archive.writestr("manifest.json", json.dumps(manifest))
-        result = mcp_service.restore_backup(
+        result = svc.restore_backup(
             base64.b64encode(output.getvalue()).decode(), confirm=True)
         self.assertFalse(result["restored"])
         self.assertIn("transactions columns", result["error"])
@@ -311,7 +359,7 @@ class MCPBackupTest(unittest.TestCase):
         with zipfile.ZipFile(output, "w") as archive:
             archive.writestr("transactions.sqlite3", broken_bytes)
             archive.writestr("manifest.json", json.dumps(manifest))
-        result = mcp_service.restore_backup(
+        result = svc.restore_backup(
             base64.b64encode(output.getvalue()).decode(), confirm=True)
         self.assertFalse(result["restored"])
         self.assertIn("foreign keys", result["error"])

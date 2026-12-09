@@ -10,6 +10,32 @@ import ledger_catalog
 import mcp_access
 import mcp_batch
 import mcp_service
+
+def _unwrap(body):
+    """Return the business payload of one tool call.
+
+    Tools answer with the uniform envelope; these tests assert on the payload,
+    so unwrap here instead of repeating it at every call site.
+    """
+    from test_support import unwrap
+    return unwrap(body)
+
+
+class _Svc:
+    """Proxy that calls the real tools and hands back the payload."""
+
+    def __getattr__(self, name):
+        import mcp_service
+        target = getattr(mcp_service, name)
+        if not callable(target):
+            return target
+        def call(*args, **kwargs):
+            return _unwrap(target(*args, **kwargs))
+        return call
+
+
+svc = _Svc()
+
 import undo_operations
 
 TS = 1791756000000
@@ -78,7 +104,7 @@ class MCPUndoTest(unittest.TestCase):
 
     def test_create_batch_undo_restores_the_pre_operation_id_set(self):
         before_rows, before_total = self.snapshot()
-        created = mcp_service.create_transactions(
+        created = svc.create_transactions(
             "undo-create-batch",
             [self.item(merchant="Undo Cafe"), self.item(amount_cents=500,
                                                         merchant="Undo Shop")])
@@ -87,27 +113,27 @@ class MCPUndoTest(unittest.TestCase):
         after_rows, after_total = self.snapshot()
         self.assertEqual(after_total, before_total + 2000)
 
-        undone = mcp_service.undo_operation(created["operation_id"])
+        undone = svc.undo_operation(created["operation_id"])
         self.assertTrue(undone["ok"], undone)
         self.assertTrue(undone["undone"])
         self.assertEqual(undone["removed"], 2)
         self.assertEqual(self.snapshot(), (before_rows, before_total))
 
-        replay = mcp_service.undo_operation(created["operation_id"])
+        replay = svc.undo_operation(created["operation_id"])
         self.assertTrue(replay["ok"], replay)
         self.assertFalse(replay["undone"])
         self.assertTrue(replay["already_undone"])
         self.assertEqual(self.snapshot(), (before_rows, before_total))
 
     def test_create_batch_undo_is_all_or_nothing_when_a_row_is_linked(self):
-        created = mcp_service.create_transactions(
+        created = svc.create_transactions(
             "undo-create-linked",
             [self.item(merchant="First"), self.item(merchant="Second")])
         first, second = [entry["id"] for entry in created["items"]]
         income = self.insert("test:undo:refund", amount=700, direction="INCOME")
         with core.db_connection() as db:
             db.execute("INSERT INTO refund_links VALUES(?,?,?)", (income, second, 500))
-        result = mcp_service.undo_operation(created["operation_id"])
+        result = svc.undo_operation(created["operation_id"])
         self.assertFalse(result["ok"], result)
         self.assertIn("refund", result["error"])
         # The first row was deleted before the linked row failed, but the whole
@@ -121,14 +147,14 @@ class MCPUndoTest(unittest.TestCase):
         first = self.insert("test:undo:update:1", amount=1000, merchant="Old One")
         second = self.insert("test:undo:update:2", amount=2000, merchant="Old Two")
         before = [self.row(first), self.row(second)]
-        updated = mcp_service.update_transactions(
+        updated = svc.update_transactions(
             "undo-update-batch",
             [{"id": first, "amount_cents": 1200, "merchant": "New One"},
              {"id": second, "category": "SHOPPING"}])
         self.assertTrue(updated["ok"], updated)
         self.assertEqual(self.row(first)["merchant"], "New One")
 
-        undone = mcp_service.undo_operation(updated["operation_id"])
+        undone = svc.undo_operation(updated["operation_id"])
         self.assertTrue(undone["ok"], undone)
         self.assertEqual(undone["restored"], 2)
         for original in before:
@@ -138,10 +164,10 @@ class MCPUndoTest(unittest.TestCase):
 
     def test_update_batch_undo_refuses_to_overwrite_a_later_edit(self):
         tx_id = self.insert("test:undo:update:conflict", merchant="Original")
-        updated = mcp_service.update_transactions(
+        updated = svc.update_transactions(
             "undo-update-conflict", [{"id": tx_id, "merchant": "Batch Value"}])
-        mcp_service.edit_record(tx_id, merchant="Later Edit")
-        result = mcp_service.undo_operation(updated["operation_id"])
+        svc.edit_record(tx_id, merchant="Later Edit")
+        result = svc.undo_operation(updated["operation_id"])
         self.assertFalse(result["ok"], result)
         self.assertIn("changed after", result["error"])
         self.assertEqual(result["conflicts"][0]["field"], "merchant")
@@ -149,13 +175,13 @@ class MCPUndoTest(unittest.TestCase):
 
     def test_update_batch_undo_refuses_to_break_a_later_refund_link(self):
         tx_id = self.insert("test:undo:update:refund", amount=1000, merchant="Refunded")
-        updated = mcp_service.update_transactions(
+        updated = svc.update_transactions(
             "undo-update-refund", [{"id": tx_id, "amount_cents": 3000}])
         income = self.insert("test:undo:update:refund-income", amount=2500,
                              direction="INCOME")
         with core.db_connection() as db:
             db.execute("INSERT INTO refund_links VALUES(?,?,?)", (income, tx_id, 2500))
-        result = mcp_service.undo_operation(updated["operation_id"])
+        result = svc.undo_operation(updated["operation_id"])
         self.assertFalse(result["ok"], result)
         self.assertIn("linked refunds", json.dumps(result["conflicts"]))
         self.assertEqual(self.row(tx_id)["amount_cents"], 3000)
@@ -163,13 +189,13 @@ class MCPUndoTest(unittest.TestCase):
     def test_update_batch_undo_refuses_to_restore_transfer_with_a_linked_refund(self):
         tx_id = self.insert("test:undo:update:transfer", amount=1000,
                             category="TRANSFER")
-        updated = mcp_service.update_transactions(
+        updated = svc.update_transactions(
             "undo-update-transfer", [{"id": tx_id, "category": "FOOD"}])
         income = self.insert("test:undo:transfer-income", amount=400,
                              direction="INCOME")
         with core.db_connection() as db:
             db.execute("INSERT INTO refund_links VALUES(?,?,?)", (income, tx_id, 400))
-        result = mcp_service.undo_operation(updated["operation_id"])
+        result = svc.undo_operation(updated["operation_id"])
         self.assertFalse(result["ok"], result)
         self.assertIn("TRANSFER", json.dumps(result["conflicts"]))
         self.assertEqual(self.row(tx_id)["category"], "FOOD")
@@ -179,11 +205,11 @@ class MCPUndoTest(unittest.TestCase):
         with core.db_connection() as db:
             category = ledger_catalog.create_category(db, "撤销临时分类")["category"]
         tx_id = self.insert("test:undo:update:category", category=category["id"])
-        updated = mcp_service.update_transactions(
+        updated = svc.update_transactions(
             "undo-update-category", [{"id": tx_id, "category": "FOOD"}])
         with core.db_connection() as db:
             ledger_catalog.delete_category(db, category["id"], "OTHER")
-        result = mcp_service.undo_operation(updated["operation_id"])
+        result = svc.undo_operation(updated["operation_id"])
         self.assertFalse(result["ok"], result)
         self.assertIn("no longer exists",
                       json.dumps(result["conflicts"], ensure_ascii=False))
@@ -191,12 +217,12 @@ class MCPUndoTest(unittest.TestCase):
 
     def test_update_batch_undo_handles_the_same_row_twice(self):
         tx_id = self.insert("test:undo:update:twice", amount=1000, merchant="Original")
-        updated = mcp_service.update_transactions(
+        updated = svc.update_transactions(
             "undo-update-twice",
             [{"id": tx_id, "merchant": "First"}, {"id": tx_id, "merchant": "Second",
                                                   "amount_cents": 1500}])
         self.assertTrue(updated["ok"], updated)
-        undone = mcp_service.undo_operation(updated["operation_id"])
+        undone = svc.undo_operation(updated["operation_id"])
         self.assertTrue(undone["ok"], undone)
         row = self.row(tx_id)
         self.assertEqual((row["merchant"], row["amount_cents"]), ("Original", 1000))
@@ -204,23 +230,23 @@ class MCPUndoTest(unittest.TestCase):
     # --- import ---------------------------------------------------------
 
     def test_import_undo_removes_only_the_rows_that_import_wrote(self):
-        seed = mcp_service.execute_import(self.csv([(900, "Seed Shop")]),
+        seed = svc.execute_import(self.csv([(900, "Seed Shop")]),
                                           "seed.csv")
         self.assertEqual(seed["valid"], 1)
         before_rows, before_total = self.snapshot()
-        imported = mcp_service.execute_import(
+        imported = svc.execute_import(
             self.csv([(1100, "Import One"), (1300, "Import Two")]), "import.csv")
         self.assertEqual(imported["valid"], 2)
         after_rows, after_total = self.snapshot()
         self.assertEqual(after_total, before_total + 2400)
         self.assertEqual(len(after_rows), len(before_rows) + 2)
 
-        undone = mcp_service.undo_operation(imported["operation_id"])
+        undone = svc.undo_operation(imported["operation_id"])
         self.assertTrue(undone["ok"], undone)
         self.assertEqual(undone["removed"], 2)
         self.assertEqual(self.snapshot(), (before_rows, before_total))
 
-        replay = mcp_service.undo_operation(imported["operation_id"])
+        replay = svc.undo_operation(imported["operation_id"])
         self.assertTrue(replay["already_undone"])
         self.assertEqual(self.snapshot(), (before_rows, before_total))
 
@@ -235,7 +261,7 @@ class MCPUndoTest(unittest.TestCase):
             db.execute("""INSERT INTO tx_subscription_links(tx_id,sub_id,cycle_key)
                           VALUES(?,?,?)""", (tx_id, 7, "2026-12"))
         before = self.row(tx_id)
-        deleted = mcp_service.delete_record(tx_id, confirm=True)
+        deleted = svc.delete_record(tx_id, confirm=True)
         self.assertTrue(deleted["deleted"], deleted)
         self.assertTrue(deleted["operation_id"].startswith("del_"))
         self.assertIsNone(self.row(tx_id))
@@ -246,7 +272,7 @@ class MCPUndoTest(unittest.TestCase):
         tombstone = self.journal("test:undo:delete")[-1]
         self.assertEqual(tombstone["action"], "delete")
 
-        undone = mcp_service.undo_operation(deleted["operation_id"])
+        undone = svc.undo_operation(deleted["operation_id"])
         self.assertTrue(undone["ok"], undone)
         self.assertTrue(undone["restored"])
         self.assertEqual(undone["tx_id"], tx_id)
@@ -270,16 +296,16 @@ class MCPUndoTest(unittest.TestCase):
             self.assertEqual(db.execute(
                 """SELECT COUNT(*) FROM tx_subscription_links WHERE tx_id=?""",
                 (tx_id,)).fetchone()[0], 1)
-        replay = mcp_service.undo_operation(deleted["operation_id"])
+        replay = svc.undo_operation(deleted["operation_id"])
         self.assertTrue(replay["already_undone"])
         self.assertEqual(self.row(tx_id)["merchant"], before["merchant"])
         self.assertEqual(self.row(tx_id)["amount_cents"], before["amount_cents"])
 
     def test_delete_undo_refuses_when_the_event_id_was_reused(self):
         tx_id = self.insert("test:undo:delete:reused")
-        deleted = mcp_service.delete_record(tx_id, confirm=True)
+        deleted = svc.delete_record(tx_id, confirm=True)
         newer = self.insert("test:undo:delete:reused", amount=999, merchant="Newer")
-        result = mcp_service.undo_operation(deleted["operation_id"])
+        result = svc.undo_operation(deleted["operation_id"])
         self.assertFalse(result["ok"], result)
         self.assertIn("event_id", result["error"])
         self.assertEqual(self.row(tx_id), None)
@@ -289,10 +315,10 @@ class MCPUndoTest(unittest.TestCase):
 
     def test_write_only_client_does_not_see_old_values_in_undo_response(self):
         tx_id = self.insert("test:undo:redact", merchant="Secret Merchant")
-        updated = mcp_service.update_transactions(
+        updated = svc.update_transactions(
             "undo-redact", [{"id": tx_id, "merchant": "Public Value"}])
         mcp_access.include_read_details.set(False)
-        undone = mcp_service.undo_operation(updated["operation_id"])
+        undone = svc.undo_operation(updated["operation_id"])
         self.assertTrue(undone["ok"], undone)
         self.assertEqual(undone["items"],
                          [{"id": tx_id, "changed_fields": ["merchant"]}])
@@ -303,11 +329,11 @@ class MCPUndoTest(unittest.TestCase):
 
     def test_write_only_client_does_not_see_conflict_values(self):
         tx_id = self.insert("test:undo:redact:conflict", merchant="Original")
-        updated = mcp_service.update_transactions(
+        updated = svc.update_transactions(
             "undo-redact-conflict", [{"id": tx_id, "merchant": "Batch Value"}])
-        mcp_service.edit_record(tx_id, merchant="Later Secret")
+        svc.edit_record(tx_id, merchant="Later Secret")
         mcp_access.include_read_details.set(False)
-        result = mcp_service.undo_operation(updated["operation_id"])
+        result = svc.undo_operation(updated["operation_id"])
         self.assertFalse(result["ok"], result)
         self.assertEqual(result["conflicts"], [{"id": tx_id, "field": "merchant"}])
         body = json.dumps(result)
@@ -316,12 +342,12 @@ class MCPUndoTest(unittest.TestCase):
 
     def test_replayed_undo_response_is_redacted_for_write_only_clients(self):
         tx_id = self.insert("test:undo:redact:replay", merchant="Original Secret")
-        updated = mcp_service.update_transactions(
+        updated = svc.update_transactions(
             "undo-redact-replay", [{"id": tx_id, "merchant": "Public Value"}])
-        first = mcp_service.undo_operation(updated["operation_id"])
+        first = svc.undo_operation(updated["operation_id"])
         self.assertEqual(first["items"][0]["old"]["merchant"], "Original Secret")
         mcp_access.include_read_details.set(False)
-        replay = mcp_service.undo_operation(updated["operation_id"])
+        replay = svc.undo_operation(updated["operation_id"])
         self.assertTrue(replay["already_undone"], replay)
         self.assertEqual(replay["items"],
                          [{"id": tx_id, "changed_fields": ["merchant"]}])
@@ -331,9 +357,9 @@ class MCPUndoTest(unittest.TestCase):
         tx_id = self.insert("test:undo:redact:delete")
         with core.db_connection() as db:
             ledger_catalog.set_transaction_tags(db, tx_id, ["secret-tag"])
-        deleted = mcp_service.delete_record(tx_id, confirm=True)
+        deleted = svc.delete_record(tx_id, confirm=True)
         mcp_access.include_read_details.set(False)
-        undone = mcp_service.undo_operation(deleted["operation_id"])
+        undone = svc.undo_operation(deleted["operation_id"])
         self.assertTrue(undone["restored"], undone)
         self.assertNotIn("tags_restored", undone)
         self.assertNotIn("secret-tag", json.dumps(undone))
@@ -341,25 +367,25 @@ class MCPUndoTest(unittest.TestCase):
     # --- ownership and ledger ------------------------------------------
 
     def test_another_client_cannot_undo_the_operation(self):
-        created = mcp_service.create_transactions(
+        created = svc.create_transactions(
             "undo-ownership", [self.item(merchant="Owned By A")])
         other = mcp_access.token_identity.set("client:other-client")
         try:
-            result = mcp_service.undo_operation(created["operation_id"])
+            result = svc.undo_operation(created["operation_id"])
         finally:
             mcp_access.token_identity.reset(other)
         self.assertFalse(result["ok"], result)
         self.assertIn("different MCP client", result["error"])
         self.assertIsNotNone(self.row(created["items"][0]["id"]))
-        self.assertTrue(mcp_service.undo_operation(created["operation_id"])["ok"])
+        self.assertTrue(svc.undo_operation(created["operation_id"])["ok"])
 
     def test_operation_from_another_ledger_is_rejected(self):
-        created = mcp_service.create_transactions(
+        created = svc.create_transactions(
             "undo-ledger", [self.item(merchant="Old Ledger")])
         with core.db_connection() as db:
             db.execute("UPDATE ledger_settings SET value='rotated-ledger-id' "
                        "WHERE key='sync_v2_server_id'")
-        result = mcp_service.undo_operation(created["operation_id"])
+        result = svc.undo_operation(created["operation_id"])
         self.assertFalse(result["ok"], result)
         self.assertIn("different ledger", result["error"])
         self.assertIsNotNone(self.row(created["items"][0]["id"]))
@@ -382,8 +408,8 @@ class MCPUndoTest(unittest.TestCase):
             mcp_batch.schema(db)
         admin = mcp_access.token_identity.set("admin")
         try:
-            result = mcp_service.undo_operation(operation_id)
-            replay = mcp_service.undo_operation(operation_id)
+            result = svc.undo_operation(operation_id)
+            replay = svc.undo_operation(operation_id)
         finally:
             mcp_access.token_identity.reset(admin)
         self.assertTrue(result["ok"], result)
@@ -403,7 +429,7 @@ class MCPUndoTest(unittest.TestCase):
             mcp_batch.schema(db)
         admin = mcp_access.token_identity.set("admin")
         try:
-            result = mcp_service.undo_operation(operation_id)
+            result = svc.undo_operation(operation_id)
         finally:
             mcp_access.token_identity.reset(admin)
         self.assertFalse(result["ok"], result)
@@ -411,12 +437,12 @@ class MCPUndoTest(unittest.TestCase):
 
     def test_unknown_operation_and_backup_restore_are_rejected(self):
         self.assertIn("not found",
-                      mcp_service.undo_operation("imp_does_not_exist")["error"])
+                      svc.undo_operation("imp_does_not_exist")["error"])
         with core.db_connection() as db:
             db.execute("""INSERT INTO import_operations
                 (operation_id,kind,created_at_ms) VALUES('rst_test','backup_restore',?)""",
                 (TS,))
-        result = mcp_service.undo_operation("rst_test")
+        result = svc.undo_operation("rst_test")
         self.assertFalse(result["ok"], result)
         self.assertIn("cannot be undone", result["error"])
 

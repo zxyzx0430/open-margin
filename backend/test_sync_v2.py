@@ -8,6 +8,7 @@ from unittest.mock import patch
 from pathlib import Path
 from fastapi.testclient import TestClient
 import app as core
+from test_support import unwrap
 
 
 class SyncV2Tests(unittest.TestCase):
@@ -406,8 +407,8 @@ class EventTimeNeedsConfirmationTests(unittest.TestCase):
         with core.db_connection() as db:
             tx_id=db.execute("SELECT id FROM transactions WHERE event_id=?",
                              (self.event["event_id"],)).fetchone()["id"]
-        result=mcp_service.edit_record(tx_id=tx_id,
-                                       timestamp_ms=self.event["timestamp_ms"]+180000)
+        result=unwrap(mcp_service.edit_record(tx_id=tx_id,
+                                       timestamp_ms=self.event["timestamp_ms"]+180000))
         self.assertTrue(result["ok"],result)
         self.assertFalse(self.stored_flag())
         self.assertFalse(self.latest()["event_time_needs_confirmation"])
@@ -418,7 +419,7 @@ class EventTimeNeedsConfirmationTests(unittest.TestCase):
         with core.db_connection() as db:
             tx_id=db.execute("SELECT id FROM transactions WHERE event_id=?",
                              (self.event["event_id"],)).fetchone()["id"]
-        result=mcp_service.edit_record(tx_id=tx_id,merchant="Edited via MCP")
+        result=unwrap(mcp_service.edit_record(tx_id=tx_id,merchant="Edited via MCP"))
         self.assertTrue(result["ok"],result)
         self.assertTrue(self.stored_flag())
 

@@ -4,7 +4,8 @@ from unittest.mock import patch
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from mcp_service import get_subscription_list,add_subscription
+import mcp_service
+from test_support import unwrap
 from wallos_api import normalize
 
 class WallosCanonicalTests(unittest.TestCase):
@@ -41,7 +42,7 @@ class WallosCanonicalTests(unittest.TestCase):
 
     def test_mcp_list_reads_wallos(self):
         with patch("wallos_api.get_all",return_value=[{"id":7,"name":"Wallos-owned"}]):
-            r=get_subscription_list()
+            r=unwrap(mcp_service.get_subscription_list())
             self.assertEqual(r["source"],"Wallos")
             self.assertEqual(r["items"][0]["name"],"Wallos-owned")
 
@@ -50,11 +51,11 @@ class WallosCanonicalTests(unittest.TestCase):
         existing={"id":1,"name":"ChatGPT Plus","amount_cents":1999,"currency":"USD",
             "cadence":"monthly","next_due_ms":1791993600000}
         with patch("wallos_api.get_all",return_value=[existing]),patch("wallos_api.add") as writer:
-            result=add_subscription("ChatGPT Plus",1999,"USD","monthly",due)
+            result=unwrap(mcp_service.add_subscription("ChatGPT Plus",1999,"USD","monthly",due))
             self.assertFalse(result["created"])
             writer.assert_not_called()
         with patch("wallos_api.get_all",return_value=[]),patch("wallos_api.add",return_value=9) as writer:
-            result=add_subscription("Example",999,"USD","monthly",due)
+            result=unwrap(mcp_service.add_subscription("Example",999,"USD","monthly",due))
             self.assertEqual(result["subscription_id"],9)
             writer.assert_called_once()
 

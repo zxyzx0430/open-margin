@@ -12,6 +12,32 @@ import app as core
 import app_csv_export
 import mcp_access
 import mcp_service
+
+def _unwrap(body):
+    """Return the business payload of one tool call.
+
+    Tools answer with the uniform envelope; these tests assert on the payload,
+    so unwrap here instead of repeating it at every call site.
+    """
+    from test_support import unwrap
+    return unwrap(body)
+
+
+class _Svc:
+    """Proxy that calls the real tools and hands back the payload."""
+
+    def __getattr__(self, name):
+        import mcp_service
+        target = getattr(mcp_service, name)
+        if not callable(target):
+            return target
+        def call(*args, **kwargs):
+            return _unwrap(target(*args, **kwargs))
+        return call
+
+
+svc = _Svc()
+
 import transaction_import
 
 TS = 1791756000000
@@ -68,11 +94,11 @@ class MCPImportExportTest(unittest.TestCase):
         return (header + "\n".join(rows) + "\n").encode("utf-8")
 
     def preview(self, data, filename="bill.csv"):
-        return mcp_service.preview_import(__import__("base64").b64encode(data).decode(),
+        return svc.preview_import(__import__("base64").b64encode(data).decode(),
                                           filename)
 
     def execute(self, data, filename="bill.csv"):
-        return mcp_service.execute_import(__import__("base64").b64encode(data).decode(),
+        return svc.execute_import(__import__("base64").b64encode(data).decode(),
                                           filename)
 
     def test_preview_never_writes_and_execute_matches_preview_groups(self):
@@ -209,10 +235,10 @@ class MCPImportExportTest(unittest.TestCase):
         self.assertEqual(self.count(), 2)
 
     def test_whole_file_errors_are_reported_without_writing(self):
-        missing = mcp_service.preview_import(
+        missing = svc.preview_import(
             __import__("base64").b64encode(b"merchant\nshop\n").decode(), "bill.csv")
         self.assertIn("Missing required columns", missing["error"])
-        invalid = mcp_service.preview_import("not-base64!!", "bill.csv")
+        invalid = svc.preview_import("not-base64!!", "bill.csv")
         self.assertIn("not valid base64", invalid["error"])
         self.assertEqual(self.count(), 1)
 
@@ -228,7 +254,7 @@ class MCPImportExportTest(unittest.TestCase):
                  category,merchant,review_status)
                 VALUES('export:salary',?,'500000','CNY','INCOME','BANK_SMS','SALARY',
                        'Employer','confirmed')""", (TS + 3000,))
-        result = mcp_service.export_transactions_csv(include_optional_columns=False)
+        result = svc.export_transactions_csv(include_optional_columns=False)
         self.assertEqual(result["columns"],
                          ["时间", "类型", "金额（元）", "分类", "商户", "账户", "来源", "备注"])
         self.assertEqual(result["csv_contract_version"], 1)
@@ -252,7 +278,7 @@ class MCPImportExportTest(unittest.TestCase):
                  category,merchant,review_status)
                 VALUES('export:excluded',?,'100','CNY','EXPENSE','MANUAL','OTHER',
                        'Excluded','excluded')""", (TS + 4000,))
-        result = mcp_service.export_transactions_csv(include_optional_columns=False)
+        result = svc.export_transactions_csv(include_optional_columns=False)
         self.assertEqual(result["row_count"], 2)
         self.assertIn("Excluded", result["csv"])
 
@@ -271,7 +297,7 @@ class MCPImportExportTest(unittest.TestCase):
                 db.execute("INSERT INTO tags(name) VALUES(?)", (name,))
             db.execute("""INSERT INTO transaction_tags(tx_id,tag_id)
                           SELECT ?,id FROM tags""", (tx_id,))
-        result = mcp_service.export_transactions_csv()
+        result = svc.export_transactions_csv()
         self.assertEqual(result["csv_contract_version"], 2)
         self.assertEqual(result["columns"],
                          ["时间", "类型", "金额（元）", "分类", "商户", "账户", "来源", "备注",

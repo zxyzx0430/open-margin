@@ -15,6 +15,32 @@ from urllib.parse import urlsplit
 import app as core
 import backup_snapshot
 import mcp_service
+
+def _unwrap(body):
+    """Return the business payload of one tool call.
+
+    Tools answer with the uniform envelope; these tests assert on the payload,
+    so unwrap here instead of repeating it at every call site.
+    """
+    from test_support import unwrap
+    return unwrap(body)
+
+
+class _Svc:
+    """Proxy that calls the real tools and hands back the payload."""
+
+    def __getattr__(self, name):
+        import mcp_service
+        target = getattr(mcp_service, name)
+        if not callable(target):
+            return target
+        def call(*args, **kwargs):
+            return _unwrap(target(*args, **kwargs))
+        return call
+
+
+svc = _Svc()
+
 import webdav_client
 
 TS = 1791756000000
@@ -156,16 +182,16 @@ class MCPWebDavTest(unittest.TestCase):
         self.assertNotIn(USER, text)
 
     def test_upload_list_download_round_trip(self):
-        upload = mcp_service.webdav_upload_backup()
+        upload = svc.webdav_upload_backup()
         self.assertTrue(upload["uploaded"], upload)
         self.assertRegex(upload["name"], r"^open-margin-backup-\d{8}-\d{6}\.zip$")
         self.assert_no_credentials(upload)
-        listed = mcp_service.webdav_list_backups()
+        listed = svc.webdav_list_backups()
         self.assertEqual(listed["count"], 1, listed)
         self.assertEqual(listed["items"][0]["name"], upload["name"])
         self.assertGreater(listed["items"][0]["size_bytes"], 0)
         self.assert_no_credentials(listed)
-        downloaded = mcp_service.webdav_download_backup(upload["name"])
+        downloaded = svc.webdav_download_backup(upload["name"])
         self.assert_no_credentials(downloaded)
         data = base64.b64decode(downloaded["archive_base64"])
         self.assertEqual(downloaded["size_bytes"], len(data))
@@ -175,12 +201,12 @@ class MCPWebDavTest(unittest.TestCase):
 
     def test_credentials_never_appear_in_errors_or_logs(self):
         with patch.dict(os.environ, {"FINANCE_WEBDAV_PASSWORD": "wrong-password-canary"}):
-            result = mcp_service.webdav_list_backups()
+            result = svc.webdav_list_backups()
         self.assertIn("error", result)
         self.assertNotIn("wrong-password-canary", json.dumps(result))
         self.assertNotIn(PASSWORD, result["error"])
-        self.assert_no_credentials(mcp_service.webdav_upload_backup())
-        self.assert_no_credentials(mcp_service.webdav_download_backup(
+        self.assert_no_credentials(svc.webdav_upload_backup())
+        self.assert_no_credentials(svc.webdav_download_backup(
             "open-margin-backup-20261206-000000.zip"))
         joined = "\n".join(self.log_records)
         self.assertNotIn(PASSWORD, joined)
@@ -189,13 +215,13 @@ class MCPWebDavTest(unittest.TestCase):
     def test_invalid_file_names_are_rejected(self):
         for name in ("../escape.zip", "other.zip",
                      "open-margin-backup-20261206-000000.zip/../x"):
-            result = mcp_service.webdav_download_backup(name)
+            result = svc.webdav_download_backup(name)
             self.assertIn("error", result, name)
             self.assert_no_credentials(result)
 
     def test_list_without_configuration_returns_an_error(self):
         with patch.dict(os.environ, {"FINANCE_WEBDAV_URL": ""}):
-            result = mcp_service.webdav_list_backups()
+            result = svc.webdav_list_backups()
         self.assertIn("not configured", result["error"])
 
     def test_prune_keeps_the_newest_ten(self):

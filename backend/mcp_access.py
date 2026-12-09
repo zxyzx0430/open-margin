@@ -64,17 +64,65 @@ WRITE_TOOLS = frozenset({
     "restore_backup",
     "webdav_upload_backup",
 })
+# Destructive tools get their own grant so an agent that may add and correct
+# records cannot also erase them. Kept out of WRITE_TOOLS on purpose: a write
+# grant must not silently imply deletion.
+DELETE_TOOLS = frozenset({
+    "delete_record",
+    "delete_category",
+    "delete_tag",
+    "delete_merchant_rule",
+    "delete_subscription",
+})
+
+# A full backup is the whole database in one file — every table, every history
+# row — so it sits above plain reading. The CSV export is deliberately NOT here:
+# it only re-serves rows the token can already page through with
+# list_transactions, so gating it would add friction without adding safety.
+EXPORT_TOOLS = frozenset({
+    "export_backup",
+    "webdav_download_backup",
+})
+
+# Restore and import overwrite or bulk-load existing data; a wrong call is not
+# recoverable by editing one row, so they sit above ordinary writes.
+ADMIN_TOOLS = frozenset({
+    "restore_backup",       # replaces every table from a file
+    "webdav_upload_backup", # ships the whole database off-box
+})
+
 TOOL_SCOPES = {
-    **{name: "finance:read" for name in READ_TOOLS},
-    **{name: "finance:write" for name in WRITE_TOOLS},
+    **{name: "finance:read" for name in READ_TOOLS - EXPORT_TOOLS},
+    **{name: "finance:write" for name in WRITE_TOOLS - DELETE_TOOLS - ADMIN_TOOLS},
+    **{name: "finance:delete" for name in DELETE_TOOLS},
+    **{name: "finance:export" for name in EXPORT_TOOLS},
+    **{name: "finance:admin" for name in ADMIN_TOOLS},
+}
+
+# A grant implies the narrower ones it cannot be useful without: deleting needs
+# to read the row first, and an export grant is only meaningful with read.
+_IMPLIED = {
+    "finance:admin": {"finance:read", "finance:write", "finance:delete",
+                      "finance:export", "finance:admin"},
+    "finance:delete": {"finance:read", "finance:write", "finance:delete"},
+    "finance:export": {"finance:read", "finance:export"},
+    "finance:write": {"finance:read", "finance:write"},
+    "finance:read": {"finance:read"},
 }
 
 
 def granted_scopes(scope: str) -> frozenset[str]:
-    """Expand the scope string carried for one MCP request."""
-    if scope == "admin":
-        return frozenset({"finance:read", "finance:write"})
-    return frozenset(part for part in (scope or "").split() if part)
+    """Expand the scope string carried for one MCP request.
+
+    Each token may grant several scopes; the union of what each one implies is
+    what the request can do.
+    """
+    if scope == "admin":  # legacy single-word grant, still honoured
+        return frozenset(_IMPLIED["finance:admin"])
+    granted: set[str] = set()
+    for part in (scope or "").split():
+        granted |= _IMPLIED.get(part, {part})
+    return frozenset(granted)
 
 
 def available_tool_names(scope: str) -> list[str]:
