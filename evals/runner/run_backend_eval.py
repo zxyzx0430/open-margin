@@ -435,6 +435,12 @@ class Backend:
                         representations.append(value)
             succeeded = bool(representations) and not payload.get("isError") and all(
                 "error" not in value for value in representations)
+            # Tools answer with the uniform envelope, so the fields a caller
+            # reads live under data. Expose that level too: the redaction checks
+            # look for a specific key, and it is no longer top-level.
+            for value in list(representations):
+                if isinstance(value.get("data"), dict):
+                    representations.append(value["data"])
             return succeeded, representations
 
         before, wallos_before = ledger_snapshot(), deepcopy(standin.rows)

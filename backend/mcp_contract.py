@@ -27,7 +27,7 @@ import functools
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # The closed set of business error codes. Anything not in here is a bug: it
 # means the boundary could not classify the failure and fell back to
@@ -73,10 +73,25 @@ class ErrorBody(BaseModel):
 
 
 class ToolResult(BaseModel):
-    """The only shape a Finance MCP tool may return."""
+    """The only shape a Finance MCP tool may return.
+
+    Serialised with ``exclude_none`` so a success response carries no ``error``
+    key at all. Clients commonly test ``"error" in body``; emitting
+    ``"error": null`` on success makes every one of them read as a failure.
+    """
     ok: bool
     data: dict | None = None
     error: ErrorBody | None = None
+
+    def model_dump(self, **kwargs):
+        """Drop null members.
+
+        FastMCP serialises the validated result with a plain ``model_dump``, so
+        a success response would otherwise carry ``"error": null`` and every
+        client that tests ``"error" in body`` would read it as a failure.
+        """
+        kwargs.setdefault("exclude_none", True)
+        return super().model_dump(**kwargs)
 
 
 class ToolError(Exception):
