@@ -374,7 +374,9 @@ class Backend:
             if not version:
                 raise RuntimeError("temporary OAuth owner not initialized")
             tokens = {s: self.oauth.new_tokens(db, CLIENT_ID, s, self.oauth.RESOURCE, version)["access_token"]
-                      for s in ("finance:read", "finance:write", "finance:read finance:write")}
+                      for s in ("finance:read", "finance:write", "finance:delete",
+                                "finance:read finance:write",
+                                "finance:read finance:write finance:delete")}
         def rpc(grant, method, params):
             return self.client.post("/mcp/", headers={
                 "Authorization": "Bearer " + tokens[grant], "Accept": "application/json, text/event-stream",
@@ -385,7 +387,10 @@ class Backend:
         tools = catalog.json().get("result", {}).get("tools", []) if catalog.is_success else []
         names = {entry["name"] for entry in tools}
         descriptor = next((entry for entry in tools if entry["name"] == tool), {})
-        other = "finance:read" if scope == "finance:write" else "finance:write"
+        # Pick a grant that genuinely lacks the required scope, whatever the
+        # split happens to be: read-only for writes/deletes, write-only for reads.
+        other = ("finance:write" if scope == "finance:read"
+                 else "finance:read")
         fixture = self.event("mcp-ledger", 1910)
         ref = self.event("mcp-refund", 336, direction="INCOME")
         self.push("ledger", fixture)
@@ -444,7 +449,7 @@ class Backend:
             if tool == "delete_subscription":
                 control_args["subscription_id"] = standin.add(
                     "South wharf library", 1890, "CNY", "monthly", 1796054400000)
-            control = (rpc("finance:read finance:write", "tools/call",
+            control = (rpc("finance:read finance:write finance:delete", "tools/call",
                            {"name": tool, "arguments": control_args})
                        if tool in {"add_subscription", "edit_subscription", "delete_subscription", "add_record"}
                        else None)
