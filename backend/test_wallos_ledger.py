@@ -87,6 +87,7 @@ class WallosLedgerTests(unittest.TestCase):
     def test_pending_duplicate_stays_visible_without_adding_to_actual_spending(self):
         from datetime import datetime
         from mcp_service import spending_summary
+        from test_support import unwrap
         from wallos_ledger import LOCAL
 
         month = datetime.fromtimestamp(self.timestamp / 1000, LOCAL).strftime("%Y-%m")
@@ -100,7 +101,7 @@ class WallosLedgerTests(unittest.TestCase):
         self.assertEqual(snapshot["count_in_page"], 2)
         self.assertEqual(snapshot["pending_duplicate_count"], 1)
         self.assertEqual(snapshot["totals"][0]["total_cents"], 100)
-        self.assertEqual(spending_summary(self.timestamp, self.timestamp + 1)["groups"][0]["amount_cents"], 100)
+        self.assertEqual(unwrap(spending_summary(self.timestamp, self.timestamp + 1))["groups"][0]["amount_cents"], 100)
 
         self.client.patch(self.url+f"review/{candidate}",headers=self.headers,
                           json={"status": "confirmed"}).raise_for_status()

@@ -10,6 +10,32 @@ from fastapi.testclient import TestClient
 
 import app as core
 import mcp_service
+
+def _unwrap(body):
+    """Return the business payload of one tool call.
+
+    Tools answer with the uniform envelope; these tests assert on the payload,
+    so unwrap here instead of repeating it at every call site.
+    """
+    from test_support import unwrap
+    return unwrap(body)
+
+
+class _Svc:
+    """Proxy that calls the real tools and hands back the payload."""
+
+    def __getattr__(self, name):
+        import mcp_service
+        target = getattr(mcp_service, name)
+        if not callable(target):
+            return target
+        def call(*args, **kwargs):
+            return _unwrap(target(*args, **kwargs))
+        return call
+
+
+svc = _Svc()
+
 from transaction_query import (
     QueryValidationError,
     TransactionQuery,
@@ -109,9 +135,11 @@ class TransactionQueryTest(unittest.TestCase):
         return response.json()
 
     def mcp(self, **arguments):
-        body = mcp_service.list_transactions(**arguments)
+        body = svc.list_transactions(**arguments)
         self.assertNotIn("error", body, body)
-        return body
+        # These tests compare the MCP payload to the HTTP payload field by
+        # field, so drop the envelope's ok flag.
+        return {k: v for k, v in body.items() if k != "ok"}
 
     def test_single_condition_returns_only_matches(self):
         body = self.http(category="food")
@@ -232,7 +260,7 @@ class TransactionQueryTest(unittest.TestCase):
                           {"amount_min": -1}, {"amount_max": 1, "amount_min": 2},
                           {"limit": 0}, {"cursor": "garbage"}):
             with self.subTest(arguments=arguments):
-                body = mcp_service.list_transactions(**arguments)
+                body = svc.list_transactions(**arguments)
                 self.assertIn("error", body)
                 self.assertTrue(body["error"])
 
@@ -244,7 +272,7 @@ class TransactionQueryTest(unittest.TestCase):
                                    params={"amount_min": too_big}, headers=self.admin)
         self.assertEqual(response.status_code, 422, response.text)
         self.assertIn("amount_min", response.json()["detail"])
-        body = mcp_service.list_transactions(amount_min=2**63)
+        body = svc.list_transactions(amount_min=2**63)
         self.assertIn("error", body)
         self.assertIn("amount_min", body["error"])
         cursor = base64.urlsafe_b64encode(f"{2**63}:1".encode()).decode().rstrip("=")
@@ -252,7 +280,7 @@ class TransactionQueryTest(unittest.TestCase):
                                    params={"cursor": cursor}, headers=self.admin)
         self.assertEqual(response.status_code, 422, response.text)
         self.assertIn("cursor", response.json()["detail"])
-        body = mcp_service.list_transactions(cursor=cursor)
+        body = svc.list_transactions(cursor=cursor)
         self.assertIn("error", body)
         self.assertIn("cursor", body["error"])
 
@@ -343,7 +371,7 @@ class TransactionQueryTest(unittest.TestCase):
         self.assertIsNone(groups["饮品"]["parent_id"])
         self.assertEqual(groups["咖啡"]["parent_id"], "饮品")
         self.assertIsNone(groups["拿铁"]["parent_id"])
-        mcp_summary = mcp_service.spending_summary(**interval)
+        mcp_summary = svc.spending_summary(**interval)
         self.assertNotIn("error", mcp_summary)
         mcp_groups = {group["category"]: group for group in mcp_summary["groups"]}
         for category in ("饮品", "咖啡", "拿铁"):
@@ -408,8 +436,10 @@ class TransactionQueryTest(unittest.TestCase):
                          [self.ids["test:q:1"], self.ids["test:q:7"]])
 
     def test_legacy_list_recent_transactions_is_unchanged(self):
-        body = mcp_service.list_recent_transactions(limit=2)
-        self.assertEqual(set(body), {"items"})
+        body = svc.list_recent_transactions(limit=2)
+        # The envelope adds ok uniformly; the legacy payload itself must still
+        # expose only items and nothing else.
+        self.assertEqual(set(body) - {"ok"}, {"items"})
         self.assertEqual([item["id"] for item in body["items"]],
                          [self.ids["test:q:6"], self.ids["test:q:5"]])
 

@@ -10,10 +10,33 @@ from fastapi.testclient import TestClient
 
 import app as core
 import mcp_service
+from test_support import unwrap
 
 TS = 1791756000000
 LEDGER_TOKEN = "test-ledger-token"
 LEDGER_HEADERS = {"X-Wallos-Ledger-Token": LEDGER_TOKEN}
+
+class _UnwrappedService:
+    """Call the real tools but hand tests the business payload.
+
+    Batch tools return the envelope like every other tool; these tests assert
+    on records written and per-item results, so unwrap once here rather than in
+    every call site (several span multiple lines).
+    """
+
+    def __getattr__(self, name):
+        target = getattr(mcp_service, name)
+        if not callable(target):
+            return target
+
+        def call(*args, **kwargs):
+            return unwrap(target(*args, **kwargs))
+
+        return call
+
+
+service = _UnwrappedService()
+
 
 
 class MCPBatchTest(unittest.TestCase):
@@ -62,7 +85,7 @@ class MCPBatchTest(unittest.TestCase):
     # --- create ---------------------------------------------------------
 
     def test_create_writes_every_item(self):
-        response = mcp_service.create_transactions(
+        response = service.create_transactions(
             "batch-create-normal",
             [self.item(merchant="Batch Cafe"), self.item(amount_cents=900, direction="INCOME",
                                                          category="SALARY", merchant="Batch Payroll")])
@@ -81,7 +104,7 @@ class MCPBatchTest(unittest.TestCase):
         self.assertEqual((first["source"], first["review_status"]), ("MANUAL", "unverified"))
 
     def test_one_invalid_item_means_nothing_is_written(self):
-        response = mcp_service.create_transactions(
+        response = service.create_transactions(
             "batch-create-invalid",
             [self.item(merchant="Would Be Rolled Back"),
              self.item(amount_cents=0),
@@ -98,9 +121,9 @@ class MCPBatchTest(unittest.TestCase):
 
     def test_create_replayed_three_times_keeps_one_copy(self):
         request = ("batch-create-replay", [self.item(merchant="Replay Cafe")])
-        first = mcp_service.create_transactions(*request)
-        second = mcp_service.create_transactions(*request)
-        third = mcp_service.create_transactions(*request)
+        first = service.create_transactions(*request)
+        second = service.create_transactions(*request)
+        third = service.create_transactions(*request)
         self.assertFalse(first["idempotent_replay"])
         self.assertTrue(second["idempotent_replay"])
         self.assertTrue(third["idempotent_replay"])
@@ -109,8 +132,8 @@ class MCPBatchTest(unittest.TestCase):
         self.assertEqual(self.count(), 1)
 
     def test_create_same_request_id_with_different_items_is_rejected(self):
-        mcp_service.create_transactions("batch-create-conflict", [self.item()])
-        response = mcp_service.create_transactions(
+        service.create_transactions("batch-create-conflict", [self.item()])
+        response = service.create_transactions(
             "batch-create-conflict", [self.item(amount_cents=9999)])
         self.assertFalse(response["ok"], response)
         self.assertIn("different items", response["error"])
@@ -118,11 +141,11 @@ class MCPBatchTest(unittest.TestCase):
 
     def test_create_replay_wins_even_if_the_row_was_deleted(self):
         request = ("batch-create-deleted", [self.item(merchant="Later Deleted")])
-        first = mcp_service.create_transactions(*request)
+        first = service.create_transactions(*request)
         tx_id = first["items"][0]["id"]
         with core.db_connection() as db:
             db.execute("DELETE FROM transactions WHERE id=?", (tx_id,))
-        replay = mcp_service.create_transactions(*request)
+        replay = service.create_transactions(*request)
         self.assertTrue(replay["ok"], replay)
         self.assertTrue(replay["idempotent_replay"])
         self.assertEqual(replay["items"][0]["id"], tx_id)
@@ -133,14 +156,14 @@ class MCPBatchTest(unittest.TestCase):
         http = self.client.post("/api/v1/wallos-ledger/manual", headers=LEDGER_HEADERS,
                                 json={**invalid, "idempotency_key": str(uuid.uuid4())})
         self.assertEqual(http.status_code, 422, http.text)
-        batch = mcp_service.create_transactions("batch-create-parity", [invalid])
+        batch = service.create_transactions("batch-create-parity", [invalid])
         self.assertEqual(batch["items"][0]["error"], http.json()["detail"])
 
         http = self.client.post("/api/v1/wallos-ledger/manual", headers=LEDGER_HEADERS,
                                 json={**self.item(merchant="Parity Shop"),
                                       "idempotency_key": str(uuid.uuid4())})
         self.assertEqual(http.status_code, 200, http.text)
-        batch = mcp_service.create_transactions(
+        batch = service.create_transactions(
             "batch-create-parity-valid", [self.item(merchant="Parity Shop")])
         self.assertTrue(batch["ok"], batch)
         single = self.row(http.json()["id"])
@@ -161,7 +184,7 @@ class MCPBatchTest(unittest.TestCase):
         ]
         for request_id, items in cases:
             with self.subTest(request_id=request_id):
-                response = mcp_service.create_transactions(request_id, items)
+                response = service.create_transactions(request_id, items)
                 self.assertFalse(response["ok"], response)
                 self.assertTrue(response["error"])
         self.assertEqual(self.count(), 0)
@@ -171,7 +194,7 @@ class MCPBatchTest(unittest.TestCase):
     def test_update_applies_every_item_with_history(self):
         first = self.insert("test:batch:update:1", merchant="Old One")
         second = self.insert("test:batch:update:2", merchant="Old Two")
-        response = mcp_service.update_transactions(
+        response = service.update_transactions(
             "batch-update-normal",
             [{"id": first, "merchant": "New One"},
              {"id": second, "merchant": "New Two", "category": "SHOPPING"}])
@@ -187,7 +210,7 @@ class MCPBatchTest(unittest.TestCase):
 
     def test_one_invalid_update_means_nothing_is_written(self):
         first = self.insert("test:batch:update:3", merchant="Untouched")
-        response = mcp_service.update_transactions(
+        response = service.update_transactions(
             "batch-update-invalid",
             [{"id": first, "merchant": "Should Not Persist"},
              {"id": 999999, "merchant": "Missing"}])
@@ -202,9 +225,9 @@ class MCPBatchTest(unittest.TestCase):
     def test_update_replayed_three_times_keeps_one_history(self):
         tx_id = self.insert("test:batch:update:replay", merchant="Before Replay")
         request = ("batch-update-replay", [{"id": tx_id, "merchant": "After Replay"}])
-        first = mcp_service.update_transactions(*request)
-        second = mcp_service.update_transactions(*request)
-        third = mcp_service.update_transactions(*request)
+        first = service.update_transactions(*request)
+        second = service.update_transactions(*request)
+        third = service.update_transactions(*request)
         self.assertFalse(first["idempotent_replay"])
         self.assertTrue(second["idempotent_replay"])
         self.assertTrue(third["idempotent_replay"])
@@ -214,11 +237,11 @@ class MCPBatchTest(unittest.TestCase):
     def test_update_replay_wins_even_if_the_row_was_deleted(self):
         tx_id = self.insert("test:batch:update:deleted", merchant="Later Deleted")
         request = ("batch-update-deleted", [{"id": tx_id, "merchant": "Replayed"}])
-        first = mcp_service.update_transactions(*request)
+        first = service.update_transactions(*request)
         self.assertTrue(first["ok"], first)
         with core.db_connection() as db:
             db.execute("DELETE FROM transactions WHERE id=?", (tx_id,))
-        replay = mcp_service.update_transactions(*request)
+        replay = service.update_transactions(*request)
         self.assertTrue(replay["ok"], replay)
         self.assertTrue(replay["idempotent_replay"])
         self.assertEqual(self.count(), 0)
@@ -229,7 +252,7 @@ class MCPBatchTest(unittest.TestCase):
             f"/api/v1/wallos-ledger/integration/transaction/{tx_id}",
             headers=LEDGER_HEADERS, json={"category": "NOPE"})
         self.assertEqual(http.status_code, 422, http.text)
-        batch = mcp_service.update_transactions(
+        batch = service.update_transactions(
             "batch-update-parity", [{"id": tx_id, "category": "NOPE"}])
         self.assertEqual(batch["items"][0]["error"], http.json()["detail"])
 
@@ -237,12 +260,12 @@ class MCPBatchTest(unittest.TestCase):
             f"/api/v1/wallos-ledger/integration/transaction/{tx_id}",
             headers=LEDGER_HEADERS, json={})
         self.assertEqual(http.status_code, 422, http.text)
-        batch = mcp_service.update_transactions(
+        batch = service.update_transactions(
             "batch-update-parity-empty", [{"id": tx_id}])
         self.assertEqual(batch["items"][0]["error"], http.json()["detail"])
 
     def test_update_requires_a_positive_integer_id(self):
-        response = mcp_service.update_transactions(
+        response = service.update_transactions(
             "batch-update-bad-id", [{"id": "1", "merchant": "x"}])
         self.assertFalse(response["ok"], response)
         self.assertIn("positive integer", response["items"][0]["error"])

@@ -5,6 +5,10 @@ from mcp.types import ToolAnnotations
 from mcp.server.transport_security import TransportSecuritySettings
 from config import PUBLIC_HOST, PUBLIC_ORIGIN, LOCAL_TIMEZONE
 from mcp_access import include_read_details
+from typing import Annotated, Literal
+from pydantic import Field
+from mcp_contract import ToolResult, contract, fail, ok
+from mcp_batch_schemas import CreateItem, TagItem, UpdateItem, RequestId
 from wallos_ledger import ACTUAL_LEDGER_ROW
 
 # Shared by the FastMCP transport and the /mcp/ authentication middleware so
@@ -42,17 +46,63 @@ MUTATES_IDEMPOTENT = ToolAnnotations(
     openWorldHint=False,
 )
 
+# Capability flags an agent can branch on without probing tool by tool. Each
+# one is derived from a scope the token actually holds, so it can never promise
+# more than the call would be allowed to do.
+_CAPABILITY_SCOPES = {
+    "read_ledger": "finance:read",
+    "write_ledger": "finance:write",
+    "delete_ledger": "finance:delete",
+    "export_ledger": "finance:export",
+    "admin_operations": "finance:admin",
+}
+
+
+def _capabilities(granted) -> dict:
+    """Name the things this token may do, plus the fixed behavioural rules.
+
+    The rules are stated once here because they are easy for an agent to get
+    wrong and expensive to discover by trial: amounts are integer cents, the
+    direction field carries the sign, and currencies are never summed.
+    """
+    flags = {name: scope in granted for name, scope in _CAPABILITY_SCOPES.items()}
+    flags["batch_writes"] = "finance:write" in granted
+    flags["refund_linking"] = "finance:write" in granted
+    return {
+        "permissions": flags,
+        "rules": {
+            "amounts": "integer cents; never floats, never yuan",
+            "sign": "direction EXPENSE/INCOME carries the sign, amount is positive",
+            "currency": "totals are per currency and are never added together",
+            "time": "timestamp_ms is epoch milliseconds in Asia/Shanghai",
+            "writes": "writes are idempotent by request_id; replaying is safe",
+        },
+    }
+
+
+def _tool(annotations):
+    """Register a tool behind the response contract.
+
+    Every tool goes through this helper instead of ``@mcp.tool`` directly so the
+    envelope cannot be skipped by accident: a new tool that returns a bare dict
+    still reaches the client as ``{"ok": true, "data": ...}``.
+    """
+    def decorate(fn):
+        return mcp.tool(annotations=annotations)(contract(fn))
+    return decorate
+
+
 def _error_detail(exc) -> str:
     detail=getattr(exc,"detail",None)
     return str(detail if detail is not None else exc)[:200]
 
 
-@mcp.tool(annotations=READ_ONLY)
+@_tool(READ_ONLY)
 def list_transactions(date_from:str|None=None, date_to:str|None=None,
                       category:str|None=None, merchant:str|None=None,
                       direction:str|None=None, amount_min:int|None=None,
                       amount_max:int|None=None, tags:list[str]|None=None,
-                      limit:int|None=None, cursor:str|None=None) -> dict:
+                      limit:int|None=None, cursor:str|None=None) -> ToolResult:
     """List recorded payment events, newest first, with optional filters.
 
     All supplied filters combine with AND (intersection). Values are integer
@@ -82,8 +132,8 @@ def list_transactions(date_from:str|None=None, date_to:str|None=None,
     with core.db_connection() as db:
         return execute_transaction_query(db,query)
 
-@mcp.tool(annotations=READ_ONLY)
-def list_recent_transactions(limit:int=30) -> dict:
+@_tool(READ_ONLY)
+def list_recent_transactions(limit:int=30) -> ToolResult:
     """Deprecated alias for list_transactions. Return up to 100 latest recorded
     payment events. Values are integer cents; unverified events are not
     bank-confirmed.
@@ -143,8 +193,8 @@ def _category_catalog(db, include_hidden: bool = False) -> list[dict]:
     return sorted(entries.values(), key=lambda item: (item["hidden"], not item["builtin"], item["id"]))
 
 
-@mcp.tool(annotations=READ_ONLY)
-def get_bookkeeping_context(include_hidden: bool = False) -> dict:
+@_tool(READ_ONLY)
+def get_bookkeeping_context(include_hidden: bool = False) -> ToolResult:
     """Return the read context needed before bookkeeping work.
 
     Includes the categories available for new records (built-in and custom,
@@ -189,11 +239,12 @@ def get_bookkeeping_context(include_hidden: bool = False) -> dict:
                      "never added together."),
         },
         "tools": available_tool_names(scope),
+        "capabilities": _capabilities(granted_scopes(scope)),
     }
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def create_category(name:str, parent_id:str|None=None) -> dict:
+@_tool(MUTATES_LEDGER)
+def create_category(name:str, parent_id:str|None=None) -> ToolResult:
     """Create a custom category; parent_id makes it a second-level child.
 
     The name becomes the category key. Duplicate names, built-in keys and
@@ -211,8 +262,8 @@ def create_category(name:str, parent_id:str|None=None) -> dict:
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def rename_category(category:str, new_name:str) -> dict:
+@_tool(MUTATES_LEDGER)
+def rename_category(category:str, new_name:str) -> ToolResult:
     """Rename a custom category's display name; its stable key is unchanged.
 
     Historical transactions keep their category key and pick up the new label
@@ -229,8 +280,8 @@ def rename_category(category:str, new_name:str) -> dict:
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def delete_category(category:str, reassign_to:str="OTHER", confirm:bool=False) -> dict:
+@_tool(MUTATES_LEDGER)
+def delete_category(category:str, reassign_to:str="OTHER", confirm:bool=False) -> ToolResult:
     """Permanently delete a custom category after moving its ledger rows.
 
     Requires confirm=true. Existing transactions, split breakdowns and merchant
@@ -252,8 +303,8 @@ def delete_category(category:str, reassign_to:str="OTHER", confirm:bool=False) -
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def hide_category(category:str) -> dict:
+@_tool(MUTATES_LEDGER)
+def hide_category(category:str) -> ToolResult:
     """Hide a category from new bookkeeping without deleting history.
 
     Hidden categories disappear from get_bookkeeping_context's available list,
@@ -273,8 +324,8 @@ def hide_category(category:str) -> dict:
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def restore_category(category:str) -> dict:
+@_tool(MUTATES_LEDGER)
+def restore_category(category:str) -> ToolResult:
     """Restore a hidden category to the available bookkeeping list."""
     import sqlite3
     import app as core
@@ -287,8 +338,8 @@ def restore_category(category:str) -> dict:
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=MUTATES_IDEMPOTENT)
-def set_category_parent(category:str, parent_id:str|None=None) -> dict:
+@_tool(MUTATES_IDEMPOTENT)
+def set_category_parent(category:str, parent_id:str|None=None) -> ToolResult:
     """Move a category under a top-level parent, or promote it to top level.
 
     parent_id accepts a category key or display name; parent_id=None promotes
@@ -342,8 +393,8 @@ def _tag_argument(value, field: str) -> list[str]:
     return value
 
 
-@mcp.tool(annotations=READ_ONLY)
-def list_tags() -> dict:
+@_tool(READ_ONLY)
+def list_tags() -> ToolResult:
     """List the tag catalog with each tag's current transaction count.
 
     Only live tags are returned, ordered by name (case-insensitive). A tag
@@ -366,8 +417,9 @@ def list_tags() -> dict:
     return {"items": [dict(row) for row in rows], "count": len(rows)}
 
 
-@mcp.tool(annotations=READ_ONLY)
-def tag_summary(start_ms:int,end_ms:int) -> dict:
+@_tool(READ_ONLY)
+def tag_summary(start_ms: Annotated[int, Field(description="Window start, epoch ms, inclusive.")],
+                end_ms: Annotated[int, Field(description="Window end, epoch ms, exclusive.")]) -> ToolResult:
     """Summarize tagged spending/income per tag and currency in an epoch-ms range.
 
     Groups carry tag, currency, direction, count and total_cents. The exclusion
@@ -410,8 +462,8 @@ def tag_summary(start_ms:int,end_ms:int) -> dict:
                     "untagged never overlaps the tag groups.")}
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def create_tag(name:str, color_argb:int|None=None) -> dict:
+@_tool(MUTATES_LEDGER)
+def create_tag(name:str, color_argb:int|None=None) -> ToolResult:
     """Create a tag; the name is its sync identity (case-insensitive).
 
     A live tag with the same name is rejected. Re-creating a previously
@@ -430,8 +482,8 @@ def create_tag(name:str, color_argb:int|None=None) -> dict:
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def rename_tag(tag:str, new_name:str) -> dict:
+@_tool(MUTATES_LEDGER)
+def rename_tag(tag:str, new_name:str) -> ToolResult:
     """Rename a tag's display name; existing transaction links are kept.
 
     Tag identity is the case-insensitive name, so a rename looks like a new
@@ -450,8 +502,8 @@ def rename_tag(tag:str, new_name:str) -> dict:
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def delete_tag(tag:str, confirm:bool=False) -> dict:
+@_tool(MUTATES_LEDGER)
+def delete_tag(tag:str, confirm:bool=False) -> ToolResult:
     """Permanently delete a tag and detach it from every tagged ledger row.
 
     Requires confirm=true. The tag row becomes a tombstone and all of its
@@ -473,9 +525,9 @@ def delete_tag(tag:str, confirm:bool=False) -> dict:
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=MUTATES_IDEMPOTENT)
+@_tool(MUTATES_IDEMPOTENT)
 def tag_record(tx_id:int, add_tags:list[str]|None=None,
-               remove_tags:list[str]|None=None) -> dict:
+               remove_tags:list[str]|None=None) -> ToolResult:
     """Attach and/or detach tags on one ledger record.
 
     Only the tag links change: amount, currency, direction, category, merchant
@@ -503,24 +555,29 @@ def tag_record(tx_id:int, add_tags:list[str]|None=None,
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=MUTATES_IDEMPOTENT)
-def tag_transactions(request_id:str, items:list[dict]) -> dict:
+@_tool(MUTATES_IDEMPOTENT)
+def tag_transactions(request_id: RequestId,
+                     items: Annotated[list[TagItem], Field(min_length=1, max_length=100)]) -> ToolResult:
     """Attach/detach tags on 1..100 ledger records in one all-or-nothing batch.
 
-    Each item requires id (transaction id) and accepts add_tags and/or
-    remove_tags, both arrays of tag names; at least one must be non-empty and a
-    name cannot be in both. If any item fails validation or writing, nothing is
-    written; per-item results carry ok/written, the resulting tags and the real
-    added/removed deltas. Idempotent by request_id with the same replay rules
-    as create_transactions. Tag-only writes never change money, category or
+    Each item requires id (ledger row id) and add_tags and/or remove_tags, both
+    arrays of tag names; at least one must be non-empty and a name cannot be in
+    both. If any item fails validation or writing, nothing is written; per-item
+    results carry ok/written, the resulting tags and the real added/removed
+    deltas.
+
+    Idempotent by request_id with the same replay rules as
+    create_transactions. Tag-only writes never change money, category or
     timestamp columns, so category totals are unaffected.
     """
     from mcp_batch import tag_transactions as run_batch
-    return run_batch(request_id, items)
+    from mcp_batch_schemas import to_payloads
+    return run_batch(request_id, to_payloads(items, TagItem))
 
 
-@mcp.tool(annotations=READ_ONLY)
-def spending_summary(start_ms:int,end_ms:int) -> dict:
+@_tool(READ_ONLY)
+def spending_summary(start_ms: Annotated[int, Field(description="Window start, epoch ms, inclusive.")],
+                     end_ms: Annotated[int, Field(description="Window end, epoch ms, exclusive.")]) -> ToolResult:
     """Summarize spending, by currency and category, within an epoch-ms interval.
 
     Groups keep the stored category (never folded): each carries currency,
@@ -542,15 +599,15 @@ def spending_summary(start_ms:int,end_ms:int) -> dict:
       "groups":[{**dict(r),"parent_id":parents.get(r["category"])} for r in rows],
       "caveat":"Captured transactions may be incomplete or duplicated until verified against exports."}
 
-@mcp.tool(annotations=READ_ONLY)
-def get_subscription_list() -> dict:
+@_tool(READ_ONLY)
+def get_subscription_list() -> ToolResult:
     """Retrieve current scheduled subscriptions directly from Wallos (not actual confirmed charges)."""
     from wallos_api import get_all, WallosError
     try: return {"items":get_all(),"source":"Wallos"}
     except WallosError as exc: return {"error":str(exc)}
 
-@mcp.tool(annotations=READ_ONLY)
-def get_recurring_expense_candidates() -> dict:
+@_tool(READ_ONLY)
+def get_recurring_expense_candidates() -> ToolResult:
     """Find likely recurring expenses; candidates require user confirmation."""
     from collections import defaultdict
     import app as core
@@ -597,11 +654,15 @@ def _subscription_fields(name=None,amount_cents=None,currency=None,cadence=None,
         raise ValueError("notify_days_before must be 0..365")
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def add_subscription(name:str, amount_cents:int, currency:str, cadence:str, next_due_ms:int,
+@_tool(MUTATES_LEDGER)
+def add_subscription(name: Annotated[str, Field(min_length=1, max_length=140)],
+                     amount_cents: Annotated[int, Field(gt=0, le=100_000_000_000)],
+                     currency: Literal["CNY","USD","HKD","EUR","JPY","GBP"],
+                     cadence: Literal["weekly","monthly","quarterly","yearly"],
+                     next_due_ms: int,
                      payment_channel:str="",start_date:str|None=None,
                      auto_renew:bool|None=None,notify:bool|None=None,
-                     notify_days_before:int|None=None) -> dict:
+                     notify_days_before:int|None=None) -> ToolResult:
     """Schedule a Wallos subscription. start_date is optional YYYY-MM-DD (Asia/Shanghai).
     Payment schedules are not evidence of real payment. Does not initiate charges.
     """
@@ -643,12 +704,12 @@ def add_subscription(name:str, amount_cents:int, currency:str, cadence:str, next
         return {"error":str(exc)}
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER)
 def edit_subscription(subscription_id:int,name:str|None=None,amount_cents:int|None=None,
                       currency:str|None=None,cadence:str|None=None,next_due_ms:int|None=None,
                       start_date:str|None=None,payment_channel:str|None=None,
                       auto_renew:bool|None=None,notify:bool|None=None,
-                      notify_days_before:int|None=None,active:bool|None=None) -> dict:
+                      notify_days_before:int|None=None,active:bool|None=None) -> ToolResult:
     """Edit an existing Wallos subscription by ID; only supplied fields change.
     start_date is YYYY-MM-DD in the configured Finance timezone.
     """
@@ -693,8 +754,8 @@ def edit_subscription(subscription_id:int,name:str|None=None,amount_cents:int|No
     except (WallosError,ValueError,OverflowError) as exc:
         return {"error":str(exc)}
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def delete_subscription(subscription_id:int,confirm:bool=False) -> dict:
+@_tool(MUTATES_LEDGER)
+def delete_subscription(subscription_id:int,confirm:bool=False) -> ToolResult:
     """Permanently DELETE a Wallos subscription by ID and detach its finance payment links.
     This is not the same as edit_subscription(active=false), which keeps history and only
     stops renewal. Requires confirm=true. Does not initiate or refund any payment.
@@ -750,8 +811,9 @@ def personal_finance_overview(month: str) -> dict:
     try:return snapshot(month)
     except Exception as exc:return {"error":str(exc)[:150]}
 
-@mcp.tool(annotations=READ_ONLY)
-def personal_finance_long_term_trends(months: int=12) -> dict:
+@_tool(READ_ONLY)
+def personal_finance_long_term_trends(
+        months: Annotated[int, Field(ge=2, le=36, description="How many months back to include.")] = 12) -> ToolResult:
     """Historical monthly spending by currency, including linked refund deductions."""
     from integration import trends
     if not 2<=months<=36:return {"error":"months must be 2..36"}
@@ -772,9 +834,12 @@ def confirm_subscription_payment(tx_id:int,subscription_id:int,cycle_key:str) ->
     from integration import link, Link
     return link(Link(tx_id=tx_id,subscription_id=subscription_id,cycle_key=cycle_key))
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def edit_record(tx_id:int,amount_cents:int|None=None,merchant:str|None=None,
-                category:str|None=None,timestamp_ms:int|None=None) -> dict:
+@_tool(MUTATES_LEDGER)
+def edit_record(tx_id: Annotated[int, Field(gt=0)],
+                amount_cents: Annotated[int, Field(gt=0, le=100_000_000_000)] | None = None,
+                merchant: Annotated[str, Field(max_length=140)] | None = None,
+                category: Annotated[str, Field(max_length=64)] | None = None,
+                timestamp_ms: Annotated[int, Field(gt=946684800000, lt=4102444800000)] | None = None) -> ToolResult:
     """Correct an existing ledger entry; timestamp_ms is the actual event time."""
     from integration import edit_transaction, Edit
     values={k:v for k,v in {"amount_cents":amount_cents,"merchant":merchant,
@@ -782,9 +847,14 @@ def edit_record(tx_id:int,amount_cents:int|None=None,merchant:str|None=None,
             if v is not None}
     return edit_transaction(tx_id,Edit(**values))
 
-@mcp.tool(annotations=MUTATES_IDEMPOTENT)
-def add_record(request_id:str,timestamp_ms:int,amount_cents:int,direction:str="EXPENSE",
-               currency:str="CNY",category:str="OTHER",merchant:str="") -> dict:
+@_tool(MUTATES_IDEMPOTENT)
+def add_record(request_id: RequestId,
+               timestamp_ms: Annotated[int, Field(gt=946684800000, lt=4102444800000)],
+               amount_cents: Annotated[int, Field(gt=0, le=100_000_000_000)],
+               direction: Literal["EXPENSE", "INCOME"] = "EXPENSE",
+               currency: Literal["CNY","USD","HKD","EUR","JPY","GBP"] = "CNY",
+               category: Annotated[str, Field(max_length=64)] = "OTHER",
+               merchant: Annotated[str, Field(max_length=140)] = "") -> ToolResult:
     """Append one real manual income or expense to the ledger.
     request_id must be a UUID; a retry with the same request_id returns the same row
     and sets current_record_differs if that row was later edited. Values are integer cents.
@@ -817,40 +887,44 @@ def add_record(request_id:str,timestamp_ms:int,amount_cents:int,direction:str="E
     except (ValidationError,HTTPException,ValueError) as exc:
         return {"error":_error_detail(exc)}
 
-@mcp.tool(annotations=MUTATES_IDEMPOTENT)
-def create_transactions(request_id:str, items:list[dict]) -> dict:
-    """Create up to 100 manual entries in one all-or-nothing batch.
+@_tool(MUTATES_IDEMPOTENT)
+def create_transactions(request_id: RequestId,
+                        items: Annotated[list[CreateItem], Field(min_length=1, max_length=100)]) -> ToolResult:
+    """Create 1..100 manual entries in one all-or-nothing batch.
 
-    Each item accepts the same fields as add_record except request_id:
-    timestamp_ms (epoch ms), amount_cents (integer cents), direction
-    EXPENSE/INCOME, currency, category (must be an existing category name) and
-    merchant. If any item fails validation or writing, nothing is written;
-    per-item results carry ok/written plus id or error.
+    Each item is a typed object: timestamp_ms, amount_cents, direction,
+    currency, category and merchant. The schema rejects out-of-range timestamps,
+    non-positive amounts and unknown currencies before anything is written.
+
+    If any item fails validation or writing, nothing is written; per-item
+    results carry ok/written plus id or error.
 
     Idempotent: replaying the same request_id with the same items returns the
     stored response (idempotent_replay=true) and never creates a second copy.
     The same request_id with different items is rejected.
     """
     from mcp_batch import create_transactions as run_batch
-    return run_batch(request_id, items)
+    from mcp_batch_schemas import to_payloads
+    return run_batch(request_id, to_payloads(items, CreateItem))
 
-@mcp.tool(annotations=MUTATES_IDEMPOTENT)
-def update_transactions(request_id:str, items:list[dict]) -> dict:
-    """Update up to 100 existing entries in one all-or-nothing batch.
+@_tool(MUTATES_IDEMPOTENT)
+def update_transactions(request_id: RequestId,
+                        items: Annotated[list[UpdateItem], Field(min_length=1, max_length=100)]) -> ToolResult:
+    """Update 1..100 existing entries in one all-or-nothing batch.
 
-    Each item requires id (transaction id) and accepts the same edit fields as
-    edit_record: amount_cents, merchant, category, timestamp_ms. The optional
-    event_id guard rejects an item if the row changed since it was read. If any
-    item fails validation or writing, nothing is written; per-item results
-    carry ok/written plus changed_fields or error.
+    Each item requires id (the ledger row id) and at least one of amount_cents,
+    merchant, category or timestamp_ms. If any item fails validation or writing,
+    nothing is written; per-item results carry ok/written plus changed_fields
+    or error.
 
     Idempotent by request_id with the same replay rules as create_transactions.
     """
     from mcp_batch import update_transactions as run_batch
-    return run_batch(request_id, items)
+    from mcp_batch_schemas import to_payloads
+    return run_batch(request_id, to_payloads(items, UpdateItem))
 
-@mcp.tool(annotations=MUTATES_IDEMPOTENT)
-def exclude_record(tx_id:int) -> dict:
+@_tool(MUTATES_IDEMPOTENT)
+def exclude_record(tx_id:int) -> ToolResult:
     """Exclude one ledger record from spending/income totals without deleting it.
     The row stays visible for reconciliation. Refund-linked records must be unlinked first.
     """
@@ -864,8 +938,8 @@ def exclude_record(tx_id:int) -> dict:
     except (HTTPException,ValidationError,ValueError) as exc:
         return {"error":_error_detail(exc)}
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def delete_record(tx_id:int,confirm:bool=False) -> dict:
+@_tool(MUTATES_LEDGER)
+def delete_record(tx_id:int,confirm:bool=False) -> ToolResult:
     """Delete one ordinary ledger record and publish a sync_v2 tombstone.
 
     Requires confirm=true. Refuses refund-linked or bank-statement-matched
@@ -920,8 +994,8 @@ def delete_record(tx_id:int,confirm:bool=False) -> dict:
     except (HTTPException,ValueError) as exc:
         return {"error":_error_detail(exc)}
 
-@mcp.tool(annotations=MUTATES_IDEMPOTENT)
-def undo_operation(operation_id:str) -> dict:
+@_tool(MUTATES_IDEMPOTENT)
+def undo_operation(operation_id:str) -> ToolResult:
     """Undo one recorded batch write, import or record deletion.
 
     operation_id comes from create_transactions, update_transactions,
@@ -942,8 +1016,8 @@ def undo_operation(operation_id:str) -> dict:
     return undo(operation_id)
 
 
-@mcp.tool(annotations=READ_ONLY)
-def list_merchant_rules() -> dict:
+@_tool(READ_ONLY)
+def list_merchant_rules() -> ToolResult:
     """List the owner's merchant-to-category rules, newest first.
 
     Each item has id, needle, category, sub_id and created_at. Rules only
@@ -955,8 +1029,8 @@ def list_merchant_rules() -> dict:
     with core.db_connection() as db:
         return list_rules(db)
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def update_merchant_rule(rule_id:int, needle:str|None=None, category:str|None=None) -> dict:
+@_tool(MUTATES_LEDGER)
+def update_merchant_rule(rule_id:int, needle:str|None=None, category:str|None=None) -> ToolResult:
     """Change an existing merchant rule's needle and/or category.
 
     Only supplied fields change. needle is the case-insensitive merchant
@@ -974,8 +1048,8 @@ def update_merchant_rule(rule_id:int, needle:str|None=None, category:str|None=No
     except (HTTPException, sqlite3.IntegrityError) as exc:
         return {"error": _error_detail(exc)}
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def delete_merchant_rule(rule_id:int) -> dict:
+@_tool(MUTATES_LEDGER)
+def delete_merchant_rule(rule_id:int) -> ToolResult:
     """Delete one merchant rule by ID. Existing transactions are not changed."""
     import app as core
     from fastapi import HTTPException
@@ -987,30 +1061,31 @@ def delete_merchant_rule(rule_id:int) -> dict:
     except HTTPException as exc:
         return {"error": _error_detail(exc)}
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def register_merchant_rule(needle:str,category:str) -> dict:
+@_tool(MUTATES_LEDGER)
+def register_merchant_rule(needle: Annotated[str, Field(min_length=3, max_length=120)],
+                           category: Annotated[str, Field(max_length=64)]) -> ToolResult:
     """After owner confirmation, classify future OTHER transactions from this merchant."""
     from integration import rule_add, Rule
     return rule_add(Rule(needle=needle,category=category))
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def link_refund(original_tx_id:int,refund_tx_id:int,amount_cents:int) -> dict:
+@_tool(MUTATES_LEDGER)
+def link_refund(original_tx_id:int,refund_tx_id:int,amount_cents:int) -> ToolResult:
     """Associate an existing income record with a previous expense as a refund.
     Never invent a payment or refund transaction.
     """
     from integration import refund, Refund
     return refund(Refund(original_tx_id=original_tx_id,refund_tx_id=refund_tx_id,amount_cents=amount_cents))
 
-@mcp.tool(annotations=READ_ONLY)
-def finance_reconciliation_queue() -> dict:
+@_tool(READ_ONLY)
+def finance_reconciliation_queue() -> ToolResult:
     """Return unresolved statement reconciliation items requiring review."""
     import app as core
     with core.db_connection() as db:
         rows=db.execute("SELECT * FROM statement_rows WHERE matched_tx_id IS NULL ORDER BY id DESC LIMIT 100").fetchall()
     return {"items":[dict(r) for r in rows]}
 
-@mcp.tool(annotations=READ_ONLY)
-def finance_duplicate_review(limit:int=50) -> dict:
+@_tool(READ_ONLY)
+def finance_duplicate_review(limit:int=50) -> ToolResult:
     """Return transactions flagged as possible duplicates."""
     import app as core
     limit=max(1,min(100,limit))
@@ -1030,8 +1105,9 @@ def _month_key(value:str) -> str:
         raise ValueError("month must be YYYY-MM")
     return value
 
-@mcp.tool(annotations=READ_ONLY)
-def get_monthly_budget(month:str) -> dict:
+@_tool(READ_ONLY)
+def get_monthly_budget(month: Annotated[str, Field(pattern=r"^\d{4}-(0?[1-9]|1[0-2])$",
+                                                   description="Calendar month, YYYY-MM.")]) -> ToolResult:
     """Return the personal CNY daily-expense budget for YYYY-MM in integer cents.
     null means no budget is set. This is separate from Wallos subscription budgets
     and from any Android-local budget.
@@ -1045,8 +1121,9 @@ def get_monthly_budget(month:str) -> dict:
     except ValueError as exc:
         return {"error":_error_detail(exc)}
 
-@mcp.tool(annotations=MUTATES_IDEMPOTENT)
-def set_monthly_budget(month:str,amount_cents:int) -> dict:
+@_tool(MUTATES_IDEMPOTENT)
+def set_monthly_budget(month: Annotated[str, Field(pattern=r"^\d{4}-(0?[1-9]|1[0-2])$")],
+                       amount_cents: Annotated[int, Field(ge=0, le=100_000_000_000)]) -> ToolResult:
     """Set the personal CNY daily-expense budget for YYYY-MM in integer cents.
     amount_cents=0 clears the month. This is separate from Wallos subscription budgets
     and from any Android-local budget.
@@ -1096,8 +1173,8 @@ def _create_backup_archive(path) -> dict:
     return backup_snapshot.create_archive(path, _backup_sources())
 
 
-@mcp.tool(annotations=READ_ONLY)
-def preview_import(content_base64:str, filename:str="import.csv") -> dict:
+@_tool(READ_ONLY)
+def preview_import(content_base64:str, filename:str="import.csv") -> ToolResult:
     """Classify a normalized ledger CSV/XLSX without writing the database.
 
     The file uses the same required columns as POST /api/v1/import/standard-csv:
@@ -1118,8 +1195,8 @@ def preview_import(content_base64:str, filename:str="import.csv") -> dict:
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def execute_import(content_base64:str, filename:str="import.csv") -> dict:
+@_tool(MUTATES_LEDGER)
+def execute_import(content_base64:str, filename:str="import.csv") -> ToolResult:
     """Write the valid rows of a normalized ledger CSV/XLSX in one transaction.
 
     Row classification is exactly the preview_import classification: when the
@@ -1141,8 +1218,8 @@ def execute_import(content_base64:str, filename:str="import.csv") -> dict:
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=READ_ONLY)
-def export_transactions_csv(include_optional_columns: bool = True) -> dict:
+@_tool(READ_ONLY)
+def export_transactions_csv(include_optional_columns: bool = True) -> ToolResult:
     """Export the whole ledger as the App-compatible bill CSV.
 
     The first eight columns are the frozen v1 contract: 时间, 类型, 金额（元）,
@@ -1169,8 +1246,8 @@ def export_transactions_csv(include_optional_columns: bool = True) -> dict:
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=READ_ONLY)
-def export_backup() -> dict:
+@_tool(READ_ONLY)
+def export_backup() -> ToolResult:
     """Export a verified SQLite backup archive as base64.
 
     The archive is the deploy backup layout: transactions.sqlite3, optional
@@ -1195,9 +1272,9 @@ def export_backup() -> dict:
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER)
 def restore_backup(archive_base64:str, confirm:bool=False,
-                   archive_sha256:str|None=None) -> dict:
+                   archive_sha256:str|None=None) -> ToolResult:
     """Restore the finance ledger from a backup archive. Requires confirm=true.
 
     Without confirm=true this returns an error and changes nothing. The
@@ -1265,8 +1342,8 @@ def restore_backup(archive_base64:str, confirm:bool=False,
         return {"error": _error_detail(exc), "restored": False}
 
 
-@mcp.tool(annotations=READ_ONLY)
-def webdav_list_backups() -> dict:
+@_tool(READ_ONLY)
+def webdav_list_backups() -> ToolResult:
     """List backup archives on the configured WebDAV server.
 
     Credentials come only from FINANCE_WEBDAV_URL / FINANCE_WEBDAV_USERNAME /
@@ -1281,8 +1358,8 @@ def webdav_list_backups() -> dict:
         return {"error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=MUTATES_LEDGER)
-def webdav_upload_backup() -> dict:
+@_tool(MUTATES_LEDGER)
+def webdav_upload_backup() -> ToolResult:
     """Create a verified backup archive and upload it to WebDAV.
 
     The upload uses a temporary PUT followed by MOVE when the server supports
@@ -1314,8 +1391,8 @@ def webdav_upload_backup() -> dict:
         return {"uploaded": False, "error": _error_detail(exc)}
 
 
-@mcp.tool(annotations=READ_ONLY)
-def webdav_download_backup(name:str) -> dict:
+@_tool(READ_ONLY)
+def webdav_download_backup(name:str) -> ToolResult:
     """Download one backup archive from WebDAV by its exact file name.
 
     Returns the archive as base64 together with its SHA-256, size and verified

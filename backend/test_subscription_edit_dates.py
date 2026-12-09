@@ -9,6 +9,32 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import mcp_service
+
+def _unwrap(body):
+    """Return the business payload of one tool call.
+
+    Tools answer with the uniform envelope; these tests assert on the payload,
+    so unwrap here instead of repeating it at every call site.
+    """
+    from test_support import unwrap
+    return unwrap(body)
+
+
+class _Svc:
+    """Proxy that calls the real tools and hands back the payload."""
+
+    def __getattr__(self, name):
+        import mcp_service
+        target = getattr(mcp_service, name)
+        if not callable(target):
+            return target
+        def call(*args, **kwargs):
+            return _unwrap(target(*args, **kwargs))
+        return call
+
+
+svc = _Svc()
+
 import wallos_api
 
 
@@ -33,7 +59,7 @@ class SubscriptionPatchTests(unittest.TestCase):
         saved = subscription(start="2026-10-20")
         with patch("wallos_api.get_all", side_effect=[[],[saved]]), \
              patch("wallos_api.add",return_value=8) as writer:
-            result = mcp_service.add_subscription(saved["name"],1000,"CNY",
+            result = svc.add_subscription(saved["name"],1000,"CNY",
                 "monthly",stamp("2026-11-20"),start_date="2026-10-20")
         self.assertTrue(result["created"])
         self.assertTrue(result["verified"])
@@ -44,7 +70,7 @@ class SubscriptionPatchTests(unittest.TestCase):
         after=subscription(start="2026-10-20")
         with patch("wallos_api.get_all",side_effect=[[before],[after]]),\
              patch("wallos_api.edit",return_value=8) as writer:
-            result=mcp_service.edit_subscription(8,start_date="2026-10-20")
+            result=svc.edit_subscription(8,start_date="2026-10-20")
         self.assertTrue(result["updated"])
         self.assertTrue(result["verified"])
         writer.assert_called_once_with(8,start_date="2026-10-20")
@@ -55,7 +81,7 @@ class SubscriptionPatchTests(unittest.TestCase):
         after=subscription(active=False)
         with patch("wallos_api.get_all",side_effect=[[before],[after]]),\
              patch("wallos_api.edit",return_value=8) as writer:
-            result=mcp_service.edit_subscription(8,active=False)
+            result=svc.edit_subscription(8,active=False)
         self.assertTrue(result["verified"])
         writer.assert_called_once_with(8,active=False)
 
@@ -63,7 +89,7 @@ class SubscriptionPatchTests(unittest.TestCase):
         before=subscription()
         with patch("wallos_api.get_all",side_effect=[[before],[before]]),\
              patch("wallos_api.edit",return_value=8):
-            result=mcp_service.edit_subscription(8,start_date="2026-10-20")
+            result=svc.edit_subscription(8,start_date="2026-10-20")
         self.assertTrue(result["updated"])
         self.assertFalse(result["verified"])
         self.assertEqual(result["mismatches"],["start_date"])
@@ -71,7 +97,7 @@ class SubscriptionPatchTests(unittest.TestCase):
     def test_dedup_conflicting_start_date_fails_closed(self):
         with patch("wallos_api.get_all",return_value=[subscription()]),\
              patch("wallos_api.add") as writer:
-            result=mcp_service.add_subscription("commend code go 会员",1000,
+            result=svc.add_subscription("commend code go 会员",1000,
                 "CNY","monthly",stamp("2026-11-20"),start_date="2026-10-20")
         self.assertIn("start_date",result["conflicting_fields"])
         writer.assert_not_called()
@@ -79,7 +105,7 @@ class SubscriptionPatchTests(unittest.TestCase):
     def test_unknown_start_date_on_existing_record_conflicts(self):
         with patch("wallos_api.get_all",return_value=[subscription(start_ms=None)]),\
              patch("wallos_api.add") as writer:
-            result=mcp_service.add_subscription("commend code go 会员",1000,
+            result=svc.add_subscription("commend code go 会员",1000,
                 "CNY","monthly",stamp("2026-11-20"),start_date="2026-10-20")
         self.assertIn("start_date",result["conflicting_fields"])
         writer.assert_not_called()
@@ -87,7 +113,7 @@ class SubscriptionPatchTests(unittest.TestCase):
     def test_dedup_exact_keeps_legacy_behavior(self):
         with patch("wallos_api.get_all",return_value=[subscription(start="2026-10-20")]),\
              patch("wallos_api.add") as writer:
-            result=mcp_service.add_subscription("commend code go 会员",1000,
+            result=svc.add_subscription("commend code go 会员",1000,
                 "CNY","monthly",stamp("2026-11-20"),start_date="2026-10-20")
         self.assertFalse(result["created"])
         self.assertTrue(result["already_exists"])
@@ -103,7 +129,7 @@ class SubscriptionPatchTests(unittest.TestCase):
             with self.subTest(cadence=cadence,start=start), \
                  patch("wallos_api.get_all") as reader,\
                  patch("wallos_api.add") as writer:
-                result=mcp_service.add_subscription("test",100,"CNY",cadence,due,start_date=start)
+                result=svc.add_subscription("test",100,"CNY",cadence,due,start_date=start)
                 self.assertIn("error",result)
                 reader.assert_not_called()
                 writer.assert_not_called()

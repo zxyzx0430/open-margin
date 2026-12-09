@@ -29,7 +29,11 @@ from starlette.concurrency import run_in_threadpool
 from config import PUBLIC_BASE, OAUTH_DB, WALLOS_DB, ALLOWED_CALLBACK_HOSTS, WALLOS_OWNER_ID
 ISSUER = PUBLIC_BASE + "/oauth"
 RESOURCE = PUBLIC_BASE + "/mcp/"
-SCOPES = {"finance:read", "finance:write"}
+# offline_access only asks for a refresh token; it grants no data access.
+# The five finance:* scopes are ordered by blast radius: read one page, write,
+# delete, bulk export, then restore/import.
+SCOPES = {"finance:read", "finance:write", "finance:delete", "finance:export",
+          "finance:admin", "offline_access"}
 _attempts_lock = Lock()
 _attempts: OrderedDict[tuple[str, str], tuple[float, int]] = OrderedDict()
 
@@ -183,6 +187,32 @@ def oauth_metadata():
       "scopes_supported":sorted(SCOPES),
       "client_id_metadata_document_supported":False
     }
+
+@router.get("/oauth/.well-known/openid-configuration")
+def openid_configuration():
+    """OpenID discovery document.
+
+    ChatGPT's connector probes OIDC discovery before RFC 8414. Without this the
+    four probes 404 and the connection is abandoned before OAuth even starts.
+    The document is intentionally minimal: no id_token is issued, but the field
+    is advertised because some clients require its presence to parse the file.
+    """
+    return {
+      "issuer": ISSUER,
+      "authorization_endpoint": ISSUER + "/authorize",
+      "token_endpoint": ISSUER + "/token",
+      "registration_endpoint": ISSUER + "/register",
+      "response_types_supported": ["code"],
+      "response_modes_supported": ["query"],
+      "grant_types_supported": ["authorization_code", "refresh_token"],
+      "token_endpoint_auth_methods_supported": ["none"],
+      "code_challenge_methods_supported": ["S256"],
+      "scopes_supported": sorted(SCOPES),
+      "subject_types_supported": ["public"],
+      "id_token_signing_alg_values_supported": ["RS256"],
+      "client_id_metadata_document_supported": False,
+    }
+
 
 @router.post("/oauth/register")
 async def register(request: Request):

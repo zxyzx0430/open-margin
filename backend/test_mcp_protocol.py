@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 import app as core
 import mcp_access
 import oauth_support as oauth
+from test_support import unwrap
 
 
 class MCPProtocolTest(unittest.TestCase):
@@ -38,8 +39,19 @@ class MCPProtocolTest(unittest.TestCase):
         self.addCleanup(owner.stop)
         with oauth.store() as db:
             self.read = oauth.new_tokens(db, "readonly-client", "finance:read", oauth.RESOURCE, "test-owner-version")["access_token"]
-            self.write = oauth.new_tokens(db, "writeonly-client", "finance:write", oauth.RESOURCE, "test-owner-version")["access_token"]
-            self.both = oauth.new_tokens(db, "full-client", "finance:read finance:write", oauth.RESOURCE, "test-owner-version")["access_token"]
+            # Deleting and exporting are separate grants; this token is what a
+            # trusted assistant gets, while write_only below proves the split.
+            # Deleting and exporting are separate grants; this token is what a
+            # trusted assistant gets. It deliberately carries no read scope:
+            # a write grant must not imply read access.
+            self.write = oauth.new_tokens(db, "write-client",
+                                          "finance:write finance:delete finance:export",
+                                          oauth.RESOURCE, "test-owner-version")["access_token"]
+            self.write_only = oauth.new_tokens(db, "writeonly-client", "finance:write",
+                                               oauth.RESOURCE, "test-owner-version")["access_token"]
+            self.both = oauth.new_tokens(db, "full-client",
+                                         "finance:read finance:write finance:delete finance:export",
+                                         oauth.RESOURCE, "test-owner-version")["access_token"]
         self.admin_patch = patch.object(core, "ADMIN_TOKEN", "isolated-test-admin-key")
         self.admin_patch.start()
 
@@ -120,7 +132,7 @@ class MCPProtocolTest(unittest.TestCase):
              patch("wallos_api.edit",return_value=8) as updater:
             response=self.post(self.write,payload)
         self.assertEqual(response.status_code,200,response.text)
-        self.assertTrue(json.loads(response.json()["result"]["content"][0]["text"])["verified"])
+        self.assertTrue(unwrap(json.loads(response.json()["result"]["content"][0]["text"]))["verified"])
         updater.assert_called_once_with(8,start_date="2026-10-20")
 
     def test_no_anonymous_or_expired_access(self):
@@ -141,7 +153,7 @@ class MCPProtocolTest(unittest.TestCase):
                             content_base64="A" * (5 * 1024 * 1024))
         response = self.post(self.read, payload)
         self.assertEqual(response.status_code, 200, response.text)
-        body = json.loads(response.json()["result"]["content"][0]["text"])
+        body = unwrap(json.loads(response.json()["result"]["content"][0]["text"]))
         self.assertIn("larger than the allowed size", body["error"])
 
     def test_only_explicit_read_scope_can_query_and_only_write_scope_can_mutate(self):
@@ -210,11 +222,13 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()["result"]
         self.assertFalse(result.get("isError"), response.text)
-        mcp_body = json.loads(result["content"][0]["text"])
+        mcp_body = unwrap(json.loads(result["content"][0]["text"]))
         http_response = self.client.get("/api/v1/transactions", params=arguments,
                                         headers={"X-Admin-Token": core.ADMIN_TOKEN})
         self.assertEqual(http_response.status_code, 200, http_response.text)
-        self.assertEqual(mcp_body, http_response.json())
+        # The envelope adds ok; the business payload must match HTTP exactly.
+        self.assertEqual({k: v for k, v in mcp_body.items() if k != "ok"},
+                         http_response.json())
         self.assertEqual([item["id"] for item in mcp_body["items"]],
                          [5, 1])
 
@@ -283,12 +297,14 @@ class MCPProtocolTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             result = response.json()["result"]
             self.assertFalse(result.get("isError"), response.text)
-            return json.loads(result["content"][0]["text"])
+            return unwrap(json.loads(result["content"][0]["text"]))
 
         body = context(self.read)
         self.assertEqual(body["scope"], "finance:read")
         self.assertEqual(body["granted_scopes"], ["finance:read"])
-        self.assertEqual(body["tools"], sorted(mcp_access.READ_TOOLS))
+        self.assertEqual(body["tools"],
+                         sorted(name for name in mcp_access.READ_TOOLS
+                                if name not in mcp_access.EXPORT_TOOLS))
         self.assertEqual(body["month"], now.strftime("%Y-%m"))
         categories = {item["id"]: item for item in body["categories"]}
         self.assertTrue(categories["FOOD"]["builtin"])
@@ -314,7 +330,7 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()["result"]
         self.assertFalse(result.get("isError"), response.text)
-        return json.loads(result["content"][0]["text"])
+        return unwrap(json.loads(result["content"][0]["text"]))
 
     def test_category_crud_hierarchy_hide_restore_and_delete(self):
         """AC-20261206-6: create/rename/delete/hide/restore through MCP."""
@@ -417,8 +433,8 @@ class MCPProtocolTest(unittest.TestCase):
 
         moved = self.result(self.post(self.write, self.call(
             "set_category_parent", category="咖啡", parent_id="饮品")))
-        self.assertEqual(moved, {"category": "咖啡", "parent_id": "饮品",
-                                 "updated": True})
+        self.assertEqual({k: v for k, v in moved.items() if k != "ok"},
+                         {"category": "咖啡", "parent_id": "饮品", "updated": True})
         with core.db_connection() as db:
             self.assertEqual(db.execute(
                 "SELECT parent_id FROM categories WHERE id='咖啡'").fetchone()[0],
@@ -426,16 +442,17 @@ class MCPProtocolTest(unittest.TestCase):
         # Repeating the same parent is a no-op, not an error.
         same = self.result(self.post(self.write, self.call(
             "set_category_parent", category="咖啡", parent_id="饮品")))
-        self.assertEqual(same, {"category": "咖啡", "parent_id": "饮品",
-                                "updated": False})
+        self.assertEqual({k: v for k, v in same.items() if k != "ok"},
+                         {"category": "咖啡", "parent_id": "饮品", "updated": False})
         # None promotes a child back to level one; repeating that is also a no-op.
         promoted = self.result(self.post(self.write, self.call(
             "set_category_parent", category="咖啡", parent_id=None)))
-        self.assertEqual(promoted, {"category": "咖啡", "parent_id": None,
-                                    "updated": True})
-        self.assertEqual(self.result(self.post(self.write, self.call(
-            "set_category_parent", category="咖啡", parent_id=None))),
-            {"category": "咖啡", "parent_id": None, "updated": False})
+        self.assertEqual({k: v for k, v in promoted.items() if k != "ok"},
+                         {"category": "咖啡", "parent_id": None, "updated": True})
+        repeated = self.result(self.post(self.write, self.call(
+            "set_category_parent", category="咖啡", parent_id=None)))
+        self.assertEqual({k: v for k, v in repeated.items() if k != "ok"},
+                         {"category": "咖啡", "parent_id": None, "updated": False})
         self.result(self.post(self.write, self.call(
             "set_category_parent", category="咖啡", parent_id="饮品")))
 
@@ -476,7 +493,8 @@ class MCPProtocolTest(unittest.TestCase):
             "rename_category", category="饮品", new_name="饮品酒水")))
         by_name = self.result(self.post(self.write, self.call(
             "set_category_parent", category="奶茶", parent_id="饮品酒水")))
-        self.assertEqual(by_name, {"category": "奶茶", "parent_id": "饮品",
+        self.assertEqual({k: v for k, v in by_name.items() if k != "ok"},
+                         {"category": "奶茶", "parent_id": "饮品",
                                    "updated": True})
 
     def test_merchant_rules_list_update_delete(self):
@@ -582,11 +600,13 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertFalse(rejected_batch["applied"])
         bad_item = {item["index"]: item for item in rejected_batch["items"]}[1]
         self.assertIn("unknown category", bad_item["error"])
-        rejected_edit = self.post(self.write, self.call(
-            "edit_record", tx_id=parent["id"], category="NO_SUCH_CATEGORY"))
-        self.assertTrue(rejected_edit.json()["result"].get("isError"))
-        self.assertIn("unknown category",
-                      rejected_edit.json()["result"]["content"][0]["text"])
+        # A rejected edit is a business failure, not a transport failure: it
+        # must arrive as a normal envelope so the agent can read the code and
+        # retry, instead of looking like the tool itself crashed.
+        rejected_edit = self.result(self.post(self.write, self.call(
+            "edit_record", tx_id=parent["id"], category="NO_SUCH_CATEGORY")))
+        self.assertFalse(rejected_edit["ok"])
+        self.assertIn("unknown category", rejected_edit["error"])
         with core.db_connection() as db:
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM transactions").fetchone()[0],
@@ -700,7 +720,7 @@ class MCPProtocolTest(unittest.TestCase):
                 + f"{ts + 2000},700,CNY,EXPENSE,Scope Shop,WECHAT\n".encode())
         # A valid archive makes restore_backup a real restore attempt, not a
         # malformed payload that would be rejected later anyway.
-        exported = self.result(self.post(self.read, self.call("export_backup")))
+        exported = self.result(self.post(self.both, self.call("export_backup")))
 
         calls = {
             "create_transactions": {"request_id": str(uuid.uuid4()), "items": [{
@@ -766,8 +786,10 @@ class MCPProtocolTest(unittest.TestCase):
             with self.subTest(tool=name):
                 response = self.post(self.read, self.call(name, **arguments))
                 self.assertEqual(response.status_code, 403, name)
+                # Each tool names the exact grant it needs, so an agent can tell
+                # "ask for delete" apart from "ask for write".
                 self.assertEqual(response.json(),
-                                 {"detail": "finance:write scope required"})
+                                 {"detail": f"{mcp_access.TOOL_SCOPES[name]} scope required"})
         self.assertEqual(table_counts(), before)
 
         with core.db_connection() as db:
@@ -1061,11 +1083,9 @@ class MCPProtocolTest(unittest.TestCase):
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM transaction_tags").fetchone()[0], 3)
 
-        unknown_field = self.result(self.post(self.write, self.call(
+        self.rejected(self.post(self.write, self.call(
             "tag_transactions", request_id="tag-batch-bad-02",
-            items=[{"id": ids["test:tag:3"], "tags": ["出差"]}])))
-        self.assertFalse(unknown_field["applied"])
-        self.assertIn("unknown fields", unknown_field["items"][0]["error"])
+            items=[{"id": ids["test:tag:3"], "tags": ["出差"]}])), "tags")
         conflicting = self.result(self.post(self.write, self.call(
             "tag_transactions", request_id="tag-batch-bad-03",
             items=[{"id": ids["test:tag:3"], "add_tags": ["出差"],
@@ -1108,7 +1128,25 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()["result"]
         self.assertFalse(result.get("isError"), response.text)
-        return json.loads(result["content"][0]["text"])
+        return unwrap(json.loads(result["content"][0]["text"]))
+
+    def rejected(self, response, field):
+        """Assert a call was refused and the offending field is named.
+
+        Two layers can refuse: the published JSON Schema (protocol error) and
+        the tool's own validation (envelope error). Both are correct answers —
+        what matters is that the agent is told which field to fix.
+        """
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()["result"]
+        text = result["content"][0]["text"]
+        if result.get("isError"):
+            self.assertIn(field, text)
+            return None
+        body = unwrap(json.loads(text))
+        self.assertFalse(body.get("ok", False), text)
+        self.assertIn(field, str(body.get("error")))
+        return body
 
     def audit_rows(self):
         with core.db_connection() as db:
@@ -1217,10 +1255,9 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertIn("unknown category", bad["error"])
         with core.db_connection() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM transactions").fetchone()[0], 0)
-        zero = self.result(self.post(self.write, self.call(
+        self.rejected(self.post(self.write, self.call(
             "add_record", request_id=str(uuid.uuid4()),
-            timestamp_ms=1791756000000, amount_cents=0)))
-        self.assertIn("amount_cents", zero["error"])
+            timestamp_ms=1791756000000, amount_cents=0)), "amount_cents")
         invalid_key = self.result(self.post(self.write, self.call(
             "add_record", request_id="not-a-uuid",
             timestamp_ms=1791756000000, amount_cents=100)))
@@ -1377,12 +1414,10 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertIsNone(cleared["budget_cny_cents"])
         self.assertIsNone(self.result(self.post(self.read, self.call(
             "get_monthly_budget", month=month)))["budget_cny_cents"])
-        invalid_month = self.result(self.post(self.write, self.call(
-            "set_monthly_budget", month="2026-13", amount_cents=1)))
-        self.assertIn("YYYY-MM", invalid_month["error"])
-        negative = self.result(self.post(self.write, self.call(
-            "set_monthly_budget", month=month, amount_cents=-1)))
-        self.assertIn("amount_cents", negative["error"])
+        self.rejected(self.post(self.write, self.call(
+            "set_monthly_budget", month="2026-13", amount_cents=1)), "month")
+        self.rejected(self.post(self.write, self.call(
+            "set_monthly_budget", month=month, amount_cents=-1)), "amount_cents")
         loose_month = self.result(self.post(self.read, self.call(
             "get_monthly_budget", month="2026-1")))
         self.assertIn("YYYY-MM", loose_month["error"])
