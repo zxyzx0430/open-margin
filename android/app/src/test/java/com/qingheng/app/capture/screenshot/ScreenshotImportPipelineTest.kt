@@ -1001,4 +1001,44 @@ class ScreenshotImportPipelineTest {
         assertFalse(candidate.eventTimeNeedsConfirmation)
         assertEquals(CaptureCandidate.INTAKE_SHARE, candidate.intakeMethod)
     }
+
+    /**
+     * FB-1203: the user screenshots a receipt at 10:31 whose own clock says
+     * 10:25, and the ledger recorded the screenshot moment. The page clock is
+     * the transaction time; the capture moment is only provenance and must not
+     * replace it.
+     */
+    @Test
+    fun `a page clock six minutes before the screenshot still wins`() {
+        val capture = localTime(2026, 12, 3, 10, 31)
+        val pageTime = localTime(2026, 12, 3, 10, 25)
+        val blocks = listOf(
+            block("支付宝", 10),
+            block("收款方 便利店", 40),
+            block("-¥9.90", 70),
+            block("交易成功", 100),
+            block("10:25", 130),
+        )
+
+        val decision = ScreenshotImportPipeline.plan(
+            request().copy(capturedAtMs = capture),
+            blocks,
+            emptyList(),
+            timeZone = zone,
+        ).decisions.single()
+
+        assertEquals(pageTime, decision.draft.eventTimeMs)
+        assertNotEquals(capture, decision.draft.eventTimeMs)
+
+        val candidate = ScreenshotCandidateFactory.create(
+            decision = decision,
+            source = IntakeSource.SHARE,
+            capturedAtMs = capture,
+            imageFingerprint = FINGERPRINT,
+        )
+        assertEquals(pageTime, candidate.eventTimeMs)
+        assertEquals(capture, candidate.capturedAtMs)
+        assertEquals(CaptureCandidate.TIME_SOURCE_ACTUAL, candidate.eventTimeSource)
+        assertFalse(candidate.eventTimeNeedsConfirmation)
+    }
 }
