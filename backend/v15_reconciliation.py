@@ -1,7 +1,6 @@
 
 """V1.5 reconciliation primitives: imports, aliases and duplicate review."""
 import csv, io, hashlib
-from datetime import datetime
 
 def schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS imported_statements(
@@ -32,17 +31,6 @@ def schema(db):
       AFTER DELETE ON transactions BEGIN
         UPDATE statement_rows SET matched_tx_id=NULL WHERE matched_tx_id=OLD.id;
       END""")
-
-def normalize_merchant(db, name):
-    row=db.execute('SELECT canonical FROM merchant_aliases WHERE lower(alias)=lower(?)',(name,)).fetchone()
-    return row[0] if row else name
-
-def parse_csv(content, source='CSV'):
-    rows=[]
-    for r in csv.DictReader(io.StringIO(content)):
-        rows.append(r)
-    return rows
-
 
 def import_standard_csv(db, content, source, filename):
     reader = csv.DictReader(io.StringIO(content))
@@ -115,17 +103,3 @@ def reconcile(db, after_id=0, limit=100):
                     "candidate_ids":[tx["id"] for tx in candidates[:10]],
                     "candidates":[dict(tx) for tx in candidates[:10]]})
     return out
-
-
-def match_statement_rows(db):
-    """Match imported rows without creating duplicate ledger entries."""
-    rows=db.execute("SELECT * FROM statement_rows WHERE matched_tx_id IS NULL").fetchall()
-    matched=0
-    for row in rows:
-        tx=db.execute("""SELECT id FROM transactions WHERE amount_cents=? AND currency=?
-            AND direction=? AND ABS(timestamp_ms-?)<=86400000 LIMIT 1""",
-            (row["amount_cents"],row["currency"],row["direction"],row["timestamp_ms"])).fetchone()
-        if tx:
-            db.execute("UPDATE statement_rows SET matched_tx_id=? WHERE id=?",(tx[0],row["id"]))
-            matched+=1
-    return matched

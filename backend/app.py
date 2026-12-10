@@ -9,14 +9,13 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, UploadFile, File
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from config import DB, PUBLIC_BASE
 from device_status import DEVICE_SYNC_PATHS, is_device_user_agent, read_device_seen, record_device_seen
@@ -171,7 +170,9 @@ def _initialize_database(db: sqlite3.Connection) -> None:
     # them before sync_schema lets the journal trigger upgrade see tag_revision.
     catalog_schema(db)
     from sync_v2 import schema as sync_schema
+    from subscription_sync import schema as subscription_sync_schema
     sync_schema(db)
+    subscription_sync_schema(db)
     # Normalization must run after the journal triggers exist so devices pull
     # the rewritten category on their next sync. The whole initializer is one
     # transaction; a migration failure rolls everything back.
@@ -219,17 +220,8 @@ def db_connection():
     finally:
         db.close()
 
-def ledger_start_ms(db: sqlite3.Connection) -> int:
-    """账本起始日：只用于订阅预测/展示的默认边界，不再拦截任何写入。"""
-    row = db.execute(
-        "SELECT value FROM ledger_settings WHERE key='start_timestamp_ms'"
-    ).fetchone()
-    return int(row[0]) if row is not None else 0
-
-
 @app.get("/api/v1/reconciliation/status", dependencies=[Depends(admin_auth)])
 def reconciliation_status():
-    from v15_reconciliation import schema
     with db_connection() as db:
         return {"ok":True,
                 "statements":db.execute("select count(*) from imported_statements").fetchone()[0],
@@ -402,6 +394,8 @@ from sync_v2 import (
     router as sync_router,
     changes as sync_changes,
     push as sync_push,
+)
+from subscription_sync import (
     subscriptions_pull as sync_subscriptions_pull,
     subscriptions_push as sync_subscriptions_push,
 )
@@ -479,12 +473,11 @@ app.include_router(integration_router)
 
 # The MCP surface requires the same administrator token and runs a read-only-by-default toolset.
 from contextlib import asynccontextmanager
-from fastapi import Request
 from mcp_service import MAX_MCP_REQUEST_BYTES, mcp
 # Same limit as the FastMCP transport; the middleware must not be stricter.
 MCP_MAX_BODY_BYTES = MAX_MCP_REQUEST_BYTES
 from mcp_access import (
-    InvalidMCPCall, required_scope, include_read_details, current_scope,
+    LOCAL_ADMIN_ACCESS, MCPAccess, current_access, include_read_details, required_scope,
     token_identity,
 )
 from oauth_support import router as oauth_router, access_identity
@@ -587,16 +580,17 @@ async def mcp_authentication(scope, receive, send):
     admin_ok = bool(ADMIN_TOKEN and token and hmac.compare_digest(ADMIN_TOKEN.encode(), token.encode()))
     identity = (await run_in_threadpool(access_identity, token)
                 if token and not admin_ok else None)
-    scopes = identity[0] if identity is not None else None
-    if not admin_ok and identity is None:
+    if admin_ok:
+        access = LOCAL_ADMIN_ACCESS
+    elif identity is not None:
+        grants = identity[0]
+        access = MCPAccess(" ".join(sorted(grants)), grants)
+    else:
         return await JSONResponse(
             {"detail": "OAuth authorization required"}, status_code=401,
             headers={"WWW-Authenticate": f'Bearer resource_metadata="{PUBLIC_BASE}/.well-known/oauth-protected-resource"'},
         )(scope, receive, send)
 
-    # Tools such as get_bookkeeping_context report the scope this request was
-    # authorized under ("admin" for the local administrator token).
-    request_scope = "admin" if admin_ok else " ".join(sorted(scopes or ()))
     token_id = _mcp_token_id(token, admin_ok)
     tool_name = None
 
@@ -618,14 +612,14 @@ async def mcp_authentication(scope, receive, send):
                 tool_scope = required_scope(payload)
             except (ValueError, TypeError):
                 return await JSONResponse({"detail": "Invalid MCP request"}, status_code=400)(scope, receive, send)
-            if tool_scope is not None and tool_scope not in scopes:
+            if tool_scope is not None and tool_scope not in access.grants:
                 return await JSONResponse(
                     {"detail": f"{tool_scope} scope required"}, status_code=403,
                 )(scope, receive, send)
         receive = replay_body(body, receive)
 
-    context = include_read_details.set(admin_ok or bool(scopes and "finance:read" in scopes))
-    scope_context = current_scope.set(request_scope)
+    context = include_read_details.set("finance:read" in access.grants)
+    access_context = current_access.set(access)
     identity_context = token_identity.set(
         "admin" if admin_ok else (identity[1] if identity is not None else ""))
     captured = bytearray()
@@ -644,11 +638,11 @@ async def mcp_authentication(scope, receive, send):
         if tool_name is not None:
             success = _mcp_call_succeeded(status["code"], bytes(captured))
     finally:
-        current_scope.reset(scope_context)
+        current_access.reset(access_context)
         include_read_details.reset(context)
         token_identity.reset(identity_context)
         if tool_name is not None:
-            _audit_mcp_call(tool_name, request_scope, success,
+            _audit_mcp_call(tool_name, access.scope, success,
                             int((time.monotonic() - started) * 1000), token_id)
 
 

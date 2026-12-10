@@ -26,6 +26,7 @@ from pydantic import ValidationError
 from integration import Edit, apply_edit, prepare_edit
 from ledger_catalog import (CatalogError, normalize_tag_names,
                             tag_identity, update_transaction_tags)
+from mcp_contract import ErrorCode, fail, http_error_code
 from wallos_ledger import NewEntry, add_manual_in, check_new, require_writable_category
 
 MAX_BATCH_ITEMS = 100
@@ -119,7 +120,8 @@ def _validate_envelope(request_id, items) -> None:
             raise BatchValidationError(f"items[{index}] must be an object")
 
 
-def _failed(request_id: str, tool: str, total: int, errors: dict[int, str]) -> dict:
+def _failed(request_id: str, tool: str, total: int, errors: dict[int, str],
+            *, code: ErrorCode = "INVALID_ARGUMENT") -> dict:
     """Build a failure response that says plainly nothing was written."""
     items = []
     for index in range(total):
@@ -128,24 +130,24 @@ def _failed(request_id: str, tool: str, total: int, errors: dict[int, str]) -> d
                           "error": errors[index]})
         else:
             items.append({"index": index, "ok": True, "written": False})
-    return {
-        "ok": False,
+    message = ("Batch write failed; no records were written" if code == "INTERNAL_ERROR"
+               else "Batch validation failed; no records were written")
+    return fail(code, message, details={
         "applied": False,
         "written": 0,
         "request_id": request_id,
         "tool": tool,
-        "error": "Batch validation failed; no records were written",
         "items": items,
-    }
+    })
 
 
 def _stored_response(row, tool: str, fingerprint: str) -> dict:
     if row["tool"] != tool:
-        return {"ok": False, "request_id": row["request_id"],
-                "error": "request_id was already used by a different tool"}
+        return fail("CONFLICT", "request_id was already used by a different tool",
+                    details={"request_id": row["request_id"]})
     if row["request_fingerprint"] != fingerprint:
-        return {"ok": False, "request_id": row["request_id"],
-                "error": "request_id was already used with different items"}
+        return fail("CONFLICT", "request_id was already used with different items",
+                    details={"request_id": row["request_id"]})
     response = json.loads(row["response_json"])
     response["idempotent_replay"] = True
     response.setdefault("operation_id", row["operation_id"])
@@ -173,7 +175,7 @@ def create_transactions(request_id: str, items: list[dict]) -> dict:
     try:
         _validate_envelope(request_id, items)
     except BatchValidationError as exc:
-        return {"ok": False, "error": str(exc), "request_id": request_id, "tool": tool}
+        return fail("INVALID_ARGUMENT", str(exc), details={"request_id": request_id, "tool": tool})
 
     fingerprint = _fingerprint(tool, items)
     operation_id = operation_id_for(tool, request_id)
@@ -223,7 +225,8 @@ def create_transactions(request_id: str, items: list[dict]) -> dict:
             for later, _entry, _event_id in entries:
                 if later > index:
                     errors.setdefault(later, "not applied because an earlier item failed")
-            return _failed(request_id, tool, len(items), errors)
+            code = http_error_code(exc.status_code) if isinstance(exc, HTTPException) else "INTERNAL_ERROR"
+            return _failed(request_id, tool, len(items), errors, code=code)
 
         response = {
             "ok": True, "applied": True, "written": len(results),
@@ -247,7 +250,7 @@ def update_transactions(request_id: str, items: list[dict]) -> dict:
     try:
         _validate_envelope(request_id, items)
     except BatchValidationError as exc:
-        return {"ok": False, "error": str(exc), "request_id": request_id, "tool": tool}
+        return fail("INVALID_ARGUMENT", str(exc), details={"request_id": request_id, "tool": tool})
 
     fingerprint = _fingerprint(tool, items)
     operation_id = operation_id_for(tool, request_id)
@@ -302,7 +305,8 @@ def update_transactions(request_id: str, items: list[dict]) -> dict:
             for later, _tx_id, _edit in updates:
                 if later > index:
                     errors.setdefault(later, "not applied because an earlier item failed")
-            return _failed(request_id, tool, len(items), errors)
+            code = http_error_code(exc.status_code) if isinstance(exc, HTTPException) else "INTERNAL_ERROR"
+            return _failed(request_id, tool, len(items), errors, code=code)
 
         response = {
             "ok": True, "applied": True, "written": len(results),
@@ -355,7 +359,7 @@ def tag_transactions(request_id: str, items: list[dict]) -> dict:
     try:
         _validate_envelope(request_id, items)
     except BatchValidationError as exc:
-        return {"ok": False, "error": str(exc), "request_id": request_id, "tool": tool}
+        return fail("INVALID_ARGUMENT", str(exc), details={"request_id": request_id, "tool": tool})
 
     fingerprint = _fingerprint(tool, items)
     with core.db_connection() as db:
@@ -397,7 +401,8 @@ def tag_transactions(request_id: str, items: list[dict]) -> dict:
             for later, _tx_id, _add, _remove in updates:
                 if later > index:
                     errors.setdefault(later, "not applied because an earlier item failed")
-            return _failed(request_id, tool, len(items), errors)
+            code = "INVALID_ARGUMENT" if isinstance(exc, CatalogError) else "INTERNAL_ERROR"
+            return _failed(request_id, tool, len(items), errors, code=code)
 
         response = {
             "ok": True, "applied": True,

@@ -80,17 +80,18 @@
 - `currencies`：账本中出现过的币种；`supported_currencies`：可写入的币种集合。
 - `scope` / `granted_scopes`：本次请求 token 的授权范围（管理员令牌为 `admin`）。
 - `month` / `month_summary`：本月的 `by_currency` 按币种 + 收支方向分别汇总（`count`、`total_cents`），与 `/api/v1/wallos-ledger/month` 使用同一 `ACTUAL_LEDGER_ROW` 排除规则（excluded、转账、退款、疑似重复不计入），不做汇率换算、不跨币种相加。
-- `tools`：当前 token 可调用的工具名。
+- `tools`：与 `tools/list` 一致的可调用工具名。OAuth 只认令牌明确授予的 scope，例如 `finance:delete` 不附带 `finance:write`，`finance:admin` 只覆盖管理员操作。部署时配置的本地管理员令牌仍可调用全部工具。stdio 显示该进程实际开放的只读工具，包括本地备份导出和 WebDAV 备份下载。
+- `capabilities.rules.writes` 指向每个工具描述里的 `Retry guidance`。仅支持 `request_id` 的写工具可以凭原请求键重放。撤销使用原 `operation_id`，同一文件导入按交易事件 ID 去重。Wallos 新建订阅、备份恢复和 WebDAV 上传在结果未知时，应先核对当前状态。
 
 ### 批量写入工具 `create_transactions` / `update_transactions`（2026-12）
 
 两者都接受 `request_id` 与 1..100 条 `items`，需要 `finance:write`：
 
-- **整批原子**：任一条校验或写入失败，整批回滚，一条都不写；响应 `applied=false`、`written=0`，`items` 逐条给出 `ok` / `written` / `error`。
+- **整批原子**。任一条校验或写入失败，整批零写入。业务校验失败返回 `INVALID_ARGUMENT`，存储故障返回 `INTERNAL_ERROR`。 `error.details` 保留 `applied=false`、`written=0` 和逐条 `items`，每项包含 `ok`、`written` 和适用的 `error`。`tag_transactions` 使用同一契约。
 - **复用既有校验**：创建走 `NewEntry` + `check_new` + `add_manual_in`（与 `POST /api/v1/wallos-ledger/manual` 同一函数）；更新走 `Edit` + `prepare_edit` / `apply_edit`（与 `PATCH /api/v1/wallos-ledger/integration/transaction/{id}` 同一函数），不另造分类或商户规则。分类字段按下一节的统一语义解析。
 - `create_transactions` 的 item 字段与 `add_record` 相同（不含 `request_id`）：`timestamp_ms`、`amount_cents`、`direction`、`currency`、`category`、`merchant`。每条记录的事件 ID 由 `request_id + 序号` 确定性生成。
 - `update_transactions` 的 item 必须含 `id`，其余字段与 `edit_record` 相同，可带 `event_id` 做乐观并发校验。
-- **按 request_id 幂等**：同一 `request_id` 重放返回首次存储的响应（`idempotent_replay=true`），不会产生第二份记录；同一 `request_id` 配不同 items 会被拒绝。`mcp_batch_operations` 只存请求指纹（SHA-256）与响应摘要（记录 id、字段名），不存金额或商户原文；`tag_transactions` 的响应摘要还包含最终标签名（重放必须原样返回），仍不含金额或商户原文。
+- **按 request_id 幂等**。同一工具、同一 `request_id` 和同一批 `items` 返回首次存储的响应（`idempotent_replay=true`），账本只写一次。已有键搭配不同 `items` 或用于另一批量工具时，返回 `CONFLICT`、`retryable=false`，并在 `error.details.request_id` 保留原键。`mcp_batch_operations` 保存请求指纹（SHA-256）与响应摘要（记录 ID、字段名），`tag_transactions` 的摘要还包含最终标签名。
 
 ### 分类写入语义 `add_record` / `edit_record` / `create_transactions` / `update_transactions`（2026-12）
 

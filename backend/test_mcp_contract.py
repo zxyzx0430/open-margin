@@ -58,16 +58,19 @@ def tools():
     return {tool.name: tool for tool in asyncio.run(mcp_service.mcp.list_tools())}
 
 
-def call(name, **arguments):
-    """Invoke a tool and return its parsed envelope.
+def call_with_structured_result(name, **arguments):
+    """Invoke a tool and return its text and structured envelopes.
 
     ``call_tool`` returns ``(content, structured)`` in this FastMCP version, so
     the text block is unpacked rather than assumed.
     """
     import json
-    result = asyncio.run(mcp_service.mcp.call_tool(name, arguments))
-    blocks = result[0] if isinstance(result, tuple) else result
-    return json.loads(blocks[0].text)
+    blocks, structured = asyncio.run(mcp_service.mcp.call_tool(name, arguments))
+    return json.loads(blocks[0].text), structured
+
+
+def call(name, **arguments):
+    return call_with_structured_result(name, **arguments)[0]
 
 
 def refusal(name, **arguments):
@@ -110,6 +113,81 @@ class EnvelopeTest(unittest.TestCase):
         self.assertIn(body["error"]["code"], ERROR_CODE_SET)
         self.assertIsInstance(body["error"]["message"], str)
         self.assertIsNone(body.get("data"))
+
+    def test_batch_failure_preserves_item_details(self):
+        body, structured = call_with_structured_result(
+            "update_transactions", request_id="missing-ledger-row",
+            items=[{"id": 99999999, "amount_cents": 100}],
+        )
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["error"]["code"], "INVALID_ARGUMENT")
+        self.assertFalse(body["error"]["retryable"])
+        details = body["error"]["details"]
+        self.assertEqual(details["written"], 0)
+        self.assertEqual(details["items"], [{
+            "index": 0, "ok": False, "written": False,
+            "error": "Transaction not found",
+        }])
+        self.assertEqual(structured["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(structured["error"]["details"], details)
+
+    def test_batch_request_id_conflicts_preserve_the_saved_response(self):
+        request_id = "contract-batch-in-use"
+        item = {"timestamp_ms": 1791755999000, "amount_cents": 150}
+        created = call("create_transactions", request_id=request_id, items=[item])
+        tx_id = created["data"]["items"][0]["id"]
+
+        for tool, items, reason in (
+            ("create_transactions", [{**item, "amount_cents": 200}], "different items"),
+            ("update_transactions", [{"id": tx_id, "amount_cents": 200}], "a different tool"),
+        ):
+            with self.subTest(tool=tool):
+                body, structured = call_with_structured_result(
+                    tool, request_id=request_id, items=items)
+                self.assertFalse(body["ok"])
+                self.assertFalse(structured["ok"])
+                self.assertEqual(body["error"]["code"], "CONFLICT")
+                self.assertEqual(structured["error"]["code"], "CONFLICT")
+                self.assertIn(reason, body["error"]["message"])
+                self.assertFalse(body["error"]["retryable"])
+                self.assertEqual(body["error"]["details"], {"request_id": request_id})
+                self.assertEqual(structured["error"]["details"], body["error"]["details"])
+
+        replay = call("create_transactions", request_id=request_id, items=[item])
+        self.assertEqual(replay["data"], {**created["data"], "idempotent_replay": True})
+
+    def test_batch_update_checks_optional_event_identity(self):
+        created = call("create_transactions", request_id="guarded-create-row",
+                       items=[{"timestamp_ms": 1791756000000, "amount_cents": 150}])
+        tx_id = created["data"]["items"][0]["id"]
+        record = call("list_transactions", limit=1)["data"]["items"][0]
+        self.assertEqual(record["id"], tx_id)
+
+        refused = call("update_transactions", request_id="stale-event-guard",
+                       items=[{"id": tx_id, "event_id": "stale-event", "amount_cents": 200}])
+        self.assertFalse(refused["ok"])
+        self.assertEqual(refused["error"]["details"]["written"], 0)
+        self.assertIn("Transaction changed", refused["error"]["details"]["items"][0]["error"])
+        self.assertEqual(call("list_transactions", limit=1)["data"]["items"][0]["amount_cents"], 150)
+
+        updated = call("update_transactions", request_id="current-event-guard",
+                       items=[{"id": tx_id, "event_id": record["event_id"], "amount_cents": 200}])
+        self.assertTrue(updated["ok"])
+        self.assertEqual(call("list_transactions", limit=1)["data"]["items"][0]["amount_cents"], 200)
+
+    def test_batch_row_ids_are_strict_integers(self):
+        for tool, changes in (
+            ("update_transactions", {"amount_cents": 100}),
+            ("tag_transactions", {"add_tags": ["Delivery"]}),
+        ):
+            for invalid_id in (True, "1"):
+                with self.subTest(tool=tool, invalid_id=invalid_id):
+                    layer, detail = refusal(
+                        tool, request_id="invalid-row-id",
+                        items=[{"id": invalid_id, **changes}],
+                    )
+                    self.assertEqual(layer, "schema")
+                    self.assertIn("items.0.id", detail)
 
     def test_schema_violation_names_the_field(self):
         """A malformed argument fails at the schema, before any ledger access."""
@@ -168,7 +246,7 @@ class SchemaTest(unittest.TestCase):
             "create_transactions": {"timestamp_ms", "amount_cents", "direction",
                                     "currency", "category", "merchant"},
             "update_transactions": {"id", "timestamp_ms", "amount_cents",
-                                    "merchant", "category"},
+                                    "merchant", "category", "event_id"},
             "tag_transactions": {"id", "add_tags", "remove_tags"},
         }
         for name, fields in expected.items():
@@ -208,25 +286,9 @@ class CapabilityTest(unittest.TestCase):
                           "export_ledger", "admin_operations",
                           "batch_writes", "refund_linking"})
         self.assertIn("rules", data["capabilities"])
-
-    def test_read_scope_does_not_grant_write(self):
-        granted = mcp_access.granted_scopes("finance:read")
-        self.assertNotIn("finance:write", granted)
-
-    def test_write_scope_does_not_grant_delete_or_export(self):
-        granted = mcp_access.granted_scopes("finance:write")
-        self.assertNotIn("finance:delete", granted)
-        self.assertNotIn("finance:export", granted)
-
-    def test_delete_implies_write_because_it_edits_first(self):
-        granted = mcp_access.granted_scopes("finance:delete")
-        self.assertIn("finance:write", granted)
-        self.assertIn("finance:read", granted)
-
-    def test_admin_implies_everything(self):
-        granted = mcp_access.granted_scopes("finance:admin")
-        self.assertEqual(granted, {"finance:read", "finance:write", "finance:delete",
-                                   "finance:export", "finance:admin"})
+        writes = data["capabilities"]["rules"]["writes"]
+        self.assertIn("each tool's description", writes)
+        self.assertNotIn("request_id", writes)
 
     def test_every_tool_has_exactly_one_required_scope(self):
         missing = set(mcp_access.TOOL_SCOPES) ^ set(mcp_access.READ_TOOLS | mcp_access.WRITE_TOOLS)

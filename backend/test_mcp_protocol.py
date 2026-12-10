@@ -77,7 +77,7 @@ class MCPProtocolTest(unittest.TestCase):
         return self.client.post("/mcp/", headers=self.headers(token), json=payload)
 
     def test_list_is_stable_and_every_tool_is_scoped(self):
-        r = self.post(self.read, {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        r = self.post(core.ADMIN_TOKEN, {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
         self.assertEqual(r.status_code, 200, r.text)
         tool_names = {tool["name"] for tool in r.json()["result"]["tools"]}
         self.assertEqual(tool_names, set(mcp_access.TOOL_SCOPES))
@@ -85,10 +85,47 @@ class MCPProtocolTest(unittest.TestCase):
         self.assertEqual(len(mcp_access.READ_TOOLS), 18)
         self.assertEqual(len(mcp_access.WRITE_TOOLS), 29)
 
+    def test_oauth_catalog_and_bookkeeping_context_match_exact_grants(self):
+        from itertools import combinations
+
+        scopes = sorted(set(mcp_access.TOOL_SCOPES.values()))
+        catalog_request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+        with oauth.store() as db:
+            tokens_by_grant = {
+                grant: oauth.new_tokens(db, "catalog-client", " ".join(grant), oauth.RESOURCE,
+                                         "test-owner-version")["access_token"]
+                for size in range(1, len(scopes) + 1)
+                for grant in combinations(scopes, size)
+            }
+
+        for grant, token in tokens_by_grant.items():
+            with self.subTest(grant=grant):
+                expected = {name for name, scope in mcp_access.TOOL_SCOPES.items() if scope in grant}
+                if "finance:read" in grant:
+                    response = self.post(token, self.call("get_bookkeeping_context"))
+                    self.assertEqual(response.status_code, 200)
+                    context = response.json()["result"]["structuredContent"]["data"]
+                    self.assertEqual(context["granted_scopes"], list(grant))
+                    self.assertEqual(set(context["tools"]), expected)
+                    self.assertEqual(context["capabilities"]["permissions"], {
+                        "read_ledger": True,
+                        "write_ledger": "finance:write" in grant,
+                        "delete_ledger": "finance:delete" in grant,
+                        "export_ledger": "finance:export" in grant,
+                        "admin_operations": "finance:admin" in grant,
+                        "batch_writes": "finance:write" in grant,
+                        "refund_linking": "finance:write" in grant,
+                    })
+                else:
+                    self.assertEqual(self.post(token, self.call("get_bookkeeping_context")).status_code, 403)
+                listed = self.post(token, catalog_request)
+                self.assertEqual(listed.status_code, 200)
+                self.assertEqual({entry["name"] for entry in listed.json()["result"]["tools"]}, expected)
+
     def test_tool_annotations_match_read_write_scopes(self):
         """ChatGPT must not classify pure queries as write actions."""
         from mcp_access import READ_TOOLS, WRITE_TOOLS
-        response = self.post(self.read, {
+        response = self.post(core.ADMIN_TOKEN, {
             "jsonrpc": "2.0", "id": 81, "method": "tools/list", "params": {}
         })
         self.assertEqual(response.status_code, 200, response.text)
@@ -116,6 +153,23 @@ class MCPProtocolTest(unittest.TestCase):
                                        "tag_record", "tag_transactions",
                                        "set_category_parent", "undo_operation"})
                 self.assertIs(annotations["openWorldHint"], False)
+
+    def test_each_tool_documents_its_retry_behavior(self):
+        listed = self.post(core.ADMIN_TOKEN, {
+            "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        self.assertEqual(listed.status_code, 200)
+        descriptions = {tool["name"]: tool["description"] for tool in listed.json()["result"]["tools"]}
+        retries = {name: description.partition("Retry guidance: ")[2]
+                   for name, description in descriptions.items()}
+        self.assertEqual(set(retries), set(mcp_access.TOOL_SCOPES))
+        self.assertTrue(all(retries.values()), "Each tool must publish retry guidance")
+        self.assertEqual({name for name, guidance in retries.items() if "request_id" in guidance},
+                         {"add_record", "create_transactions", "update_transactions", "tag_transactions"})
+        self.assertIn("operation_id", retries["undo_operation"])
+        self.assertIn("same file", retries["execute_import"])
+        self.assertIn("check the subscription list", retries["add_subscription"].lower())
+        self.assertIn("check WebDAV", retries["webdav_upload_backup"])
+        self.assertIn("current ledger", retries["restore_backup"])
 
     def test_edit_subscription_is_write_scoped(self):
         from datetime import datetime
@@ -822,13 +876,13 @@ class MCPProtocolTest(unittest.TestCase):
         listed = self.post(self.read, {
             "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
         tools = {tool["name"]: tool for tool in listed.json()["result"]["tools"]}
-        self.assertEqual(set(tools), set(mcp_access.TOOL_SCOPES))
+        self.assertEqual(set(tools), mcp_access.READ_TOOLS - mcp_access.EXPORT_TOOLS)
         for name in mcp_access.WRITE_TOOLS:
             self.assertNotIn(name, mcp_access.READ_TOOLS)
-            self.assertIs(tools[name]["annotations"]["readOnlyHint"], False)
+            self.assertNotIn(name, tools)
             self.assertIn(name, calls)
-        for name in mcp_access.READ_TOOLS:
-            self.assertIs(tools[name]["annotations"]["readOnlyHint"], True)
+        for tool in tools.values():
+            self.assertIs(tool["annotations"]["readOnlyHint"], True)
 
     def _business_rows(self):
         """Ledger columns a tag operation must never change."""
@@ -1065,6 +1119,7 @@ class MCPProtocolTest(unittest.TestCase):
             "tag_transactions", request_id=request_id,
             items=[{"id": ids["test:tag:3"], "add_tags": ["出差"]}])))
         self.assertIn("different items", reused["error"])
+        self.assertEqual(reused["error_code"], "CONFLICT")
 
         # One bad item rejects the whole batch: the valid item's tag is not
         # written either.
@@ -1074,6 +1129,7 @@ class MCPProtocolTest(unittest.TestCase):
                    {"id": 999999, "add_tags": ["出差"]}])))
         self.assertFalse(failed["applied"])
         self.assertFalse(failed["ok"])
+        self.assertEqual(failed["error_code"], "INVALID_ARGUMENT")
         self.assertEqual(failed["written"], 0)
         self.assertIn("not found", {item["index"]: item for item in failed["items"]}[1]["error"])
         with core.db_connection() as db:
@@ -1111,6 +1167,7 @@ class MCPProtocolTest(unittest.TestCase):
             items=[{"id": ids["test:tag:2"], "add_tags": ["overflow-ok"]},
                    {"id": ids["test:tag:3"], "add_tags": ["cap-extra"]}])))
         self.assertFalse(overflow["applied"])
+        self.assertEqual(overflow["error_code"], "INVALID_ARGUMENT")
         self.assertEqual(overflow["written"], 0)
         self.assertIn("20", overflow["items"][1]["error"])
         with core.db_connection() as db:

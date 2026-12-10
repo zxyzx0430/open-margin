@@ -16,6 +16,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from integration import Edit
+
 # Same sets the server enforces. Kept as Literal so the schema carries an enum.
 Direction = Literal["EXPENSE", "INCOME"]
 Currency = Literal["CNY", "USD", "HKD", "EUR", "JPY", "GBP"]
@@ -44,7 +46,7 @@ class CreateItem(BaseModel):
     merchant: str = Field(default="", max_length=140)
 
 
-class UpdateItem(BaseModel):
+class UpdateItem(Edit):
     """One existing ledger row inside update_transactions.
 
     ``id`` is the ledger primary key (the same value list_transactions returns
@@ -52,27 +54,17 @@ class UpdateItem(BaseModel):
     """
     model_config = ConfigDict(extra="forbid")
 
-    id: int = Field(gt=0, description="Ledger row id to update.")
-    timestamp_ms: int | None = Field(default=None, gt=TIMESTAMP_MIN, lt=TIMESTAMP_MAX)
-    amount_cents: int | None = Field(default=None, gt=0, le=100_000_000_000)
-    merchant: str | None = Field(default=None, max_length=140)
+    id: int = Field(gt=0, strict=True, description="Ledger row id to update.")
     category: str | None = Field(default=None, max_length=64)
-
-    def has_edit(self) -> bool:
-        return any(v is not None for v in
-                   (self.timestamp_ms, self.amount_cents, self.merchant, self.category))
 
 
 class TagItem(BaseModel):
     """One row inside tag_transactions."""
     model_config = ConfigDict(extra="forbid")
 
-    id: int = Field(gt=0, description="Ledger row id to tag.")
+    id: int = Field(gt=0, strict=True, description="Ledger row id to tag.")
     add_tags: list[Annotated[str, Field(min_length=1, max_length=40)]] | None = None
     remove_tags: list[Annotated[str, Field(min_length=1, max_length=40)]] | None = None
-
-    def has_change(self) -> bool:
-        return bool(self.add_tags or self.remove_tags)
 
 
 RequestId = Annotated[str, Field(
@@ -81,7 +73,7 @@ RequestId = Annotated[str, Field(
                 "instead of writing twice.")]
 
 
-def to_payloads(items, model: type[BaseModel]) -> list[dict]:
+def to_payloads(items) -> list[dict]:
     """Convert incoming items into plain dicts for the batch engine.
 
     The published schema is the contract for a well-behaved client, but this

@@ -5,15 +5,13 @@ edits, merchant rules, per-cycle links, refunds and audit history.
 """
 from __future__ import annotations
 import calendar
-import re
 import sqlite3
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from typing import Literal
 
 from wallos_ledger import require_wallos_token, require_writable_category, CATEGORIES, ACTUAL_LEDGER_ROW as VALID
 from wallos_api import get_all, WallosError
@@ -66,230 +64,6 @@ def month_shift(d:datetime, months:int)->datetime:
     index=d.year*12+d.month-1+months
     y,m=divmod(index,12);m+=1
     return d.replace(year=y,month=m,day=min(d.day,calendar.monthrange(y,m)[1]))
-
-def occurrences(s:dict, first_ms:int,last_ms:int)->list:
-    """Project each cycle directly from the anchor day, avoiding drift.
-
-    E.g. Jan 31 monthly -> Feb 28 -> Mar 31 -> Apr 30, not Mar 28.
-    This is an estimated schedule; Wallos remains the billing source.
-    """
-    due_ms=s.get("next_due_ms")
-    cadence=s.get("cadence")
-    if not due_ms or cadence not in ("weekly","monthly","quarterly","yearly","one_time"):
-        return []
-    start,end,anchor=dt(first_ms),dt(last_ms),dt(due_ms)
-    if end<=start:return []
-    candidate_dates=[]
-    if cadence=="one_time":
-        candidate_dates=[anchor]
-    elif cadence=="weekly":
-        first=max(-900,((start-anchor).days//7)-1)
-        last=min(900,((end-anchor).days//7)+2)
-        candidate_dates=[anchor+timedelta(weeks=n) for n in range(first,last+1)]
-    else:
-        stride={"monthly":1,"quarterly":3,"yearly":12}[cadence]
-        first_month=(start.year-anchor.year)*12+(start.month-anchor.month)
-        last_month=(end.year-anchor.year)*12+(end.month-anchor.month)
-        first=max(-900,(first_month//stride)-2)
-        last=min(900,(last_month//stride)+2)
-        candidate_dates=[month_shift(anchor,n*stride) for n in range(first,last+1)]
-    return [{
-        "subscription_id":s["id"],"name":s["name"],"amount_cents":s["amount_cents"],
-        "currency":s["currency"],"payment_channel":s["payment_channel"],
-        "due_ms":int(day.timestamp()*1000),"cycle_key":day.strftime("%Y-%m-%d")
-    } for day in candidate_dates if start<=day<end]
-
-def forecast(db, month, subscriptions):
-    a,b=boundaries(month)
-    # No projected historical billing before the ledger's explicit fresh start.
-    # Users may have deliberately reset their bookkeeping.
-    cutoff=db.execute("SELECT value FROM ledger_settings WHERE key='start_timestamp_ms'").fetchone()
-    if cutoff:a=max(a,int(cutoff[0]))
-    items=[]
-    for sub in subscriptions:
-        if not sub["active"]:continue
-        first=max(a,int(sub.get("start_ms") or 0))
-        if first<b:items.extend(occurrences(sub,first,b))
-    items.sort(key=lambda r:r["due_ms"])
-    links={ (r["sub_id"],r["cycle_key"]):dict(r) for r in db.execute(
-        """SELECT l.*,t.amount_cents AS paid_cents,t.currency AS paid_currency,
-        t.merchant AS merchant,t.source AS source,t.review_status AS review_status
-        FROM tx_subscription_links l JOIN transactions t ON t.id=l.tx_id""") }
-    for item in items:
-        link=links.get((item["subscription_id"],item["cycle_key"]))
-        item["transaction_id"]=link["tx_id"] if link else None
-        item["paid_cents"]=link["paid_cents"] if link else None
-        item["payment_source"]=link["source"] if link else None
-        item["status"]="matched" if link else "pending"
-    return items
-
-def expected_payment_source(channel:str)->str|None:
-    text=(channel or "").casefold()
-    if "wechat" in text or "微信" in text:return "WECHAT"
-    if "alipay" in text or "支付宝" in text:return "ALIPAY"
-    if "bank transfer" in text or "银行转账" in text:return "BANK_SMS"
-    return None
-
-def candidate_matches(db, month, schedule):
-    a,b=boundaries(month)
-    events=db.execute("""SELECT t.id,t.timestamp_ms,t.amount_cents,t.currency,t.merchant,t.source,
-       t.review_status FROM transactions t LEFT JOIN tx_subscription_links l ON l.tx_id=t.id
-       WHERE t.timestamp_ms>=? AND t.timestamp_ms<? AND t.direction='EXPENSE'
-       AND t.review_status NOT IN ('excluded','transfer','refund') AND t.category<>'TRANSFER' AND l.tx_id IS NULL""",(a,b)).fetchall()
-    out=[]
-    invalid={"","未知","其他","微信支付","支付宝","paid","payment","付款成功"}
-    for row in events:
-        merchant=row["merchant"].strip().casefold()
-        for sub in schedule:
-            if sub["transaction_id"] or sub["currency"]!=row["currency"]:continue
-            days=abs(row["timestamp_ms"]-sub["due_ms"])/86400000
-            if days>6:continue
-            amount_diff=abs(row["amount_cents"]-sub["amount_cents"])
-            close=(amount_diff<=max(100,round(sub["amount_cents"]*.15)))
-            name=sub["name"].strip().casefold()
-            strong=bool(merchant not in invalid and name and (name in merchant or merchant in name) and len(merchant)>=3)
-            if not (close and (strong or days<=2)):continue
-            expected_source=expected_payment_source(sub["payment_channel"])
-            channel_match=(expected_source==row["source"]) if expected_source else None
-            confidence="high" if strong and amount_diff<=1 and days<=3 and channel_match is not False else "medium" if strong else "low"
-            out.append({"tx_id":row["id"],"merchant":row["merchant"],"paid_cents":row["amount_cents"],
-              "currency":row["currency"],"payment_source":row["source"],
-              "channel_match":channel_match,
-              "subscription_id":sub["subscription_id"],"subscription_name":sub["name"],
-              "expected_cents":sub["amount_cents"],"cycle_key":sub["cycle_key"],
-              "confidence":confidence,"days_apart":round(days,1),
-              "requires_confirmation":True})
-    return sorted(out,key=lambda x:({"high":0,"medium":1,"low":2}[x["confidence"]],x["days_apart"]))[:100]
-
-def snapshot(month:str):
-    import app as core
-    try:subs=get_all()
-    except WallosError as exc: raise HTTPException(503,"Wallos subscriptions unavailable") from exc
-    with core.db_connection() as db:
-        schema(db)
-        a,b=boundaries(month)
-        schedule=forecast(db,month,subs)
-        rows=db.execute(f"""SELECT currency,direction,category,amount_cents FROM transactions
-            WHERE timestamp_ms>=? AND timestamp_ms<? AND {VALID}""",(a,b)).fetchall()
-        parents={row["id"]:row["parent_id"] for row in db.execute(
-            "SELECT id,parent_id FROM categories")}
-        totals=defaultdict(int); categories=defaultdict(int)
-        for row in rows:
-            totals[(row["currency"],row["direction"])]+=row["amount_cents"]
-            if row["direction"]=="EXPENSE":categories[(row["currency"],row["category"])]+=row["amount_cents"]
-        # Period cash flow: count a refund in the month the money arrives,
-        # NOT retroactively in the original purchase month.
-        refunds=db.execute(f"""SELECT t.currency,SUM(r.amount_cents) cents FROM refund_links r
-              JOIN transactions t ON t.id=r.refund_tx_id
-              JOIN transactions o ON o.id=r.original_tx_id
-              WHERE t.timestamp_ms>=? AND t.timestamp_ms<?
-              AND o.review_status NOT IN ('excluded','transfer','refund') AND o.category<>'TRANSFER'
-              GROUP BY t.currency""",(a,b)).fetchall()
-        refund_map={r["currency"]:r["cents"] for r in refunds}
-        refund_records=[dict(r) for r in db.execute("""SELECT r.refund_tx_id,r.original_tx_id,
-              r.amount_cents,o.currency FROM refund_links r
-              JOIN transactions o ON o.id=r.original_tx_id
-              JOIN transactions t ON t.id=r.refund_tx_id
-              WHERE t.timestamp_ms>=? AND t.timestamp_ms<?
-              ORDER BY t.timestamp_ms DESC LIMIT 40""",(a,b))]
-        budget_row=db.execute("SELECT amount_cents FROM expense_budgets WHERE month=?",(month,)).fetchone()
-        budget=budget_row[0] if budget_row else None
-        matches=candidate_matches(db,month,schedule)
-        pending=[x for x in schedule if x["status"]=="pending"]
-        paid=[x for x in schedule if x["status"]=="matched"]
-        alerts=[]
-        now_ms=int(datetime.now(timezone.utc).timestamp()*1000)
-        for item in schedule:
-            if item["status"]=="matched":
-                source_hint=expected_payment_source(item["payment_channel"])
-                if source_hint and source_hint!=item["payment_source"]:
-                    alerts.append({"kind":"payment_method_mismatch","subscription":item["name"],
-                                   "cycle_key":item["cycle_key"],"expected":source_hint,
-                                   "actual":item["payment_source"]})
-                if abs(item["paid_cents"]-item["amount_cents"])>max(1,round(item["amount_cents"]*.05)):
-                    alerts.append({"kind":"price_change","subscription":item["name"],"cycle_key":item["cycle_key"],
-                                   "expected_cents":item["amount_cents"],"actual_cents":item["paid_cents"]})
-            elif item["due_ms"]<now_ms-2*86400000:
-                alerts.append({"kind":"missing_payment","subscription":item["name"],"cycle_key":item["cycle_key"]})
-        # Detect a possible double charge within a paid subscription cycle,
-        # even when events arrived days apart rather than 90 seconds apart.
-        for matched in paid:
-            name=matched["name"].strip().casefold()
-            if len(name)<3:continue
-            other=db.execute("""SELECT t.id,t.merchant FROM transactions t
-                LEFT JOIN tx_subscription_links l ON l.tx_id=t.id
-                WHERE t.direction='EXPENSE' AND t.currency=? AND t.id!=?
-                  AND t.review_status NOT IN ('excluded','transfer','refund')
-                  AND t.category<>'TRANSFER' AND l.tx_id IS NULL
-                  AND ABS(t.timestamp_ms-?)<=? AND ABS(t.amount_cents-?)<=? LIMIT 12""",
-                  (matched["currency"],matched["transaction_id"],matched["due_ms"],4*86400000,
-                   matched["amount_cents"],max(100,round(matched["amount_cents"]*.15)))).fetchall()
-            if any(name in (r["merchant"] or "").casefold() for r in other):
-                alerts.append({"kind":"duplicate_subscription_charge","subscription":matched["name"],
-                               "cycle_key":matched["cycle_key"]})
-        dups=db.execute("""SELECT COUNT(*) FROM transactions WHERE timestamp_ms>=? AND timestamp_ms<?
-              AND review_status='possible_duplicate'""",(a,b)).fetchone()[0]
-        if dups:alerts.append({"kind":"possible_duplicates","count":dups})
-        # Pending scheduled payments are forecasts only and NEVER enter the actual total.
-        reserved=sum(i["amount_cents"] for i in pending if i["currency"]=="CNY")
-        net_cny=totals[("CNY","EXPENSE")]-refund_map.get("CNY",0)
-        return {"month":month,"subscriptions":schedule,"suggestions":matches,
-         "alerts":alerts,"total_subscriptions":len(subs),"active_subscriptions":sum(s["active"] for s in subs),
-         "actual_totals":[{"currency":c,"direction":d,"amount_cents":v} for (c,d),v in totals.items()],
-         "category_totals":[{"currency":c,"category":cat,"amount_cents":v,
-                             "parent_id":parents.get(cat)} for (c,cat),v in categories.items()],
-         "linked_count":len(paid),"pending_count":len(pending),"refunds_cents_by_currency":refund_map,
-         "refund_links":refund_records,
-         "budget_cny_cents":budget,"net_actual_spend_cny_cents":net_cny,
-         "expected_unpaid_cny_cents":reserved,
-         "forecast_total_cny_cents":net_cny+reserved,
-         "budget_remaining_after_forecast_cny_cents":(budget-net_cny-reserved) if budget else None,
-         "note":"Expected subscriptions are forecasts only; actual ledger counts matched payments once."}
-
-# Retired subscription/payment reconciliation route: @router.get("/integration")
-def integration(month:str=Query(...)):
-    return snapshot(month)
-
-class Link(BaseModel):
-    tx_id:int=Field(gt=0)
-    subscription_id:int=Field(gt=0)
-    cycle_key:str=Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
-
-# Retired subscription/payment reconciliation route: @router.post("/integration/link")
-def link(t:Link):
-    import app as core
-    try:subs=get_all()
-    except WallosError:raise HTTPException(503,"Wallos unavailable")
-    sub=next((s for s in subs if s["id"]==t.subscription_id and s["active"]),None)
-    if sub is None:raise HTTPException(404,"Active subscription not found")
-    try:day=datetime.strptime(t.cycle_key,"%Y-%m-%d").replace(tzinfo=TZ)
-    except ValueError:raise HTTPException(422,"Invalid billing date")
-    cyc=occurrences(sub,int((day-timedelta(days=1)).timestamp()*1000),int((day+timedelta(days=2)).timestamp()*1000))
-    if not any(x["cycle_key"]==t.cycle_key for x in cyc):raise HTTPException(422,"Not a Wallos billing cycle")
-    with core.db_connection() as db:
-        schema(db)
-        tx=db.execute("SELECT * FROM transactions WHERE id=?",(t.tx_id,)).fetchone()
-        if not tx:raise HTTPException(404,"Transaction not found")
-        if tx["direction"]!="EXPENSE" or tx["review_status"] in ("refund","transfer","excluded"):
-            raise HTTPException(422,"Ineligible transaction")
-        if tx["currency"]!=sub["currency"]:raise HTTPException(422,"Currency mismatch")
-        if abs(tx["timestamp_ms"]-int(day.timestamp()*1000))>7*86400000:
-            raise HTTPException(422,"Transaction too far from billing date")
-        try:
-            db.execute("INSERT INTO tx_subscription_links(tx_id,sub_id,cycle_key) VALUES (?,?,?)",
-                       (t.tx_id,t.subscription_id,t.cycle_key))
-        except sqlite3.IntegrityError:raise HTTPException(409,"Transaction or billing cycle already linked")
-        db.execute("UPDATE transactions SET category='SUBSCRIPTION' WHERE id=? AND category='OTHER'",(t.tx_id,))
-    return {"ok":True,"matched":True,"counted_as_expense_once":True}
-
-# Retired subscription/payment reconciliation route: @router.delete("/integration/link/{tx_id}")
-def unlink(tx_id:int):
-    import app as core
-    with core.db_connection() as db:
-        schema(db)
-        deleted=db.execute("DELETE FROM tx_subscription_links WHERE tx_id=?",(tx_id,)).rowcount
-    if not deleted:raise HTTPException(404,"Link not found")
-    return {"ok":True}
 
 class Rule(BaseModel):
     needle:str=Field(min_length=3,max_length=90)
@@ -506,8 +280,8 @@ def mark_duplicate(tx_id:int, identity: TransactionIdentity | None = None):
         db.execute("DELETE FROM tx_subscription_links WHERE tx_id=?",(tx_id,))
     return {"ok":True,"excluded":True}
 
-# Retired subscription/payment reconciliation route: @router.get("/integration/trends")
-def trends(months:int=Query(12,ge=2,le=36)):
+# Used by the historical-spending MCP tool.
+def trends(months: int = 12):
     import app as core
     now=datetime.now(TZ)
     start=month_shift(now.replace(day=1,hour=0,minute=0,second=0,microsecond=0),-(months-1))
@@ -528,67 +302,3 @@ def trends(months:int=Query(12,ge=2,le=36)):
     return {"months":months,"series":[{"month":m,"currency":c,"direction":d,"amount_cents":v}
              for (m,c,d),v in sorted(totals.items())],
             "note":"Refunds are separate deductions and are attributed to the month the money was received (cash-flow basis)."}
-
-# Retired subscription/payment reconciliation route: @router.get("/integration/discover")
-def discover(months:int=Query(12,ge=2,le=36)):
-    """Suggest possible recurring services, NEVER create a Wallos subscription."""
-    import app as core
-    threshold=int((datetime.now(TZ)-timedelta(days=31*months)).timestamp()*1000)
-    with core.db_connection() as db:
-        schema(db)
-        rows=db.execute(f"""SELECT * FROM transactions WHERE timestamp_ms>=?
-                 AND direction='EXPENSE' AND {VALID} ORDER BY timestamp_ms""",(threshold,)).fetchall()
-    # Suggestions should not re-propose subscriptions already maintained in
-    # Wallos; this is discovery, not another subscription database.
-    try:
-        existing={(x["name"].strip().casefold(),x["currency"]) for x in get_all() if x["active"]}
-    except WallosError:
-        existing=set()
-    groups=defaultdict(list)
-    for r in rows:
-        merchant=r["merchant"].strip().casefold()
-        if (merchant and merchant not in ("微信支付","支付宝","其他","unknown","paid")
-                and (merchant,r["currency"]) not in existing):
-            groups[(merchant,r["currency"])].append(r)
-    out=[]
-    for (merchant,currency),records in groups.items():
-        if len(records)<2:continue
-        recurring=[]
-        for a,b in zip(records,records[1:]):
-            gap=(b["timestamp_ms"]-a["timestamp_ms"])/86400000
-            cadence=("weekly" if 6<=gap<=8 else
-                     "monthly" if 25<=gap<=35 else
-                     "quarterly" if 83<=gap<=100 else
-                     "yearly" if 350<=gap<=380 else None)
-            if cadence and abs(a["amount_cents"]-b["amount_cents"])<=max(100,a["amount_cents"]//5):
-                recurring.append(cadence)
-        if recurring:
-            cycle=max(set(recurring),key=recurring.count)
-            prev=dt(records[-1]["timestamp_ms"])
-            next_due=(prev+timedelta(days=7) if cycle=="weekly" else
-                      month_shift(prev,12 if cycle=="yearly" else 3 if cycle=="quarterly" else 1))
-            out.append({"merchant":records[-1]["merchant"],"currency":currency,
-                 "amount_cents":records[-1]["amount_cents"],"cadence":cycle,
-                 "next_due_date":next_due.strftime("%Y-%m-%d"),
-                 "observed_payments":len(records),"requires_confirmation":True,
-                 "note":"Create a subscription in Wallos only after verifying recurring billing."})
-    return {"items":out[:100]}
-
-class NewSubscription(BaseModel):
-    name:str=Field(min_length=3,max_length=140)
-    currency:str=Field(pattern=r"^[A-Z]{3}$")
-    amount_cents:int=Field(gt=0,le=100_000_000_000)
-    cadence:Literal["weekly","monthly","quarterly","yearly"]
-    next_due_ms:int=Field(gt=946684800000,lt=4102444800000)
-
-# Retired subscription/payment reconciliation route: @router.post("/integration/subscribe")
-def create_discovered_subscription(t:NewSubscription):
-    """Only an explicit user action may create a Wallos subscription."""
-    from wallos_api import add
-    try:
-        if any(s["active"] and s["name"].casefold()==t.name.casefold()
-               and s["currency"]==t.currency and s["cadence"]==t.cadence for s in get_all()):
-            raise HTTPException(409,"A similar Wallos subscription already exists")
-        sub_id=add(t.name,t.amount_cents,t.currency,t.cadence,t.next_due_ms)
-    except WallosError as exc:raise HTTPException(503,str(exc)) from exc
-    return {"ok":True,"subscription_id":sub_id,"requires_billing_verification":True}

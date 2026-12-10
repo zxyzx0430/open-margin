@@ -1,10 +1,11 @@
 """Atomic and idempotent MCP batch writes (AC-20261206-5)."""
 import os
+import sqlite3
 import tempfile
 import unittest
 import uuid
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 
 from fastapi.testclient import TestClient
 
@@ -111,6 +112,7 @@ class MCPBatchTest(unittest.TestCase):
              self.item(category="NOT_A_CATEGORY")])
         self.assertFalse(response["ok"], response)
         self.assertFalse(response["applied"])
+        self.assertEqual(response["error_code"], "INVALID_ARGUMENT")
         self.assertEqual(response["written"], 0)
         self.assertEqual(self.count(), 0)
         items = {entry["index"]: entry for entry in response["items"]}
@@ -118,6 +120,33 @@ class MCPBatchTest(unittest.TestCase):
         self.assertFalse(items[1]["ok"])
         self.assertIn("amount_cents", items[1]["error"])
         self.assertEqual(items[2]["error"], "unknown category: NOT_A_CATEGORY")
+        self.assertEqual(self.count("mcp_batch_operations"), 0)
+
+        corrected = service.create_transactions("batch-create-invalid", [self.item()])
+        self.assertTrue(corrected["applied"])
+        self.assertFalse(corrected["idempotent_replay"])
+        self.assertEqual(self.count(), 1)
+
+    def test_storage_failure_rolls_back_and_preserves_item_details(self):
+        from mcp_batch import add_manual_in
+
+        entries = [self.item(), self.item(merchant="Storage failure")]
+        with patch("mcp_batch.add_manual_in", side_effect=[
+            DEFAULT, sqlite3.OperationalError("synthetic storage failure"),
+        ], wraps=add_manual_in):
+            response = service.create_transactions("batch-create-storage-failure", entries)
+
+        self.assertFalse(response["ok"], response)
+        self.assertEqual(response["error_code"], "INTERNAL_ERROR")
+        self.assertFalse(response["applied"])
+        self.assertEqual(response["written"], 0)
+        self.assertEqual(response["items"], [
+            {"index": 0, "ok": True, "written": False},
+            {"index": 1, "ok": False, "written": False, "error": "synthetic storage failure"},
+        ])
+        self.assertEqual(self.count(), 0)
+        self.assertEqual(self.count("mcp_batch_operations"), 0)
+        self.assertEqual(self.count("sync_journal"), 0)
 
     def test_create_replayed_three_times_keeps_one_copy(self):
         request = ("batch-create-replay", [self.item(merchant="Replay Cafe")])

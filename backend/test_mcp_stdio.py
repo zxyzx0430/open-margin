@@ -33,6 +33,10 @@ class LocalStdioMCPTests(unittest.TestCase):
                         registered = {tool.name for tool in (await client.list_tools()).tools}
                         self.assertEqual(registered, READ_TOOLS)
                         self.assertFalse(registered.intersection(WRITE_TOOLS))
+                        context = await client.call_tool("get_bookkeeping_context")
+                        data = context.structuredContent["data"]
+                        self.assertEqual(set(data["tools"]), registered)
+                        self.assertEqual(data["granted_scopes"], ["finance:export", "finance:read"])
                         result = await client.call_tool("list_recent_transactions", {"limit": 2})
                         self.assertFalse(result.isError)
                         denied = await client.call_tool("edit_record", {"tx_id": 1, "merchant": "do-not-write"})

@@ -377,16 +377,25 @@ class Backend:
                       for s in ("finance:read", "finance:write", "finance:delete",
                                 "finance:read finance:write",
                                 "finance:read finance:write finance:delete")}
+        tokens["admin"] = ADMIN["X-Admin-Token"]
+
         def rpc(grant, method, params):
             return self.client.post("/mcp/", headers={
                 "Authorization": "Bearer " + tokens[grant], "Accept": "application/json, text/event-stream",
                 "MCP-Protocol-Version": "2025-06-18",
             }, json={"jsonrpc": "2.0", "id": 2, "method": method, "params": params})
 
-        catalog = rpc(scope, "tools/list", {})
+        catalog = rpc("admin", "tools/list", {})
         tools = catalog.json().get("result", {}).get("tools", []) if catalog.is_success else []
         names = {entry["name"] for entry in tools}
-        descriptor = next((entry for entry in tools if entry["name"] == tool), {})
+
+        scoped_catalog = rpc(scope, "tools/list", {})
+        scoped_tools = (scoped_catalog.json().get("result", {}).get("tools", [])
+                        if scoped_catalog.is_success else [])
+        scoped_names = {entry["name"] for entry in scoped_tools}
+        expected_scoped_names = {name for name, scope_required in TOOL_SCOPES.items()
+                                 if scope_required in scope.split()}
+        descriptor = next((entry for entry in scoped_tools if entry["name"] == tool), {})
         # Pick a grant that genuinely lacks the required scope, whatever the
         # split happens to be: read-only for writes/deletes, write-only for reads.
         other = ("finance:write" if scope == "finance:read"
@@ -469,7 +478,8 @@ class Backend:
         redaction_checked = (key is not None and succeeded and (replay is None or replay_ok)
                              and control_ok and any(key in data for data in control_data))
         return {"authorized_status": allowed.status_code, "denied_status": denied.status_code,
-                "registered": names == set(TOOL_SCOPES) and tool in names and
+                "registered": names == set(TOOL_SCOPES) and scoped_names == expected_scoped_names and
+                tool in scoped_names and
                 required_scope({"method": "tools/call", "params": params}) == scope and
                 descriptor.get("annotations", {}).get("readOnlyHint") is (scope == "finance:read"),
                 "unauthorized_access": int(denied.status_code != 403 or not unchanged or leak),

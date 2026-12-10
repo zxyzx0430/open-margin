@@ -7,7 +7,6 @@ they do not touch production data or require Docker.
 import json
 import tempfile
 import threading
-import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -65,10 +64,10 @@ class SyncStressBase(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
-    def push(self, operations):
+    def push(self, operations, **options):
         response = self.client.post(
             "/api/v2/sync/push",
-            json={"operations": operations},
+            json={"operations": operations, **options},
             headers=self.headers,
         )
         return response
@@ -343,6 +342,149 @@ class SyncStressTests(SyncStressBase):
         self.assertEqual([item["revision"] for item in items],
                          sorted(item["revision"] for item in items))
         self.assertEqual(len({item["revision"] for item in items}), 50)
+
+    def test_partial_push_reports_committed_prefix_and_replays_after_correction(self):
+        operations = self.make_operations(4, prefix="partial")
+        operations[1]["action"] = "delete"
+        operations[1].pop("record")
+        record = operations[2].pop("record")
+
+        legacy = self.push(operations)
+        self.assertEqual(legacy.status_code, 422)
+        self.assertEqual(legacy.json(), {"detail": "Missing transaction record"})
+        prefix, _ = self.pull_all(limit=1)
+        self.assertEqual([entry["action"] for entry in prefix], ["upsert", "delete"])
+        self.assertEqual([entry["event_id"] for entry in prefix],
+                         [op["event_id"] for op in operations[:2]])
+        self.assertEqual(self.count("sync_mutations"), 2)
+
+        partial = self.push(operations, protocol_version=2)
+        self.assertEqual(partial.status_code, 422)
+        results = [
+            {"mutation_id": op["mutation_id"], "status": "applied",
+             "revision": entry["revision"], "replayed": True}
+            for op, entry in zip(operations, prefix)
+        ]
+        self.assertEqual(partial.json(), {
+            "detail": "Missing transaction record",
+            "results": results,
+            "failed": {"index": 2, "mutation_id": operations[2]["mutation_id"]},
+            "not_attempted": 1,
+        })
+        self.assertEqual(self.count("sync_journal"), 2)
+
+        operations[2]["record"] = record
+        retried = self.push(operations, protocol_version=2)
+        self.assertEqual(retried.status_code, 200)
+        self.assertEqual(retried.json()["results"][:2], results)
+        self.assertTrue(all(item["status"] == "applied" for item in retried.json()["results"]))
+        self.assertEqual(self.count("sync_mutations"), 4)
+        self.assertEqual(self.count(), 3)
+
+        cursor = prefix[-1]["revision"]
+        for op in operations[2:]:
+            page = self.client.get("/api/v2/sync/changes", headers=self.headers,
+                                   params={"since": cursor, "limit": 1}).json()
+            self.assertEqual([item["event_id"] for item in page["items"]], [op["event_id"]])
+            self.assertGreater(page["cursor"], cursor)
+            cursor = page["cursor"]
+        self.assertFalse(page["has_more"])
+        self.assertEqual(self.count("sync_journal"), 4)
+
+    def test_partial_push_identifies_request_id_conflict_and_unattempted_suffix(self):
+        original = self.make_operations(1, prefix="original")
+        self.assertEqual(self.push(original).status_code, 200)
+        operations = self.make_operations(3, prefix="conflicting")
+        operations[1]["mutation_id"] = original[0]["mutation_id"]
+
+        conflict = self.push(operations, protocol_version=2)
+        self.assertEqual(conflict.status_code, 409)
+        body = conflict.json()
+        self.assertEqual(body["detail"], "Mutation ID was reused with a different operation")
+        self.assertEqual(body["failed"], {"index": 1, "mutation_id": original[0]["mutation_id"]})
+        self.assertEqual(body["not_attempted"], 1)
+        self.assertEqual(len(body["results"]), 1)
+        self.assertEqual(body["results"][0]["mutation_id"], operations[0]["mutation_id"])
+        self.assertEqual(self.count("sync_journal"), 2)
+
+        operations[1]["mutation_id"] = "replacement-mutation-id"
+        resumed = self.push(operations)
+        self.assertEqual(resumed.status_code, 200)
+        self.assertEqual(resumed.json()["results"][0], {**body["results"][0], "replayed": True})
+        items, _ = self.pull_all(limit=1)
+        self.assertEqual([item["event_id"] for item in items],
+                         [op["event_id"] for op in [*original, *operations]])
+        self.assertEqual(self.count("sync_mutations"), 4)
+
+    def test_partial_push_rolls_back_on_commit_failure_and_retries_identical_batch(self):
+        from sync_v2 import _apply_mutation
+
+        operations = self.make_operations(3, prefix="commit-fault")
+        with core.db_connection() as db:
+            db.execute("""CREATE TABLE deferred_test_link(
+                tx_id INTEGER REFERENCES transactions(id) DEFERRABLE INITIALLY DEFERRED)""")
+
+        def fail_on_commit(db, mutation, request_hash):
+            result = _apply_mutation(db, mutation, request_hash)
+            if mutation.mutation_id == operations[1]["mutation_id"]:
+                # The mutation, journal, and receipt already exist in the
+                # transaction when SQLite rejects the deferred reference.
+                db.execute("INSERT INTO deferred_test_link(tx_id) VALUES (999999)")
+            return result
+
+        with patch("sync_v2._apply_mutation", side_effect=fail_on_commit):
+            partial = self.push(operations, protocol_version=2)
+        self.assertEqual(partial.status_code, 500)
+        body = partial.json()
+        self.assertEqual(body["detail"], "Transaction sync failed")
+        self.assertEqual(body["failed"], {"index": 1, "mutation_id": operations[1]["mutation_id"]})
+        self.assertEqual(body["not_attempted"], 1)
+        self.assertEqual(len(body["results"]), 1)
+        for table in ("transactions", "sync_journal", "sync_mutations"):
+            self.assertEqual(self.count(table), 1, table)
+        self.assertEqual(self.count("deferred_test_link"), 0)
+
+        retried = self.push(operations, protocol_version=2)
+        self.assertEqual(retried.status_code, 200)
+        self.assertEqual(retried.json()["results"][0], {**body["results"][0], "replayed": True})
+        items, _ = self.pull_all(limit=1)
+        self.assertEqual([item["event_id"] for item in items], [op["event_id"] for op in operations])
+        self.assertEqual(self.count("sync_mutations"), 3)
+
+    def test_push_connection_lost_after_commit_can_replay_original_batch(self):
+        operations = self.make_operations(3, prefix="lost-receipt")
+        operations[1]["action"] = "delete"
+        operations[1].pop("record")
+
+        async def drop_response(scope, receive, send):
+            async def disconnect(message):
+                if message["type"] == "http.response.start":
+                    self.assertEqual(message["status"], 200)
+                    raise ConnectionResetError("simulated lost push response")
+                await send(message)
+
+            await core.app(scope, receive, disconnect)
+
+        client = TestClient(drop_response)
+        try:
+            with self.assertRaisesRegex(ConnectionResetError, "simulated lost push response"):
+                client.post("/api/v2/sync/push", headers=self.headers, json={"operations": operations})
+        finally:
+            client.close()
+
+        items, _ = self.pull_all(limit=1)
+        self.assertEqual([item["event_id"] for item in items], [op["event_id"] for op in operations])
+        self.assertEqual([item["action"] for item in items], ["upsert", "delete", "upsert"])
+        replay = self.push(operations)
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json()["results"], [
+            {"mutation_id": op["mutation_id"], "status": "applied",
+             "revision": item["revision"], "replayed": True}
+            for op, item in zip(operations, items)
+        ])
+        self.assertEqual(self.count(), 2)
+        self.assertEqual(self.count("sync_mutations"), 3)
+        self.assertEqual(self.count("sync_journal"), 3)
 
     def test_concurrent_distinct_pushes_do_not_lose_writes(self):
         workers = 20

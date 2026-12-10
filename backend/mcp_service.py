@@ -1,13 +1,14 @@
 """Read-mostly MCP interface for self-hosted transaction/recurring expense data."""
-from datetime import datetime, date, timezone, timedelta
+from datetime import datetime, date
+from inspect import getdoc
 from mcp.server.fastmcp import FastMCP
-from mcp.types import ToolAnnotations
+from mcp.types import Tool, ToolAnnotations
 from mcp.server.transport_security import TransportSecuritySettings
 from config import PUBLIC_HOST, PUBLIC_ORIGIN, LOCAL_TIMEZONE
-from mcp_access import include_read_details
+from mcp_access import STDIO_ACCESS, current_access, include_read_details
 from typing import Annotated, Literal
 from pydantic import Field
-from mcp_contract import ToolResult, contract, fail, ok
+from mcp_contract import ToolResult, contract
 from mcp_batch_schemas import CreateItem, TagItem, UpdateItem, RequestId
 from wallos_ledger import ACTUAL_LEDGER_ROW
 
@@ -15,7 +16,17 @@ from wallos_ledger import ACTUAL_LEDGER_ROW
 # restoration payloads are not rejected by a smaller inner limit.
 MAX_MCP_REQUEST_BYTES = 96 * 1024 * 1024
 
-mcp = FastMCP("Personal Finance", stateless_http=True, json_response=True, streamable_http_path="/",
+class FinanceMCP(FastMCP):
+    async def list_tools(self) -> list[Tool]:
+        tools = await super().list_tools()
+        access = current_access.get()
+        if access is None:
+            return tools
+        allowed = access.tool_names()
+        return [tool for tool in tools if tool.name in allowed]
+
+
+mcp = FinanceMCP("Personal Finance", stateless_http=True, json_response=True, streamable_http_path="/",
     # mcp 1.30 caps HTTP request bodies at 4 MiB on the transport itself. A
     # 64 MiB backup archive is about 85 MiB as base64 inside a tools/call
     # request, so raise the transport limit together with the API middleware.
@@ -46,6 +57,12 @@ MUTATES_IDEMPOTENT = ToolAnnotations(
     openWorldHint=False,
 )
 
+_BATCH_RETRY = (
+    "Repeat with the same request_id and identical items to recover the saved result. "
+    "A different payload cannot reuse that key."
+)
+
+
 # Capability flags an agent can branch on without probing tool by tool. Each
 # one is derived from a scope the token actually holds, so it can never promise
 # more than the call would be allowed to do.
@@ -75,20 +92,27 @@ def _capabilities(granted) -> dict:
             "sign": "direction EXPENSE/INCOME carries the sign, amount is positive",
             "currency": "totals are per currency and are never added together",
             "time": "timestamp_ms is epoch milliseconds in Asia/Shanghai",
-            "writes": "writes are idempotent by request_id; replaying is safe",
+            "writes": "Follow the retry guidance in each tool's description. "
+                      "If a write's outcome is unknown, check the result before issuing a new write.",
         },
     }
 
 
-def _tool(annotations):
+def _tool(annotations: ToolAnnotations, *, retry: str = ""):
     """Register a tool behind the response contract.
 
     Every tool goes through this helper instead of ``@mcp.tool`` directly so the
     envelope cannot be skipped by accident: a new tool that returns a bare dict
     still reaches the client as ``{"ok": true, "data": ...}``.
     """
+    if not retry:
+        if not annotations.readOnlyHint:
+            raise ValueError("MCP write tools require explicit retry guidance")
+        retry = "Repeat the same query after a transient failure. Results reflect current data."
+
     def decorate(fn):
-        return mcp.tool(annotations=annotations)(contract(fn))
+        description = f"{getdoc(fn)}\n\nRetry guidance: {retry}"
+        return mcp.tool(annotations=annotations, description=description)(contract(fn))
     return decorate
 
 
@@ -206,9 +230,8 @@ def get_bookkeeping_context(include_hidden: bool = False) -> ToolResult:
     rate is assumed; month totals use the same exclusion rules as /api/v1/summary.
     """
     import app as core
-    from mcp_access import available_tool_names, current_scope, granted_scopes
-    from wallos_ledger import ACTUAL_LEDGER_ROW, CURRENCIES, LOCAL
-    scope = current_scope.get()
+    from wallos_ledger import CURRENCIES, LOCAL
+    access = current_access.get() or STDIO_ACCESS
     now = datetime.now(LOCAL)
     start = datetime(now.year, now.month, 1, tzinfo=LOCAL)
     end = (datetime(now.year + 1, 1, 1, tzinfo=LOCAL) if now.month == 12
@@ -228,8 +251,8 @@ def get_bookkeeping_context(include_hidden: bool = False) -> ToolResult:
         "categories": categories,
         "currencies": currencies,
         "supported_currencies": sorted(CURRENCIES),
-        "scope": scope,
-        "granted_scopes": sorted(granted_scopes(scope)),
+        "scope": access.scope,
+        "granted_scopes": sorted(access.grants),
         "month": now.strftime("%Y-%m"),
         "month_summary": {
             "start_ms": start_ms, "end_ms": end_ms,
@@ -238,12 +261,15 @@ def get_bookkeeping_context(include_hidden: bool = False) -> ToolResult:
                      "refund and possible-duplicate rows are omitted; currencies are "
                      "never added together."),
         },
-        "tools": available_tool_names(scope),
-        "capabilities": _capabilities(granted_scopes(scope)),
+        "tools": sorted(access.tool_names()),
+        "capabilities": _capabilities(access.grants),
     }
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "If the outcome is unknown, check the category list, including hidden entries. A duplicate "
+    "name is rejected."
+))
 def create_category(name:str, parent_id:str|None=None) -> ToolResult:
     """Create a custom category; parent_id makes it a second-level child.
 
@@ -262,7 +288,9 @@ def create_category(name:str, parent_id:str|None=None) -> ToolResult:
         return {"error": _error_detail(exc)}
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Check the category's label by its stable key before resubmitting a rename."
+))
 def rename_category(category:str, new_name:str) -> ToolResult:
     """Rename a custom category's display name; its stable key is unchanged.
 
@@ -280,7 +308,10 @@ def rename_category(category:str, new_name:str) -> ToolResult:
         return {"error": _error_detail(exc)}
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Verify the category is gone and its records were reassigned before considering another "
+    "deletion."
+))
 def delete_category(category:str, reassign_to:str="OTHER", confirm:bool=False) -> ToolResult:
     """Permanently delete a custom category after moving its ledger rows.
 
@@ -303,7 +334,9 @@ def delete_category(category:str, reassign_to:str="OTHER", confirm:bool=False) -
         return {"error": _error_detail(exc)}
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Check the category's hidden state with include_hidden=true before reapplying the change."
+))
 def hide_category(category:str) -> ToolResult:
     """Hide a category from new bookkeeping without deleting history.
 
@@ -324,7 +357,9 @@ def hide_category(category:str) -> ToolResult:
         return {"error": _error_detail(exc)}
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Check whether the category is visible before reapplying the change."
+))
 def restore_category(category:str) -> ToolResult:
     """Restore a hidden category to the available bookkeeping list."""
     import sqlite3
@@ -338,7 +373,10 @@ def restore_category(category:str) -> ToolResult:
         return {"error": _error_detail(exc)}
 
 
-@_tool(MUTATES_IDEMPOTENT)
+@_tool(MUTATES_IDEMPOTENT, retry=(
+    "The same parent assignment is a no-op once applied. Check the current hierarchy if it may "
+    "have changed."
+))
 def set_category_parent(category:str, parent_id:str|None=None) -> ToolResult:
     """Move a category under a top-level parent, or promote it to top level.
 
@@ -462,7 +500,10 @@ def tag_summary(start_ms: Annotated[int, Field(description="Window start, epoch 
                     "untagged never overlaps the tag groups.")}
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Check the live tag list first. A duplicate name is rejected, and creating a deleted name "
+    "revives it."
+))
 def create_tag(name:str, color_argb:int|None=None) -> ToolResult:
     """Create a tag; the name is its sync identity (case-insensitive).
 
@@ -482,7 +523,9 @@ def create_tag(name:str, color_argb:int|None=None) -> ToolResult:
         return {"error": _error_detail(exc)}
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Check both the old and new names in the tag list before retrying a rename."
+))
 def rename_tag(tag:str, new_name:str) -> ToolResult:
     """Rename a tag's display name; existing transaction links are kept.
 
@@ -502,7 +545,10 @@ def rename_tag(tag:str, new_name:str) -> ToolResult:
         return {"error": _error_detail(exc)}
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Check the tag list before retrying. A name recreated since the deletion identifies a live "
+    "tag again."
+))
 def delete_tag(tag:str, confirm:bool=False) -> ToolResult:
     """Permanently delete a tag and detach it from every tagged ledger row.
 
@@ -525,7 +571,10 @@ def delete_tag(tag:str, confirm:bool=False) -> ToolResult:
         return {"error": _error_detail(exc)}
 
 
-@_tool(MUTATES_IDEMPOTENT)
+@_tool(MUTATES_IDEMPOTENT, retry=(
+    "An identical replay has no delta while the tag links stay as applied. Reread the record "
+    "if they may have changed."
+))
 def tag_record(tx_id:int, add_tags:list[str]|None=None,
                remove_tags:list[str]|None=None) -> ToolResult:
     """Attach and/or detach tags on one ledger record.
@@ -555,7 +604,7 @@ def tag_record(tx_id:int, add_tags:list[str]|None=None,
         return {"error": _error_detail(exc)}
 
 
-@_tool(MUTATES_IDEMPOTENT)
+@_tool(MUTATES_IDEMPOTENT, retry=_BATCH_RETRY)
 def tag_transactions(request_id: RequestId,
                      items: Annotated[list[TagItem], Field(min_length=1, max_length=100)]) -> ToolResult:
     """Attach/detach tags on 1..100 ledger records in one all-or-nothing batch.
@@ -572,7 +621,7 @@ def tag_transactions(request_id: RequestId,
     """
     from mcp_batch import tag_transactions as run_batch
     from mcp_batch_schemas import to_payloads
-    return run_batch(request_id, to_payloads(items, TagItem))
+    return run_batch(request_id, to_payloads(items))
 
 
 @_tool(READ_ONLY)
@@ -654,7 +703,10 @@ def _subscription_fields(name=None,amount_cents=None,currency=None,cadence=None,
         raise ValueError("notify_days_before must be 0..365")
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "If the outcome is unknown, check the subscription list before retrying. Matching "
+    "schedules may be recognized, but there is no stored replay receipt."
+))
 def add_subscription(name: Annotated[str, Field(min_length=1, max_length=140)],
                      amount_cents: Annotated[int, Field(gt=0, le=100_000_000_000)],
                      currency: Literal["CNY","USD","HKD","EUR","JPY","GBP"],
@@ -704,7 +756,10 @@ def add_subscription(name: Annotated[str, Field(min_length=1, max_length=140)],
         return {"error":str(exc)}
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Read the subscription again after an unknown outcome. Resubmit only if the intended "
+    "fields still need changing."
+))
 def edit_subscription(subscription_id:int,name:str|None=None,amount_cents:int|None=None,
                       currency:str|None=None,cadence:str|None=None,next_due_ms:int|None=None,
                       start_date:str|None=None,payment_channel:str|None=None,
@@ -754,14 +809,17 @@ def edit_subscription(subscription_id:int,name:str|None=None,amount_cents:int|No
     except (WallosError,ValueError,OverflowError) as exc:
         return {"error":str(exc)}
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Check the subscription list after an unknown outcome. If the subscription is gone, do not "
+    "retry the deletion."
+))
 def delete_subscription(subscription_id:int,confirm:bool=False) -> ToolResult:
     """Permanently DELETE a Wallos subscription by ID and detach its finance payment links.
     This is not the same as edit_subscription(active=false), which keeps history and only
     stops renewal. Requires confirm=true. Does not initiate or refund any payment.
     """
     from wallos_api import delete,get_all,subscription_precondition,WallosError,SubscriptionChanged
-    from sync_v2 import subscription_write_guard
+    from subscription_sync import subscription_write_guard
     from fastapi import HTTPException
     attempted=False
     try:
@@ -801,16 +859,6 @@ def delete_subscription(subscription_id:int,confirm:bool=False) -> ToolResult:
                            "warning":"Wallos delete request may have been sent; re-read subscriptions before retrying"})
         return result
 
-# Retired legacy subscription-reconciliation integration.
-def personal_finance_overview(month: str) -> dict:
-    """Combine REAL spending with Wallos subscriptions, paid cycles, pending charges,
-    current CNY budget/forecast, anomalies and suggested matches for YYYY-MM.
-    This never counts a scheduled subscription as a real payment.
-    """
-    from integration import snapshot
-    try:return snapshot(month)
-    except Exception as exc:return {"error":str(exc)[:150]}
-
 @_tool(READ_ONLY)
 def personal_finance_long_term_trends(
         months: Annotated[int, Field(ge=2, le=36, description="How many months back to include.")] = 12) -> ToolResult:
@@ -819,22 +867,9 @@ def personal_finance_long_term_trends(
     if not 2<=months<=36:return {"error":"months must be 2..36"}
     return trends(months)
 
-# Retired legacy subscription-reconciliation integration.
-def personal_finance_recurring_discovery(months:int=12) -> dict:
-    """Candidate recurring payments requiring confirmation before adding to Wallos."""
-    from integration import discover
-    if not 2<=months<=36:return {"error":"months must be 2..36"}
-    return discover(months)
-
-# Retired legacy subscription-reconciliation integration.
-def confirm_subscription_payment(tx_id:int,subscription_id:int,cycle_key:str) -> dict:
-    """Explicitly confirm that an existing payment belongs to this Wallos billing cycle.
-    Does not create an additional expense or advance Wallos renewal dates.
-    """
-    from integration import link, Link
-    return link(Link(tx_id=tx_id,subscription_id=subscription_id,cycle_key=cycle_key))
-
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Read the current record and compare the requested fields before resubmitting an edit."
+))
 def edit_record(tx_id: Annotated[int, Field(gt=0)],
                 amount_cents: Annotated[int, Field(gt=0, le=100_000_000_000)] | None = None,
                 merchant: Annotated[str, Field(max_length=140)] | None = None,
@@ -847,7 +882,10 @@ def edit_record(tx_id: Annotated[int, Field(gt=0)],
             if v is not None}
     return edit_transaction(tx_id,Edit(**values))
 
-@_tool(MUTATES_IDEMPOTENT)
+@_tool(MUTATES_IDEMPOTENT, retry=(
+    "Reuse the same UUID request_id and the original fields. The key identifies the original "
+    "record even after edits, and a deleted record is not recreated."
+))
 def add_record(request_id: RequestId,
                timestamp_ms: Annotated[int, Field(gt=946684800000, lt=4102444800000)],
                amount_cents: Annotated[int, Field(gt=0, le=100_000_000_000)],
@@ -887,7 +925,7 @@ def add_record(request_id: RequestId,
     except (ValidationError,HTTPException,ValueError) as exc:
         return {"error":_error_detail(exc)}
 
-@_tool(MUTATES_IDEMPOTENT)
+@_tool(MUTATES_IDEMPOTENT, retry=_BATCH_RETRY)
 def create_transactions(request_id: RequestId,
                         items: Annotated[list[CreateItem], Field(min_length=1, max_length=100)]) -> ToolResult:
     """Create 1..100 manual entries in one all-or-nothing batch.
@@ -905,25 +943,29 @@ def create_transactions(request_id: RequestId,
     """
     from mcp_batch import create_transactions as run_batch
     from mcp_batch_schemas import to_payloads
-    return run_batch(request_id, to_payloads(items, CreateItem))
+    return run_batch(request_id, to_payloads(items))
 
-@_tool(MUTATES_IDEMPOTENT)
+@_tool(MUTATES_IDEMPOTENT, retry=_BATCH_RETRY)
 def update_transactions(request_id: RequestId,
                         items: Annotated[list[UpdateItem], Field(min_length=1, max_length=100)]) -> ToolResult:
     """Update 1..100 existing entries in one all-or-nothing batch.
 
     Each item requires id (the ledger row id) and at least one of amount_cents,
-    merchant, category or timestamp_ms. If any item fails validation or writing,
-    nothing is written; per-item results carry ok/written plus changed_fields
-    or error.
+    merchant, category or timestamp_ms. Include the optional event_id returned by
+    list_transactions to verify the row's identity before editing. If any item
+    fails validation or writing, nothing is written; per-item results carry
+    ok/written plus changed_fields or error.
 
     Idempotent by request_id with the same replay rules as create_transactions.
     """
     from mcp_batch import update_transactions as run_batch
     from mcp_batch_schemas import to_payloads
-    return run_batch(request_id, to_payloads(items, UpdateItem))
+    return run_batch(request_id, to_payloads(items))
 
-@_tool(MUTATES_IDEMPOTENT)
+@_tool(MUTATES_IDEMPOTENT, retry=(
+    "Repeating the same exclusion keeps the record excluded. Check its review status first if "
+    "it may have been changed since."
+))
 def exclude_record(tx_id:int) -> ToolResult:
     """Exclude one ledger record from spending/income totals without deleting it.
     The row stays visible for reconciliation. Refund-linked records must be unlinked first.
@@ -938,7 +980,10 @@ def exclude_record(tx_id:int) -> ToolResult:
     except (HTTPException,ValidationError,ValueError) as exc:
         return {"error":_error_detail(exc)}
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Check whether the record still exists after an unknown outcome. Repeating a successful "
+    "deletion cannot recover its undo receipt."
+))
 def delete_record(tx_id:int,confirm:bool=False) -> ToolResult:
     """Delete one ordinary ledger record and publish a sync_v2 tombstone.
 
@@ -994,7 +1039,10 @@ def delete_record(tx_id:int,confirm:bool=False) -> ToolResult:
     except (HTTPException,ValueError) as exc:
         return {"error":_error_detail(exc)}
 
-@_tool(MUTATES_IDEMPOTENT)
+@_tool(MUTATES_IDEMPOTENT, retry=(
+    "Repeat the same operation_id. A completed undo reports already_undone=true without "
+    "applying it again."
+))
 def undo_operation(operation_id:str) -> ToolResult:
     """Undo one recorded batch write, import or record deletion.
 
@@ -1029,7 +1077,9 @@ def list_merchant_rules() -> ToolResult:
     with core.db_connection() as db:
         return list_rules(db)
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Read the rule by ID and compare its current values before resubmitting an update."
+))
 def update_merchant_rule(rule_id:int, needle:str|None=None, category:str|None=None) -> ToolResult:
     """Change an existing merchant rule's needle and/or category.
 
@@ -1048,7 +1098,9 @@ def update_merchant_rule(rule_id:int, needle:str|None=None, category:str|None=No
     except (HTTPException, sqlite3.IntegrityError) as exc:
         return {"error": _error_detail(exc)}
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Check whether the rule still exists before retrying a deletion."
+))
 def delete_merchant_rule(rule_id:int) -> ToolResult:
     """Delete one merchant rule by ID. Existing transactions are not changed."""
     import app as core
@@ -1061,14 +1113,19 @@ def delete_merchant_rule(rule_id:int) -> ToolResult:
     except HTTPException as exc:
         return {"error": _error_detail(exc)}
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Check the merchant rule list first. A matching merchant needle may already be registered."
+))
 def register_merchant_rule(needle: Annotated[str, Field(min_length=3, max_length=120)],
                            category: Annotated[str, Field(max_length=64)]) -> ToolResult:
     """After owner confirmation, classify future OTHER transactions from this merchant."""
     from integration import rule_add, Rule
     return rule_add(Rule(needle=needle,category=category))
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Verify the refund's existing link and amount before retrying. A second call can be "
+    "rejected if the refund is already linked."
+))
 def link_refund(original_tx_id:int,refund_tx_id:int,amount_cents:int) -> ToolResult:
     """Associate an existing income record with a previous expense as a refund.
     Never invent a payment or refund transaction.
@@ -1121,7 +1178,10 @@ def get_monthly_budget(month: Annotated[str, Field(pattern=r"^\d{4}-(0?[1-9]|1[0
     except ValueError as exc:
         return {"error":_error_detail(exc)}
 
-@_tool(MUTATES_IDEMPOTENT)
+@_tool(MUTATES_IDEMPOTENT, retry=(
+    "Repeat the same month and value only if still intended. Zero clears the budget, and a "
+    "replay can replace an intervening change."
+))
 def set_monthly_budget(month: Annotated[str, Field(pattern=r"^\d{4}-(0?[1-9]|1[0-2])$")],
                        amount_cents: Annotated[int, Field(ge=0, le=100_000_000_000)]) -> ToolResult:
     """Set the personal CNY daily-expense budget for YYYY-MM in integer cents.
@@ -1195,7 +1255,10 @@ def preview_import(content_base64:str, filename:str="import.csv") -> ToolResult:
         return {"error": _error_detail(exc)}
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "The same file is deduplicated by event ID, including deleted records. A new call "
+    "classifies the current ledger and cannot recover the first undo receipt."
+))
 def execute_import(content_base64:str, filename:str="import.csv") -> ToolResult:
     """Write the valid rows of a normalized ledger CSV/XLSX in one transaction.
 
@@ -1257,7 +1320,6 @@ def export_backup() -> ToolResult:
     ledger digest. No live database content is modified.
     """
     import base64, tempfile
-    import backup_snapshot
     try:
         with tempfile.TemporaryDirectory(prefix="openmargin-export-") as tmp:
             from pathlib import Path
@@ -1272,7 +1334,10 @@ def export_backup() -> ToolResult:
         return {"error": _error_detail(exc)}
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "Verify the current ledger and what changed after the restore attempt. Reapplying an "
+    "archive can overwrite subsequent ledger changes."
+))
 def restore_backup(archive_base64:str, confirm:bool=False,
                    archive_sha256:str|None=None) -> ToolResult:
     """Restore the finance ledger from a backup archive. Requires confirm=true.
@@ -1286,7 +1351,7 @@ def restore_backup(archive_base64:str, confirm:bool=False,
     databases in the archive are not applied. Restart the backend afterwards
     so the sync identity is rotated.
     """
-    import base64, hashlib, time
+    import hashlib, time
     import app as core
     import backup_snapshot
     import import_operations
@@ -1358,7 +1423,10 @@ def webdav_list_backups() -> ToolResult:
         return {"error": _error_detail(exc)}
 
 
-@_tool(MUTATES_LEDGER)
+@_tool(MUTATES_LEDGER, retry=(
+    "After an unknown outcome, check WebDAV for the expected archive before retrying. A new "
+    "upload can create another backup and run retention again."
+))
 def webdav_upload_backup() -> ToolResult:
     """Create a verified backup archive and upload it to WebDAV.
 
@@ -1366,7 +1434,7 @@ def webdav_upload_backup() -> ToolResult:
     it, then keeps at most 10 remote backup files. Credentials are read from
     the environment only and are never included in the response.
     """
-    import base64, tempfile
+    import tempfile
     from pathlib import Path
     from webdav_client import (WebDavError, backup_name, config_from_env,
                                prune_backups, upload_backup)

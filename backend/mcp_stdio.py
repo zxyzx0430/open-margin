@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 
-from mcp_access import READ_TOOLS, WRITE_TOOLS
+from mcp_access import READ_TOOLS, STDIO_ACCESS, WRITE_TOOLS, current_access
 from mcp_service import mcp
 
 
@@ -18,7 +18,11 @@ def prepare_read_only() -> None:
 
 def main() -> None:
     prepare_read_only()
-    mcp.run(transport="stdio")
+    context = current_access.set(STDIO_ACCESS)
+    try:
+        mcp.run(transport="stdio")
+    finally:
+        current_access.reset(context)
 
 
 if __name__ == "__main__":

@@ -24,10 +24,10 @@ machine-readable while ``message`` stays human-readable.
 from __future__ import annotations
 
 import functools
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 # The closed set of business error codes. Anything not in here is a bug: it
 # means the boundary could not classify the failure and fell back to
@@ -45,7 +45,7 @@ ErrorCode = Literal[
 
 # Runtime view of the same list, so callers can validate a code without
 # re-listing it (tests, docs generators, client stubs).
-ERROR_CODES = tuple(ErrorCode.__args__)
+ERROR_CODES = get_args(ErrorCode)
 
 # HTTP status -> business code. The HTTP layer is a transport detail; the agent
 # should reason about the business meaning.
@@ -70,6 +70,8 @@ class ErrorBody(BaseModel):
     retryable: bool = Field(
         default=False,
         description="True only when an identical retry may succeed later.")
+    details: dict[str, Any] | None = Field(
+        default=None, description="Operation details, such as which batch items failed.")
 
 
 class ToolResult(BaseModel):
@@ -115,13 +117,20 @@ def ok(data: dict | None = None) -> dict:
 
 
 def fail(code: ErrorCode, message: str, *, field: str | None = None,
-         retryable: bool = False) -> dict:
+         retryable: bool = False, details: dict[str, Any] | None = None) -> dict:
     """Failure envelope."""
-    return {"ok": False, "error": {"code": code, "message": str(message)[:400],
-                                   "field": field, "retryable": retryable}}
+    error = {"code": code, "message": str(message)[:400], "field": field,
+             "retryable": retryable}
+    if details is not None:
+        error["details"] = details
+    return {"ok": False, "error": error}
 
 
-def _classify(message: str, exc: BaseException | None = None) -> ErrorCode:
+def http_error_code(status_code: int) -> ErrorCode:
+    return _STATUS_CODES.get(status_code, "INTERNAL_ERROR")
+
+
+def _classify(message: str) -> ErrorCode:
     """Best-effort classification for legacy error *strings*.
 
     Only used while older call sites still return ``{"error": "text"}``. New
@@ -129,8 +138,6 @@ def _classify(message: str, exc: BaseException | None = None) -> ErrorCode:
     are ordered from most to least specific because several messages contain
     more than one of these words.
     """
-    if isinstance(exc, HTTPException):
-        return _STATUS_CODES.get(exc.status_code, "INTERNAL_ERROR")
     text = message.lower()
     if "confirm=true is required" in text:
         return "CONFIRMATION_REQUIRED"
@@ -210,8 +217,8 @@ def contract(fn):
         except ToolError as exc:
             return fail(exc.code, exc.message, field=exc.field, retryable=exc.retryable)
         except HTTPException as exc:
-            detail = getattr(exc, "detail", None)
-            return fail(_classify(str(detail or exc), exc), str(detail if detail is not None else exc))
+            detail = exc.detail
+            return fail(http_error_code(exc.status_code), str(detail if detail is not None else exc))
         except Exception as exc:  # noqa: BLE001 - boundary must not leak
             return fail("INTERNAL_ERROR", f"{type(exc).__name__}: {exc}"[:400])
         return _legacy_to_envelope(result)
