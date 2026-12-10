@@ -108,6 +108,11 @@ def schema(db: sqlite3.Connection) -> None:
              created_at_ms INTEGER NOT NULL
            )"""
     )
+    # Keep request_hash readable by older backends and old database receipts.
+    _add_columns(db, "catalog_mutations", {
+        "request_fields_hash": "TEXT",
+        "conflicts_json": "TEXT",
+    })
     db.execute(
         "CREATE TABLE IF NOT EXISTS ledger_settings("
         "key TEXT PRIMARY KEY, value TEXT NOT NULL)"

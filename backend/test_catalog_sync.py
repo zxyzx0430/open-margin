@@ -12,7 +12,6 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import app as core
-import catalog_migration
 import ledger_catalog
 from test_ledger_catalog import (
     catalog_snapshot,
@@ -109,7 +108,7 @@ class CatalogSyncTests(unittest.TestCase):
             "hidden": row["hidden"],
         }
 
-    def sync_push(self, mutation_id, event_id, record, revision=0):
+    def sync_push(self, mutation_id, event_id, record, revision=0, **options):
         response = self.client.post(
             f"{self.sync_path}/push",
             json={"operations": [{
@@ -118,7 +117,7 @@ class CatalogSyncTests(unittest.TestCase):
                 "base_revision": revision,
                 "action": "upsert",
                 "record": record,
-            }]},
+            }], **options},
             headers=self.headers,
         )
         return response
@@ -412,6 +411,13 @@ class CatalogSyncTests(unittest.TestCase):
         self.assertEqual(conflict["conflicts"], ["name"])
         self.assertEqual(conflict["current"]["name"], "咖啡A")
         self.assertEqual(self.category("咖啡")["name"], "咖啡A")
+        retry = self.catalog_push([self.op(
+            "conflict-device-b", "category", "咖啡",
+            base_revision=first["revision"],
+            base=self.base_of(first),
+            patch={"name": "咖啡B"},
+        )])["results"][0]
+        self.assertEqual(retry, {**conflict, "replayed": True})
 
         # A different field from the same stale base still merges cleanly.
         merged = self.catalog_push([self.op(
@@ -473,6 +479,90 @@ class CatalogSyncTests(unittest.TestCase):
         conflict = self.catalog_push([changed], expected=409)
         self.assertIn("reused", conflict.json()["detail"])
         self.assertEqual(before, self.snapshot()["catalog_revision"])
+
+    def test_replay_distinguishes_omitted_parent_from_explicit_clear(self):
+        self.create_category("Drinks", "nullable-parent")
+        self.create_category("Tea", "nullable-child", parent_key="Drinks")
+        row = self.category("Tea")
+        operation = self.op(
+            "nullable-patch", "category", "Tea", base_revision=row["revision"],
+            base=self.base_of(row), patch={"name": "Green tea"},
+        )
+        self.catalog_push([operation])
+        clear = {**operation, "patch": {**operation["patch"], "parent_key": None}}
+        self.catalog_push([clear], expected=409)
+        self.assertEqual(self.category("Tea")["parent_key"], "Drinks")
+        self.assertEqual(self.catalog_push([operation])["results"][0]["status"], "replayed")
+
+        # Older stored receipts have only the legacy hash. Requests that were
+        # already accepted must still replay against the upgraded database.
+        with core.db_connection() as db:
+            db.execute(
+                "UPDATE catalog_mutations SET request_fields_hash=NULL WHERE mutation_id=?",
+                (operation["mutation_id"],),
+            )
+        self.assertEqual(self.catalog_push([operation])["results"][0]["status"], "replayed")
+        self.catalog_push([{**operation, "patch": {"name": "Black tea"}}], expected=409)
+
+    def test_changed_catalog_retry_reports_conflict_and_preserves_committed_prefix(self):
+        self.create_category("Tea", "recovery-create")
+        row = self.category("Tea")
+        original = self.op(
+            "recovery-rename", "category", "Tea", base_revision=row["revision"],
+            base=self.base_of(row), patch={"name": "Green tea"},
+        )
+        self.catalog_push([original])
+        changed = {**original, "base": {**original["base"], "icon_key": "new-icon"}}
+        self.assertEqual(set(self.catalog_push([changed], expected=409).json()), {"detail"})
+        prefix = self.op("recovery-prefix", "category", "Coffee", create={"name": "Coffee"})
+        suffix = self.op("recovery-suffix", "category", "Soda", create={"name": "Soda"})
+        reply = self.client.post(
+            f"{self.catalog_path}/push",
+            json={"operations": [prefix, changed, suffix]},
+            headers={**self.headers, "X-OpenMargin-Catalog-Receipt": "2"},
+        )
+        self.assertEqual(reply.status_code, 409, reply.text)
+        receipt = reply.json()
+        self.assertEqual([item["mutation_id"] for item in receipt["results"]], [prefix["mutation_id"]])
+        self.assertEqual(receipt["failed"]["mutation_id"], original["mutation_id"])
+        self.assertEqual(receipt["failed"]["status"], "conflict")
+        self.assertEqual(receipt["failed"]["current"]["name"], "Green tea")
+        self.assertIsNotNone(self.category("Coffee"))
+        self.assertIsNone(self.category("Soda"))
+        self.assertEqual(self.catalog_push([suffix])["results"][0]["status"], "applied")
+
+    def test_first_delivered_transaction_retry_preserves_newer_catalog_fields(self):
+        self.create_category("Tea", "guard-tea-create", parent_key="FOOD")
+        tea = self.category("Tea")
+        created_tags = self.catalog_push([
+            self.op("guard-trip-create", "tag", "Trip", create={"name": "Trip", "icon": "plane"}),
+            self.op("guard-work-create", "tag", "Work", create={"name": "Work", "icon": "clock"}),
+        ])["results"]
+        trip = created_tags[0]["current"]
+        frozen = self.record(
+            category="Tea", category_parent_id="FOOD", tags=["Trip", "Work"],
+            tag_refs=[{"name": "Trip", "icon": "plane"}, {"name": "Work", "icon": "briefcase"}],
+        )
+        # Another device edits the directory before the first request arrives.
+        self.catalog_push([
+            self.op("guard-parent-edit", "category", "Tea", base_revision=tea["revision"],
+                    base=self.base_of(tea), patch={"parent_key": None}),
+            self.op("guard-icon-edit", "tag", "Trip", base_revision=trip["revision"],
+                    base={"icon": "plane"}, patch={"icon": "train"}),
+        ])
+        sent = self.sync_push("guarded-transaction", "fixture:guarded:tea", frozen,
+                              protocol_version=2,
+                              retry_catalog_guard={"parent": True, "tag_icons": ["Trip"]})
+        self.assertEqual(sent.status_code, 200, sent.text)
+        receipt = sent.json()["results"][0]
+        self.assertIsNone(self.category("Tea")["parent_key"])
+        self.assertEqual(self.tag("Trip")["icon"], "train")
+        self.assertEqual(self.tag("Work")["icon"], "briefcase")
+        replay = self.sync_push("guarded-transaction", "fixture:guarded:tea", frozen)
+        self.assertEqual(replay.json()["results"][0], {**receipt, "replayed": True})
+        transaction = self.changes()["items"][-1]["record"]
+        self.assertEqual(set(transaction["tags"]), {"Trip", "Work"})
+        self.assertEqual(transaction["category"], "Tea")
 
     def test_validation_rejects_reserved_names_and_missing_base(self):
         reserved = self.catalog_push([self.op(

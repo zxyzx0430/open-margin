@@ -76,13 +76,23 @@ internal class BidirectionalSyncClient(
             conn.connectTimeout=12000
             conn.readTimeout=15000
             conn.setRequestProperty("X-Device-Token",token)
+            if (path == "catalog/push") conn.setRequestProperty("X-OpenMargin-Catalog-Receipt", "2")
             if(data!=null) {
                 conn.doOutput=true
                 conn.setRequestProperty("Content-Type","application/json; charset=utf-8")
                 conn.outputStream.use{it.write(data.toString().toByteArray(Charsets.UTF_8))}
             }
             val status=conn.responseCode
-            val body=if(status==200)conn.inputStream.bufferedReader().use{it.readText()} else ""
+            val readConflict = status == 409 && (path == "push" || path == "catalog/push")
+            val stream = when {
+                status == 200 -> conn.inputStream
+                readConflict -> conn.errorStream
+                else -> null
+            }
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (readConflict) {
+                return status to (runCatching { JSONObject(body) }.getOrNull() ?: JSONObject())
+            }
             return status to (if(body.isNotBlank())JSONObject(body) else JSONObject())
         }catch (_:java.io.IOException){return null}
         finally{conn.disconnect()}
@@ -382,21 +392,48 @@ internal class BidirectionalSyncClient(
         }
     }
 
-    private suspend fun send(row:TransactionEntity,overrideRevision:Long?=null):JSONObject? {
+    private suspend fun send(
+        row: TransactionEntity,
+        snapshots: SyncOperationSnapshots,
+        overrideRevision: Long? = null,
+    ): JSONObject? {
         val id=row.remoteEventId ?: ownPrefix + row.id
-        val mutation = if (overrideRevision != null) UUID.randomUUID().toString() else row.syncMutationId
+        val mutation = row.syncMutationId
             ?: UUID.randomUUID().toString().also {
                 if (!dao.updateIfUnchanged(row,row.copy(syncMutationId=it))) return null
             }
-        val op=JSONObject().apply{
-            put("mutation_id",mutation)
+        val key = if (overrideRevision == null) mutation else "$mutation/$overrideRevision"
+        val saved = snapshots.read(key)
+        val op = saved ?: JSONObject().apply {
+            put("mutation_id", if (overrideRevision == null) mutation else UUID.randomUUID().toString())
             put("event_id",id)
             put("base_revision",overrideRevision ?: row.remoteRevision)
             put("action",if(row.syncDeleted)"delete" else "upsert")
             if(!row.syncDeleted)put("record",payload(row))
         }
-        val answer=request("POST","push",JSONObject().put("operations",JSONArray().put(op)))
-            ?: return null
+        val operations = snapshots.freeze(JSONArray().put(op)) { key } ?: return null
+        val body = JSONObject()
+            .put("protocol_version", 2)
+            .put("operations", operations)
+        saved?.optJSONObject("record")?.let { original ->
+            SyncPayloadPolicy.retryCatalogGuard(original, payload(row))?.let { guard ->
+                body.put("retry_catalog_guard", guard)
+            }
+        }
+        val answer = request("POST", "push", body) ?: return null
+        if (answer.first == 422) {
+            // This request contains one operation, which was definitively
+            // rejected. A later catalog pull can repair its derived fields.
+            snapshots.forget(key)
+            return null
+        }
+        if (answer.first == 409) {
+            val current = answer.second.optJSONObject("failed")?.optJSONObject("current")
+            return JSONObject()
+                .put("status", if (current == null) "mutation_id_conflict" else "conflict")
+                .put("mutation_id_conflict", true)
+                .put("current", current)
+        }
         if(answer.first!=200)return null
         return answer.second.getJSONArray("results").getJSONObject(0)
     }
@@ -411,6 +448,21 @@ internal class BidirectionalSyncClient(
             .apply()
     }
 
+    private suspend fun acknowledgeUpload(
+        row: TransactionEntity,
+        eventId: String,
+        receipt: JSONObject,
+    ): TransactionEntity? {
+        val category = receipt.optString("category_reassigned_to").trim().ifEmpty { row.category }
+        val updated = row.copy(category = category, remoteEventId = eventId,
+            remoteRevision = receipt.getLong("revision"), syncDirty = false, syncMutationId = null)
+        return db.withTransaction {
+            if (!dao.updateIfUnchanged(row, updated)) return@withTransaction null
+            applyDroppedTags(row.id, receipt)
+            updated
+        }
+    }
+
     private data class PushOutcome(
         val success: Boolean,
         /** 两端都改过、需要用户逐笔决定的 event id。 */
@@ -420,6 +472,8 @@ internal class BidirectionalSyncClient(
     )
 
     private suspend fun push(): PushOutcome {
+        val snapshots = SyncOperationSnapshots(prefs, "transactions", prefs.getString("sync_server_id", null).orEmpty())
+        snapshots.keepOnly(dao.pendingMutationIds().toSet())
         val conflictIds=mutableSetOf<String>()
         val missingIds=mutableSetOf<String>()
         var skipped=0
@@ -429,7 +483,7 @@ internal class BidirectionalSyncClient(
             var progress=false
             for(row in pending){
                 recordSync(row,TransactionDiagnostics.RESULT_STARTED,"Transaction sync push started")
-                val result=send(row)
+                val result=send(row,snapshots)
                 if(result==null){
                     recordSync(row,TransactionDiagnostics.RESULT_FAILURE,"Transaction sync push failed")
                     return PushOutcome(false,conflictIds,missingIds)
@@ -447,17 +501,8 @@ internal class BidirectionalSyncClient(
                 val id=live.remoteEventId ?: ownPrefix+live.id
                 when(result.getString("status")){
                     "applied"->{
-                        var acknowledged = live.copy(remoteEventId=id,
-                            remoteRevision=result.getLong("revision"),
-                            syncDirty=false,syncMutationId=null)
-                        // A late transaction can hit a category tombstone: the
-                        // server then stores the reassigned key and reports it.
-                        val reassigned=result.optString("category_reassigned_to").trim()
-                        if(reassigned.isNotEmpty() && reassigned!=acknowledged.category) {
-                            acknowledged=acknowledged.copy(category=reassigned)
-                        }
-                        if (!dao.updateIfUnchanged(live, acknowledged)) continue
-                        applyDroppedTags(live.id,result)
+                        val acknowledged = acknowledgeUpload(live, id, result) ?: continue
+                        snapshots.forget(live.syncMutationId)
                         clearConflictApproval(id)
                         conflictIds.remove(id)
                         missingIds.remove(id)
@@ -467,6 +512,9 @@ internal class BidirectionalSyncClient(
                             "Server applied transaction change",
                         )
                         progress=true
+                    }
+                    "mutation_id_conflict" -> {
+                        recordSync(live,TransactionDiagnostics.RESULT_WARNING,"This transaction request conflicts with an earlier upload")
                     }
                     "conflict"->{
                         val current=result.optJSONObject("current")
@@ -492,6 +540,7 @@ internal class BidirectionalSyncClient(
                                 mutationId=UUID.randomUUID().toString(),
                             )
                             if (!dao.updateIfUnchanged(live,reasserted)) continue
+                            snapshots.forget(live.syncMutationId)
                             recordSync(reasserted,TransactionDiagnostics.RESULT_WARNING,
                                 "Local delete kept; the delete will be pushed again")
                             continue
@@ -502,6 +551,7 @@ internal class BidirectionalSyncClient(
                             hasSameTags(live,serverRecord)){
                             if (!dao.updateIfUnchanged(live,live.copy(remoteEventId=id,remoteRevision=serverRevision,
                                 syncDirty=false,syncMutationId=null))) continue
+                            snapshots.forget(live.syncMutationId)
                             clearConflictApproval(id)
                             conflictIds.remove(id)
                             missingIds.remove(id)
@@ -525,7 +575,7 @@ internal class BidirectionalSyncClient(
                             prefs.getString("conflict_choice_mutation_id:$id",null),
                             live.syncMutationId
                         )
-                        val decision=if(hasChoice && !validChoice)
+                        val decision=if(!validChoice && (hasChoice || result.optBoolean("mutation_id_conflict")))
                             SyncConflictPolicy.Decision.HOLD
                         else SyncConflictPolicy.decide(
                             phoneMs,serverMs,System.currentTimeMillis(),
@@ -534,12 +584,11 @@ internal class BidirectionalSyncClient(
                             phoneDeleted=live.syncDeleted
                         )
                         if(decision==SyncConflictPolicy.Decision.KEEP_PHONE){
-                            val retry=send(live,serverRevision)
+                            val retry=send(live,snapshots,serverRevision)
                             if(retry?.optString("status")=="applied"){
-                                val applied=live.copy(remoteEventId=id,
-                                    remoteRevision=retry.getLong("revision"),
-                                    syncDirty=false,syncMutationId=null)
-                                if (!dao.updateIfUnchanged(live,applied)) continue
+                                val applied = acknowledgeUpload(live, id, retry) ?: continue
+                                snapshots.forget(live.syncMutationId)
+                                snapshots.forget("${live.syncMutationId}/$serverRevision")
                                 clearConflictApproval(id)
                                 conflictIds.remove(id)
                                 missingIds.remove(id)
@@ -559,6 +608,7 @@ internal class BidirectionalSyncClient(
                                     true
                                 }
                                 if(!applied) continue
+                                snapshots.forget(live.syncMutationId)
                                 clearConflictApproval(id)
                                 conflictIds.remove(id)
                                 missingIds.remove(id)

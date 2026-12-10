@@ -20,6 +20,19 @@ import org.junit.Test
 class CatalogSyncProtocolTest {
 
     @Test
+    fun `legacy mismatch confirms already applied fields or reports their differences`() {
+        val sent = JSONObject("""{"patch":{"name":"Green tea","parent_key":null}}""")
+        val receipt = JSONObject("""{"status":"conflict","revision":2,
+            "current":{"key":"tea","name":"Green tea","icon_key":"coffee","parent_key":null}}""")
+        assertEquals("replayed", CatalogSyncProtocol.reconcilePushMismatch(receipt, sent).status)
+
+        receipt.getJSONObject("current").put("parent_key", "FOOD")
+        val conflict = CatalogSyncProtocol.reconcilePushMismatch(receipt, sent)
+        assertEquals("conflict", conflict.status)
+        assertEquals(listOf("parent_key"), conflict.conflicts)
+    }
+
+    @Test
     fun `snapshot category rows keep every optional field`() {
         val row = CatalogSyncProtocol.parseCategoryRow(
             JSONObject(

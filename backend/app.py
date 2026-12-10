@@ -27,11 +27,14 @@ app = FastAPI(title="Personal Finance API", version="1.5.0", docs_url=None, redo
 
 
 @app.exception_handler(RequestValidationError)
-async def validation_error(_request: Request, exc: RequestValidationError):
-    return JSONResponse({"detail": [
+async def validation_error(request: Request, exc: RequestValidationError):
+    errors = [
         {"loc": error["loc"], "type": error["type"], "msg": "Invalid input"}
         for error in exc.errors()
-    ]}, status_code=422, headers={"Cache-Control": "no-store"})
+    ]
+    body = (sync_validation_receipt(exc.body, errors)
+            if request.scope.get("endpoint") is sync_push else {"detail": errors})
+    return JSONResponse(body, status_code=422, headers={"Cache-Control": "no-store"})
 
 class Event(BaseModel):
     event_id: str = Field(min_length=8, max_length=130, pattern=r"^[a-zA-Z0-9_.:-]+$")
@@ -394,6 +397,7 @@ from sync_v2 import (
     router as sync_router,
     changes as sync_changes,
     push as sync_push,
+    validation_receipt as sync_validation_receipt,
 )
 from subscription_sync import (
     subscriptions_pull as sync_subscriptions_pull,

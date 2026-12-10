@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import time
 import uuid
@@ -20,6 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from ledger_catalog import (
     CatalogError,
+    category_row,
     enrich_records,
     ensure_category,
     resolve_ledger_category,
@@ -260,17 +262,51 @@ class Record(BaseModel):
         return value
 
 
+MUTATION_ID_PATTERN = r"^[a-zA-Z0-9_.:-]+$"
+
+
 class Mutation(BaseModel):
-    mutation_id: str = Field(min_length=8,max_length=128,pattern=r"^[a-zA-Z0-9_.:-]+$")
+    mutation_id: str = Field(min_length=8,max_length=128,pattern=MUTATION_ID_PATTERN)
     event_id: str = Field(min_length=8,max_length=130,pattern=r"^[a-zA-Z0-9_.:-]+$")
     action: Literal["upsert","delete"]
     base_revision: int = Field(ge=0)
     record: Record | None = None
 
 
+class RetryCatalogGuard(BaseModel):
+    """Keep newer catalog metadata when the original operation never arrived."""
+    parent: bool = False
+    tag_icons: set[str] = Field(default_factory=set, max_length=20)
+
+
 class Mutations(BaseModel):
     operations: list[Mutation] = Field(min_length=1,max_length=50)
     protocol_version: Literal[1, 2] = Field(default=1, description="Use 2 for partial failure receipts.")
+    retry_catalog_guard: RetryCatalogGuard | None = None
+
+
+def validation_receipt(body: object, errors: list[dict]) -> dict:
+    """Describe a rejected v2 request before any operation was attempted."""
+    receipt = {"detail": errors}
+    if not isinstance(body, dict) or body.get("protocol_version") != 2:
+        return receipt
+
+    operations = body.get("operations")
+    count = len(operations) if isinstance(operations, list) else 0
+    failed = None
+    for error in errors:
+        location = error["loc"]
+        if (len(location) >= 3 and tuple(location[:2]) == ("body", "operations")
+                and isinstance(location[2], int) and 0 <= location[2] < count):
+            index = location[2]
+            failed = {"index": index}
+            operation = operations[index]
+            mutation_id = operation.get("mutation_id") if isinstance(operation, dict) else None
+            if (isinstance(mutation_id, str) and 8 <= len(mutation_id) <= 128
+                    and re.fullmatch(MUTATION_ID_PATTERN, mutation_id)):
+                failed["mutation_id"] = mutation_id
+            break
+    return {**receipt, "results": [], "failed": failed, "not_attempted": count}
 
 
 def changes(since: int=Query(0,ge=0),limit:int=Query(100,ge=1,le=500)):
@@ -318,7 +354,8 @@ def mutation_hash(operation:Mutation) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _upsert_record(db: sqlite3.Connection, event_id: str, record: Record) -> Literal["linked_refund"] | None:
+def _upsert_record(db: sqlite3.Connection, event_id: str, record: Record,
+                   guard: RetryCatalogGuard | None) -> Literal["linked_refund"] | None:
     from integration import resolve_category
 
     existing=db.execute("SELECT * FROM transactions WHERE event_id=?",
@@ -376,6 +413,8 @@ def _upsert_record(db: sqlite3.Connection, event_id: str, record: Record) -> Lit
         # A remapped tombstone skips hierarchy fields: the target
         # category's own parent is not this transaction's to change.
         can_set_parent=stored_category==record.category
+        if guard is not None and guard.parent and can_set_parent:
+            can_set_parent = category_row(db, stored_category) is None
         if "category_parent_id" in record.model_fields_set and can_set_parent:
             ensure_category(
                 db,stored_category,record.category_parent_id
@@ -390,7 +429,8 @@ def _upsert_record(db: sqlite3.Connection, event_id: str, record: Record) -> Lit
                         " ".join(ref.name.strip().split())
                     )] = ref.icon
             set_transaction_tags(
-                db,transaction_id,record.tags or [],icons=icons
+                db, transaction_id, record.tags or [], icons=icons,
+                preserve_icons={tag_identity(name) for name in guard.tag_icons} if guard else None,
             )
     except (CatalogError,sqlite3.IntegrityError) as exc:
         raise HTTPException(422,str(exc)) from exc
@@ -420,16 +460,23 @@ def _delete_record(db: sqlite3.Connection, event_id: str) -> Literal["linked_ref
     return None
 
 
-def _apply_mutation(db: sqlite3.Connection, operation: Mutation, request_hash: str) -> dict:
+class MutationIdConflict(HTTPException):
+    def __init__(self, *, same_event: bool = False):
+        super().__init__(409, "Mutation ID was reused with a different operation")
+        self.same_event = same_event
+
+
+def _apply_mutation(db: sqlite3.Connection, operation: Mutation, request_hash: str,
+                    guard: RetryCatalogGuard | None = None) -> dict:
     prior = db.execute(
         "SELECT revision,event_id,request_hash FROM sync_mutations WHERE mutation_id=?",
         (operation.mutation_id,),
     ).fetchone()
     if prior is not None:
-        if prior["event_id"] != operation.event_id or (
-            prior["request_hash"] is not None and prior["request_hash"] != request_hash
-        ):
-            raise HTTPException(409, "Mutation ID was reused with a different operation")
+        if prior["event_id"] != operation.event_id:
+            raise MutationIdConflict()
+        if prior["request_hash"] is not None and prior["request_hash"] != request_hash:
+            raise MutationIdConflict(same_event=True)
         return {"mutation_id": operation.mutation_id, "status": "applied",
                 "revision": prior["revision"], "replayed": True}
 
@@ -442,7 +489,7 @@ def _apply_mutation(db: sqlite3.Connection, operation: Mutation, request_hash: s
     if operation.action == "upsert":
         if operation.record is None:
             raise HTTPException(422, "Missing transaction record")
-        blocked = _upsert_record(db, operation.event_id, operation.record)
+        blocked = _upsert_record(db, operation.event_id, operation.record, guard)
     else:
         blocked = _delete_record(db, operation.event_id)
     if blocked is not None:
@@ -462,19 +509,25 @@ def push(body: Mutations):
     import app as core
 
     results = []
+    guard = body.retry_catalog_guard if body.protocol_version == 2 else None
     with core.db_connection() as db:
         for index, operation in enumerate(body.operations):
+            failed = {"index": index, "mutation_id": operation.mutation_id}
             try:
                 request_hash = mutation_hash(operation)
                 with db:
                     # Reserve the writer before looking up a replay or current
                     # revision, so concurrent writers cannot both accept it.
                     db.execute("BEGIN IMMEDIATE")
-                    result = _apply_mutation(db, operation, request_hash)
+                    result = _apply_mutation(db, operation, request_hash, guard)
             except HTTPException as exc:
                 if body.protocol_version == 1:
                     raise
                 status, detail = exc.status_code, exc.detail
+                if isinstance(exc, MutationIdConflict) and exc.same_event:
+                    previous = latest(db, operation.event_id)
+                    if previous is not None:
+                        failed["current"] = current_change(previous, db)
             except Exception:
                 if body.protocol_version == 1:
                     raise
@@ -488,7 +541,7 @@ def push(body: Mutations):
             return JSONResponse(status_code=status, content={
                 "detail": detail,
                 "results": results,
-                "failed": {"index": index, "mutation_id": operation.mutation_id},
+                "failed": failed,
                 "not_attempted": len(body.operations) - index - 1,
             })
     return {"results": results}

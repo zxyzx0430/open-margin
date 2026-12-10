@@ -16,8 +16,10 @@ import hashlib
 import json
 import sqlite3
 import time
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 import ledger_catalog as lc
@@ -190,9 +192,15 @@ def _result(operation: Operation, status: str, revision: int,
     return result
 
 
-def _operation_hash(operation: Operation) -> str:
+def _operation_hash(operation: Operation, *, preserve_field_presence: bool = False) -> str:
+    payload = operation.model_dump()
+    if preserve_field_presence:
+        for field in ("base", "patch", "create"):
+            value = getattr(operation, field)
+            if value is not None:
+                payload[field] = value.model_dump(exclude_unset=True)
     canonical = json.dumps(
-        operation.model_dump(), sort_keys=True, separators=(",", ":"),
+        payload, sort_keys=True, separators=(",", ":"),
         ensure_ascii=False,
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -325,33 +333,50 @@ def catalog_pull(
 # Push
 
 
-def catalog_push(body: PushRequest):
+def catalog_push(
+    body: PushRequest,
+    x_openmargin_catalog_receipt: Annotated[str | None, Header()] = None,
+):
     import app as core
 
     results: list[dict] = []
     with core.db_connection() as db:
         for operation in body.operations:
-            request_hash = _operation_hash(operation)
+            fields_hash = _operation_hash(operation, preserve_field_presence=True)
             with db:
                 # Reserve the writer lock before reading the revision, so a
                 # concurrent push cannot apply against a stale snapshot.
                 db.execute("BEGIN IMMEDIATE")
                 prior = db.execute(
-                    """SELECT entity,key,revision,request_hash
+                    """SELECT entity,key,revision,request_hash,request_fields_hash,conflicts_json
                        FROM catalog_mutations WHERE mutation_id=?""",
                     (operation.mutation_id,),
                 ).fetchone()
                 if prior is not None:
-                    if (prior["entity"] != operation.entity
-                            or prior["key"] != operation.key
-                            or prior["request_hash"] != request_hash):
-                        raise HTTPException(
-                            409, "Mutation ID was reused with a different operation"
-                        )
-                    results.append(_result(
+                    hash_matches = (
+                        prior["request_fields_hash"] == fields_hash
+                        if prior["request_fields_hash"] is not None
+                        else prior["request_hash"] == _operation_hash(operation)
+                    )
+                    same_target = prior["entity"] == operation.entity and prior["key"] == operation.key
+                    if not same_target or not hash_matches:
+                        detail = "Mutation ID was reused with a different operation"
+                        if same_target and x_openmargin_catalog_receipt == "2":
+                            return JSONResponse(status_code=409, content={
+                                "detail": detail,
+                                "results": results,
+                                "failed": _result(operation, "conflict", int(prior["revision"]),
+                                                  _current(db, operation)),
+                            })
+                        raise HTTPException(409, detail)
+                    replay = _result(
                         operation, "replayed", int(prior["revision"]),
                         _current(db, operation),
-                    ))
+                    )
+                    if prior["conflicts_json"] is not None:
+                        replay.update(status="conflict", replayed=True,
+                                      conflicts=json.loads(prior["conflicts_json"]))
+                    results.append(replay)
                     continue
                 try:
                     result = (
@@ -369,11 +394,12 @@ def catalog_push(body: PushRequest):
                     db.execute(
                         """INSERT INTO catalog_mutations(
                              mutation_id,entity,key,revision,request_hash,
-                             created_at_ms)
-                           VALUES(?,?,?,?,?,?)""",
+                             created_at_ms,request_fields_hash,conflicts_json)
+                           VALUES(?,?,?,?,?,?,?,?)""",
                         (operation.mutation_id, operation.entity,
-                         operation.key, int(result["revision"]), request_hash,
-                         _now_ms()),
+                         operation.key, int(result["revision"]), _operation_hash(operation),
+                         _now_ms(), fields_hash,
+                         json.dumps(result["conflicts"]) if result["status"] == "conflict" else None),
                     )
                 results.append(result)
         return {"catalog_revision": _revision(db), "results": results}

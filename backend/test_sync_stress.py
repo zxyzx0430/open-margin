@@ -391,6 +391,33 @@ class SyncStressTests(SyncStressBase):
         self.assertFalse(page["has_more"])
         self.assertEqual(self.count("sync_journal"), 4)
 
+    def test_v2_invalid_fields_return_zero_attempt_receipt_and_keep_legacy_shape(self):
+        operations = self.make_operations(3, prefix="invalid-fields")
+        operations[1]["record"]["amount_cents"] = 0
+        legacy = self.push(operations)
+        self.assertEqual(legacy.status_code, 422)
+        self.assertEqual(set(legacy.json()), {"detail"})
+
+        current = self.push(operations, protocol_version=2)
+        self.assertEqual(current.status_code, 422)
+        self.assertEqual(current.json(), {
+            **legacy.json(),
+            "results": [],
+            "failed": {"index": 1, "mutation_id": operations[1]["mutation_id"]},
+            "not_attempted": 3,
+        })
+        invalid_envelope = self.push([], protocol_version=2)
+        self.assertEqual(invalid_envelope.status_code, 422)
+        self.assertIsNone(invalid_envelope.json()["failed"])
+        self.assertEqual(invalid_envelope.json()["not_attempted"], 0)
+        self.assertEqual(self.count(), 0)
+        self.assertEqual(self.count("sync_mutations"), 0)
+
+        operations[1]["record"]["amount_cents"] = 100
+        corrected = self.push(operations, protocol_version=2)
+        self.assertEqual(corrected.status_code, 200)
+        self.assertEqual(self.count(), 3)
+
     def test_partial_push_identifies_request_id_conflict_and_unattempted_suffix(self):
         original = self.make_operations(1, prefix="original")
         self.assertEqual(self.push(original).status_code, 200)
@@ -416,6 +443,24 @@ class SyncStressTests(SyncStressBase):
                          [op["event_id"] for op in [*original, *operations]])
         self.assertEqual(self.count("sync_mutations"), 4)
 
+    def test_same_event_reuse_returns_current_for_explicit_resolution_only_in_v2(self):
+        original, waiting = self.make_operations(2, prefix="id-reuse-same-event")
+        applied = self.push([original]).json()["results"][0]
+        changed = {**original, "record": {**original["record"], "merchant": "Different shop"}}
+        legacy = self.push([changed])
+        self.assertEqual(legacy.status_code, 409)
+        self.assertEqual(set(legacy.json()), {"detail"})
+        receipt = self.push([changed, waiting], protocol_version=2)
+        self.assertEqual(receipt.status_code, 409)
+        failure = receipt.json()["failed"]
+        self.assertEqual(failure["mutation_id"], original["mutation_id"])
+        self.assertEqual(failure["current"]["record"]["event_id"], original["event_id"])
+        self.assertEqual(failure["current"]["revision"], applied["revision"])
+        self.assertEqual(failure["current"]["record"]["merchant"], original["record"]["merchant"])
+        self.assertEqual(receipt.json()["not_attempted"], 1)
+        self.assertEqual(self.count(), 1)
+        self.assertEqual(self.push([waiting], protocol_version=2).status_code, 200)
+
     def test_partial_push_rolls_back_on_commit_failure_and_retries_identical_batch(self):
         from sync_v2 import _apply_mutation
 
@@ -424,8 +469,8 @@ class SyncStressTests(SyncStressBase):
             db.execute("""CREATE TABLE deferred_test_link(
                 tx_id INTEGER REFERENCES transactions(id) DEFERRABLE INITIALLY DEFERRED)""")
 
-        def fail_on_commit(db, mutation, request_hash):
-            result = _apply_mutation(db, mutation, request_hash)
+        def fail_on_commit(db, mutation, request_hash, guard=None):
+            result = _apply_mutation(db, mutation, request_hash, guard)
             if mutation.mutation_id == operations[1]["mutation_id"]:
                 # The mutation, journal, and receipt already exist in the
                 # transaction when SQLite rejects the deferred reference.

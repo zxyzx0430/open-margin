@@ -134,6 +134,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE syncDirty = 1 ORDER BY syncModifiedMs, id LIMIT :count OFFSET :offset")
     suspend fun getPendingMutations(count: Int, offset: Int = 0): List<TransactionEntity>
 
+    @Query("SELECT syncMutationId FROM transactions WHERE syncDirty = 1 AND syncMutationId IS NOT NULL")
+    suspend fun pendingMutationIds(): List<String>
+
     @Query("SELECT * FROM transactions WHERE syncDirty = 1 ORDER BY syncModifiedMs DESC, id DESC LIMIT 100")
     fun observePendingMutations(): Flow<List<TransactionEntity>>
 

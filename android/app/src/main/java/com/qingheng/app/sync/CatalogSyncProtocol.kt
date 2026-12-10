@@ -145,6 +145,19 @@ internal object CatalogSyncProtocol {
         )
     }
 
+    /** Recover a legacy operation whose response was lost before snapshots existed. */
+    internal fun reconcilePushMismatch(result: JSONObject, sent: JSONObject): CategoryPushAck {
+        val ack = parsePushAck(result)
+        val current = result.optJSONObject("current") ?: return ack
+        val intended = sent.optJSONObject("patch") ?: sent.optJSONObject("create") ?: return ack
+        if (ack.current?.deletedAtMs != null) return ack
+        val differences = intended.keys().asSequence().filter { field ->
+            !current.has(field) || current.opt(field)?.toString() != intended.opt(field)?.toString()
+        }.toList()
+        return if (differences.isEmpty()) ack.copy(status = "replayed")
+        else ack.copy(conflicts = differences)
+    }
+
     /** A snapshot is only applicable when it comes from the paired server. */
     fun identityMatches(snapshotServerId: String?, storedServerId: String?): Boolean {
         if (snapshotServerId.isNullOrBlank()) return true

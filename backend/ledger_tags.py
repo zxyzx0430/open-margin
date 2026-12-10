@@ -73,6 +73,7 @@ def ensure_tag(
     *,
     color_argb: int | None = None,
     icon: str | None = None,
+    update_existing_icon: bool = True,
     now_ms: int | None = None,
 ) -> int:
     """Resolve an implicit tag write by name, never reviving a tombstone.
@@ -105,7 +106,7 @@ def ensure_tag(
     if row is not None:
         if row["deleted_at_ms"] is not None:
             raise DeletedTagError("tag was deleted; create it explicitly")
-        if icon_value and icon_value != row["icon"]:
+        if update_existing_icon and icon_value and icon_value != row["icon"]:
             # The catalog revision trigger watches `icon`, so this row is
             # republished to other devices without touching any transaction.
             db.execute(
@@ -460,6 +461,7 @@ def set_transaction_tags(
     raw_names: Iterable[str],
     *,
     icons: dict[str, str] | None = None,
+    preserve_icons: set[str] | None = None,
     now_ms: int | None = None,
 ) -> None:
     """Replace one transaction's tag links without touching money columns.
@@ -486,9 +488,11 @@ def set_transaction_tags(
     wanted: set[int] = set()
     for name in names:
         try:
+            identity = tag_identity(name)
             wanted.add(ensure_tag(
                 db, name,
-                icon=(icons or {}).get(tag_identity(name)),
+                icon=(icons or {}).get(identity),
+                update_existing_icon=not preserve_icons or identity not in preserve_icons,
                 now_ms=now_ms,
             ))
         except DeletedTagError:

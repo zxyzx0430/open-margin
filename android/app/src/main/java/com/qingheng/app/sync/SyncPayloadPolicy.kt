@@ -103,6 +103,18 @@ object SyncPayloadPolicy {
         }
     }
 
+    /** Prevent a frozen retry from restoring catalog metadata learned to be stale. */
+    internal fun retryCatalogGuard(original: JSONObject, current: JSONObject): JSONObject? {
+        val previousParent = parseParent(original)
+        val parentChanged = previousParent != RemoteParent.Absent && previousParent != parseParent(current)
+        val currentTags = parseTagRefs(current).orEmpty().associateBy { it.key }
+        val changedIcons = parseTagRefs(original).orEmpty().filter { ref ->
+            ref.icon.isNotEmpty() && currentTags[ref.key]?.icon != ref.icon
+        }.map { it.name }
+        if (!parentChanged && changedIcons.isEmpty()) return null
+        return JSONObject().put("parent", parentChanged).put("tag_icons", tagsJson(changedIcons))
+    }
+
     /** Server display name for an unknown category; absent on an old server. */
     fun parseCategoryName(record: JSONObject?): String? {
         if (record == null || !record.has("category_name") || record.isNull("category_name")) {

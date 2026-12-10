@@ -158,7 +158,9 @@ internal class CatalogSyncClient(
         if (prefs.getString(CatalogSyncStatus.UNSUPPORTED_FOR, null) == capabilityKey(serverId)) {
             return writeStatus(CatalogSyncStatus.UNSUPPORTED, unsupportedNotice)
         }
-        var items = store.pendingPushItems()
+        val items = store.pendingPushItems()
+        val snapshots = SyncOperationSnapshots(prefs, "catalog", serverId.orEmpty())
+        snapshots.keepOnly(items.mapTo(mutableSetOf()) { it.mutationId })
         if (items.isEmpty()) {
             applyTombstones(store.confirmedTombstoneMappings(), dirty = false)
             return writeStatus(CatalogSyncStatus.OK, null)
@@ -167,11 +169,17 @@ internal class CatalogSyncClient(
         var anyConflict = false
         var blockedNotice: String? = null
         val notices = mutableListOf<String>()
-        for (batch in items.chunked(CatalogSyncProtocol.MAX_OPERATIONS_PER_PUSH)) {
+        var offset = 0
+        while (offset < items.size) {
+            val end = minOf(items.size, offset + CatalogSyncProtocol.MAX_OPERATIONS_PER_PUSH)
+            val batch = items.subList(offset, end)
+            val body = CatalogSyncProtocol.pushBody(batch)
+            val operations = snapshots.freeze(body.getJSONArray("operations"))
+                ?: return writeStatus(CatalogSyncStatus.RETRY, "分类目录保存失败，将重试")
             val response = request(
                 "POST",
                 "catalog/push",
-                CatalogSyncProtocol.pushBody(batch),
+                body.put("operations", operations),
             ) ?: return writeStatus(
                 CatalogSyncStatus.RETRY,
                 "分类目录推送失败：网络异常，将自动重试",
@@ -189,14 +197,22 @@ internal class CatalogSyncClient(
                     "分类同步被服务器拒绝：名称或层级不符合规则，请检查待同步的分类",
                 )
             }
-            if (response.first == 409) {
-                return writeStatus(
-                    CatalogSyncStatus.CONFLICT,
-                    "分类同步请求与服务器记录冲突，请重试",
-                )
-            }
-            if (response.first != 200) {
-                return writeStatus(
+            val failed = response.second.optJSONObject("failed").takeIf { response.first == 409 }
+            val attempted = when (response.first) {
+                200 -> batch
+                409 -> {
+                    val failure = batch.indexOfFirst {
+                        failed != null && failed.optString("status") == "conflict" &&
+                            failed.optString("mutation_id") == it.mutationId &&
+                            failed.optString("key") == it.key
+                    }
+                    if (failure < 0) return writeStatus(
+                        CatalogSyncStatus.CONFLICT,
+                        "分类同步请求与服务器记录冲突，请重试",
+                    )
+                    batch.take(failure + 1)
+                }
+                else -> return writeStatus(
                     CatalogSyncStatus.RETRY,
                     "分类目录推送失败（HTTP ${response.first}），将自动重试",
                 )
@@ -207,12 +223,17 @@ internal class CatalogSyncClient(
                 val result = results.optJSONObject(index) ?: continue
                 byMutation[result.optString("mutation_id")] = result
             }
-            for (item in batch) {
+            if (failed != null) byMutation[failed.optString("mutation_id")] = failed
+            for ((index, item) in attempted.withIndex()) {
                 val result = byMutation[item.mutationId] ?: return writeStatus(
                     CatalogSyncStatus.RETRY,
                     "服务器未确认分类操作「${item.key}」，将自动重试",
                 )
-                val ack = CatalogSyncProtocol.parsePushAck(result)
+                val ack = if (result === failed) {
+                    CatalogSyncProtocol.reconcilePushMismatch(result, operations.getJSONObject(index))
+                } else {
+                    CatalogSyncProtocol.parsePushAck(result)
+                }
                 if (ack.status == "conflict") anyConflict = true
                 val ackResult = store.acknowledgeCatalogPush(item.key, item.mutationId, ack)
                 if (!ackResult.saved) {
@@ -225,8 +246,8 @@ internal class CatalogSyncClient(
                 }
             }
             applyTombstones(store.confirmedTombstoneMappings(), dirty = false)
-            items = store.pendingPushItems()
-            if (items.isEmpty()) break
+            snapshots.keepOnly(store.pendingPushItems().mapTo(mutableSetOf()) { it.mutationId })
+            offset += attempted.size
         }
 
         val pending = store.pendingCount()
