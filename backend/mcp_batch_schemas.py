@@ -63,17 +63,11 @@ RequestId = Annotated[str, Field(
 
 
 def to_payloads(items) -> list[dict]:
-    """Convert incoming items into plain dicts for the batch engine.
+    """Convert SDK models and direct-call inputs to batch payloads.
 
-    The published schema is the contract for a well-behaved client, but this
-    conversion stays lenient on purpose: the batch engine already validates each
-    item and reports *every* bad item at once with its index. Hard-validating
-    here would collapse that into a single transport error and lose the indices,
-    which is strictly worse for the agent fixing the call.
-
-    A model instance (FastMCP coerces when it can) is dumped with
-    ``exclude_unset`` so "field absent" stays distinct from "field set to null"
-    for partial updates. A raw dict is passed through untouched.
+    Keep absent fields distinct from explicit nulls in updates and fingerprints.
+    FastMCP validates its arguments before dispatch. Direct calls can also pass
+    raw data for the batch engine to validate.
     """
     payloads = []
     for item in items:

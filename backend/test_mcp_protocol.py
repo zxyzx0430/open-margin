@@ -1139,9 +1139,11 @@ class MCPProtocolTest(unittest.TestCase):
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM transaction_tags").fetchone()[0], 3)
 
-        self.rejected(self.post(self.write, self.call(
+        invalid_shape = self.result(self.post(self.write, self.call(
             "tag_transactions", request_id="tag-batch-bad-02",
-            items=[{"id": ids["test:tag:3"], "tags": ["出差"]}])), "tags")
+            items=[{"id": ids["test:tag:3"], "tags": ["出差"]}])))
+        self.assertEqual(invalid_shape["error_code"], "INVALID_ARGUMENT")
+        self.assertIn("tags", invalid_shape["items"][0]["error"])
         conflicting = self.result(self.post(self.write, self.call(
             "tag_transactions", request_id="tag-batch-bad-03",
             items=[{"id": ids["test:tag:3"], "add_tags": ["出差"],
@@ -1180,6 +1182,62 @@ class MCPProtocolTest(unittest.TestCase):
 
         # The batch path never touches business columns either.
         self.assertEqual(self._business_rows(), before_rows)
+
+    def test_batch_schema_failures_have_indexed_structured_receipts(self):
+        ids = self._seed_tag_transactions()
+        tx_id = ids["test:tag:1"]
+        before = self._business_rows()
+        cases = {
+            "create_transactions": (
+                {"timestamp_ms": 1791756000000, "amount_cents": 1300},
+                {"timestamp_ms": 1791756000000, "amount_cents": 0},
+                {"amount_cents": 1300, "currency": "synthetic-invalid-currency"},
+                ("amount_cents", "timestamp_ms"),
+            ),
+            "update_transactions": (
+                {"id": tx_id, "merchant": "Would update"},
+                {"id": True, "merchant": "Invalid row ID"},
+                {"id": tx_id, "amount_cents": -1},
+                ("id", "amount_cents"),
+            ),
+            "tag_transactions": (
+                {"id": tx_id, "add_tags": ["Would add"]},
+                {"id": str(tx_id), "add_tags": ["Invalid row ID"]},
+                {"id": tx_id, "tags": ["Unknown field"]},
+                ("id", "tags"),
+            ),
+        }
+        for tool, (valid, first_bad, second_bad, fields) in cases.items():
+            with self.subTest(tool=tool):
+                request_id = f"schema-error:{tool}"
+                response = self.post(self.write, self.call(
+                    tool, request_id=request_id, items=[valid, first_bad, second_bad, None]
+                ))
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()["result"]
+                self.assertFalse(result.get("isError"), response.text)
+                body = json.loads(result["content"][0]["text"])
+                self.assertEqual(result["structuredContent"], body)
+                self.assertFalse(body["ok"])
+                error = body["error"]
+                self.assertEqual(error["code"], "INVALID_ARGUMENT")
+                self.assertFalse(error["retryable"])
+                details = error["details"]
+                self.assertEqual(details["request_id"], request_id)
+                self.assertEqual(details["tool"], tool)
+                self.assertFalse(details["applied"])
+                self.assertEqual(details["written"], 0)
+                self.assertEqual([item["index"] for item in details["items"]], [0, 1, 2, 3])
+                self.assertEqual([item["ok"] for item in details["items"]], [True, False, False, False])
+                self.assertFalse(any(item["written"] for item in details["items"]))
+                for index, field in enumerate(fields, 1):
+                    self.assertIn(field, details["items"][index]["error"])
+                self.assertNotIn("synthetic-invalid-currency", response.text)
+
+        self.assertEqual(self._business_rows(), before)
+        with core.db_connection() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM transaction_tags").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM mcp_batch_operations").fetchone()[0], 0)
 
     def result(self, response):
         self.assertEqual(response.status_code, 200, response.text)

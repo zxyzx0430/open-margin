@@ -120,7 +120,7 @@ def _validate_envelope(request_id, items) -> None:
             raise BatchValidationError(f"items[{index}] must be an object")
 
 
-def _failed(request_id: str, tool: str, total: int, errors: dict[int, str],
+def _failed(request_id: str | None, tool: str, total: int, errors: dict[int, str],
             *, code: ErrorCode = "INVALID_ARGUMENT") -> dict:
     """Build a failure response that says plainly nothing was written."""
     items = []
@@ -132,13 +132,51 @@ def _failed(request_id: str, tool: str, total: int, errors: dict[int, str],
             items.append({"index": index, "ok": True, "written": False})
     message = ("Batch write failed; no records were written" if code == "INTERNAL_ERROR"
                else "Batch validation failed; no records were written")
-    return fail(code, message, details={
+    details = {
         "applied": False,
         "written": 0,
-        "request_id": request_id,
         "tool": tool,
         "items": items,
-    })
+    }
+    if request_id is not None:
+        details["request_id"] = request_id
+    return fail(code, message, details=details)
+
+
+def batch_argument_failure(tool: str, arguments: dict, error: ValidationError) -> dict:
+    """Use the batch receipt for malformed items rejected before tool dispatch."""
+    item_errors: dict[int, list[str]] = {}
+    argument_errors: dict[str, str] = {}
+    for failure in error.errors(include_input=False, include_context=False, include_url=False):
+        field, *location = failure["loc"]
+        if field == "items" and location and isinstance(location[0], int):
+            index, *path = location
+            item_field = ".".join(map(str, path))
+            message = f"{item_field}: {failure['msg']}" if path else "Expected an object"
+            item_errors.setdefault(index, []).append(message)
+        else:
+            argument_errors[str(field)] = failure["msg"]
+
+    request_id = arguments.get("request_id")
+    if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
+        request_id = None
+
+    items = arguments.get("items")
+    if item_errors and isinstance(items, str):
+        # Indexed errors mean FastMCP already parsed this JSON array.
+        items = json.loads(items)
+    if item_errors and isinstance(items, list) and len(items) <= MAX_BATCH_ITEMS:
+        receipt = _failed(request_id, tool, len(items),
+                          {index: ". ".join(messages) for index, messages in item_errors.items()})
+        if argument_errors:
+            receipt["error"]["details"]["arguments"] = argument_errors
+        return receipt
+
+    field, message = next(iter(argument_errors.items()), ("items", f"At most {MAX_BATCH_ITEMS} items"))
+    details = {"tool": tool, "applied": False, "written": 0, "arguments": argument_errors}
+    if request_id is not None:
+        details["request_id"] = request_id
+    return fail("INVALID_ARGUMENT", message, field=field, details=details)
 
 
 def _stored_response(row, tool: str, fingerprint: str) -> dict:

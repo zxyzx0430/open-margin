@@ -182,12 +182,16 @@ class EnvelopeTest(unittest.TestCase):
         ):
             for invalid_id in (True, "1"):
                 with self.subTest(tool=tool, invalid_id=invalid_id):
-                    layer, detail = refusal(
+                    body, structured = call_with_structured_result(
                         tool, request_id="invalid-row-id",
                         items=[{"id": invalid_id, **changes}],
                     )
-                    self.assertEqual(layer, "schema")
-                    self.assertIn("items.0.id", detail)
+                    self.assertEqual(body, structured)
+                    self.assertEqual(body["error"]["code"], "INVALID_ARGUMENT")
+                    row = body["error"]["details"]["items"][0]
+                    self.assertEqual(row["index"], 0)
+                    self.assertIn("id", row["error"])
+                    self.assertFalse(row["written"])
 
     def test_schema_violation_names_the_field(self):
         """A malformed argument fails at the schema, before any ledger access."""

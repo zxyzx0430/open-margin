@@ -1,13 +1,16 @@
 """Finance MCP transport, registration and tool annotations."""
+import json
 from inspect import getdoc
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError as MCPToolError
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import Tool, ToolAnnotations
+from mcp.types import TextContent, Tool, ToolAnnotations
+from pydantic import ValidationError
 
 from config import PUBLIC_HOST, PUBLIC_ORIGIN
 from mcp_access import current_access
-from mcp_contract import contract
+from mcp_contract import ToolResult, contract
 
 # Shared by the FastMCP transport and the /mcp/ authentication middleware so
 # restoration payloads are not rejected by a smaller inner limit.
@@ -21,6 +24,21 @@ class FinanceMCP(FastMCP):
             return tools
         allowed = access.tool_names()
         return [tool for tool in tools if tool.name in allowed]
+
+    async def call_tool(self, name: str, arguments: dict):
+        try:
+            return await super().call_tool(name, arguments)
+        except MCPToolError as exc:
+            error = exc.__cause__
+            # FastMCP 1.30 wraps input validation before invoking the tool.
+            # Its generated argument model has a different title from ToolResult.
+            if (name not in {"create_transactions", "update_transactions", "tag_transactions"}
+                    or not isinstance(error, ValidationError)
+                    or error.title != f"{name}Arguments"):
+                raise
+            from mcp_batch import batch_argument_failure
+            body = ToolResult.model_validate(batch_argument_failure(name, arguments, error)).model_dump()
+            return [TextContent(type="text", text=json.dumps(body, ensure_ascii=False))], body
 
 
 mcp = FinanceMCP("Personal Finance", stateless_http=True, json_response=True, streamable_http_path="/",
