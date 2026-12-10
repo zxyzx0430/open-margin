@@ -266,6 +266,7 @@ class MCPBackupTest(unittest.TestCase):
         result = svc.restore_backup(base64.b64encode(data).decode(), confirm=False)
         self.assertFalse(result["restored"])
         self.assertIn("confirm=true", result["error"])
+        self.assertEqual(result["error_code"], "CONFIRMATION_REQUIRED")
         self.assertEqual(self.digest(), before)
 
     def test_restore_replaces_the_ledger_in_one_transaction(self):
@@ -314,6 +315,7 @@ class MCPBackupTest(unittest.TestCase):
             base64.b64encode(b"this is not a zip").decode(), confirm=True)
         self.assertFalse(result["restored"])
         self.assertIn("valid zip", result["error"])
+        self.assertEqual(result["error_code"], "INVALID_ARGUMENT")
         self.assertEqual(self.digest(), before)
 
     def test_schema_mismatch_is_rejected_before_any_write(self):

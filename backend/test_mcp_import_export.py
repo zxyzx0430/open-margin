@@ -167,6 +167,24 @@ class MCPImportExportTest(unittest.TestCase):
         self.assertEqual(result["valid"], 1)
         self.assertEqual(self.count(), 2)
 
+    def test_xlsx_reads_shared_strings_and_cached_values_from_preferred_sheet(self):
+        from xlsx_reader import read_rows
+
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("xl/worksheets/extra.xml",
+                             "<worksheet><sheetData><row><c><v>wrong sheet</v></c></row></sheetData></worksheet>")
+            archive.writestr("xl/worksheets/sheet1.xml", """
+                <worksheet><sheetData><row r="2">
+                    <c r="A2" t="s"><v>0</v></c>
+                    <c r="C2"><f>23+7</f><v>30</v></c>
+                    <c r="D2" t="b"><v>1</v></c>
+                </row></sheetData></worksheet>
+            """)
+            archive.writestr("xl/sharedStrings.xml", "<sst><si><r><t>Ledger </t></r><r><t>shop</t></r></si></sst>")
+            archive.writestr("docProps/core.xml", "<properties/>")
+        self.assertEqual(read_rows(output.getvalue()), [[], ["Ledger shop", "", "30", "TRUE"]])
+
     def test_xlsx_rejects_a_dtd_instead_of_expanding_entities(self):
         sheet = ('<?xml version="1.0"?>'
                  '<!DOCTYPE worksheet [<!ENTITY boom "boom">]>'

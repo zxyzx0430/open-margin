@@ -21,6 +21,8 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 import ledger_catalog as lc
+from ledger_categories import _has_active_children
+from ledger_tags import _validate_tag_color
 
 router = APIRouter(prefix="/api/v2/sync")
 
@@ -258,7 +260,7 @@ def _resolve_parent(db: sqlite3.Connection, raw: str | None,
         raise lc.CatalogError("a hidden category cannot be a parent")
     if self_key in lc.BUILTIN_CATEGORY_KEYS:
         raise lc.CatalogError("built-in categories must stay at the top level")
-    if lc._has_active_children(db, self_key):
+    if _has_active_children(db, self_key):
         raise lc.CatalogError("a category with children cannot become a child")
     return parent["id"]
 
@@ -417,7 +419,7 @@ def _create_category(db: sqlite3.Connection, operation: Operation, key: str,
         db, name, key, allow_reserved=implicit_completion
     )
     parent = _resolve_parent(db, create.parent_key, key)
-    if create.hidden and lc._has_active_children(db, key):
+    if create.hidden and _has_active_children(db, key):
         raise lc.CatalogError("move or delete child categories first")
     stamp = _now_ms()
 
@@ -515,7 +517,7 @@ def _merge_category(db: sqlite3.Connection, operation: Operation, key: str,
     if final["hidden"] and key in lc.LOCKED_CATEGORY_KEYS:
         raise lc.CatalogError("OTHER and TRANSFER cannot be hidden")
     if (final["hidden"] and not current["hidden"]
-            and lc._has_active_children(db, key)):
+            and _has_active_children(db, key)):
         # Hiding a parent would leave active children pointing at an
         # invisible definition, exactly like the MCP hide path.
         raise lc.CatalogError("move or delete child categories first")
@@ -603,7 +605,7 @@ def _create_tag(db: sqlite3.Connection, operation: Operation, row) -> dict:
     create = operation.create
     assert create is not None and create.name is not None
     name = lc.normalize_tag_name(create.name)
-    color = lc._validate_tag_color(create.color_argb)
+    color = _validate_tag_color(create.color_argb)
     # None means "the client sent no icon", so an existing row keeps its own;
     # an explicit empty string is the wire form of "no icon yet".
     icon = (

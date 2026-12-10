@@ -7,9 +7,9 @@ import hmac
 import csv
 import io
 import os
-import sqlite3
 import uuid
 from datetime import datetime, timedelta
+from typing import Annotated, Literal, get_args
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -32,7 +32,13 @@ CATEGORIES = {
     "OTHER": "其他", "SALARY": "工资", "TRANSFER": "转账",
     "BONUS": "奖金", "INVESTMENT": "理财", "INSURANCE": "保险", "GIFT": "红包",
 }
-CURRENCIES = {"CNY","USD","HKD","EUR","JPY","GBP"}
+LedgerDirection = Literal["EXPENSE", "INCOME"]
+LedgerCurrency = Literal["CNY", "USD", "HKD", "EUR", "JPY", "GBP"]
+ManualTimestamp = Annotated[int, Field(gt=946684800000, lt=4102444800000)]
+ManualAmount = Annotated[int, Field(gt=0, lt=100_000_000_000)]
+MerchantName = Annotated[str, Field(max_length=140)]
+CURRENCIES = set(get_args(LedgerCurrency))
+DIRECTIONS = frozenset(get_args(LedgerDirection))
 
 def require_wallos_token(x_wallos_ledger_token: str | None = Header(default=None)) -> None:
     expected=os.getenv("FINANCE_WALLOS_LEDGER_TOKEN","")
@@ -71,19 +77,19 @@ def pairing_payload():
 
 class NewEntry(BaseModel):
     idempotency_key: str = Field(pattern=r"^[0-9a-fA-F-]{36}$",max_length=36)
-    timestamp_ms: int = Field(gt=946684800000,lt=4102444800000)
-    amount_cents: int = Field(gt=0,lt=100_000_000_000)
+    timestamp_ms: ManualTimestamp
+    amount_cents: ManualAmount
     currency: str = Field(default="CNY")
     direction: str = Field(default="EXPENSE")
     category: str = Field(default="OTHER")
-    merchant: str = Field(default="",max_length=140)
+    merchant: MerchantName = ""
 
 class ReviewEntry(BaseModel):
     status: ReviewStatusValue
     event_id: str | None = Field(default=None, max_length=130)
 
 def check_new(t: NewEntry) -> None:
-    if t.currency not in CURRENCIES or t.direction not in {"EXPENSE","INCOME"}:
+    if t.currency not in CURRENCIES or t.direction not in DIRECTIONS:
         raise HTTPException(status_code=422,detail="Invalid currency or direction")
     try:
         if str(uuid.UUID(t.idempotency_key)) != t.idempotency_key.lower():

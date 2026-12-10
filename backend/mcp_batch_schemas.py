@@ -7,43 +7,32 @@ create item needs ``timestamp_ms`` and that an update item needs ``id`` instead
 of ``tx_id``. The schemas below are the contract, and the servers validate the
 same models, so the published shape cannot drift from what is enforced.
 
-Field constraints mirror ``wallos_ledger.NewEntry`` and ``integration.Edit``.
-Keeping them in one place means a bounds change is made once.
+Transaction fields share constraints with the single-entry ledger models.
 """
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from integration import Edit
-
-# Same sets the server enforces. Kept as Literal so the schema carries an enum.
-Direction = Literal["EXPENSE", "INCOME"]
-Currency = Literal["CNY", "USD", "HKD", "EUR", "JPY", "GBP"]
-
-# 2000-01-01 .. 2100-01-01 in epoch milliseconds. Matches NewEntry/Edit so
-# out-of-range timestamps fail at the schema instead of mid-transaction.
-TIMESTAMP_MIN = 946684800000
-TIMESTAMP_MAX = 4102444800000
+from wallos_ledger import LedgerCurrency, LedgerDirection, ManualAmount, ManualTimestamp, MerchantName
 
 
 class CreateItem(BaseModel):
     """One new ledger row inside create_transactions."""
     model_config = ConfigDict(extra="forbid")
 
-    timestamp_ms: int = Field(
-        gt=TIMESTAMP_MIN, lt=TIMESTAMP_MAX,
+    timestamp_ms: ManualTimestamp = Field(
         description="Actual event time in epoch milliseconds, Asia/Shanghai.")
-    amount_cents: int = Field(
-        gt=0, lt=100_000_000_000,
+    amount_cents: ManualAmount = Field(
         description="Positive integer cents. Direction carries the sign; never send a negative.")
-    direction: Direction = Field(default="EXPENSE", description="EXPENSE or INCOME.")
-    currency: Currency = Field(default="CNY")
+    direction: LedgerDirection = Field(default="EXPENSE", description="EXPENSE or INCOME.")
+    currency: LedgerCurrency = "CNY"
     category: str = Field(
         default="OTHER", max_length=64,
         description="Category key or display name. Must already exist in the ledger.")
-    merchant: str = Field(default="", max_length=140)
+    merchant: MerchantName = ""
 
 
 class UpdateItem(Edit):

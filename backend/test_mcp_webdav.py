@@ -223,6 +223,26 @@ class MCPWebDavTest(unittest.TestCase):
         with patch.dict(os.environ, {"FINANCE_WEBDAV_URL": ""}):
             result = svc.webdav_list_backups()
         self.assertIn("not configured", result["error"])
+        self.assertEqual(result["error_code"], "NOT_CONFIGURED")
+
+    def test_publish_timeout_reports_the_archive_to_check(self):
+        request = webdav_client._request
+
+        def lose_move_response(config, method, url, **kwargs):
+            response = request(config, method, url, **kwargs)
+            if method == "MOVE":
+                raise webdav_client.WebDavError("synthetic lost MOVE response")
+            return response
+
+        with patch("webdav_client._request", side_effect=lose_move_response):
+            result = svc.webdav_upload_backup()
+        self.assertEqual(result["error_code"], "UPSTREAM_UNAVAILABLE")
+        self.assertTrue(result["outcome_unknown"])
+        self.assertIsNone(result["uploaded"])
+        self.assertFalse(result["retryable"])
+        self.assertIn("Check WebDAV", result["warning"])
+        self.assertEqual([item["name"] for item in svc.webdav_list_backups()["items"]],
+                         [result["name"]])
 
     def test_prune_keeps_the_newest_ten(self):
         names = [f"open-margin-backup-202612{i:02d}-000000.zip" for i in range(1, 13)]

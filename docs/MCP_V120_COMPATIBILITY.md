@@ -82,6 +82,7 @@
 - `month` / `month_summary`：本月的 `by_currency` 按币种 + 收支方向分别汇总（`count`、`total_cents`），与 `/api/v1/wallos-ledger/month` 使用同一 `ACTUAL_LEDGER_ROW` 排除规则（excluded、转账、退款、疑似重复不计入），不做汇率换算、不跨币种相加。
 - `tools`：与 `tools/list` 一致的可调用工具名。OAuth 只认令牌明确授予的 scope，例如 `finance:delete` 不附带 `finance:write`，`finance:admin` 只覆盖管理员操作。部署时配置的本地管理员令牌仍可调用全部工具。stdio 显示该进程实际开放的只读工具，包括本地备份导出和 WebDAV 备份下载。
 - `capabilities.rules.writes` 指向每个工具描述里的 `Retry guidance`。仅支持 `request_id` 的写工具可以凭原请求键重放。撤销使用原 `operation_id`，同一文件导入按交易事件 ID 去重。Wallos 新建订阅、备份恢复和 WebDAV 上传在结果未知时，应先核对当前状态。
+- 工具的失败通过 `error.code` 表达。Wallos 或 WebDAV 写入失去确认时，响应提供 `UPSTREAM_UNAVAILABLE`、`retryable=false` 和 `error.details` 内的核对提示。WebDAV 还返回应核对的文件名。已收到写入确认但回读失败的响应会标记该操作未经验证。
 
 ### 批量写入工具 `create_transactions` / `update_transactions`（2026-12）
 

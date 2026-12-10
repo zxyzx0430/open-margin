@@ -130,77 +130,16 @@ def http_error_code(status_code: int) -> ErrorCode:
     return _STATUS_CODES.get(status_code, "INTERNAL_ERROR")
 
 
-def _classify(message: str) -> ErrorCode:
-    """Best-effort classification for legacy error *strings*.
-
-    Only used while older call sites still return ``{"error": "text"}``. New
-    code should raise :class:`ToolError` with an explicit code. The heuristics
-    are ordered from most to least specific because several messages contain
-    more than one of these words.
-    """
-    text = message.lower()
-    if "confirm=true is required" in text:
-        return "CONFIRMATION_REQUIRED"
-    if "not configured" in text or "webdav is not" in text:
-        return "NOT_CONFIGURED"
-    if "not found" in text or "does not exist" in text or "unknown" in text:
-        return "NOT_FOUND"
-    if ("already exists" in text or "duplicate" in text or "reserved" in text
-            or "two levels" in text or "third level" in text
-            or "has children" in text or "cannot be its own" in text
-            or "built-in" in text or "in use" in text):
-        return "CONFLICT"
-    if ("must be" in text or "invalid" in text or "required" in text
-            or "larger than the allowed size" in text or "unsupported" in text
-            or "out of range" in text or "too long" in text):
-        return "INVALID_ARGUMENT"
-    return "INTERNAL_ERROR"
-
-
-def _legacy_to_envelope(result: Any) -> dict:
-    """Normalise whatever a tool body returned into the envelope.
-
-    A tool may still return a bare payload; we wrap it so callers never have to
-    distinguish "payload" from "envelope". A legacy ``{"error": ...}`` becomes a
-    classified failure. Batch tools already return ``{"ok": ...}`` and are passed
-    through after guaranteeing the nested ``error`` is an object.
-    """
+def _envelope(result: dict | ToolResult) -> dict:
     if isinstance(result, ToolResult):
         return result.model_dump(exclude_none=False)
-    if not isinstance(result, dict):
-        return ok({"value": result})
-
-    if "ok" in result:
-        # Batch tools already carry an ok flag plus per-item detail. Nest that
-        # detail under data / error so a batch call is indistinguishable in
-        # shape from a single-record call.
-        body = {k: v for k, v in result.items() if k not in ("ok", "error")}
-        if result.get("ok") is True:
-            return ok(body)
-        message = result.get("error")
-        if isinstance(message, dict):
-            error = message
-        else:
-            code = _classify(str(message))
-            error = {"code": code, "message": str(message)[:400], "field": None,
-                     "retryable": code == "UPSTREAM_UNAVAILABLE"}
-        if body:
-            error = {**error, "details": body}
-        return {"ok": False, "error": error}
-
-    if "error" in result and result["error"]:
-        message = result["error"]
-        if isinstance(message, dict):
-            return {"ok": False, "error": message}
-        code = _classify(str(message))
-        payload = {k: v for k, v in result.items() if k != "error"}
-        body = {"code": code, "message": str(message)[:400],
-                "field": None, "retryable": code == "UPSTREAM_UNAVAILABLE"}
-        if payload:
-            body["details"] = payload
-        return {"ok": False, "error": body}
-
-    return ok(result)
+    if result.get("ok") is False:
+        if not isinstance(result.get("error"), dict):
+            raise TypeError("Tool failures must return a coded error")
+        return result
+    if "error" in result:
+        raise TypeError("Tool failures must return a coded error")
+    return ok({key: value for key, value in result.items() if key != "ok"})
 
 
 def contract(fn):
@@ -213,7 +152,7 @@ def contract(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         try:
-            result = fn(*args, **kwargs)
+            return _envelope(fn(*args, **kwargs))
         except ToolError as exc:
             return fail(exc.code, exc.message, field=exc.field, retryable=exc.retryable)
         except HTTPException as exc:
@@ -221,5 +160,4 @@ def contract(fn):
             return fail(http_error_code(exc.status_code), str(detail if detail is not None else exc))
         except Exception as exc:  # noqa: BLE001 - boundary must not leak
             return fail("INTERNAL_ERROR", f"{type(exc).__name__}: {exc}"[:400])
-        return _legacy_to_envelope(result)
     return wrapper

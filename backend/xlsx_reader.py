@@ -26,17 +26,17 @@ class XlsxError(ValueError):
 
 def read_rows(data: bytes, max_rows: int = MAX_ROWS) -> list[list[str]]:
     """Return the first worksheet as a list of rows. Missing cells are ""."""
-    entries = _read_entries(data)
-    if not entries:
-        raise XlsxError("XLSX file is empty or not a valid zip archive")
-    shared = _parse_shared_strings(entries["xl/sharedStrings.xml"]) if \
-        "xl/sharedStrings.xml" in entries else []
-    sheet_name = _pick_sheet(entries)
-    return _parse_sheet(entries[sheet_name], shared, max_rows)
+    sheet, shared_xml = _read_workbook_parts(data)
+    shared = _parse_shared_strings(shared_xml) if shared_xml is not None else []
+    if sheet is None:
+        raise XlsxError("XLSX workbook has no worksheet")
+    return _parse_sheet(sheet, shared, max_rows)
 
 
-def _read_entries(data: bytes) -> dict[str, bytes]:
-    entries: dict[str, bytes] = {}
+def _read_workbook_parts(data: bytes) -> tuple[bytes | None, bytes | None]:
+    sheet = shared = None
+    sheet_rank = None
+    has_files = False
     total = 0
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -44,6 +44,7 @@ def _read_entries(data: bytes) -> dict[str, bytes]:
                 name = info.filename
                 if info.is_dir():
                     continue
+                has_files = True
                 if name.startswith("/") or ".." in name.replace("\\", "/").split("/"):
                     raise XlsxError("XLSX archive contains an unsafe path")
                 if info.file_size > MAX_ENTRY_BYTES:
@@ -55,23 +56,20 @@ def _read_entries(data: bytes) -> dict[str, bytes]:
                 total += len(payload)
                 if total > MAX_TOTAL_BYTES:
                     raise XlsxError("XLSX archive expands beyond the allowed size")
-                entries[name] = payload
+                # Keep checking each entry, but only retain bytes used by import.
+                if name == "xl/sharedStrings.xml":
+                    shared = payload
+                elif name.startswith("xl/worksheets/") and name.endswith(".xml"):
+                    rank = (not name.endswith("/sheet1.xml"), name)
+                    if sheet_rank is None or rank <= sheet_rank:
+                        sheet, sheet_rank = payload, rank
     except zipfile.BadZipFile as exc:
         raise XlsxError("XLSX file is not a valid zip archive") from exc
     except (RuntimeError, NotImplementedError) as exc:
         raise XlsxError("XLSX archive uses an unsupported compression or encryption") from exc
-    return entries
-
-
-def _pick_sheet(entries: dict[str, bytes]) -> str:
-    sheets = sorted(name for name in entries
-                    if name.startswith("xl/worksheets/") and name.endswith(".xml"))
-    if not sheets:
-        raise XlsxError("XLSX workbook has no worksheet")
-    for name in sheets:
-        if name.endswith("/sheet1.xml"):
-            return name
-    return sheets[0]
+    if not has_files:
+        raise XlsxError("XLSX file is empty or not a valid zip archive")
+    return sheet, shared
 
 
 def _parse_shared_strings(data: bytes) -> list[str]:

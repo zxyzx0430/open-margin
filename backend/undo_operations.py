@@ -401,26 +401,24 @@ def _redact(response: dict) -> dict:
 
 
 def _undo_in(db: sqlite3.Connection, operation_id: str, principal: str) -> dict:
+    from mcp_contract import fail
+
     record = _load(db, operation_id)
     if record is None:
-        return {"ok": False, "undone": False, "operation_id": operation_id,
-                "error": "operation not found"}
+        return fail("NOT_FOUND", "operation not found",
+                    details={"undone": False, "operation_id": operation_id})
+    details = {"undone": False, "operation_id": operation_id, "kind": record["kind"]}
     if record.get("unsupported") or record["kind"] not in KINDS:
-        return {"ok": False, "undone": False, "operation_id": operation_id,
-                "kind": record["kind"],
-                "error": f"{record['kind']} operations cannot be undone"}
+        return fail("INVALID_ARGUMENT", f"{record['kind']} operations cannot be undone", details=details)
     denied = _authorize(record, principal)
     if denied:
-        return {"ok": False, "undone": False, "operation_id": operation_id,
-                "kind": record["kind"], "error": denied}
+        return fail("PERMISSION_DENIED", denied, details=details)
     if record.get("undone_at_ms"):
         response = json.loads(record.get("undo_response_json") or "{}")
         response.update({"undone": False, "already_undone": True})
         return response
     if record.get("ledger_id") and record["ledger_id"] != ledger_id(db):
-        return {"ok": False, "undone": False, "operation_id": operation_id,
-                "kind": record["kind"],
-                "error": "operation belongs to a different ledger"}
+        return fail("CONFLICT", "operation belongs to a different ledger", details=details)
     result = _HANDLERS[record["kind"]](db, record)
     response = {"ok": True, "undone": True, "already_undone": False,
                 "operation_id": operation_id, "kind": record["kind"], **result}
@@ -436,17 +434,22 @@ def undo(operation_id: str) -> dict:
 
     import app as core
     from mcp_access import token_identity
+    from mcp_contract import fail, http_error_code
 
     if not isinstance(operation_id, str) or not operation_id.strip():
-        return {"ok": False, "undone": False, "error": "operation_id is required"}
+        return fail("INVALID_ARGUMENT", "operation_id is required", details={"undone": False})
     try:
         with core.db_connection() as db:
             db.execute("BEGIN IMMEDIATE")
             return _redact(_undo_in(db, operation_id.strip(), token_identity.get()))
     except UndoConflict as exc:
-        return _redact({"ok": False, "undone": False, "error": str(exc),
-                        "conflicts": exc.conflicts})
+        return fail("CONFLICT", str(exc),
+                    details=_redact({"undone": False, "conflicts": exc.conflicts}))
     except (HTTPException, sqlite3.Error, ValueError) as exc:
         detail = getattr(exc, "detail", None)
-        return {"ok": False, "undone": False,
-                "error": str(detail if detail is not None else exc)[:300]}
+        if isinstance(exc, HTTPException):
+            code = http_error_code(exc.status_code)
+        else:
+            code = "INTERNAL_ERROR" if isinstance(exc, sqlite3.Error) else "INVALID_ARGUMENT"
+        return fail(code, str(detail if detail is not None else exc)[:300],
+                    details={"undone": False})

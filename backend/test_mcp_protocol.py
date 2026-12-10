@@ -1429,6 +1429,7 @@ class MCPProtocolTest(unittest.TestCase):
             denied = self.result(self.post(self.write, self.call(
                 "delete_subscription", subscription_id=8)))
         self.assertIn("confirm=true", denied["error"])
+        self.assertEqual(denied["error_code"], "CONFIRMATION_REQUIRED")
         remover.assert_not_called()
         tx_id = self.insert_tx("test:mcp:subscription-link")
         with core.db_connection() as db:
@@ -1446,12 +1447,40 @@ class MCPProtocolTest(unittest.TestCase):
              patch("wallos_api.delete", side_effect=WallosError("Wallos API request failed")):
             failed = self.result(self.post(self.write, payload))
         self.assertIn("failed", failed["error"])
+        self.assertEqual(failed["error_code"], "UPSTREAM_UNAVAILABLE")
+        self.assertTrue(failed["outcome_unknown"])
+        self.assertFalse(failed["retryable"])
         with patch("wallos_api.get_all", side_effect=[[before], [before]]), \
              patch("wallos_api.delete", return_value=8):
             unverified = self.result(self.post(self.write, payload))
         self.assertFalse(unverified["deleted"])
         self.assertFalse(unverified["verified"])
         self.assertIn("readback", unverified["error"])
+
+    def test_subscription_failure_distinguishes_unavailable_and_unknown_write(self):
+        from wallos_api import SubscriptionChanged, WallosError
+
+        payload = self.call("add_subscription", name="Synthetic schedule", amount_cents=1000,
+                            currency="CNY", cadence="monthly", next_due_ms=1795000000000)
+        failure = WallosError("Synthetic Wallos timeout")
+        with patch("wallos_api.get_all", side_effect=failure), patch("wallos_api.add") as add:
+            unavailable = self.result(self.post(self.write, payload))
+        add.assert_not_called()
+        self.assertEqual(unavailable["error_code"], "UPSTREAM_UNAVAILABLE")
+        self.assertNotIn("outcome_unknown", unavailable)
+
+        with patch("wallos_api.get_all", return_value=[]), patch("wallos_api.add", side_effect=failure):
+            unknown = self.result(self.post(self.write, payload))
+        self.assertEqual(unknown["error_code"], "UPSTREAM_UNAVAILABLE")
+        self.assertTrue(unknown["outcome_unknown"])
+        self.assertFalse(unknown["retryable"])
+        self.assertIn("subscription list", unknown["warning"])
+
+        with patch("wallos_api.get_all", return_value=[]), \
+             patch("wallos_api.add", side_effect=SubscriptionChanged("Synthetic version conflict")):
+            conflict = self.result(self.post(self.write, payload))
+        self.assertEqual(conflict["error_code"], "CONFLICT")
+        self.assertNotIn("outcome_unknown", conflict)
 
     def test_monthly_budget_scope_set_get_clear(self):
         month = "2026-11"

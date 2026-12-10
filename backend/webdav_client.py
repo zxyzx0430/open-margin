@@ -38,6 +38,22 @@ class WebDavError(RuntimeError):
     """A WebDAV operation failed without exposing credentials."""
 
 
+class WebDavConfigurationError(WebDavError):
+    """The configured backup destination is missing or invalid."""
+
+
+class WebDavInvalidName(WebDavError):
+    """The supplied archive name is invalid."""
+
+
+class WebDavBackupNotFound(WebDavError):
+    """The requested archive is absent on the remote server."""
+
+
+class WebDavPublishUnknown(WebDavError):
+    """A request to publish the final archive could not be confirmed."""
+
+
 @dataclass(frozen=True)
 class WebDavConfig:
     base_url: str
@@ -50,21 +66,21 @@ def config_from_env() -> WebDavConfig:
     username = os.getenv("FINANCE_WEBDAV_USERNAME", "")
     password = os.getenv("FINANCE_WEBDAV_PASSWORD", "")
     if not url or not username or not password:
-        raise WebDavError("WebDAV is not configured "
-                          "(FINANCE_WEBDAV_URL/USERNAME/PASSWORD)")
+        raise WebDavConfigurationError("WebDAV is not configured "
+                                       "(FINANCE_WEBDAV_URL/USERNAME/PASSWORD)")
     return validate_config(WebDavConfig(url, username, password))
 
 
 def validate_config(config: WebDavConfig) -> WebDavConfig:
     parsed = urllib.parse.urlsplit(config.base_url.strip())
     if parsed.scheme not in ("https", "http") or not parsed.netloc:
-        raise WebDavError("WebDAV URL must be an http(s) URL")
+        raise WebDavConfigurationError("WebDAV URL must be an http(s) URL")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise WebDavError("WebDAV URL must not contain credentials, a query or a fragment")
+        raise WebDavConfigurationError("WebDAV URL must not contain credentials, a query or a fragment")
     if parsed.scheme == "http":
         loopback = parsed.hostname in ("127.0.0.1", "::1", "localhost")
         if not loopback and os.getenv("FINANCE_WEBDAV_ALLOW_HTTP") != "1":
-            raise WebDavError("WebDAV URL must use HTTPS")
+            raise WebDavConfigurationError("WebDAV URL must use HTTPS")
     base = config.base_url.strip()
     if not base.endswith("/"):
         base += "/"
@@ -103,17 +119,20 @@ def upload_backup(config: WebDavConfig, name: str, data: bytes) -> None:
                          max_bytes=MAX_LIST_BYTES)
     if status not in range(200, 300):
         raise WebDavError(f"WebDAV temporary upload failed with HTTP {status}")
-    status, _ = _request(config, "MOVE", temporary_url,
-                         headers={"Destination": final_url, "Overwrite": "T"},
-                         max_bytes=MAX_LIST_BYTES)
-    if status in range(200, 300):
-        return
-    # Lightweight servers sometimes do not implement MOVE. Fall back to a
-    # direct PUT and clean up the temporary object.
-    status, _ = _request(config, "PUT", final_url, data=data,
-                         headers={"Content-Type": "application/zip"},
-                         max_bytes=MAX_LIST_BYTES)
-    _request(config, "DELETE", temporary_url, max_bytes=MAX_LIST_BYTES)
+    try:
+        status, _ = _request(config, "MOVE", temporary_url,
+                             headers={"Destination": final_url, "Overwrite": "T"},
+                             max_bytes=MAX_LIST_BYTES)
+        if status in range(200, 300):
+            return
+        # Lightweight servers sometimes do not implement MOVE. Fall back to a
+        # direct PUT and clean up the temporary object.
+        status, _ = _request(config, "PUT", final_url, data=data,
+                             headers={"Content-Type": "application/zip"},
+                             max_bytes=MAX_LIST_BYTES)
+        _request(config, "DELETE", temporary_url, max_bytes=MAX_LIST_BYTES)
+    except WebDavError as exc:
+        raise WebDavPublishUnknown(str(exc)) from exc
     if status not in range(200, 300):
         raise WebDavError(f"WebDAV upload failed with HTTP {status}")
 
@@ -123,6 +142,8 @@ def download_backup(config: WebDavConfig, name: str) -> bytes:
     _require_backup_name(name)
     url = urllib.parse.urljoin(config.base_url, name)
     status, body = _request(config, "GET", url, max_bytes=MAX_DOWNLOAD_BYTES)
+    if status == 404:
+        raise WebDavBackupNotFound(f"WebDAV download failed with HTTP {status}")
     if status not in range(200, 300):
         raise WebDavError(f"WebDAV download failed with HTTP {status}")
     return body
@@ -252,4 +273,4 @@ def _local(tag: str) -> str:
 
 def _require_backup_name(name: str) -> None:
     if not isinstance(name, str) or not BACKUP_NAME.match(name):
-        raise WebDavError("Backup name must match open-margin-backup-YYYYMMDD-HHMMSS.zip")
+        raise WebDavInvalidName("Backup name must match open-margin-backup-YYYYMMDD-HHMMSS.zip")

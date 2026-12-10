@@ -100,6 +100,14 @@ Source: "{#RepoRoot}\deploy\backup.py"; DestDir: "{app}\deploy"; Flags: ignoreve
 ; Backend build context.
 Source: "{#RepoRoot}\backend\Dockerfile"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\requirements.txt"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\catalog_common.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\catalog_schema.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\ledger_categories.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\ledger_tags.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\mcp_catalog.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\mcp_files.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\mcp_runtime.py"; DestDir: "{app}\backend"; Flags: ignoreversion
+Source: "{#RepoRoot}\backend\mcp_subscriptions.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\app.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\app_csv_export.py"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#RepoRoot}\backend\backup_snapshot.py"; DestDir: "{app}\backend"; Flags: ignoreversion
