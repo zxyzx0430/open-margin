@@ -576,26 +576,40 @@ class TagRepository internal constructor(
         names: List<String>,
         markDirty: Boolean,
         nowMs: Long,
-    ) {
-        val before = tagDao.tagIdsFor(transactionId).toSet()
-        val wanted = names.map { ensureTagId(it, nowMs) }.toSet()
-        if (before == wanted) return
-        for (tagId in before - wanted) tagDao.unlink(transactionId, tagId)
-        for (tagId in wanted - before) {
-            tagDao.link(TransactionTagEntity(transactionId = transactionId, tagId = tagId))
-        }
-        if (markDirty) tagDao.markTransactionDirty(transactionId, nowMs)
-    }
+    ) = tagDao.replaceLinksForTransaction(transactionId, names, markDirty, nowMs)
+}
 
-    private suspend fun ensureTagId(name: String, nowMs: Long): Long {
-        // The old name of a renamed tag is still its immutable key; resolving
-        // it to the same row matches the server alias rule and avoids a
-        // PRIMARY KEY collision on index_tags_key when the name is re-attached.
-        val existing = tagDao.findByName(name) ?: tagDao.findByKey(name)
-        if (existing != null) {
-            if (existing.deletedAtMs != null) tagDao.restore(existing.id, nowMs)
-            return existing.id
-        }
-        return tagDao.insert(TagEntity(name = name, createdAtMs = nowMs, updatedAtMs = nowMs))
+/**
+ * Replaces one ledger row's tag links. The caller owns the transaction, so the
+ * editor can write the ledger row and its tags atomically.
+ *
+ * Shared by [TagRepository.setTags] and `TransactionRepository.updateWithTags`
+ * so there is exactly one implementation of the attach/detach rules.
+ */
+internal suspend fun TagDao.replaceLinksForTransaction(
+    transactionId: Long,
+    names: List<String>,
+    markDirty: Boolean,
+    nowMs: Long,
+) {
+    val before = tagIdsFor(transactionId).toSet()
+    val wanted = names.map { ensureTagId(it, nowMs) }.toSet()
+    if (before == wanted) return
+    for (tagId in before - wanted) unlink(transactionId, tagId)
+    for (tagId in wanted - before) {
+        link(TransactionTagEntity(transactionId = transactionId, tagId = tagId))
     }
+    if (markDirty) markTransactionDirty(transactionId, nowMs)
+}
+
+internal suspend fun TagDao.ensureTagId(name: String, nowMs: Long): Long {
+    // The old name of a renamed tag is still its immutable key; resolving
+    // it to the same row matches the server alias rule and avoids a
+    // PRIMARY KEY collision on index_tags_key when the name is re-attached.
+    val existing = findByName(name) ?: findByKey(name)
+    if (existing != null) {
+        if (existing.deletedAtMs != null) restore(existing.id, nowMs)
+        return existing.id
+    }
+    return insert(TagEntity(name = name, createdAtMs = nowMs, updatedAtMs = nowMs))
 }
