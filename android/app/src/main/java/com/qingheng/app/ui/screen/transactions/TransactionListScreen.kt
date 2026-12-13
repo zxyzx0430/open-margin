@@ -227,6 +227,7 @@ fun TransactionListScreen(
     onVoiceRequestConsumed: () -> Unit = {},
     openManualEntry: Boolean = false,
     onManualEntryConsumed: () -> Unit = {},
+    onContentIdleChanged: (Boolean) -> Unit = {},
 ) {
     val ui by viewModel.ledgerUiState.collectAsStateWithLifecycle()
     val filters by viewModel.ledgerFilterUiState.collectAsStateWithLifecycle()
@@ -315,6 +316,15 @@ fun TransactionListScreen(
     val titleCollapse = rememberQingTitleCollapseState(listState)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    val contentIdle = ledgerLoadState == LedgerLoadState.READY &&
+        !showAddDialog && !showCaptureReview && !showCategorySheet && !showDateRangeSheet &&
+        !showMerchantSheet && !showTagSheet && pendingDelete == null &&
+        searchQuery.isBlank() && !listState.isScrollInProgress
+    DisposableEffect(contentIdle) {
+        onContentIdleChanged(contentIdle)
+        onDispose { onContentIdleChanged(false) }
+    }
 
     val captureHandoff = captureReview.ledgerFeedback
     val captureHandoffText = captureHandoff?.let { captureBookingText(it.booking.kind) }

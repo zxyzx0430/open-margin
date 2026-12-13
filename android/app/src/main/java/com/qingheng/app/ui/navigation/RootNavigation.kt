@@ -150,6 +150,7 @@ fun RootNavigation(
     onNotificationTransactionOpenConsumed: (Long) -> Unit = {},
     notificationReviewOpen: CaptureReviewOpenRequest? = null,
     onNotificationReviewOpenConsumed: (Long) -> Unit = {},
+    onLedgerIdleChanged: (Boolean) -> Unit = {},
 ) {
     val navController = rememberNavController()
     var ledgerScope by rememberSaveable { mutableStateOf<StatsLedgerDrilldown?>(null) }
@@ -268,6 +269,16 @@ fun RootNavigation(
     var showBillExportSheet by rememberSaveable { mutableStateOf(false) }
     val billImportViewModel: BillImportViewModel = hiltViewModel()
     val billSettingsViewModel: SettingsViewModel = hiltViewModel()
+
+    // Only the ordinary, settled ledger may host a startup reminder. During a tab
+    // transition the old ledger can remain composed even after navigation changed.
+    var ledgerContentIdle by remember { mutableStateOf(false) }
+    val ledgerIdle = ledgerContentIdle && activeRoute == BottomNavItem.Transactions.route &&
+        visibleRoutes.all { it == BottomNavItem.Transactions.route } &&
+        activeDetailId == null && !showBillImportSheet && !showBillExportSheet &&
+        !voiceSheetOpen && voiceRequest == null && !openManualEntry && reviewFocusRequest == null &&
+        notificationTransactionOpen == null && notificationReviewOpen == null
+    LaunchedEffect(ledgerIdle) { onLedgerIdleChanged(ledgerIdle) }
 
     // Full-height page canvas behind floating chrome, independent of blur tier.
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -394,6 +405,7 @@ fun RootNavigation(
                         voiceBusy = voiceSheetOpen,
                         openManualEntry = openManualEntry && tour == TourState.Hidden,
                         onManualEntryConsumed = { openManualEntry = false },
+                        onContentIdleChanged = { ledgerContentIdle = it },
                         voiceRequest = voiceRequest,
                         onVoiceRequestConsumed = { voiceRequest = null },
                     )

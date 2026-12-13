@@ -40,7 +40,7 @@ internal object PageRecognitionStatusMonitor {
     fun snapshot(context: Context): Snapshot =
         snapshotOf(PageRecognitionStatusPolicy.read(prefs(context)))
 
-    /** Call only after the alert actually reached the notification shade. */
+    /** Call only after the alert actually reached a visible surface. */
     fun markAlerted(context: Context) {
         prefs(context).edit()
             .putBoolean(PageRecognitionStatusPolicy.KEY_OFF_NOTIFIED, true)
@@ -151,7 +151,7 @@ internal object PageRecognitionStatusPolicy {
         val event: PageRecognitionStatusEvent,
         /** Worker path: a true->false transition or an update, not yet alerted. */
         val shouldNotify: Boolean,
-        /** Startup path: any un-alerted off state, including a first observation. */
+        /** Startup path: known loss of access not yet alerted, or an update during a known loss. */
         val shouldPrompt: Boolean,
     )
 
@@ -240,19 +240,20 @@ internal object PageRecognitionStatusPolicy {
             reading.lastUpdateTime > 0L &&
             reading.lastUpdateTime != persisted.lastUpdateTime
         val off = current == AccessibilityConnectionState.PERMISSION_OFF
+        // Missing access on a fresh install is a setup choice, not a loss of access.
+        // An update watermark alone also says nothing about prior authorization.
+        val knownLoss = off && (turnedOff || persisted.lastOffAtMs > 0L)
+        val updateAlert = updateChanged && knownLoss
         val event = when {
-            updateChanged && off -> PageRecognitionStatusEvent.UPDATED_AND_OFF
+            updateAlert -> PageRecognitionStatusEvent.UPDATED_AND_OFF
             turnedOff -> PageRecognitionStatusEvent.TURNED_OFF
             else -> PageRecognitionStatusEvent.NONE
         }
         val transitionAlert = turnedOff && !persisted.offNotified
-        val shouldNotify = (updateChanged && off) || transitionAlert
-        // The startup prompt is broader than the worker alert: a process that was
-        // force-stopped never saw the transition, so any un-alerted off state
-        // (including a first observation) is worth one prompt. An app update is
-        // its own reason to prompt once, even if this off episode was already
-        // alerted before the update.
-        val shouldPrompt = (updateChanged && off) || (off && !offNotified)
+        val shouldNotify = updateAlert || transitionAlert
+        // A worker may have observed the close but failed to post a notification.
+        // Its recorded closure remains eligible at startup until a surface shows it.
+        val shouldPrompt = updateAlert || (knownLoss && !offNotified)
 
         return Outcome(
             persisted = Persisted(
