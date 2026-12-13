@@ -1,0 +1,45 @@
+name: Android UX journey acceptance
+on:
+  push:
+    branches: [ux/journey-closure]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  journeys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: ./.github/actions/prepare-asr-model
+      - name: Build disposable x86_64 application and test APKs
+        working-directory: android
+        run: |
+          bash gradlew --no-daemon --stacktrace -PopenMarginAppIdSuffix=.journey \
+            -PopenMarginQaDebugX86_64=true -PopenMarginScreenshotWatcher=true \
+            :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable KVM for runner
+        run: sudo chown "$(id -u)" /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/android-journey-acceptance.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: journey-receipts-${{ github.sha }}
+          path: journey-receipts/
+          if-no-files-found: warn
+          retention-days: 7
