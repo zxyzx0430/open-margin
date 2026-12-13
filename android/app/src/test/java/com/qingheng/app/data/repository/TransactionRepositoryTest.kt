@@ -157,6 +157,12 @@ class TransactionRepositoryTest {
             tags[id] = tags.getValue(id).copy(deletedAtMs = null, updatedAtMs = nowMs)
         }
 
+        override suspend fun updateIcon(id: Long, icon: String, nowMs: Long) {
+            tags[id] = tags.getValue(id).copy(icon = icon, updatedAtMs = nowMs)
+        }
+
+        override suspend fun countAll(): Int = tags.size
+
         override suspend fun rename(id: Long, name: String, nowMs: Long) {
             tags[id] = tags.getValue(id).copy(name = name, updatedAtMs = nowMs)
         }
