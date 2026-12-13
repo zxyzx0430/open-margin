@@ -48,6 +48,7 @@ class JourneyAcceptanceTest {
     }
 
     private var stage = "launch"
+    private var path = "entry"
 
     private fun journey(block: (ActivityScenario<MainActivity>) -> Unit) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -62,13 +63,13 @@ class JourneyAcceptanceTest {
                 }
                 runCatching {
                     val roots = ui.onAllNodes(isRoot(), useUnmergedTree = true)
-                    val trees = "Stage: $stage\n" + roots.fetchSemanticsNodes().indices.joinToString("\n") {
+                    val trees = "Stage: $path / $stage\n" + roots.fetchSemanticsNodes().indices.joinToString("\n") {
                         roots[it].printToString(maxDepth = 80)
                     }
                     app.openFileOutput("semantics.txt", 0).bufferedWriter().use { it.write(trees) }
                     android.util.Log.e("JourneyFailure", trees.take(3500))
                 }
-                throw AssertionError("Journey failed at $stage", problem)
+                throw AssertionError("Journey failed at $path / $stage", problem)
             }
         }
     }
@@ -118,27 +119,32 @@ class JourneyAcceptanceTest {
                 assertEquals("EXPENSE", bill.type)
                 assertEquals("MANUAL", bill.source)
                 assertNoPermissions()
+                path = "first manual entry after recreation"
+                assertNoSpuriousRecognitionAlert()
             }
         } finally {
             db.close()
         }
     }
 
-    private fun awaitLedgerWindow(scenario: ActivityScenario<MainActivity>) {
-        stage = "wait for scoped ledger window focus"
-        ui.waitUntil(15_000) {
-            var focused = false
-            scenario.onActivity { focused = it.hasWindowFocus() }
-            focused
-        }
+    private fun assertNoSpuriousRecognitionAlert() {
+        stage = "never-enabled page recognition must not report a disconnect"
         ui.waitForIdle()
+        ui.onNodeWithText("页面识别已关闭", substring = true).assertDoesNotExist()
+    }
+
+    private fun assertScopedLedgerReady() {
+        gone("编辑")
+        gone("在账单中查看")
         await(hasContentDescription("返回") and hasClickAction()).assertIsDisplayed()
+        assertNoSpuriousRecognitionAlert()
     }
 
     private fun assertUpdatedCategorySheet() {
         await(hasText("在账单中查看")).assertIsDisplayed()
         await(hasText("· 1 笔", substring = true)).assertIsDisplayed()
         await(hasText("¥282.00") and hasAnySibling(hasText("该分类支出"))).assertIsDisplayed()
+        assertNoSpuriousRecognitionAlert()
     }
 
     @Test
@@ -155,7 +161,7 @@ class JourneyAcceptanceTest {
                 merchant = name, source = "MANUAL", timestamp = now,
             )
             runBlocking { dao.insertAll(listOf(bill(28200, "QA主单"), bill(1800, "QA改类"))) }
-            journey { scenario ->
+            journey {
                 // Pre-existing bills skip onboarding. Decline the one-time app explanation.
                 tap("暂不")
                 tap("统计")
@@ -177,6 +183,8 @@ class JourneyAcceptanceTest {
                 tap("在账单中查看")
                 gone("在账单中查看")
                 await(hasText("支出 · ¥300.00")).assertIsDisplayed()
+                path = "first scoped ledger → receipt"
+                assertNoSpuriousRecognitionAlert()
                 tap("QA改类")
                 tap("编辑")
                 tap("交通", scroll = true)
@@ -189,9 +197,8 @@ class JourneyAcceptanceTest {
                 await(hasText("QA主单")).assertIsDisplayed()
                 gone("QA改类")
                 await(hasText("支出 · ¥282.00")).assertIsDisplayed()
-                // The receipt is a separate ModalBottomSheet window. Its content may
-                // disappear before Android transfers focus back to the activity.
-                awaitLedgerWindow(scenario)
+                path = "edited receipt dismissed → scoped ledger → toolbar"
+                assertScopedLedgerReady()
                 stage = "tap scoped ledger return arrow"
                 ui.onNode(hasContentDescription("返回") and hasClickAction()).performClick()
                 assertUpdatedCategorySheet()
@@ -200,7 +207,8 @@ class JourneyAcceptanceTest {
                 tap("在账单中查看")
                 gone("在账单中查看")
                 await(hasText("支出 · ¥282.00")).assertIsDisplayed()
-                awaitLedgerWindow(scenario)
+                path = "reopened scoped ledger → system Back"
+                assertScopedLedgerReady()
                 stage = "system Back from scoped ledger"
                 Espresso.pressBack()
                 assertUpdatedCategorySheet()
