@@ -542,11 +542,63 @@ private fun CaptureCandidateCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // 「从哪来」放在卡片最顶部；来源只认相册截图/通知/手动导入，识别不了就不写来源。
+            Text(
+                text = PendingCaptureFacts.sourceLine(candidate),
+                style = MaterialTheme.typography.bodySmall,
+                color = QingTextSecondary,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            // 「为什么在这」：只列实际读到的证据项，一项都没有就整行不显示。
+            PendingCaptureFacts.evidenceLine(candidate)?.let { evidence ->
+                Text(
+                    text = evidence,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = QingTextSecondary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val image = thumbnail
+                if (image != null) {
+                    // 有原图才显示 56dp 缩略图；点开由预览按同一路径读原图。
+                    val previewable = canPreviewCaptureImage(
+                        screenshotPath = candidate.screenshotPath,
+                        hasThumbnail = true,
+                    )
+                    Box {
+                        Image(
+                            bitmap = image,
+                            contentDescription = tr("扫描截图"),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = previewable) { onOpenPreview() },
+                        )
+                        if (previewable) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.88f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ZoomIn,
+                                    contentDescription = tr("查看大图"),
+                                    tint = Color.Black.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+                }
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -617,42 +669,8 @@ private fun CaptureCandidateCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                val image = thumbnail
-                if (image != null) {
-                    // 有原图路径才给点击 + 放大镜：否则点开也是同一张 56dp 的图。
-                    val previewable = canPreviewCaptureImage(
-                        screenshotPath = candidate.screenshotPath,
-                        hasThumbnail = true,
-                    )
-                    Box {
-                        Image(
-                            bitmap = image,
-                            contentDescription = tr("扫描截图"),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable(enabled = previewable) { onOpenPreview() },
-                        )
-                        if (previewable) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.88f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ZoomIn,
-                                    contentDescription = tr("查看大图"),
-                                    tint = Color.Black.copy(alpha = 0.78f),
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                        }
-                    }
-                } else {
+                if (image == null) {
+                    // 没有原图（通知/导入失败）就不显示缩略图，用分类图标占位，布局不变。
                     CategoryIcon(categoryKey = category, size = 48.dp)
                 }
             }
