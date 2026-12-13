@@ -124,6 +124,23 @@ class JourneyAcceptanceTest {
         }
     }
 
+    private fun awaitLedgerWindow(scenario: ActivityScenario<MainActivity>) {
+        stage = "wait for scoped ledger window focus"
+        ui.waitUntil(15_000) {
+            var focused = false
+            scenario.onActivity { focused = it.hasWindowFocus() }
+            focused
+        }
+        ui.waitForIdle()
+        await(hasContentDescription("返回") and hasClickAction()).assertIsDisplayed()
+    }
+
+    private fun assertUpdatedCategorySheet() {
+        await(hasText("在账单中查看")).assertIsDisplayed()
+        await(hasText("· 1 笔", substring = true)).assertIsDisplayed()
+        await(hasText("¥282.00") and hasAnySibling(hasText("该分类支出"))).assertIsDisplayed()
+    }
+
     @Test
     fun categoryChildrenEditAndReturn() {
         val db = BookkeepingDatabase.build(app)
@@ -138,7 +155,7 @@ class JourneyAcceptanceTest {
                 merchant = name, source = "MANUAL", timestamp = now,
             )
             runBlocking { dao.insertAll(listOf(bill(28200, "QA主单"), bill(1800, "QA改类"))) }
-            journey {
+            journey { scenario ->
                 // Pre-existing bills skip onboarding. Decline the one-time app explanation.
                 tap("暂不")
                 tap("统计")
@@ -172,10 +189,21 @@ class JourneyAcceptanceTest {
                 await(hasText("QA主单")).assertIsDisplayed()
                 gone("QA改类")
                 await(hasText("支出 · ¥282.00")).assertIsDisplayed()
+                // The receipt is a separate ModalBottomSheet window. Its content may
+                // disappear before Android transfers focus back to the activity.
+                awaitLedgerWindow(scenario)
+                stage = "tap scoped ledger return arrow"
+                ui.onNode(hasContentDescription("返回") and hasClickAction()).performClick()
+                assertUpdatedCategorySheet()
+
+                // Verify system Back independently, not as a fallback for a failed tap.
+                tap("在账单中查看")
+                gone("在账单中查看")
+                await(hasText("支出 · ¥282.00")).assertIsDisplayed()
+                awaitLedgerWindow(scenario)
+                stage = "system Back from scoped ledger"
                 Espresso.pressBack()
-                await(hasText("在账单中查看")).assertIsDisplayed()
-                await(hasText("· 1 笔", substring = true)).assertIsDisplayed()
-                await(hasText("¥282.00") and hasAnySibling(hasText("该分类支出"))).assertIsDisplayed()
+                assertUpdatedCategorySheet()
                 assertEquals(2, runBlocking { dao.currentActive().size })
             }
         } finally {
