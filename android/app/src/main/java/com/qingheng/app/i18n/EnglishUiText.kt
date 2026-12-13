@@ -178,6 +178,8 @@ internal object EnglishUiText {
         "该标签暂无记录" to "No transactions with this tag",
         "该标签被 %d 笔账单使用，删除后这些账单不再带此标签" to
             "This tag is used by %d bills. Deleting it removes the tag from those bills.",
+        "也可以到 设置 › 标签管理 里删除。" to
+            "You can also delete it in Settings › Manage tags.",
         "删除失败" to "Delete failed",
         "两级分类：父分类下可再分子分类；账单可以只记在父分类。「其他」和「转账」保底保留。" to "Two levels: parents can contain subcategories, and an entry can stay on the parent. “Other” and “Transfer” are always kept.",
         "最多两级；已经有子分类的分类不能再移到别的分类下。" to "Two levels at most. A category that already has subcategories cannot be moved under another category.",
@@ -1180,6 +1182,7 @@ internal object EnglishUiText {
         "系统设置 → 无障碍（或 辅助功能 → 更多已下载的服务）→ 找到「清衡 · 页面识别」→ 打开开关后返回。该服务已覆盖付款、转账、红包、提现和账单识别，只需开启这 1 个服务。" to "System Settings -> Accessibility -> Downloaded services -> enable \"Qingheng · Page recognition\", then return. This single service covers payments, transfers, red packets, withdrawals and bills.",
         "通知权限、通知使用权与页面识别均已就绪（无障碍只需开启「清衡 · 页面识别」这 1 个服务）。" to "Notification permission, notification access, and page recognition are all ready (only the single \"Qingheng · Page recognition\" accessibility service is needed).",
         "完成" to "Done",
+        "排序" to "Sort",
         "可选建议：国产 ROM 还需允许自启动、把省电策略设为「无限制」，并允许常驻/持续通知；这些状态无法自动检测，也不影响自动记账是否已开启。" to "Optional: on Chinese ROMs, also allow autostart, set battery usage to Unrestricted and allow the ongoing/persistent notification. These states cannot be detected automatically and do not affect whether automatic tracking is on.",
         "3 步连接 Windows / VPS" to "3 steps to connect Windows / VPS",
         "—" to "—",
@@ -1356,6 +1359,10 @@ internal object EnglishUiText {
         "将已记录的同名商户历史账单一起改为此分类" to "Also update all existing transactions for this merchant to this category",
         "已保存，同步更新 %d 笔历史账单" to "Saved and updated %d historical transactions",
         "通知" to "Notification",
+        "相册截图" to "Screenshot from album",
+        "手动导入" to "Manual import",
+        "来自%s · %s" to "From %s · %s",
+        "支付成功" to "Payment successful",
         "短信" to "SMS",
         "采集时间" to "Captured",
         "同步待处理" to "Sync pending",

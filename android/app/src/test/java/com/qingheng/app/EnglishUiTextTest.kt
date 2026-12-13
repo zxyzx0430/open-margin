@@ -1021,4 +1021,21 @@ class EnglishUiTextTest {
             assertEquals(translated, EnglishUiText.translate(source))
         }
     }
+
+    @Test
+    fun ux4PendingCardSortAndTagDeleteCopyTranslates() {
+        val expected = mapOf(
+            "排序" to "Sort",
+            "相册截图" to "Screenshot from album",
+            "手动导入" to "Manual import",
+            "来自%s · %s" to "From %s · %s",
+            "支付成功" to "Payment successful",
+            "也可以到 设置 › 标签管理 里删除。" to
+                "You can also delete it in Settings › Manage tags.",
+        )
+        expected.forEach { (source, translated) ->
+            assertTrue("Missing English UI label: $source", EnglishUiText.hasTranslation(source))
+            assertEquals(translated, EnglishUiText.translate(source))
+        }
+    }
 }

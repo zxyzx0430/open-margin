@@ -288,6 +288,27 @@ internal fun EntryRowLabel(text: String) {
 }
 
 /**
+ * 排序入口：13sp 文字按钮。点它进入排序态，效果与长按格子完全一致；
+ * 排序态中文字变成「完成」，再点退出。格子本身不因此改尺寸或视觉。
+ */
+@Composable
+private fun EntrySortToggle(
+    sorting: Boolean,
+    onToggle: () -> Unit,
+) {
+    Text(
+        text = if (sorting) tr("完成") else tr("排序"),
+        style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+        color = QingPrimary,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    )
+}
+
+/**
  * The icon grid: a labelled category row (four tiles plus "更多"), an optional
  * subdivision chip row, and — directly below, with the same tile geometry — a
  * labelled tag row. Both "更多" tiles open the same [EntryMoreSheet] component.
@@ -315,6 +336,7 @@ internal fun EntryCategoryGrid(
     val storedCategoryOrder by orderStore.categoryOrder.collectAsState()
     val storedTagOrder by orderStore.tagOrder.collectAsState()
     var moreTarget by remember { mutableStateOf<EntryMoreTarget?>(null) }
+    var categorySortMode by remember { mutableStateOf(false) }
     var tagSortMode by remember { mutableStateOf(false) }
     // 删除协程必须比标签行活得久：删掉最后一个标签时 ReorderableTagRow 会
     // 立刻离开组合，若用它自己的 rememberCoroutineScope，删除成功后清选择的
@@ -379,10 +401,21 @@ internal fun EntryCategoryGrid(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        EntryRowLabel(tr("分类"))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            EntryRowLabel(tr("分类"))
+            Spacer(Modifier.weight(1f))
+            EntrySortToggle(
+                sorting = categorySortMode,
+                onToggle = { categorySortMode = !categorySortMode },
+            )
+        }
         ReorderableCategoryRow(
             categories = topCategories,
             selectedKey = pickerState.selectedParentKey,
+            sortMode = categorySortMode,
             onSelect = onSelect,
             onOrderChange = { visibleIds ->
                 // Persist the whole top-level order: the dragged prefix first,
@@ -426,18 +459,10 @@ internal fun EntryCategoryGrid(
             ) {
                 EntryRowLabel(tr("标签"))
                 Spacer(Modifier.weight(1f))
-                if (tagSortMode) {
-                    Text(
-                        text = tr("完成"),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = QingPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { tagSortMode = false }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
+                EntrySortToggle(
+                    sorting = tagSortMode,
+                    onToggle = { tagSortMode = !tagSortMode },
+                )
             }
             ReorderableTagRow(
                 tags = visibleTags,
@@ -667,6 +692,7 @@ private fun EntryMoreSheet(
 private fun ReorderableCategoryRow(
     categories: List<CategoryDefinition>,
     selectedKey: String?,
+    sortMode: Boolean,
     onSelect: (String) -> Unit,
     onOrderChange: (List<String>) -> Unit,
     onMore: () -> Unit,
@@ -689,7 +715,8 @@ private fun ReorderableCategoryRow(
                     EntryCategoryTile(
                     category = category,
                     selected = selectedKey == category.id,
-                    onClick = { onSelect(category.id) },
+                    // 排序态下的点击留给拖动，避免整理顺序时误改分类。
+                    onClick = { if (!sortMode) onSelect(category.id) },
                     modifier = Modifier
                         .width(tileWidth)
                         .zIndex(if (dragging) 1f else 0f)
@@ -908,9 +935,8 @@ private fun ReorderableTagRow(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        // 文案由需求钉死：N 必须与当前实际使用笔数一致。
-                        tr("该标签被 %d 笔账单使用，删除后这些账单不再带此标签")
-                            .format(tag.usageCount),
+                        // 文案由需求钉死：N 必须与当前实际使用笔数一致；末尾追加设置入口提示。
+                        text = TagDeleteCopy.body(tag.usageCount),
                     )
                     deleteError?.let { message ->
                         Text(
