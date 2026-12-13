@@ -162,13 +162,15 @@ class CaptureReviewViewModel @Inject constructor(
         direction: String? = null,
         confirmedTime: Boolean = false,
         manualAmount: String = "",
+        editingAmount: Boolean = false,
+        correctedTimeMs: Long? = null,
     ) {
         val withConfirmedTime = if (confirmedTime && candidate.eventTimeNeedsConfirmation) {
             candidate.copy(eventTimeNeedsConfirmation = false)
         } else {
             candidate
         }
-        val resolved = CaptureReviewMapping.resolveApproval(withConfirmedTime, direction, manualAmount)
+        val resolved = CaptureReviewMapping.resolveApproval(withConfirmedTime, direction, manualAmount, editingAmount, correctedTimeMs)
         val blocked = CaptureReviewMapping.approvalBlockReason(resolved)
         if (blocked != null) {
             _state.update { it.copy(message = AppLanguage.tr(context, blocked)) }
@@ -187,6 +189,7 @@ class CaptureReviewViewModel @Inject constructor(
                         merchant = merchant,
                         categoryKey = categoryKey,
                         evidenceImageName = evidenceImageName,
+                        reviewed = true,
                     )
                     repository.insertApprovedCandidateResult(
                         candidateId = resolved.candidateId,
@@ -216,8 +219,11 @@ class CaptureReviewViewModel @Inject constructor(
                 return@launch
             }
             // 学习数据按分类 key 保存，自定义分类也参与商户学习。
-            if (merchant.isNotBlank() && categoryKey.isNotBlank()) {
-                settings.recordCategoryLearning(merchant, categoryKey)
+            if (booking.kind == CaptureBookingKind.INSERTED && CaptureReviewMapping.canChooseCategory(resolved) &&
+                merchant.isNotBlank() && categoryKey.isNotBlank()
+            ) {
+                runCatching { settings.recordCategoryLearning(merchant, categoryKey) }
+                    .onFailure { if (it is CancellationException) throw it }
             }
             val markResult = runCatching {
                 withContext(Dispatchers.IO) { store.mark(resolved, booking.candidateStatus) }
@@ -232,6 +238,8 @@ class CaptureReviewViewModel @Inject constructor(
                 publish(
                     message = if (booking.kind == CaptureBookingKind.INSERTED) {
                         AppLanguage.tr(context, "已记入账本") + " · " + statusText
+                    } else if (booking.kind == CaptureBookingKind.HELD) {
+                        AppLanguage.tr(context, "已保存，疑似重复，暂未计入统计") + " · " + statusText
                     } else {
                         statusText
                     },

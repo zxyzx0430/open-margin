@@ -34,11 +34,46 @@ object CaptureReviewMapping {
             .getOrNull()?.takeIf { it in 1L..CaptureCandidate.MAX_CENTS }
     }
 
-    fun resolveApproval(candidate: CaptureCandidate, direction: String?, amountText: String): CaptureCandidate {
+    fun transactionTime(candidate: CaptureCandidate): Long =
+        candidate.eventTimeMs?.takeIf { it > 0L } ?: candidate.capturedAtMs
+
+    fun canChooseCategory(candidate: CaptureCandidate): Boolean = when (candidate.kind) {
+        CaptureCandidate.KIND_REFUND, CaptureCandidate.KIND_TRANSFER,
+        CaptureCandidate.KIND_WITHDRAWAL, CaptureCandidate.KIND_RED_PACKET -> false
+        else -> true
+    }
+
+    /** One decision for both the card and persisted row. Only normal purchases accept category edits. */
+    fun transactionCategory(candidate: CaptureCandidate, categoryKey: String, reviewed: Boolean): String {
+        if (reviewed && canChooseCategory(candidate)) return categoryKey
+        return candidate.transactionCategory ?: when (candidate.kind) {
+            CaptureCandidate.KIND_REFUND -> TransactionCategory.OTHER.name
+            CaptureCandidate.KIND_TRANSFER, CaptureCandidate.KIND_WITHDRAWAL -> TransactionCategory.TRANSFER.name
+            CaptureCandidate.KIND_RED_PACKET -> if (candidate.direction == CaptureCandidate.DIRECTION_INCOME) {
+                TransactionCategory.GIFT.name
+            } else TransactionCategory.TRANSFER.name
+            else -> categoryKey
+        }
+    }
+
+    fun resolveApproval(
+        candidate: CaptureCandidate,
+        direction: String?,
+        amountText: String,
+        editingAmount: Boolean = false,
+        correctedTimeMs: Long? = null,
+    ): CaptureCandidate {
         val directed = CaptureReviewDirection.resolve(candidate, direction)
-        return if (directed.amountCents == null) {
+        val priced = if (editingAmount || directed.amountCents == null) {
             directed.copy(amountCents = parseManualAmount(amountText))
         } else directed
+        return if (correctedTimeMs != null && correctedTimeMs > 0) {
+            priced.copy(
+                eventTimeMs = correctedTimeMs,
+                eventTimeSource = CaptureCandidate.TIME_SOURCE_USER_CORRECTED,
+                eventTimeNeedsConfirmation = false,
+            )
+        } else priced
     }
 
     /** Same rule for the button and approval path; manual input cannot lift a safety gate. */
@@ -140,6 +175,7 @@ object CaptureReviewMapping {
         merchant: String,
         categoryKey: String,
         evidenceImageName: String? = null,
+        reviewed: Boolean = false,
     ): TransactionEntity {
         val source = candidate.transactionSource
             ?.let { runCatching { TransactionSource.valueOf(it) }.getOrNull() }
@@ -162,7 +198,6 @@ object CaptureReviewMapping {
         }
         val refund = candidate.kind == CaptureCandidate.KIND_REFUND
         val income = refund || candidate.direction == CaptureCandidate.DIRECTION_INCOME
-        val redPacketIncome = candidate.kind == CaptureCandidate.KIND_RED_PACKET && income
         val transferLike = candidate.kind == CaptureCandidate.KIND_TRANSFER ||
             candidate.kind == CaptureCandidate.KIND_WITHDRAWAL ||
             (candidate.kind == CaptureCandidate.KIND_RED_PACKET && !income)
@@ -208,16 +243,11 @@ object CaptureReviewMapping {
             },
             currency = candidate.transactionCurrency ?: "CNY",
             type = if (income) TransactionType.INCOME.name else TransactionType.EXPENSE.name,
-            category = candidate.transactionCategory ?: when {
-                refund -> TransactionCategory.OTHER.name
-                redPacketIncome -> TransactionCategory.GIFT.name
-                transferLike -> TransactionCategory.TRANSFER.name
-                else -> categoryKey
-            },
+            category = transactionCategory(candidate, categoryKey, reviewed),
             merchant = name,
             note = note,
             source = source.name,
-            timestamp = candidate.eventTimeMs?.takeIf { it in 1L..CaptureCandidate.MAX_CENTS } ?: candidate.capturedAtMs,
+            timestamp = transactionTime(candidate),
             merchantIconKey = MerchantIconCatalog.forMerchant(name)?.key,
             account = candidate.transactionAccount,
             remoteReviewStatus = when {

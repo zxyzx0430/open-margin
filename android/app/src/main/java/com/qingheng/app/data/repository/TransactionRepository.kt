@@ -68,7 +68,7 @@ import kotlin.math.abs
  */
 sealed interface LedgerInsertResult {
     /** 新的一行已写入账本。 */
-    data class Inserted(val transactionId: Long) : LedgerInsertResult
+    data class Inserted(val transactionId: Long, val heldForDuplicateReview: Boolean = false) : LedgerInsertResult
 
     /** 并入了已有行（同通道或跨通道补全商户/订单号）；没有新行，但这笔钱已记账。 */
     data class Merged(val transactionId: Long) : LedgerInsertResult
@@ -857,7 +857,7 @@ class TransactionRepository @Inject constructor(
                 CaptureHealth.onTransactionSaved(context)
                 KeepAliveService.refreshStatus(context)
             }
-            LedgerInsertResult.Inserted(id)
+            LedgerInsertResult.Inserted(id, heldForDuplicateReview = candidate.remoteReviewStatus == ReviewStatus.POSSIBLE_DUPLICATE)
         } else {
             // Room 的 REPLACE 冲突不会抛异常，只返回 -1；账本里没有这一行，
             // 绝不能把它当成「已跳过」。交给调用方保留候选并重试。
