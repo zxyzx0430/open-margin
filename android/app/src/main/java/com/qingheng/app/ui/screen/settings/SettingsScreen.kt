@@ -383,7 +383,6 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val missingCapabilityNames = AutomationStatus.missingNames(context)
     // UNKNOWN is not a reason to nag: capability checks treat it as satisfied.
     val pageRecognitionReady = pageRecognitionState != PageRecognitionState.DISABLED
 
@@ -410,6 +409,7 @@ fun SettingsScreen(
                     postNotificationsGranted = postNotificationsGranted,
                     batteryOptimizationMissing = batteryOptimizationMissing,
                 )
+                val checking = pageRecognitionState == PageRecognitionState.UNKNOWN
                 val needsAttention = !requiredReady || pendingConflicts > 0
                 val overviewSubtitle = when {
                     pendingConflicts > 0 -> tr("%d 笔同步冲突待处理").format(pendingConflicts)
@@ -419,15 +419,23 @@ fun SettingsScreen(
                         tr("页面识别未开启，账单细节读不到")
                     pageRecognitionState == PageRecognitionState.UNKNOWN -> tr("正在确认")
                     batteryOptimizationMissing -> tr("后台运行未配置，息屏后可能漏记")
-                    else -> tr("自动采集已就绪")
+                    else -> tr("权限已配置。下次付款后，请核对账单或待确认记录。")
                 }
                 SettingsGroupCard {
                     SettingsStatusRow(
                         icon = if (needsAttention) Icons.Filled.Warning else Icons.Filled.Notifications,
                         title = tr("采集与同步状态"),
                         subtitle = overviewSubtitle,
-                        statusText = if (needsAttention) tr("待处理") else tr("已就绪"),
-                        tone = if (needsAttention) StatusTone.WARNING else StatusTone.POSITIVE,
+                        statusText = when {
+                            needsAttention -> tr("待处理")
+                            checking -> tr("正在确认")
+                            else -> tr("已授权")
+                        },
+                        tone = when {
+                            needsAttention -> StatusTone.WARNING
+                            checking -> StatusTone.NEUTRAL
+                            else -> StatusTone.POSITIVE
+                        },
                         onClick = { permissionsExpanded = !permissionsExpanded },
                     )
                     if (pendingConflicts > 0) {
@@ -459,7 +467,8 @@ fun SettingsScreen(
                     SettingsActionRow(
                         icon = Icons.Filled.Notifications,
                         title = tr("自动记账向导"),
-                        subtitle = tr("通知权限与页面识别的 4 步开启向导"),
+                        subtitle = if (requiredReady) tr("查看授权状态和验证方法")
+                            else tr("继续配置通知、页面识别和后台运行，已完成的步骤会保留"),
                         onClick = { detailDialog = "automation" },
                     )
                 }
@@ -735,12 +744,9 @@ fun SettingsScreen(
                     AutomationSetupPanel(
                         notificationEnabled = notificationEnabled,
                         pageRecognitionReady = pageRecognitionReady,
-                        fallbackAccessibilityEnabled =
-                            accessibilityHealth.state == AccessibilityConnectionState.CONNECTED,
-                        fallbackAccessibilityAuthorized = accessibilityHealth.authorized,
+                        checkingPageRecognition = pageRecognitionState == PageRecognitionState.UNKNOWN,
                         postNotificationsGranted = postNotificationsGranted,
                         smsGranted = smsGranted,
-                        missingNames = missingCapabilityNames,
                         onRequestRuntimePermissions = {
                             runtimePermissionLauncher.launch(runtimePermissionsToRequest())
                         },
@@ -763,7 +769,10 @@ fun SettingsScreen(
                         onFinish = { detailDialog = null },
                         // 跳过不等于放弃：关掉弹窗即可，进度由向导自己按真实权限状态重算，
                         // 下次进来自动落到第一个没做完的必选项上。
-                        onSkipWizard = { detailDialog = null },
+                        onSkipWizard = {
+                            permissionsExpanded = true
+                            detailDialog = null
+                        },
                     )
                 }
                 "romFromAutomation" -> SettingsDetailDialog(
@@ -1151,7 +1160,7 @@ private fun runtimePermissionsToRequest(): Array<String> = buildList {
     addAll(SmsPermissionHelper.REQUIRED_PERMISSIONS.toList())
 }.toTypedArray()
 
-private enum class AutomationWizardStep {
+internal enum class AutomationWizardStep {
     RUNTIME_PERMISSIONS,
     NOTIFICATION_ACCESS,
     PAGE_RECOGNITION,
@@ -1167,12 +1176,11 @@ private enum class AutomationWizardStep {
  * 用户跳过向导后下次再进来，如果又要从「允许通知」看一遍，他会直接关掉——
  * 已经做过的事不该再问一次。所以按当前真实状态算出该从哪一步接上。
  */
-private fun initialWizardStep(
+internal fun initialWizardStep(
     notificationListenerEnabled: Boolean,
     pageRecognitionReady: Boolean,
-    fallbackAccessibilityEnabled: Boolean,
     postNotificationsGranted: Boolean,
-    batteryOptimizationMissing: Boolean = false,
+    batteryOptimizationMissing: Boolean,
 ): AutomationWizardStep = when {
     !postNotificationsGranted -> AutomationWizardStep.RUNTIME_PERMISSIONS
     !notificationListenerEnabled -> AutomationWizardStep.NOTIFICATION_ACCESS
@@ -1181,14 +1189,10 @@ private fun initialWizardStep(
     else -> AutomationWizardStep.ROM_GUIDANCE
 }
 
-private fun requiredAutomationReady(
-    notificationListenerEnabled: Boolean,
-    pageRecognitionReady: Boolean,
-    fallbackAccessibilityEnabled: Boolean,
-    postNotificationsGranted: Boolean,
-): Boolean = notificationListenerEnabled &&
-    pageRecognitionReady &&
-    postNotificationsGranted
+// Advancing in a session never skips the background guide. On a new
+// visit initialWizardStep instead resumes at the first missing permission.
+internal fun nextWizardStep(step: AutomationWizardStep): AutomationWizardStep =
+    AutomationWizardStep.entries.getOrNull(step.ordinal + 1) ?: step
 
 private fun wizardProgress(step: AutomationWizardStep): String =
     String.format(Locale.getDefault(), "%d/%d", step.ordinal + 1, AUTOMATION_WIZARD_STEPS)
@@ -1197,11 +1201,9 @@ private fun wizardProgress(step: AutomationWizardStep): String =
 private fun AutomationSetupPanel(
     notificationEnabled: Boolean,
     pageRecognitionReady: Boolean,
-    fallbackAccessibilityEnabled: Boolean,
-    fallbackAccessibilityAuthorized: Boolean,
+    checkingPageRecognition: Boolean,
     postNotificationsGranted: Boolean,
     smsGranted: Boolean,
-    missingNames: List<String>,
     onRequestRuntimePermissions: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -1216,26 +1218,17 @@ private fun AutomationSetupPanel(
     // 进度不存盘也算「保留状态」：每次进来按真实权限重新算起点，
     // 已经开过的项本来就不会再问。存一份写死的 step 反而会跟权限状态打架
     // ——用户在外面手动开好了，回来还停在那一步，比不存更让人困惑。
-    var step by rememberSaveable {
-        mutableStateOf(
-            initialWizardStep(
-                notificationListenerEnabled = notificationEnabled,
-                pageRecognitionReady = pageRecognitionReady,
-                fallbackAccessibilityEnabled = fallbackAccessibilityEnabled,
-                postNotificationsGranted = postNotificationsGranted,
-                batteryOptimizationMissing = batteryOptimizationMissing,
-            ),
-        )
-    }
-    var attempted by rememberSaveable { mutableStateOf(false) }
-    val requiredReady = requiredAutomationReady(
+    val resumeStep = initialWizardStep(
         notificationListenerEnabled = notificationEnabled,
         pageRecognitionReady = pageRecognitionReady,
-        fallbackAccessibilityEnabled = fallbackAccessibilityEnabled,
         postNotificationsGranted = postNotificationsGranted,
+        batteryOptimizationMissing = batteryOptimizationMissing,
     )
+    var step by rememberSaveable { mutableStateOf(resumeStep) }
+    var attempted by rememberSaveable { mutableStateOf(false) }
+    val requiredReady = resumeStep == AutomationWizardStep.ROM_GUIDANCE
 
-    when (step) {
+    when (val displayedStep = step) {
         AutomationWizardStep.RUNTIME_PERMISSIONS -> AutomationStepCard(
             stepLabel = wizardProgress(step),
             stepIndex = step.ordinal + 1,
@@ -1251,7 +1244,7 @@ private fun AutomationSetupPanel(
             primaryLabel = if (postNotificationsGranted) tr("下一步") else tr("请求权限"),
             onPrimary = {
                 if (postNotificationsGranted) {
-                    step = AutomationWizardStep.NOTIFICATION_ACCESS
+                    step = nextWizardStep(displayedStep)
                     attempted = false
                 } else {
                     attempted = true
@@ -1284,7 +1277,7 @@ private fun AutomationSetupPanel(
             primaryLabel = if (notificationEnabled) tr("下一步") else tr("去通知使用权设置"),
             onPrimary = {
                 if (notificationEnabled) {
-                    step = AutomationWizardStep.PAGE_RECOGNITION
+                    step = nextWizardStep(displayedStep)
                     attempted = false
                 } else {
                     attempted = true
@@ -1311,7 +1304,7 @@ private fun AutomationSetupPanel(
             primaryLabel = if (pageRecognitionReady) tr("下一步") else tr("去无障碍设置"),
             onPrimary = {
                 if (pageRecognitionReady) {
-                    step = AutomationWizardStep.ROM_GUIDANCE
+                    step = nextWizardStep(displayedStep)
                     attempted = false
                 } else {
                     attempted = true
@@ -1342,7 +1335,7 @@ private fun AutomationSetupPanel(
                 if (batteryOptimizationMissing) {
                     onRequestBatteryAllowlist()
                 } else {
-                    step = AutomationWizardStep.ROM_GUIDANCE
+                    step = nextWizardStep(displayedStep)
                 }
             },
             secondaryLabel = tr("看机型设置路径"),
@@ -1355,17 +1348,23 @@ private fun AutomationSetupPanel(
                 AutomationStepCard(
                     stepLabel = wizardProgress(step),
                     stepIndex = step.ordinal + 1,
-                    title = tr("自动记账已开启"),
-                    body = tr("通知权限、通知使用权与页面识别均已就绪（无障碍只需开启「清衡 · 页面识别」这 1 个服务）。"),
+                    title = if (checkingPageRecognition) tr("正在确认页面识别") else tr("权限已配置"),
+                    body = tr("授权不代表已记账。下次付款后，回到账单核对金额和时间，再查看待确认记录。两处都没有时，请在设置中检查采集与同步状态。"),
                     status = null,
                     statusIsError = false,
                     primaryLabel = tr("完成"),
                     onPrimary = onFinish,
                 )
             } else {
+                val missingNames = buildList {
+                    if (!postNotificationsGranted) add(tr("通知权限"))
+                    if (!notificationEnabled) add(tr("通知使用权"))
+                    if (!pageRecognitionReady) add(tr("页面识别"))
+                    if (batteryOptimizationMissing) add(tr("电池优化白名单"))
+                }
                 AutomationStepCard(
                     stepLabel = wizardProgress(step),
-            stepIndex = step.ordinal + 1,
+                    stepIndex = step.ordinal + 1,
                     title = String.format(
                         Locale.getDefault(),
                         tr("还缺 %d 项"),
@@ -1376,18 +1375,13 @@ private fun AutomationSetupPanel(
                     statusIsError = true,
                     primaryLabel = tr("重试"),
                     onPrimary = {
-                        step = initialWizardStep(
-                            notificationListenerEnabled = notificationEnabled,
-                            pageRecognitionReady = pageRecognitionReady,
-                            fallbackAccessibilityEnabled = fallbackAccessibilityEnabled,
-                            postNotificationsGranted = postNotificationsGranted,
-                        )
+                        step = resumeStep
                         attempted = false
                     },
                 )
             }
             Text(
-                text = tr("可选建议：国产 ROM 还需允许自启动、把省电策略设为「无限制」，并允许常驻/持续通知；这些状态无法自动检测，也不影响自动记账是否已开启。"),
+                text = tr("手机的自启动和后台运行限制无法自动检测，请按机型指南核对。"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

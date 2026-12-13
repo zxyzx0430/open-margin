@@ -47,7 +47,11 @@ sealed interface VoiceCaptureState {
     ) : VoiceCaptureState
 
     /** 失败但可以重试。[code] 为 [AsrErrorCode.PERMISSION_DENIED] 时面板额外给「去设置」。 */
-    data class Failed(val code: AsrErrorCode, val message: String) : VoiceCaptureState
+    data class Failed(
+        val code: AsrErrorCode,
+        val message: String,
+        val manualDraft: String = "",
+    ) : VoiceCaptureState
 
     /** 用户点了「填入账单」：文本已经交给上层解析，面板只差收起。 */
     data class Delivered(val request: VoiceEntryRequest) : VoiceCaptureState
@@ -247,7 +251,8 @@ object VoiceCaptureLogic {
         if (state is VoiceCaptureState.Review) {
             state.copy(waitingFinal = false)
         } else {
-            forError(code)
+            val draft = (state as? VoiceCaptureState.Listening)?.text.orEmpty()
+            forError(code).copy(manualDraft = draft.takeIf(::isSubmittable).orEmpty())
         }
 
     /** 权限被拒：必须给「去设置」，不能静默失败。 */

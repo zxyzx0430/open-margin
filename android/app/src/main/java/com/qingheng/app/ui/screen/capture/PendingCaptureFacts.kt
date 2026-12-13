@@ -32,7 +32,7 @@ internal object PendingCaptureFacts {
         candidate: CaptureCandidate,
         timeZone: TimeZone = TimeZone.getDefault(),
     ): String {
-        val moment = formatMoment(candidate.eventTimeMs ?: candidate.capturedAtMs, timeZone)
+        val moment = formatMoment(CaptureReviewMapping.transactionTime(candidate), timeZone)
         val source = sourceLabel(candidate.intakeMethod) ?: return moment
         return tr("来自%s · %s").format(source, moment)
     }

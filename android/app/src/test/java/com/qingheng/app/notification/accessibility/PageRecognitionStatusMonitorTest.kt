@@ -38,7 +38,7 @@ class PageRecognitionStatusMonitorTest {
     )
 
     @Test
-    fun `a first observation while off never notifies but prompts at startup`() {
+    fun `a never enabled service is not a loss on first or later startup`() {
         val outcome = PageRecognitionStatusPolicy.decide(
             persisted = persisted(state = null, lastUpdateTime = 0L),
             reading = reading(
@@ -50,7 +50,7 @@ class PageRecognitionStatusMonitorTest {
 
         assertEquals(PageRecognitionStatusEvent.NONE, outcome.event)
         assertFalse(outcome.shouldNotify)
-        assertTrue(outcome.shouldPrompt)
+        assertFalse(outcome.shouldPrompt)
         assertEquals(0L, outcome.persisted.lastOffAtMs)
         assertEquals(AccessibilityConnectionState.PERMISSION_OFF, outcome.persisted.lastState)
         // The first observation stores the watermark so the next check is not
@@ -67,8 +67,30 @@ class PageRecognitionStatusMonitorTest {
         )
         assertEquals(PageRecognitionStatusEvent.NONE, next.event)
         assertFalse(next.shouldNotify)
-        // Still un-alerted: the marker is set only when a surface actually shows it.
-        assertTrue(next.shouldPrompt)
+        assertFalse(next.shouldPrompt)
+        val upgraded = PageRecognitionStatusPolicy.decide(
+            persisted = next.persisted,
+            reading = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED, lastUpdateTime = 600L),
+            nowMs = now + 2_000L,
+        )
+        assertFalse(upgraded.shouldPrompt)
+        assertFalse(upgraded.shouldNotify)
+        assertEquals(PageRecognitionStatusEvent.NONE, upgraded.event)
+        assertEquals(600L, upgraded.persisted.lastUpdateTime)
+    }
+
+    @Test
+    fun `an unposted worker alert is still actionable on next launch`() {
+        val off = reading(label = ServiceSettingLabel.NO_LONGER_ENABLED)
+        val worker = PageRecognitionStatusPolicy.decide(persisted(), off, now)
+        val restart = PageRecognitionStatusPolicy.decide(worker.persisted, off, now + 1_000L)
+        assertEquals(PageRecognitionStatusEvent.NONE, restart.event)
+        assertFalse(restart.shouldNotify)
+        assertTrue(restart.shouldPrompt)
+        val seen = PageRecognitionStatusPolicy.decide(
+            restart.persisted.copy(offNotified = true), off, now + 2_000L,
+        )
+        assertFalse(seen.shouldPrompt)
     }
 
     @Test
@@ -194,10 +216,10 @@ class PageRecognitionStatusMonitorTest {
             nowMs = now + 1_000L,
         )
         // The failure must not leave a permanent gap: the next success writes
-        // the first real observation and gets the startup prompt.
+        // the first real observation, not a false permission-loss alert.
         assertEquals(AccessibilityConnectionState.PERMISSION_OFF, second.persisted.lastState)
         assertFalse(second.shouldNotify)
-        assertTrue(second.shouldPrompt)
+        assertFalse(second.shouldPrompt)
     }
 
     @Test
@@ -256,7 +278,7 @@ class PageRecognitionStatusMonitorTest {
     }
 
     @Test
-    fun `a null settings value is an off reading and still prompts`() {
+    fun `a null settings value is a disabled reading but not evidence of a loss`() {
         val label = PageRecognitionStatusMonitor.readStateFrom({ null }, component)
 
         assertEquals(ServiceSettingLabel.NO_LONGER_ENABLED, label)
@@ -265,18 +287,17 @@ class PageRecognitionStatusMonitorTest {
         assertTrue(AutomationStatus.pageRecognitionMissing(state))
         assertEquals("未开启", AutomationStatus.pageRecognitionStatusText(state) { it })
 
-        // A fresh install with no accessibility row still gets the startup
-        // prompt: the setting is readable, it says "off".
+        // The setup card remains accurate, but there is no prior grant to recover.
         val outcome = PageRecognitionStatusPolicy.decide(
             persisted = persisted(state = null, lastUpdateTime = 0L),
             reading = reading(label = label, lastUpdateTime = 0L),
             nowMs = now,
         )
-        assertTrue(outcome.shouldPrompt)
+        assertFalse(outcome.shouldPrompt)
     }
 
     @Test
-    fun `an empty settings value is an off reading and still prompts`() {
+    fun `an empty settings value is a disabled reading but not evidence of a loss`() {
         val label = PageRecognitionStatusMonitor.readStateFrom({ "" }, component)
 
         assertEquals(ServiceSettingLabel.NO_LONGER_ENABLED, label)
@@ -290,7 +311,7 @@ class PageRecognitionStatusMonitorTest {
             reading = reading(label = label, lastUpdateTime = 0L),
             nowMs = now,
         )
-        assertTrue(outcome.shouldPrompt)
+        assertFalse(outcome.shouldPrompt)
     }
 
     @Test

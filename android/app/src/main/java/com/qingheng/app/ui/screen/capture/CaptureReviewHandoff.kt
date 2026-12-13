@@ -7,7 +7,7 @@ import com.qingheng.app.ui.theme.QingMotionTokens
 
 internal const val CAPTURE_EXIT_MILLIS = QingMotionTokens.durationStandard
 
-enum class CaptureBookingKind { INSERTED, MERGED, EXISTING }
+enum class CaptureBookingKind { INSERTED, HELD, MERGED, EXISTING }
 
 data class CaptureBooking(val kind: CaptureBookingKind, val transactionId: Long?, val candidateStatus: String)
 
@@ -24,7 +24,10 @@ internal fun captureBooking(result: ApprovedCandidateResult?): CaptureBooking? =
     )
     is ApprovedCandidateResult.Processed -> when (val write = result.ledgerResult) {
         is LedgerInsertResult.Inserted -> write.transactionId.takeIf { it > 0L }?.let {
-            CaptureBooking(CaptureBookingKind.INSERTED, it, CaptureCandidate.STATUS_APPROVED)
+            CaptureBooking(
+                if (write.heldForDuplicateReview) CaptureBookingKind.HELD else CaptureBookingKind.INSERTED,
+                it, CaptureCandidate.STATUS_APPROVED,
+            )
         }
         is LedgerInsertResult.Merged -> write.transactionId.takeIf { it > 0L }?.let {
             CaptureBooking(CaptureBookingKind.MERGED, it, CaptureCandidate.STATUS_APPROVED)

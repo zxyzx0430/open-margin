@@ -112,7 +112,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.qingheng.app.data.budget.BudgetMonth
 import com.qingheng.app.data.budget.MonthComparison
-import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.category.CategoryHierarchy
 import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
@@ -227,16 +226,8 @@ fun StatsScreen(
     }
 
     // 进度双轨条只在「看某个月」时才有意义：看一年没有「本月已过几天」这回事。
-    val monthPace = remember(selectedMonth, core.totalCents, monthlyBudgetCents, period) {
-        if (period == StatsPeriod.MONTH) {
-            computeMonthPace(
-                monthKey = selectedMonth,
-                spentCents = core.totalCents,
-                budgetCents = monthlyBudgetCents,
-            )
-        } else {
-            null
-        }
+    val monthPace = remember(selectedMonth, core.budgetSpentCents, monthlyBudgetCents, period, selectedTab) {
+        core.budgetPace(selectedTab, period, selectedMonth, monthlyBudgetCents)
     }
 
     // 消费频次：直接用原始交易实体，内部按 EXPENSE 过滤并统计活跃天数与峰值日。
@@ -306,12 +297,12 @@ fun StatsScreen(
 
     var showMonthPicker by remember { mutableStateOf(false) }
     var showDayPicker by remember { mutableStateOf(false) }
-    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var selectedCategory by rememberSaveable { mutableStateOf<StatsLedgerDrilldown?>(null) }
     // 环图高亮与账单弹窗是两个状态：点扇区只高亮，点图例才开弹窗。
     var highlightedTag by remember { mutableStateOf<String?>(null) }
     var openedTag by remember(selectedMonth, viewingType, period) { mutableStateOf<String?>(null) }
     var selectedTrendDay by remember(selectedMonth, viewingType, period) { mutableStateOf<Int?>(null) }
-    var accountsExpanded by remember(selectedMonth, selectedYear, selectedDate, viewingType, period) {
+    var accountsExpanded by rememberSaveable(selectedMonth, selectedYear, selectedDate, viewingType, period) {
         mutableStateOf(false)
     }
     // 标签被删除或换月后，不让已经不存在的标签继续占着高亮/弹窗状态。
@@ -436,7 +427,10 @@ fun StatsScreen(
                                         totalCents = totalCents,
                                         type = viewingType,
                                         transactions = periodTransactions,
-                                        onCategoryClick = { selectedCategory = it },
+                                        allCategories = core.catalog,
+                                        onCategoryClick = { key, directOnly ->
+                                            selectedCategory = ledgerDrilldown(category = key).copy(directOnly = directOnly)
+                                        },
                                     )
                                     if (period == StatsPeriod.MONTH && tagStats.isNotEmpty()) {
                                         TagShareCard(
@@ -489,7 +483,7 @@ fun StatsScreen(
                                         )
                                     }
                                     // 频次回答「花了几次」，是趋势（花了多少）之外的另一个维度。
-                                    if (spendRhythm.txCount > 0) {
+                                    if (selectedTab == StatsTab.EXPENSE && spendRhythm.txCount > 0) {
                                         SpendRhythmCard(rhythm = spendRhythm)
                                     }
                                     // 同比放最后：它是最「远」的参照系，放在已经看完本期数据之后才不打断节奏。
@@ -605,14 +599,12 @@ fun StatsScreen(
         StatsPeriod.MONTH -> monthLabel(selectedMonth)
     }
 
-    selectedCategory?.let { category ->
-        val rows = remember(periodTransactions, category, viewingType) {
-            periodTransactions
-                .filter { StatsTransactionPolicy.matches(it, viewingType) && it.category == category }
-                .sortedByDescending { it.timestamp }
-        }
+    selectedCategory?.let { request ->
+        val category = requireNotNull(request.category)
+        val rows = remember(core, request) { request.rowsFrom(core.rows, core.catalog) }
+        val name = tr(categoryDisplayName(category))
         StatsBillDetailDialog(
-            title = tr(categoryDisplayName(category)),
+            title = if (request.directOnly) tr("「%s」未细分").format(name) else name,
             icon = { CategoryIcon(categoryKey = category, size = 40.dp) },
             monthText = detailPeriodText,
             rows = rows,
@@ -625,7 +617,7 @@ fun StatsScreen(
             emptyText = tr("该分类暂无记录"),
             tagNamesByTransaction = tagNamesByTransaction,
             onDismiss = { selectedCategory = null },
-            onOpenLedger = { onOpenLedger(ledgerDrilldown(category = category)) },
+            onOpenLedger = { onOpenLedger(request) },
             onOpenOtherCleanup = if (category == TransactionCategory.OTHER.name) {
                 {
                     onOpenOtherCleanup()
@@ -677,10 +669,7 @@ fun StatsScreen(
             type = viewingType,
             transactions = periodTransactions,
             onDismiss = { selectedTrendDay = null },
-            onOpenTransaction = { id ->
-                onOpenTransaction(id)
-                selectedTrendDay = null
-            },
+            onOpenTransaction = onOpenTransaction,
         )
     }
 }
@@ -2054,14 +2043,12 @@ private fun CategoryDonutCard(
     totalCents: Long,
     type: TransactionType,
     transactions: List<TransactionEntity>,
-    onCategoryClick: (String) -> Unit,
+    allCategories: List<com.qingheng.app.data.category.CategoryDefinition>,
+    onCategoryClick: (String, Boolean) -> Unit,
 ) {
-    val context = LocalContext.current
-    val catalog = remember(context) { CategoryCatalog.get(context) }
-    val allCategories by catalog.categories.collectAsState()
     val activeCategories = remember(allCategories) { allCategories.filter { !it.isDeleted } }
     // null = 父层；否则是正在下钻查看的父分类 key。
-    var drilldownParentKey by remember(stats, totalCents, type) { mutableStateOf<String?>(null) }
+    var drilldownParentKey by rememberSaveable(type) { mutableStateOf<String?>(null) }
     val drilldownParent = drilldownParentKey?.let { key ->
         activeCategories.firstOrNull { it.id == key && it.parentId == null }
     }
@@ -2119,7 +2106,7 @@ private fun CategoryDonutCard(
                     selectedCategory = null
                     drilldownParentKey = stat.categoryKey
                 }
-                else -> onCategoryClick(stat.categoryKey)
+                else -> onCategoryClick(stat.categoryKey, stat.categoryKey == drilldownParent?.id)
             }
         },
         customHeader = if (drilldownParent != null) {
@@ -2144,8 +2131,8 @@ private fun CategoryDonutCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    TextButton(onClick = { drilldownParentKey = null }) {
-                        Text(tr("返回"))
+                    TextButton(onClick = { onCategoryClick(drilldownParent.id, false) }) {
+                        Text(tr("全部账单"))
                     }
                 }
             }

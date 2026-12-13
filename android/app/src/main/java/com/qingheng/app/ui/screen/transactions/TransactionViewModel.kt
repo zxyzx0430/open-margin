@@ -27,6 +27,7 @@ import com.qingheng.app.data.tag.TagFilterPolicy
 import com.qingheng.app.data.tag.TagNames
 import com.qingheng.app.data.tag.TagRepository
 import com.qingheng.app.ui.screen.stats.AccountNormalization
+import com.qingheng.app.ui.screen.stats.StatsLedgerDrilldown
 import com.qingheng.app.ui.screen.transactions.DuplicateCandidate as SaveCandidate
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -440,24 +441,36 @@ class TransactionViewModel @Inject constructor(
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), emptyList())
 
-    internal val groupedLedgerRows: StateFlow<LedgerRows> =
-        combine(displayedTransactions, tagNamesByTransaction) { rows, tags -> rows to tags }
-            .map { (rows, tags) ->
-                val format = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
-                val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-                LedgerRows(
-                    rows,
-                    rows.groupBy { format.format(java.util.Date(it.timestamp)) }.entries.toList(),
-                    rows.associate { transaction ->
-                        transaction.id to LedgerRowUiModel.from(
-                            transaction,
-                            time.format(java.util.Date(transaction.timestamp)),
-                            tags[transaction.id].orEmpty().toList(),
-                        )
-                    },
+    private fun presentRows(rows: List<TransactionEntity>, tags: Map<Long, Set<String>>): LedgerRows {
+        val format = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+        val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+        return LedgerRows(
+            rows,
+            rows.groupBy { format.format(java.util.Date(it.timestamp)) }.entries.toList(),
+            rows.associate { transaction ->
+                transaction.id to LedgerRowUiModel.from(
+                    transaction,
+                    time.format(java.util.Date(transaction.timestamp)),
+                    tags[transaction.id].orEmpty().toList(),
                 )
-            }.flowOn(Dispatchers.Default)
+            },
+        )
+    }
+
+    internal val groupedLedgerRows: StateFlow<LedgerRows> =
+        combine(displayedTransactions, tagNamesByTransaction) { rows, tags -> presentRows(rows, tags) }
+            .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(30_000), LedgerRows())
+
+    // Read the same Room stream, but never consume or modify the main tab's search/chips.
+    internal fun drilldownRows(request: StatsLedgerDrilldown, query: String): Flow<LedgerRows> =
+        combine(repository.observeUiTransactions(), catalogCategories, tagNamesByTransaction) { all, catalog, tags ->
+            val rows = request.rowsFrom(all, catalog)
+            val visible = if (query.isBlank()) rows else rows.filter {
+                LedgerFilter.matches(it, query, null, null, null, null)
+            }
+            presentRows(visible, tags)
+        }.flowOn(Dispatchers.Default)
 
     // Coherent data snapshot: totals derive from the exact same period list.
     // Keep raw flows for other callers, but the ledger doesn't observe them individually.
@@ -668,9 +681,6 @@ class TransactionViewModel @Inject constructor(
         diagnosticInput: TransactionDiagnosticInput = TransactionDiagnosticInput(),
         tags: List<String> = emptyList(),
     ): Long = viewModelScope.async {
-        // Validate tag names before inserting the row: a bad name must fail the
-        // save as a whole instead of leaving a transaction without its tags.
-        val tagNames = TagNames.normalize(tags)
         val entity = TransactionEntity(
             amountCents = amountCents,
             type = type.name,
@@ -681,13 +691,16 @@ class TransactionViewModel @Inject constructor(
             source = TransactionSource.MANUAL.name,
             timestamp = timestampMs,
         )
-        val id = repository.insert(entity, diagnosticInput = diagnosticInput)
-        if (tagNames.isNotEmpty()) {
-            tagRepository.setTags(id, tagNames)
-        }
-        if (merchant.isNotBlank() && categoryKey.isNotBlank()) {
-            // Learning stores the category key, so custom categories are kept too.
-            settings.recordCategoryLearning(merchant, categoryKey)
+        val id = repository.insertWithTags(entity, tags, diagnosticInput)
+        // Never teach a fallback category or report an already committed bill as failed.
+        if (merchant.isNotBlank() && categoryKey.isNotBlank() && categoryKey != TransactionCategory.OTHER.name) {
+            try {
+                settings.recordCategoryLearning(merchant, categoryKey)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Learning is optional; the transaction and tags have already committed.
+            }
         }
         id
     }.await()

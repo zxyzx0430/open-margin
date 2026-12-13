@@ -68,7 +68,7 @@ import kotlin.math.abs
  */
 sealed interface LedgerInsertResult {
     /** 新的一行已写入账本。 */
-    data class Inserted(val transactionId: Long) : LedgerInsertResult
+    data class Inserted(val transactionId: Long, val heldForDuplicateReview: Boolean = false) : LedgerInsertResult
 
     /** 并入了已有行（同通道或跨通道补全商户/订单号）；没有新行，但这笔钱已记账。 */
     data class Merged(val transactionId: Long) : LedgerInsertResult
@@ -294,11 +294,24 @@ class TransactionRepository @Inject constructor(
         deferPostCommitEffects = false,
     )
 
+    suspend fun insertWithTags(
+        transaction: TransactionEntity,
+        tags: List<String>,
+        diagnosticInput: TransactionDiagnosticInput = TransactionDiagnosticInput(),
+    ): Long = insertInternal(
+        transaction = transaction,
+        notifySuccess = false,
+        diagnosticInput = diagnosticInput,
+        deferPostCommitEffects = false,
+        newTags = tags,
+    )
+
     private suspend fun insertInternal(
         transaction: TransactionEntity,
         notifySuccess: Boolean,
         diagnosticInput: TransactionDiagnosticInput,
         deferPostCommitEffects: Boolean,
+        newTags: List<String>? = null,
     ): Long {
         val operationStage = if (transaction.source == "MANUAL") {
             TransactionDiagnostics.STAGE_ENTRY
@@ -336,8 +349,13 @@ class TransactionRepository @Inject constructor(
             callSite = callSite,
             inputSummary = money,
         )
+        // Record success only after *both* the new row and its links commit.
         val id = try {
-            dao.insert(transaction)
+            if (newTags == null) {
+                dao.insert(transaction)
+            } else {
+                ledgerTagWrite.insert(newTags, System.currentTimeMillis()) { dao.insert(transaction) }
+            }
         } catch (failure: Exception) {
             diagnostics.record(
                 attemptId = diagnosticInput.attemptId,
@@ -409,7 +427,10 @@ class TransactionRepository @Inject constructor(
                 )
             }
         }
-        if (!deferPostCommitEffects) requestSync(diagnosticInput, saved)
+        if (!deferPostCommitEffects) {
+            if (newTags == null) requestSync(diagnosticInput, saved)
+            else requestSyncAfterCommit(diagnosticInput, id, committed = null, fallback = saved)
+        }
         return id
     }
 
@@ -857,7 +878,7 @@ class TransactionRepository @Inject constructor(
                 CaptureHealth.onTransactionSaved(context)
                 KeepAliveService.refreshStatus(context)
             }
-            LedgerInsertResult.Inserted(id)
+            LedgerInsertResult.Inserted(id, heldForDuplicateReview = candidate.remoteReviewStatus == ReviewStatus.POSSIBLE_DUPLICATE)
         } else {
             // Room 的 REPLACE 冲突不会抛异常，只返回 -1；账本里没有这一行，
             // 绝不能把它当成「已跳过」。交给调用方保留候选并重试。

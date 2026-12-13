@@ -66,9 +66,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.qingheng.app.ui.components.LedgerDateTimePickerDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.notification.CaptureReviewOpenRequest
 import com.qingheng.app.notification.capture.CaptureCandidate
@@ -137,6 +138,27 @@ fun CaptureReviewDialog(
         val id = highlightedCandidateId ?: return@LaunchedEffect
         delay(4_000L)
         if (highlightedCandidateId == id) highlightedCandidateId = null
+    }
+
+    var confirmClear by remember(state.showingIgnored, state.ignored.size) { mutableStateOf(false) }
+    if (confirmClear && state.showingIgnored && state.ignored.isNotEmpty()) {
+        QingConfirmationSheet(
+            onDismissRequest = { confirmClear = false },
+            title = { Text(tr("永久清空已忽略记录？")) },
+            text = { Text(tr("清空后无法再恢复到待确认，已入账的账单不受影响。")) },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.restoring,
+                    onClick = {
+                        confirmClear = false
+                        viewModel.clearAllIgnored()
+                    },
+                ) { Text(tr("清空"), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text(tr("取消")) }
+            },
+        )
     }
 
     if (confirmIgnoreAll) {
@@ -258,7 +280,7 @@ fun CaptureReviewDialog(
                         }
                     } else if (state.showingIgnored && state.ignored.isNotEmpty()) {
                         TextButton(
-                            onClick = { viewModel.clearAllIgnored() },
+                            onClick = { confirmClear = true },
                             enabled = !state.restoring,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         ) {
@@ -391,8 +413,8 @@ fun CaptureReviewDialog(
                                         hasThumbnail = true,
                                     )
                                 },
-                                onApprove = { merchant, category, direction, timeConfirmed, manualAmount ->
-                                    viewModel.approve(candidate, merchant, category, direction, timeConfirmed, manualAmount)
+                                onApprove = { merchant, category, direction, timeConfirmed, manualAmount, editingAmount, correctedTimeMs ->
+                                    viewModel.approve(candidate, merchant, category, direction, timeConfirmed, manualAmount, editingAmount, correctedTimeMs)
                                 },
                                 onIgnore = { viewModel.ignore(candidate) },
                             )
@@ -450,29 +472,19 @@ private fun CaptureCandidateCard(
     highlighted: Boolean = false,
     approving: Boolean = false,
     onOpenPreview: () -> Unit,
-    onApprove: (String, String, String?, Boolean, String) -> Unit,
+    onApprove: (String, String, String?, Boolean, String, Boolean, Long?) -> Unit,
     onIgnore: () -> Unit,
 ) {
-    var merchant by remember(candidate.candidateId) {
+    var merchant by rememberSaveable(candidate.candidateId) {
         mutableStateOf(candidate.merchantCandidates.firstOrNull().orEmpty())
     }
-    var timeConfirmed by remember(candidate.candidateId) {
+    var timeConfirmed by rememberSaveable(candidate.candidateId) {
         mutableStateOf(!candidate.eventTimeNeedsConfirmation)
     }
-    var category by remember(candidate.candidateId) {
-        mutableStateOf(
-            when (candidate.kind) {
-                CaptureCandidate.KIND_TRANSFER,
-                CaptureCandidate.KIND_WITHDRAWAL -> TransactionCategory.TRANSFER.name
-                CaptureCandidate.KIND_RED_PACKET ->
-                    if (candidate.direction == CaptureCandidate.DIRECTION_INCOME) {
-                        TransactionCategory.GIFT.name
-                    } else {
-                        TransactionCategory.TRANSFER.name
-                    }
-                else -> CaptureReviewMapping.defaultCategoryKey(candidate)
-            },
-        )
+    val editableCategory = CaptureReviewMapping.canChooseCategory(candidate)
+    var categoryPicked by rememberSaveable(candidate.candidateId) { mutableStateOf(false) }
+    var chosenCategory by rememberSaveable(candidate.candidateId) {
+        mutableStateOf(CaptureReviewMapping.defaultCategoryKey(candidate))
     }
     // 下拉吃目录：自定义分类出现在审核卡里，删除后立即消失。
     val reviewContext = LocalContext.current
@@ -489,9 +501,24 @@ private fun CaptureCandidateCard(
     }
     // 方向未知的候选只能由用户点选支出/收入后才能记入；默认不选中。
     val needsDirection = CaptureReviewDirection.requiresSelection(candidate)
-    var directionChoice by remember(candidate.candidateId) { mutableStateOf<String?>(null) }
-    var manualAmount by remember(candidate.candidateId) { mutableStateOf("") }
-    val resolved = CaptureReviewMapping.resolveApproval(candidate, directionChoice, manualAmount)
+    var directionChoice by rememberSaveable(candidate.candidateId) { mutableStateOf<String?>(null) }
+    var manualAmount by rememberSaveable(candidate.candidateId) { mutableStateOf("") }
+    var editingAmount by rememberSaveable(candidate.candidateId) { mutableStateOf(false) }
+    var correctedTimeMs by rememberSaveable(candidate.candidateId) { mutableStateOf<Long?>(null) }
+    var pickingTime by remember(candidate.candidateId) { mutableStateOf(false) }
+    val resolved = CaptureReviewMapping.resolveApproval(candidate, directionChoice, manualAmount, editingAmount, correctedTimeMs)
+    val category = CaptureReviewMapping.transactionCategory(resolved, chosenCategory, reviewed = true)
+    if (pickingTime) {
+        LedgerDateTimePickerDialog(
+            initialTimestampMs = CaptureReviewMapping.transactionTime(resolved),
+            onDismiss = { pickingTime = false },
+            onConfirm = {
+                correctedTimeMs = it
+                timeConfirmed = true
+                pickingTime = false
+            },
+        )
+    }
     val blockReason = CaptureReviewMapping.approvalBlockReason(resolved)
     val directionKnown = candidate.direction != CaptureCandidate.DIRECTION_UNKNOWN ||
         directionChoice != null
@@ -624,7 +651,7 @@ private fun CaptureCandidateCard(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }
-                        if (candidate.eventTimeNeedsConfirmation) {
+                        if (candidate.eventTimeNeedsConfirmation && correctedTimeMs == null) {
                             Surface(
                                 onClick = { timeConfirmed = !timeConfirmed },
                                 shape = RoundedCornerShape(999.dp),
@@ -660,8 +687,8 @@ private fun CaptureCandidateCard(
                         },
                     )
                     Text(
-                        text = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-                            .format(Date(candidate.eventTimeMs ?: candidate.capturedAtMs)) +
+                        text = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
+                            .format(Date(CaptureReviewMapping.transactionTime(resolved))) +
                             (candidate.orderId?.let { " · " + tr("单号") + " " + it } ?: ""),
                         style = MaterialTheme.typography.labelSmall,
                         color = QingTextSecondary,
@@ -753,13 +780,29 @@ private fun CaptureCandidateCard(
                     }
                 }
             }
-            if (candidate.amountCents == null && candidate.ledgerWriteAllowed &&
+            val mayEdit = candidate.ledgerWriteAllowed &&
                 candidate.completionStatus !in ScreenshotCapturePolicy.NON_FINAL_STATUSES
-            ) {
+            if (mayEdit) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    candidate.amountCents?.let { original ->
+                        TextButton(
+                            enabled = !busy,
+                            onClick = {
+                                editingAmount = !editingAmount
+                                manualAmount = if (editingAmount) java.math.BigDecimal.valueOf(original, 2).toPlainString() else ""
+                            },
+                        ) { Text(if (editingAmount) tr("恢复原金额") else tr("更正金额")) }
+                    }
+                    TextButton(enabled = !busy, onClick = { pickingTime = true }) {
+                        Text(tr("更正时间"))
+                    }
+                }
+            }
+            if (mayEdit && (candidate.amountCents == null || editingAmount)) {
                 OutlinedTextField(
                     value = manualAmount,
                     onValueChange = { manualAmount = it },
-                    label = { Text(tr("补填金额")) },
+                    label = { Text(if (editingAmount) tr("更正金额") else tr("补填金额")) },
                     supportingText = {
                         if (resolved.amountCents == null) Text(tr(CaptureReviewMapping.ENTER_AMOUNT))
                     },
@@ -771,7 +814,7 @@ private fun CaptureCandidateCard(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            // 商户联想：历史记录优先、内置品牌补足；选中后按该商户的常用分类强制覆盖
+            // 商户联想：历史记录优先、内置品牌补足；选中后只在用户尚未手选分类时建议
             // （用户可再改）。与输入框同包一个 Column，联想条收起时不占父级 spacedBy 的间距；
             // 位置在「来源说明」上方，不遮挡下面的采集事实与候选商户。
             Column {
@@ -787,7 +830,7 @@ private fun CaptureCandidateCard(
                     query = merchant,
                     onPick = { picked -> merchant = picked.name },
                     // 商户记忆现在按分类 key 保存，自定义分类也能被建议。
-                    onCategorySuggested = { suggested -> category = suggested },
+                    onCategorySuggested = { suggested -> if (editableCategory && !categoryPicked) chosenCategory = suggested },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -827,7 +870,7 @@ private fun CaptureCandidateCard(
                         shape = RoundedCornerShape(12.dp),
                         color = QingSurfaceVariant,
                         border = BorderStroke(1.dp, QingOutline),
-                        modifier = Modifier.clickable { categoryMenu = true },
+                        modifier = Modifier.clickable(enabled = editableCategory && !busy) { categoryMenu = true },
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -842,7 +885,7 @@ private fun CaptureCandidateCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Icon(
+                            if (editableCategory) Icon(
                                 imageVector = Icons.Filled.ArrowDropDown,
                                 contentDescription = null,
                                 tint = QingTextSecondary,
@@ -859,7 +902,8 @@ private fun CaptureCandidateCard(
                             DropdownMenuItem(
                                 text = { Text(categoryLabel(option.key)) },
                                 onClick = {
-                                    category = option.key
+                                    chosenCategory = option.key
+                                    categoryPicked = true
                                     categoryMenu = false
                                 },
                             )
@@ -871,7 +915,7 @@ private fun CaptureCandidateCard(
                     Text(tr("不记这笔"), color = QingTextSecondary)
                 }
                 Button(
-                    onClick = { onApprove(merchant, category, directionChoice, timeConfirmed, manualAmount) },
+                    onClick = { onApprove(merchant, category, directionChoice, timeConfirmed, manualAmount, editingAmount, correctedTimeMs) },
                     enabled = !busy && blockReason == null,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = QingPrimary),
@@ -886,6 +930,7 @@ private fun CaptureCandidateCard(
 @Composable
 internal fun captureBookingText(kind: CaptureBookingKind): String = when (kind) {
     CaptureBookingKind.INSERTED -> tr("已记入账本")
+    CaptureBookingKind.HELD -> tr("已保存，疑似重复，暂未计入统计")
     CaptureBookingKind.MERGED -> tr("已并入原账单，未增加新账单")
     CaptureBookingKind.EXISTING -> tr("这笔记录已存在，已从待确认中移除")
 }
@@ -1080,7 +1125,7 @@ private fun IgnoredCandidateRow(
                     }
                     Text(
                         text = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-                            .format(Date(candidate.eventTimeMs ?: candidate.capturedAtMs)),
+                            .format(Date(CaptureReviewMapping.transactionTime(candidate))),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -160,8 +160,9 @@ class BudgetViewModel @Inject constructor(
 data class PreviousMonthExpenseReference(val targetMonth: String, val amountCents: Long)
 
 /** 与本月预算支出合计使用同一套排除规则，避免参考预算偏大。 */
-private fun TransactionEntity.countsAsBudgetExpense(): Boolean =
-    type == TransactionType.EXPENSE.name &&
+internal fun TransactionEntity.countsAsBudgetExpense(): Boolean =
+    !syncDeleted &&
+        type == TransactionType.EXPENSE.name &&
         currency == "CNY" &&
         duplicateOfId == null &&
         remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_BUDGET &&

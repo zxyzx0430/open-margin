@@ -69,6 +69,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import com.qingheng.app.ui.components.LedgerDateTimePickerDialog
+import com.qingheng.app.notification.capture.ScreenshotCapturePolicy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -475,6 +479,13 @@ class ScreenshotImportActivity : ComponentActivity() {
                             transactionId = outcome.transactionId,
                         )
                         highlightedTransactionId.value = outcome.transactionId
+                        if (outcome.held) {
+                            Toast.makeText(
+                                this@ScreenshotImportActivity,
+                                tr("已保存，疑似重复，暂未计入统计"),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
                     }
                     is WriteOutcome.SuspectedDuplicate -> {
                         Toast.makeText(
@@ -526,6 +537,7 @@ class ScreenshotImportActivity : ComponentActivity() {
                 merchant = merchant,
                 categoryKey = category,
                 evidenceImageName = evidenceImageName,
+                reviewed = true,
             )
         } catch (_: Exception) {
             return@withContext WriteOutcome.FAILED
@@ -548,8 +560,8 @@ class ScreenshotImportActivity : ComponentActivity() {
         }
         return@withContext when (inserted) {
             is LedgerInsertResult.Inserted -> {
-                finalizeSavedCandidate(candidate, merchant, category)
-                WriteOutcome.Saved(inserted.transactionId)
+                finalizeSavedCandidate(candidate, merchant, if (inserted.heldForDuplicateReview) "" else entity.category)
+                WriteOutcome.Saved(inserted.transactionId, held = inserted.heldForDuplicateReview)
             }
             is LedgerInsertResult.Merged -> {
                 finalizeSavedCandidate(candidate, merchant, category)
@@ -576,7 +588,7 @@ class ScreenshotImportActivity : ComponentActivity() {
     ) {
         store.mark(candidate, CaptureCandidate.STATUS_APPROVED)
         // 学习数据按分类 key 保存，自定义分类也参与商户学习。
-        if (merchant.isNotBlank() && categoryKey.isNotBlank()) {
+        if (CaptureReviewMapping.canChooseCategory(candidate) && merchant.isNotBlank() && categoryKey.isNotBlank()) {
             try {
                 settings.recordCategoryLearning(merchant, categoryKey)
             } catch (cancelled: CancellationException) {
@@ -777,7 +789,7 @@ private data class BatchProgress(
 )
 
 private sealed interface WriteOutcome {
-    data class Saved(val transactionId: Long) : WriteOutcome
+    data class Saved(val transactionId: Long, val held: Boolean = false) : WriteOutcome
     data object ALREADY_EXISTS : WriteOutcome
     data class SuspectedDuplicate(val existingTransactionId: Long) : WriteOutcome
     data object NOT_WRITABLE : WriteOutcome
@@ -788,6 +800,8 @@ private data class ImportDraft(
     val merchant: String,
     val category: String,
     val directionChoice: String? = null,
+    val amountOverride: String? = null,
+    val correctedTimeMs: Long? = null,
 ) {
     companion object {
         fun of(candidate: CaptureCandidate) = ImportDraft(
@@ -923,9 +937,7 @@ private fun ScreenshotImportScreen(
                             draft = drafts[row.candidate.candidateId] ?: ImportDraft.of(row.candidate),
                             onDraftChange = { next -> drafts[row.candidate.candidateId] = next },
                             onPreviewImage = { path -> previewScreenshotPath = path },
-                            onConfirm = { merchant, category, direction ->
-                                onConfirm(row.candidate, merchant, category, direction)
-                            },
+                            onConfirm = onConfirm,
                             onIgnore = { onIgnore(row.candidate) },
                         )
                     }
@@ -1275,13 +1287,28 @@ private fun ImportCandidateCard(
     draft: ImportDraft,
     onDraftChange: (ImportDraft) -> Unit,
     onPreviewImage: (String) -> Unit,
-    onConfirm: (String, String, String?) -> Unit,
+    onConfirm: (CaptureCandidate, String, String, String?) -> Unit,
     onIgnore: () -> Unit,
 ) {
     val candidate = row.candidate
     val saving = row.status == ScreenshotImportReviewState.Status.SAVING
     val merchant = draft.merchant
-    val category = draft.category
+    val resolved = CaptureReviewMapping.resolveApproval(
+        candidate, draft.directionChoice, draft.amountOverride.orEmpty(),
+        editingAmount = draft.amountOverride != null, correctedTimeMs = draft.correctedTimeMs,
+    )
+    val category = CaptureReviewMapping.transactionCategory(resolved, draft.category, reviewed = true)
+    var pickingTime by remember(candidate.candidateId) { mutableStateOf(false) }
+    if (pickingTime) {
+        LedgerDateTimePickerDialog(
+            initialTimestampMs = CaptureReviewMapping.transactionTime(resolved),
+            onDismiss = { pickingTime = false },
+            onConfirm = {
+                onDraftChange(draft.copy(correctedTimeMs = it))
+                pickingTime = false
+            },
+        )
+    }
     // 分类下拉与编辑页同源：目录里的自定义分类会出现在这里，删除后立即消失。
     val importContext = LocalContext.current
     val categoryCatalog = remember(importContext) { CategoryCatalog.get(importContext) }
@@ -1306,8 +1333,7 @@ private fun ImportCandidateCard(
             }
         }
     }
-    val canBook = candidate.amountCents != null &&
-        CaptureReviewDirection.canConfirm(candidate, directionChoice)
+    val canBook = CaptureReviewMapping.approvalBlockReason(resolved) == null
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1372,7 +1398,7 @@ private fun ImportCandidateCard(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = amountLabel(candidate, directionChoice),
+                            text = amountLabel(resolved, directionChoice),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = amountColor(candidate, directionChoice),
@@ -1387,7 +1413,7 @@ private fun ImportCandidateCard(
                         )
                     }
                     Text(
-                        text = timeLabel(candidate),
+                        text = timeLabel(resolved),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1396,6 +1422,36 @@ private fun ImportCandidateCard(
                 }
             }
 
+            if (candidate.ledgerWriteAllowed && candidate.completionStatus !in ScreenshotCapturePolicy.NON_FINAL_STATUSES) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    candidate.amountCents?.let { original ->
+                        TextButton(
+                            enabled = !saving,
+                            onClick = {
+                                onDraftChange(draft.copy(amountOverride = if (draft.amountOverride == null) {
+                                    java.math.BigDecimal.valueOf(original, 2).toPlainString()
+                                } else null))
+                            },
+                        ) { Text(if (draft.amountOverride == null) tr("更正金额") else tr("恢复原金额")) }
+                    }
+                    TextButton(enabled = !saving, onClick = { pickingTime = true }) { Text(tr("更正时间")) }
+                }
+                if (candidate.amountCents == null || draft.amountOverride != null) {
+                    OutlinedTextField(
+                        value = draft.amountOverride.orEmpty(),
+                        onValueChange = { onDraftChange(draft.copy(amountOverride = it)) },
+                        label = { Text(if (candidate.amountCents == null) tr("补填金额") else tr("更正金额")) },
+                        isError = resolved.amountCents == null,
+                        supportingText = {
+                            if (resolved.amountCents == null) Text(tr(CaptureReviewMapping.ENTER_AMOUNT))
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        enabled = !saving,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
             LikelyDuplicateNotice(candidate)
             CaptureReviewMapping.screenshotUnavailableNotice(candidate)?.let { warning ->
                 Text(
@@ -1445,7 +1501,7 @@ private fun ImportCandidateCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (candidate.eventTimeNeedsConfirmation) {
+            if (resolved.eventTimeNeedsConfirmation) {
                 Text(
                     text = tr("时间待确认"),
                     style = MaterialTheme.typography.labelLarge,
@@ -1464,7 +1520,7 @@ private fun ImportCandidateCard(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box {
-                    TextButton(onClick = { categoryMenu = true }, enabled = !saving) {
+                    TextButton(onClick = { categoryMenu = true }, enabled = !saving && CaptureReviewMapping.canChooseCategory(candidate)) {
                         Text(categoryLabel(category))
                     }
                     DropdownMenu(
@@ -1488,7 +1544,7 @@ private fun ImportCandidateCard(
                     Text(tr("忽略"))
                 }
                 Spacer(Modifier.width(4.dp))
-                Button(onClick = { onConfirm(merchant, category, directionChoice) }, enabled = !saving && canBook) {
+                Button(onClick = { onConfirm(resolved, merchant, category, directionChoice) }, enabled = !saving && canBook) {
                     if (saving) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
@@ -1543,8 +1599,8 @@ private fun confidenceLabel(candidate: CaptureCandidate): String = tr(
 )
 
 private fun timeLabel(candidate: CaptureCandidate): String {
-    val time = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-        .format(Date(candidate.eventTimeMs ?: candidate.capturedAtMs))
+    val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
+        .format(Date(CaptureReviewMapping.transactionTime(candidate)))
     val order = candidate.orderId?.let { " · " + tr("单号") + " " + it }.orEmpty()
     return time + order
 }

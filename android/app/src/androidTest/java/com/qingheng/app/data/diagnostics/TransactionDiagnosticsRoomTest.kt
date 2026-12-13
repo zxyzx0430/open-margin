@@ -556,7 +556,7 @@ class TransactionDiagnosticsRoomTest {
                 CaptureReviewMapping.toTransactionEntity(
                     pending,
                     pending.merchantCandidates.single(),
-                    CaptureReviewMapping.defaultCategory(pending),
+                    CaptureReviewMapping.defaultCategoryKey(pending),
                 ).source,
             )
             assertEquals(
@@ -564,7 +564,7 @@ class TransactionDiagnosticsRoomTest {
                 CaptureReviewMapping.toTransactionEntity(
                     pending,
                     pending.merchantCandidates.single(),
-                    CaptureReviewMapping.defaultCategory(pending),
+                    CaptureReviewMapping.defaultCategoryKey(pending),
                 ).currency,
             )
         } finally {
@@ -636,7 +636,7 @@ class TransactionDiagnosticsRoomTest {
             val mapped = CaptureReviewMapping.toTransactionEntity(
                 pending,
                 pending.merchantCandidates.single(),
-                CaptureReviewMapping.defaultCategory(pending),
+                CaptureReviewMapping.defaultCategoryKey(pending),
             )
             assertEquals("BANK_SMS", mapped.source)
             assertEquals("Fixture bank account", mapped.account)

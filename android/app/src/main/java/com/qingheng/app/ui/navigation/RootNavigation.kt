@@ -134,9 +134,12 @@ import com.qingheng.app.ui.screen.stats.StatsLedgerDrilldown
 import com.qingheng.app.ui.screen.subscriptions.SubscriptionsManageScreen
 import com.qingheng.app.ui.screen.transactions.TransactionDetailScreen
 import com.qingheng.app.ui.screen.transactions.TransactionListScreen
+import com.qingheng.app.ui.screen.transactions.DrilldownLedgerScreen
 import com.qingheng.app.ui.screen.transactions.TransactionViewModel
 import com.qingheng.app.ui.screen.transactions.VoiceCapturePanel
 import com.qingheng.app.ui.screen.transactions.VoiceEntryRequest
+
+private const val DRILLDOWN_LEDGER = "drilldown_ledger"
 
 // 根 NavHost：底部 tab 切换
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
@@ -147,9 +150,14 @@ fun RootNavigation(
     onNotificationTransactionOpenConsumed: (Long) -> Unit = {},
     notificationReviewOpen: CaptureReviewOpenRequest? = null,
     onNotificationReviewOpenConsumed: (Long) -> Unit = {},
+    onLedgerIdleChanged: (Boolean) -> Unit = {},
 ) {
     val navController = rememberNavController()
-    var pendingLedgerDrilldown by remember { mutableStateOf<StatsLedgerDrilldown?>(null) }
+    var ledgerScope by rememberSaveable { mutableStateOf<StatsLedgerDrilldown?>(null) }
+    fun openScopedLedger(request: StatsLedgerDrilldown) {
+        ledgerScope = request
+        navController.navigate(DRILLDOWN_LEDGER) { launchSingleTop = true }
+    }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     // A destination listener is synchronous with navigate/pop. The Compose
@@ -172,6 +180,7 @@ fun RootNavigation(
     val writeFailure by transactionViewModel.writeFailure.collectAsState()
     val tour by onboarding.state.collectAsState()
     var focusUpdateSettings by remember { mutableStateOf(false) }
+    var openManualEntry by rememberSaveable { mutableStateOf(false) }
     var openAutomationSettings by rememberSaveable { mutableStateOf(false) }
 
     fun finishOnboarding(skipped: Boolean) {
@@ -260,6 +269,16 @@ fun RootNavigation(
     var showBillExportSheet by rememberSaveable { mutableStateOf(false) }
     val billImportViewModel: BillImportViewModel = hiltViewModel()
     val billSettingsViewModel: SettingsViewModel = hiltViewModel()
+
+    // Only the ordinary, settled ledger may host a startup reminder. During a tab
+    // transition the old ledger can remain composed even after navigation changed.
+    var ledgerContentIdle by remember { mutableStateOf(false) }
+    val ledgerIdle = ledgerContentIdle && activeRoute == BottomNavItem.Transactions.route &&
+        visibleRoutes.all { it == BottomNavItem.Transactions.route } &&
+        activeDetailId == null && !showBillImportSheet && !showBillExportSheet &&
+        !voiceSheetOpen && voiceRequest == null && !openManualEntry && reviewFocusRequest == null &&
+        notificationTransactionOpen == null && notificationReviewOpen == null
+    LaunchedEffect(ledgerIdle) { onLedgerIdleChanged(ledgerIdle) }
 
     // Full-height page canvas behind floating chrome, independent of blur tier.
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -356,8 +375,6 @@ fun RootNavigation(
                     TransactionListScreen(
                         viewModel = transactionViewModel,
                         onOpenBillImport = { showBillImportSheet = true },
-                        drilldown = pendingLedgerDrilldown,
-                        onDrilldownConsumed = { pendingLedgerDrilldown = null },
                         onOpenDetail = ::openTransaction,
                         onLedgerDetail = { id, bounds ->
                             ledgerOriginId = id
@@ -386,9 +403,33 @@ fun RootNavigation(
                             voiceSheetOpen = false
                         },
                         voiceBusy = voiceSheetOpen,
+                        openManualEntry = openManualEntry && tour == TourState.Hidden,
+                        onManualEntryConsumed = { openManualEntry = false },
+                        onContentIdleChanged = { ledgerContentIdle = it },
                         voiceRequest = voiceRequest,
                         onVoiceRequestConsumed = { voiceRequest = null },
                     )
+                    }
+                }
+                // Push, don't switch tabs: the caller and the ordinary ledger keep their own scroll/filter state.
+                composable(route = DRILLDOWN_LEDGER) {
+                    val request = ledgerScope
+                    if (request == null) {
+                        LaunchedEffect(Unit) { navController.popBackStack() }
+                    } else {
+                        CompositionLocalProvider(LocalReceiptRowAnchors provides receiptRows) {
+                            DrilldownLedgerScreen(
+                                request = request,
+                                viewModel = transactionViewModel,
+                                onBack = { navController.popBackStack() },
+                                onLedgerDetail = { id, bounds ->
+                                    ledgerOriginId = id
+                                    detailAvatarOrigin = bounds
+                                    activeDetailId = id
+                                },
+                                returnedLedgerDetail = returnedLedgerDetail,
+                            )
+                        }
                     }
                 }
                 composable(
@@ -407,14 +448,7 @@ fun RootNavigation(
                     route = BottomNavItem.Stats.route,
                 ) {
                     StatsScreen(
-                        onOpenLedger = { drilldown ->
-                            pendingLedgerDrilldown = drilldown
-                            navController.navigate(BottomNavItem.Transactions.route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onOpenLedger = ::openScopedLedger,
                         onOpenTransaction = ::openTransaction,
                         onOpenOtherCleanup = { navController.navigate(AppRoutes.MERCHANT_RULES_CLEANUP) },
                         onOpenSubscriptions = { pendingCancel ->
@@ -478,14 +512,7 @@ fun RootNavigation(
                     route = BottomNavItem.Budget.route,
                 ) {
                     BudgetScreen(
-                        onOpenLedger = { drilldown ->
-                            pendingLedgerDrilldown = drilldown
-                            navController.navigate(BottomNavItem.Transactions.route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onOpenLedger = ::openScopedLedger,
                         onOpenSubscriptions = { pendingCancel ->
                             navController.navigate(AppRoutes.subscriptions(pendingCancel))
                         },
@@ -766,6 +793,21 @@ fun RootNavigation(
             OnboardingWelcome(
                 onStart = { finishOnboarding(skipped = false) },
                 onSkip = { finishOnboarding(skipped = true) },
+                onManualEntry = {
+                    finishOnboarding(skipped = false)
+                    openManualEntry = true
+                },
+                onImportScreenshot = {
+                    runCatching {
+                        context.startActivity(com.qingheng.app.capture.screenshot.ScreenshotImportActivity.intent(context))
+                    }.onSuccess {
+                        finishOnboarding(skipped = false)
+                    }.onFailure {
+                        android.widget.Toast.makeText(
+                            context, tr("无法打开截图导入"), android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
                 onOpenAutomationGuide = {
                     // Keep the entire authorization flow in Settings. Opening it does
                     // not request any system permissions until the user selects a step.

@@ -104,9 +104,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 var onboardingResolved by remember { mutableStateOf(false) }
                 var onboardingVisible by remember { mutableStateOf(true) }
+                var ledgerIdle by remember { mutableStateOf(false) }
+                var pageRecognitionChecked by rememberSaveable { mutableStateOf(false) }
                 var showPageRecognitionPrompt by rememberSaveable { mutableStateOf(false) }
                 var pageRecognitionPromptIsUpdate by rememberSaveable { mutableStateOf(false) }
                 RootNavigation(
+                    onLedgerIdleChanged = { ledgerIdle = it },
                     onOnboardingVisibilityChanged = { visible ->
                         onboardingResolved = true
                         onboardingVisible = visible
@@ -120,22 +123,23 @@ class MainActivity : AppCompatActivity() {
                 // The worker checks every 15 min, but a force-stopped process never
                 // runs it. One check per app start closes that gap; the marker is
                 // shared with the worker so only one surface alerts per episode.
-                LaunchedEffect(onboardingResolved, onboardingVisible, showPermissionIntro) {
-                    if (!onboardingResolved || onboardingVisible || showPermissionIntro) {
-                        return@LaunchedEffect
-                    }
-                    if (showPageRecognitionPrompt) return@LaunchedEffect
+                // Never leave an activity-level dialog behind a receipt, editor, or stats sheet.
+                // If navigation wins the race with the settings read, retry on the next idle ledger.
+                val canPrompt = ledgerIdle && onboardingResolved && !onboardingVisible && !showPermissionIntro
+                LaunchedEffect(canPrompt) {
+                    if (!canPrompt || pageRecognitionChecked) return@LaunchedEffect
                     val observation = withContext(Dispatchers.IO) {
                         PageRecognitionStatusMonitor.observe(applicationContext)
                     }
+                    pageRecognitionChecked = true
                     if (observation.shouldPrompt) {
-                        PageRecognitionStatusMonitor.markAlerted(applicationContext)
                         pageRecognitionPromptIsUpdate =
                             observation.event == PageRecognitionStatusEvent.UPDATED_AND_OFF
                         showPageRecognitionPrompt = true
                     }
                 }
-                if (showPageRecognitionPrompt) {
+                if (canPrompt && showPageRecognitionPrompt) {
+                    LaunchedEffect(Unit) { PageRecognitionStatusMonitor.markAlerted(applicationContext) }
                     val isUpdate = pageRecognitionPromptIsUpdate
                     AlertDialog(
                         onDismissRequest = { showPageRecognitionPrompt = false },

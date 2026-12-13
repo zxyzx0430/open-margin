@@ -3,6 +3,7 @@ package com.qingheng.app.ui.screen.transactions
 import com.qingheng.app.ui.motion.journeyDrawerEntry
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +21,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.qingheng.app.capture.screenshot.ScreenshotImportActivity
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -118,14 +121,14 @@ fun AddTransactionDialog(
 ) {
     val scope = rememberCoroutineScope()
     // 用户输入的本地 UI 状态（对话框关闭就丢弃，不存到 ViewModel）
-    var amountText by remember(initial?.id) {
+    var amountText by rememberSaveable(initial?.id) {
         mutableStateOf(initial?.let {
             (it.amountCents / 100).toString() + "." +
                 (it.amountCents % 100).toString().padStart(2,'0')
         } ?: "")
     }
-    var amountInputError by remember(initial?.id) { mutableStateOf<String?>(null) }
-    var selectedType by remember(initial?.id) {
+    var amountInputError by rememberSaveable(initial?.id) { mutableStateOf<String?>(null) }
+    var selectedType by rememberSaveable(initial?.id) {
         mutableStateOf(runCatching { TransactionType.valueOf(initial?.type ?: "EXPENSE") }
             .getOrDefault(TransactionType.EXPENSE))
     }
@@ -147,35 +150,35 @@ fun AddTransactionDialog(
         } else {
             null
         }
-    var selectedCategory by remember(initial?.id) {
-        mutableStateOf(initial?.category?.takeIf { it.isNotBlank() } ?: TransactionCategory.FOOD.name)
+    var selectedCategory by rememberSaveable(initial?.id) {
+        mutableStateOf(initial?.category?.takeIf { it.isNotBlank() } ?: TransactionCategory.OTHER.name)
     }
-    var merchant by remember(initial?.id) { mutableStateOf(initial?.merchant ?: "") }
-    var note by remember(initial?.id) { mutableStateOf(initial?.note ?: "") }
+    var merchant by rememberSaveable(initial?.id) { mutableStateOf(initial?.merchant ?: "") }
+    var note by rememberSaveable(initial?.id) { mutableStateOf(initial?.note ?: "") }
     // 账户：空串 = 「不填」，写库时转成 null。编辑已有账单时回填原值。
-    var account by remember(initial?.id) { mutableStateOf(initial?.account.orEmpty()) }
+    var account by rememberSaveable(initial?.id) { mutableStateOf(initial?.account.orEmpty()) }
     // 标签只在面板存活期间维护；保存时与账目同一条 onConfirm 路径写入。
-    var selectedTags by remember(initial?.id) {
+    var selectedTags by rememberSaveable(initial?.id) {
         mutableStateOf(initialTags.distinctBy { it.lowercase() })
     }
-    var amountTouched by remember(initial?.id) { mutableStateOf(initial != null) }
-    var typeTouched by remember(initial?.id) { mutableStateOf(initial != null) }
-    var categoryTouched by remember(initial?.id) { mutableStateOf(initial != null) }
-    var merchantTouched by remember(initial?.id) { mutableStateOf(initial != null) }
-    var noteTouched by remember(initial?.id) { mutableStateOf(initial != null) }
-    var accountTouched by remember(initial?.id) { mutableStateOf(initial != null) }
-    var timestampTouched by remember(initial?.id) { mutableStateOf(initial != null) }
-    val defaultTimestamp = remember(initial?.id) {
+    var amountTouched by rememberSaveable(initial?.id) { mutableStateOf(initial != null) }
+    var typeTouched by rememberSaveable(initial?.id) { mutableStateOf(initial != null) }
+    var categoryTouched by rememberSaveable(initial?.id) { mutableStateOf(initial != null) }
+    var merchantTouched by rememberSaveable(initial?.id) { mutableStateOf(initial != null) }
+    var noteTouched by rememberSaveable(initial?.id) { mutableStateOf(initial != null) }
+    var accountTouched by rememberSaveable(initial?.id) { mutableStateOf(initial != null) }
+    var timestampTouched by rememberSaveable(initial?.id) { mutableStateOf(initial != null) }
+    val defaultTimestamp = rememberSaveable(initial?.id) {
         initial?.timestamp ?: System.currentTimeMillis()
     }
-    var timestamp by remember(initial?.id) { mutableLongStateOf(defaultTimestamp) }
+    var timestamp by rememberSaveable(initial?.id) { mutableLongStateOf(defaultTimestamp) }
     var showDatePicker by remember { mutableStateOf(false) }
     // 一句话记账的原文：解析失败要能改两个字重提，所以提交后不清空。
-    var quickEntry by remember(initial?.id, initialQuickEntry) { mutableStateOf(initialQuickEntry) }
+    var quickEntry by rememberSaveable(initial?.id, initialQuickEntry) { mutableStateOf(initialQuickEntry) }
     var quickEntryNotice by remember(initial?.id) { mutableStateOf<QuickEntryNotice?>(null) }
     var quickEntryPreview by remember(initial?.id) { mutableStateOf<QuickEntryPrefill?>(null) }
     var lastAutoPrefill by remember(initial?.id) { mutableStateOf<QuickEntryPrefill?>(null) }
-    var quickEntryTimePrecision by remember(initial?.id) { mutableStateOf(TimePrecision.NONE) }
+    var quickEntryTimePrecision by rememberSaveable(initial?.id) { mutableStateOf(TimePrecision.NONE) }
     val amountFocusRequester = remember(initial?.id) { FocusRequester() }
     // 保存路径的三个状态：正在查 / 查到的疑似重复 / 待写入内容（命中后还要用它继续记账）。
     var checking by remember { mutableStateOf(false) }
@@ -186,14 +189,19 @@ fun AddTransactionDialog(
 
     // 解析一句话 → 回填字段。只写解析出来的那一部分，且只覆盖用户没亲手改过的字段。
     // 分类额外走现有商户记忆：用户规则优先，之后才用解析器分类。
-    var quickEntryDiagnostic by remember(initial?.id, initialQuickEntry, initialDiagnosticAttemptId) {
+    var voiceOpen by remember { mutableStateOf(false) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    var replacement by rememberSaveable { mutableStateOf<String?>(null) }
+    var replacementId by rememberSaveable { mutableStateOf<String?>(null) }
+    var attemptId by rememberSaveable(initial?.id) { mutableStateOf(initialDiagnosticAttemptId) }
+    var quickEntryDiagnostic by remember(initial?.id, initialQuickEntry, attemptId) {
         mutableStateOf<Pair<String, TransactionDiagnosticInput>?>(null)
     }
     val applyQuickEntry: (String) -> QuickEntryPrefill = { raw ->
         val parsedAt = System.currentTimeMillis()
         val input = quickEntryDiagnostic?.takeIf { it.first == raw }?.second
             ?: TransactionDiagnosticInput(
-                attemptId = initialDiagnosticAttemptId ?: TransactionDiagnostics.newAttemptId(),
+                attemptId = attemptId ?: TransactionDiagnostics.newAttemptId(),
                 // The verbatim sentence the user typed or spoke. This is the only
                 // place the ASR transcript still exists; losing it here means a
                 // "语音记错了" report can never be reproduced.
@@ -316,7 +324,7 @@ fun AddTransactionDialog(
         val typed = MoneyAmount.cents(amountText)
         val diagnosticInput = quickEntryDiagnostic?.takeIf { it.first == quickEntry }?.second
             ?: TransactionDiagnosticInput(
-                attemptId = initialDiagnosticAttemptId ?: TransactionDiagnostics.newAttemptId(),
+                attemptId = attemptId ?: TransactionDiagnostics.newAttemptId(),
                 rawText = DiagnosticRawText.store(quickEntry),
             )
         when {
@@ -385,7 +393,7 @@ fun AddTransactionDialog(
 
     // The voice sheet has already obtained final text. Do not make its handoff wait for a typing debounce.
     LaunchedEffect(initialQuickEntry) {
-        if (initialQuickEntry.isNotBlank() && QuickEntryRule.canSubmit(initialQuickEntry)) {
+        if (quickEntry == initialQuickEntry && QuickEntryRule.canSubmit(initialQuickEntry)) {
             applyQuickEntry(initialQuickEntry)
         }
     }
@@ -438,10 +446,67 @@ fun AddTransactionDialog(
     val accentColor = if (isExpense) QingExpense else QingIncome
     val activeIds = remember(activeCategories) { activeCategories.map { it.id }.toSet() }
 
+    // Leave the form state above these alternate panels. Neither cancelling
+    // voice nor returning from the picker may create a new blank transaction.
+    if (voiceOpen) {
+        VoiceCapturePanel(
+            onCancel = { voiceOpen = false },
+            onSubmit = { text, id ->
+                voiceOpen = false
+                if (text.isNotBlank()) {
+                    if (quickEntry.isNotBlank() && text != quickEntry) {
+                        replacement = text
+                        replacementId = id
+                    } else {
+                        attemptId = id
+                        quickEntry = text
+                    }
+                }
+            },
+            onDiagnostic = { id, result, details ->
+                onDiagnostic(TransactionDiagnosticInput(attemptId = id), TransactionDiagnostics.STAGE_CAPTURE, result, details)
+            },
+        )
+        return
+    }
+    if (confirmDiscard) {
+        QingConfirmationSheet(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(tr("放弃这笔未保存的账单？")) },
+            text = { Text(tr("放弃后，已填写的内容会被清空。")) },
+            confirmButton = { TextButton(onClick = onDismiss) { Text(tr("放弃草稿")) } },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text(tr("继续填写")) } },
+        )
+        return
+    }
+    replacement?.let { text ->
+        QingConfirmationSheet(
+            onDismissRequest = { replacement = null },
+            title = { Text(tr("用语音替换原句？")) },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(onClick = {
+                    attemptId = replacementId
+                    quickEntry = text
+                    replacement = null
+                }) { Text(tr("替换原句")) }
+            },
+            dismissButton = { TextButton(onClick = { replacement = null }) { Text(tr("保留原句")) } },
+        )
+        return
+    }
+
     EntryPanelLayout(
         title = if (initial == null) tr("新建账单") else tr("编辑账单"),
-        onDismiss = { if (!saving) onDismiss() },
-        canDismiss = !saving,
+        onDismiss = {
+            if (!checking && !saving) {
+                val dirty = amountText.isNotBlank() || quickEntry.isNotBlank() || merchant.isNotBlank() ||
+                    note.isNotBlank() || account.isNotBlank() || selectedTags.isNotEmpty() ||
+                    timestampTouched || categoryTouched || typeTouched
+                if (initial == null && dirty) confirmDiscard = true else onDismiss()
+            }
+        },
+        canDismiss = !saving && !checking,
         headerTrailing = {
             TransactionTypeSegmentedPill(
                 selectedType = selectedType,
@@ -449,11 +514,11 @@ fun AddTransactionDialog(
                     selectedType = nextType
                     typeTouched = true
                     if (nextType == TransactionType.EXPENSE && selectedCategory == TransactionCategory.SALARY.name) {
-                        selectedCategory = if (TransactionCategory.FOOD.name in activeIds) TransactionCategory.FOOD.name else TransactionCategory.OTHER.name
+                        selectedCategory = TransactionCategory.OTHER.name
                         categoryTouched = true
                         quickEntryPreview = quickEntryPreview?.copy(category = null)
                     } else if (nextType == TransactionType.INCOME && selectedCategory == TransactionCategory.FOOD.name) {
-                        selectedCategory = if (TransactionCategory.SALARY.name in activeIds) TransactionCategory.SALARY.name else TransactionCategory.OTHER.name
+                        selectedCategory = TransactionCategory.OTHER.name
                         categoryTouched = true
                         quickEntryPreview = quickEntryPreview?.copy(category = null)
                     }
@@ -494,6 +559,22 @@ fun AddTransactionDialog(
                 accentColor = accentColor,
                 focusRequester = amountFocusRequester,
             )
+
+            if (initial == null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton(enabled = !saving && !checking, onClick = { voiceOpen = true }) {
+                        Text(tr("语音记账"))
+                    }
+                    TextButton(enabled = !saving && !checking, onClick = {
+                        runCatching { context.startActivity(ScreenshotImportActivity.intent(context)) }
+                            .onFailure {
+                                android.widget.Toast.makeText(
+                                    context, tr("无法打开截图导入"), android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                    }) { Text(tr("选付款截图")) }
+                }
+            }
 
             // 2. 一句话快记轻条（保留最详细的单条示例）
             QuickEntryBar(
@@ -539,6 +620,9 @@ fun AddTransactionDialog(
             )
 
             // 3. 分类图标网格 + 紧贴其下的标签行（同一套 tile，同一块）
+            if (initial == null && !categoryTouched && selectedCategory == TransactionCategory.OTHER.name) {
+                Text(tr("未选分类时，保存为「其他」"), style = MaterialTheme.typography.bodySmall)
+            }
             EntryCategoryGrid(
                 activeCategories = activeCategories,
                 selectedCategory = selectedCategory,
