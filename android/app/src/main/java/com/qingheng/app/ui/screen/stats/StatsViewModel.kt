@@ -1,5 +1,6 @@
 package com.qingheng.app.ui.screen.stats
 
+import com.qingheng.app.ui.screen.budget.countsAsBudgetExpense
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -115,7 +116,30 @@ data class StatsLedgerDrilldown(
     val category: String? = null,
     val type: TransactionType,
     val account: String? = null,
-)
+    // A parent's "未细分" slice means direct assignments, not the entire branch.
+    val directOnly: Boolean = false,
+    val budgetOnly: Boolean = false,
+) : java.io.Serializable {
+    /** The sheet and ledger both project the source rows, never the ordinary ledger's filters. */
+    internal fun rowsFrom(
+        rows: List<TransactionEntity>,
+        categories: List<CategoryDefinition>,
+    ): List<TransactionEntity> {
+        val (start, end) = when {
+            day != null -> StatsAggregation.dateRange(StatsDate(year, month, day))
+            period == StatsPeriod.YEAR -> StatsAggregation.yearRange(year)
+            else -> BudgetMonth.range(BudgetMonth.keyOf(year, month))
+        }
+        val keys = if (directOnly && category != null) setOf(category)
+            else CategoryHierarchy.filterKeysFor(categories, category)
+        return rows.filter { row ->
+            row.timestamp >= start && row.timestamp < end &&
+                (if (budgetOnly) row.countsAsBudgetExpense() else StatsTransactionPolicy.matches(row, type)) &&
+                (keys == null || row.category in keys) &&
+                AccountNormalization.matchesFilter(row, account)
+        }.sortedByDescending { it.timestamp }
+    }
+}
 
 /** One month of a full-year view (month is 1..12). */
 data class MonthlyTotal(
@@ -839,6 +863,8 @@ class StatsViewModel @Inject constructor(
 }
 
 internal data class StatsCoreUiState(
+    val catalog: List<CategoryDefinition> = emptyList(),
+    val budgetSpentCents: Long = 0L,
     val rows: List<TransactionEntity> = emptyList(),
     val categories: List<CategoryStat> = emptyList(),
     val totalCents: Long = 0L,
@@ -865,6 +891,8 @@ internal fun buildStatsCoreUiState(
 ): StatsCoreUiState {
     val categoryStats = StatsAggregation.categoryStats(rows, type, categories)
     return StatsCoreUiState(
+        catalog = categories,
+        budgetSpentCents = rows.sumOf { if (it.countsAsBudgetExpense()) it.amountCents else 0L },
         rows = rows,
         categories = categoryStats,
         totalCents = categoryStats.sumOf { it.totalCents },
@@ -875,6 +903,16 @@ internal fun buildStatsCoreUiState(
         isLoaded = true,
     )
 }
+
+/** Budget progress is neither the income total nor the transfer-inclusive cash flow. */
+internal fun StatsCoreUiState.budgetPace(
+    tab: StatsTab,
+    period: StatsPeriod,
+    month: String,
+    budgetCents: Long,
+): MonthPace? = if (tab == StatsTab.EXPENSE && period == StatsPeriod.MONTH) {
+    computeMonthPace(month, budgetSpentCents, budgetCents)
+} else null
 
 /** What the financial tab body should render for the selected range. */
 internal enum class StatsBodyState {

@@ -359,6 +359,63 @@ class StatsAggregationTest {
     }
 
     @Test
+    fun wholeBranchSheetAndScopedLedgerFollowEditsWithoutWideningUnassignedSlice() {
+        val catalog = listOf(category("FOOD"), category("外卖", "FOOD"), category("TRAVEL"))
+        val meal = keyedTransaction("外卖", 28_200L).copy(id = 1L, merchant = "便当")
+        val snack = keyedTransaction("外卖", 1_800L).copy(id = 2L, merchant = "夜宵")
+        val rows = listOf(meal, snack, snack.copy(id = 3L, duplicateOfId = 2L),
+            meal.copy(id = 4L, remoteReviewStatus = "excluded"))
+        val scope = StatsLedgerDrilldown(StatsPeriod.MONTH, 2026, 11, category = "FOOD",
+            type = TransactionType.EXPENSE)
+        val before = buildStatsCoreUiState(rows, scope.type, catalog)
+        val sheet = scope.rowsFrom(before.rows, before.catalog)
+        assertEquals(30_000L, before.categories.single().totalCents)
+        assertEquals(before.categories.single().totalCents, sheet.sumOf { it.amountCents })
+        assertEquals(listOf(1L, 2L), sheet.map { it.id })
+        val all = rows + meal.copy(id = 5L, timestamp = at(2026, 12, 1, 0))
+        assertEquals(sheet, scope.rowsFrom(all, catalog))
+        assertEquals(emptyList<TransactionEntity>(), scope.copy(directOnly = true).rowsFrom(all, catalog))
+        val own = keyedTransaction("FOOD", 100L)
+        assertEquals(listOf(own), scope.copy(directOnly = true).rowsFrom(all + own, catalog))
+        val edited = rows.map { if (it.id == 2L) it.copy(category = "TRAVEL") else it }
+        val after = buildStatsCoreUiState(edited, scope.type, catalog)
+        assertEquals(listOf(meal), scope.rowsFrom(after.rows, after.catalog))
+        assertEquals(28_200L, after.categories.first { it.categoryKey == "FOOD" }.totalCents)
+        assertEquals(1_800L, scope.copy(category = "TRAVEL").rowsFrom(edited, catalog).single().amountCents)
+        assertEquals(before.totalCents, after.totalCents)
+    }
+
+    @Test
+    fun monthlyPaceUsesBudgetExpenseAndNeverLabelsIncomeAsSpending() {
+        val meal = keyedTransaction("FOOD", 30_000L)
+        val transfer = keyedTransaction("TRANSFER", 200_000L)
+        val salary = keyedTransaction("SALARY", 600_000L).copy(type = TransactionType.INCOME.name)
+        val rows = listOf(meal, transfer, salary)
+        val expense = buildStatsCoreUiState(rows, TransactionType.EXPENSE, emptyList())
+        val income = buildStatsCoreUiState(rows, TransactionType.INCOME, emptyList())
+        assertEquals(230_000L, expense.totalCents)
+        assertEquals(600_000L, income.totalCents)
+        val pace = requireNotNull(expense.budgetPace(StatsTab.EXPENSE, StatsPeriod.MONTH, "2026-11", 200_000L))
+        assertEquals(30_000L, pace.spentCents)
+        assertEquals(0.15f, requireNotNull(pace.spendRatio), 0.0001f)
+        assertEquals(null, income.budgetPace(StatsTab.INCOME, StatsPeriod.MONTH, "2026-11", 200_000L))
+        assertEquals(null, expense.budgetPace(StatsTab.EXPENSE, StatsPeriod.YEAR, "2026-11", 200_000L))
+        val scope = StatsLedgerDrilldown(StatsPeriod.MONTH, 2026, 11, type = TransactionType.EXPENSE)
+        assertEquals(listOf(meal, transfer), scope.rowsFrom(rows, emptyList()))
+        assertEquals(listOf(meal), scope.copy(budgetOnly = true).rowsFrom(rows, emptyList()))
+    }
+
+    @Test
+    fun scopedAccountUsesEffectiveAccountAndLocalDayBoundaries() {
+        val payment = keyedTransaction("SHOP", 100L).copy(account = "微信零钱")
+        val rows = listOf(payment, payment.copy(account = "支付宝"),
+            payment.copy(timestamp = at(2026, 11, 2, 0)))
+        val request = StatsLedgerDrilldown(StatsPeriod.DAY, 2026, 11, day = 1,
+            type = TransactionType.EXPENSE, account = "微信")
+        assertEquals(listOf(payment), request.rowsFrom(rows, emptyList()))
+    }
+
+    @Test
     fun emptyCatalogKeepsEveryKeyAsItsOwnBucket() {
         val transactions = listOf(
             keyedTransaction("FOOD", 1_000L),

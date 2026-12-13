@@ -286,6 +286,7 @@ fun BudgetScreen(
                                         BudgetMonth.parse(selectedMonth)?.let { month ->
                                             onOpenLedger(
                                                 StatsLedgerDrilldown(
+                                                    budgetOnly = true,
                                                     period = StatsPeriod.MONTH,
                                                     year = month.year,
                                                     month = month.month,

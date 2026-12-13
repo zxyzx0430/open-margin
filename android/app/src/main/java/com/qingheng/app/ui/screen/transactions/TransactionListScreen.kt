@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.material3.SnackbarResult
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -206,8 +207,6 @@ fun TransactionListScreen(
     viewModel: TransactionViewModel = hiltViewModel(),
     captureReviewViewModel: CaptureReviewViewModel = hiltViewModel(),
     onOpenBillImport: () -> Unit = {},
-    drilldown: StatsLedgerDrilldown? = null,
-    onDrilldownConsumed: () -> Unit = {},
     // 待确认通知点开后要聚焦的那一笔；消费后由外层置空。
     reviewFocusRequest: CaptureReviewOpenRequest? = null,
     onReviewFocusConsumed: () -> Unit = {},
@@ -279,8 +278,6 @@ fun TransactionListScreen(
     var recentMerchants by remember { mutableStateOf<List<String>>(emptyList()) }
     var showVoiceHint by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<TransactionEntity?>(null) }
-    var activeDrilldown by remember { mutableStateOf<StatsLedgerDrilldown?>(null) }
-    var exactDateFilter by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     var duplicateListExpanded by remember { mutableStateOf(false) }
     var statusRefresh by remember { mutableIntStateOf(0) }
     var statusExpanded by rememberSaveable { mutableStateOf(false) }
@@ -345,25 +342,6 @@ fun TransactionListScreen(
         captureReviewViewModel.acknowledgeLedgerFeedback(feedback.sequence)
     }
 
-    LaunchedEffect(drilldown) {
-        val request = drilldown ?: return@LaunchedEffect
-        activeDrilldown = request
-        viewModel.setTypeFilter(request.type)
-        viewModel.setCategoryFilter(request.category)
-        viewModel.setAccountFilter(request.account)
-        if (request.day != null) {
-            viewModel.setMonth(request.year, request.month)
-            exactDateFilter = localDayRange(request.year, request.month, request.day)
-        } else {
-            exactDateFilter = null
-            when (request.period) {
-                StatsPeriod.MONTH -> viewModel.setMonth(request.year, request.month)
-                StatsPeriod.YEAR -> viewModel.setYear(request.year)
-                StatsPeriod.DAY -> viewModel.setMonth(request.year, request.month)
-            }
-        }
-        onDrilldownConsumed()
-    }
     LaunchedEffect(duplicateCandidates.isEmpty()) {
         if (duplicateCandidates.isEmpty()) duplicateListExpanded = false
     }
@@ -487,7 +465,7 @@ fun TransactionListScreen(
         tagFilters.isEmpty() &&
         dateRangeFilter == null &&
         timeFilter == LedgerTimeFilter.ALL
-    val filterActive = !noChips || exactDateFilter != null
+    val filterActive = !noChips
     // Category filter sheet is two-level: parent totals include their children,
     // exactly like the stats donut and a parent selection in the ledger.
     val categoryCatalog = remember(context) { CategoryCatalog.get(context) }
@@ -525,27 +503,8 @@ fun TransactionListScreen(
             )
         }
     } else emptyMap()
-    val periodLabel = activeDrilldown?.let(::drilldownPeriodLabel) ?: tr("全部账单")
-    val exactDateTransactions = remember(periodTransactions, exactDateFilter) {
-        exactDateFilter?.let { (start, end) ->
-            periodTransactions.filter { it.timestamp >= start && it.timestamp < end }
-        }.orEmpty()
-    }
-    val visibleTransactions = remember(transactions, exactDateFilter) {
-        exactDateFilter?.let { (start, end) ->
-            transactions.filter { it.timestamp >= start && it.timestamp < end }
-        } ?: transactions
-    }
-    val visibleDayGroups = if (exactDateFilter == null) ledgerRows.groups else remember(visibleTransactions) {
-        visibleTransactions.groupBy { dayKey(it.timestamp) }.entries.toList()
-    }
-    val exactTotals = remember(exactDateTransactions) {
-        exactDateTransactions.ledgerTotals().let { it.expenseCents to it.incomeCents }
-    }
-    val shownExpense = if (exactDateFilter == null) periodExpense else exactTotals.first
-    val shownIncome = if (exactDateFilter == null) periodIncome else exactTotals.second
-    val defaultMonthHero = timeFilter == LedgerTimeFilter.ALL &&
-        exactDateFilter == null && activeDrilldown == null && dateRangeFilter == null
+    val visibleDayGroups = ledgerRows.groups
+    val defaultMonthHero = timeFilter == LedgerTimeFilter.ALL && dateRangeFilter == null
     val currentMonthTotals by androidx.compose.runtime.key(heroMonth) {
         produceState<Pair<Long, Long>?>(null, allTransactions, heroMonth) {
             value = withContext(Dispatchers.Default) {
@@ -606,6 +565,12 @@ fun TransactionListScreen(
                             }
                             captureReview.pending.isNotEmpty() -> {
                                 captureReviewViewModel.refresh()
+                                captureReviewViewModel.showIgnored(false)
+                                showCaptureReview = true
+                            }
+                            captureReview.ignored.isNotEmpty() -> {
+                                captureReviewViewModel.refresh()
+                                captureReviewViewModel.showIgnored(true)
                                 showCaptureReview = true
                             }
                             else -> openAppNotificationSettings(context)
@@ -613,10 +578,11 @@ fun TransactionListScreen(
                     }) {
                         Icon(
                             imageVector = Icons.Outlined.NotificationsNone,
-                            contentDescription = if (
-                                duplicateCandidates.isNotEmpty() ||
-                                captureReview.pending.isNotEmpty()
-                            ) tr("待确认提醒") else tr("通知设置"),
+                            contentDescription = when {
+                                duplicateCandidates.isNotEmpty() || captureReview.pending.isNotEmpty() -> tr("待确认提醒")
+                                captureReview.ignored.isNotEmpty() -> tr("已忽略的截图")
+                                else -> tr("通知设置")
+                            },
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -701,31 +667,20 @@ fun TransactionListScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = periodLabel,
+                            text = tr("全部账单"),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f),
                         )
-                        if (activeDrilldown != null || exactDateFilter != null) {
-                            TextButton(
-                                onClick = {
-                                    activeDrilldown = null
-                                    exactDateFilter = null
-                                    viewModel.clearFilters()
-                                },
-                            ) {
-                                Text(tr("全部账单"))
-                            }
-                        }
                     }
                 },
                 "summary" to {
                     if (ledgerLoadState == LedgerLoadState.READY && (!defaultMonthHero || currentMonthTotals != null)) {
                         MonthlySummaryCard(
-                            expenseCents = if (defaultMonthHero) (currentMonthTotals?.first ?: 0L) else shownExpense,
-                            incomeCents = if (defaultMonthHero) (currentMonthTotals?.second ?: 0L) else shownIncome,
+                            expenseCents = if (defaultMonthHero) (currentMonthTotals?.first ?: 0L) else periodExpense,
+                            incomeCents = if (defaultMonthHero) (currentMonthTotals?.second ?: 0L) else periodIncome,
                             monthly = defaultMonthHero ||
-                                (timeFilter == LedgerTimeFilter.MONTH && exactDateFilter == null && dateRangeFilter == null),
+                                (timeFilter == LedgerTimeFilter.MONTH && dateRangeFilter == null),
                             budgetCents = monthlyBudget.monthlyTotalCents,
                             animateExpense = searchQuery.isBlank(),
                             expenseContext = listOf(
@@ -734,7 +689,6 @@ fun TransactionListScreen(
                                 typeFilter,
                                 categoryFilter,
                                 accountFilter,
-                                exactDateFilter,
                                 merchantFilter,
                                 dateRangeFilter,
                             ),
@@ -841,6 +795,7 @@ fun TransactionListScreen(
                         intakeFailureNotice = captureReview.intakeFailureNotice,
                         onOpen = {
                             captureReviewViewModel.refresh()
+                            captureReviewViewModel.showIgnored(captureReview.pending.isEmpty() && captureReview.ignored.isNotEmpty())
                             showCaptureReview = true
                         },
                         onDismissIgnored = captureReviewViewModel::dismissIgnoredBanner,
@@ -914,7 +869,6 @@ fun TransactionListScreen(
                                     leadingIcon = Icons.Default.Close,
                                     onClick = {
                                         viewModel.setAccountFilter(null)
-                                        activeDrilldown = activeDrilldown?.copy(account = null)
                                     },
                                 )
                             }
@@ -928,8 +882,6 @@ fun TransactionListScreen(
                                     label = tr("清空"),
                                     selected = false,
                                     onClick = {
-                                        activeDrilldown = null
-                                        exactDateFilter = null
                                         viewModel.clearFilters()
                                     },
                                 )
@@ -968,19 +920,15 @@ fun TransactionListScreen(
                         CircularProgressIndicator()
                     }
                 }
-            } else if (visibleTransactions.isEmpty()) {
+            } else if (transactions.isEmpty()) {
                 ledgerSectionItem(key = "empty") {
                     LedgerEmptyState(
                         filterActive = filterActive,
                         hasAnyTransactions = hasAnyTransactions,
                         onClearFilters = {
-                            activeDrilldown = null
-                            exactDateFilter = null
                             viewModel.clearFilters()
                         },
                         onShowAll = {
-                            activeDrilldown = null
-                            exactDateFilter = null
                             viewModel.showAll()
                         },
                     )
@@ -1138,10 +1086,7 @@ fun TransactionListScreen(
                     latestFeedbackSaveSequence = requestSequence
                     scrollTargetTransactionId = null
                     highlightedTransactionId = null
-                    val inExactDateRange = exactDateFilter?.let { (start, end) ->
-                        saved.timestamp >= start && saved.timestamp < end
-                    } ?: true
-                    val visible = inExactDateRange && viewModel.isVisibleWithCurrentFilters(saved)
+                    val visible = viewModel.isVisibleWithCurrentFilters(saved)
                     if (visible) scrollTargetTransactionId = saved.id
                     snackbarHostState.currentSnackbarData?.dismiss()
                     val feedback = if (visible) snackbarHostState.showSnackbar(tr("已记录"))
@@ -1198,6 +1143,81 @@ fun TransactionListScreen(
             },
             onDismiss = { showMerchantSheet = false },
         )
+    }
+}
+
+/** A scoped, live ledger. Only this screen owns its search and scroll position. */
+@Composable
+internal fun DrilldownLedgerScreen(
+    request: StatsLedgerDrilldown,
+    viewModel: TransactionViewModel,
+    onBack: () -> Unit,
+    onLedgerDetail: (Long, Rect?) -> Unit,
+    returnedLedgerDetail: Pair<Long, Int>?,
+) {
+    var query by rememberSaveable(request) { mutableStateOf("") }
+    val flow = remember(viewModel, request, query) { viewModel.drilldownRows(request, query) }
+    val result by flow.collectAsStateWithLifecycle<LedgerRows?>(initialValue = null)
+    val listState = rememberLazyListState()
+    val collapse = rememberQingTitleCollapseState(listState)
+    val expense = request.type == TransactionType.EXPENSE
+    Column(Modifier.fillMaxSize().nestedScroll(collapse.connection)) {
+        QingLargeTitle(
+            title = tr("账单"),
+            state = collapse,
+            hasLeading = true,
+            leading = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("返回"))
+                }
+            },
+        )
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(drilldownPeriodLabel(request), style = MaterialTheme.typography.titleMedium)
+            val total = remember(result) { result?.transactions?.sumOf { it.amountCents } }
+            Text(
+                (if (expense) tr("支出") else tr("收入")) + " · " + (total?.let { formatCny(it) } ?: "…"),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            TransactionSearchBar(query = query, onQueryChange = { query = it })
+        }
+        val rows = result
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            if (rows == null) {
+                item { CircularProgressIndicator() }
+            } else if (rows.transactions.isEmpty()) {
+                item { Text(tr("暂无记录"), modifier = Modifier.padding(vertical = 16.dp)) }
+            } else {
+                rows.groups.forEach { (day, entries) ->
+                    item(key = day, contentType = "dayHeader") {
+                        val subtotal = remember(entries) { entries.sumOf { it.amountCents } }
+                        TransactionDayHeader(
+                            label = dayLabel(day), count = entries.size,
+                            expenseCents = if (expense) subtotal else 0L,
+                            incomeCents = if (expense) 0L else subtotal,
+                            hasForeignOnly = false, excludedCount = 0,
+                        )
+                    }
+                    items(entries.size, key = { "transaction:" + entries[it].id }, contentType = { "transaction" }) { index ->
+                        val id = entries[index].id
+                        LedgerDayCardRow(
+                            model = rows.presentations.getValue(id),
+                            first = index == 0, last = index == entries.lastIndex,
+                            scrollTargetTransactionId = null, highlightedTransactionId = null,
+                            onScrollTargetReached = {}, onHighlightFinished = {},
+                            onAvatarPosition = { bounds -> onLedgerDetail(id, bounds) },
+                            returnPulse = returnedLedgerDetail?.takeIf { it.first == id }?.second ?: 0,
+                            onClick = {},
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1627,7 +1647,10 @@ private fun drilldownPeriodLabel(request: StatsLedgerDrilldown): String {
             SimpleDateFormat(pattern, locale).format(date.time)
         }
     }
-    val category = request.category?.let { " · " + tr(categoryDisplayName(it)) } ?: ""
+    val category = request.category?.let {
+        val label = tr(categoryDisplayName(it))
+        " · " + if (request.directOnly) tr("「%s」未细分").format(label) else label
+    } ?: ""
     val account = request.account?.let { " · " + accountFilterLabel(it) } ?: ""
     val recordsLabel = (if (english) " " else "") + tr("账单")
     return range + category + account + recordsLabel
@@ -1850,19 +1873,6 @@ private val dayKeyFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
 private val timeOnlyFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
 private val monthDayFormat = SimpleDateFormat("MM月dd日", Locale.CHINA)
 private val englishMonthDayFormat = SimpleDateFormat("MMM d", Locale.ENGLISH)
-
-private fun dayKey(timestampMs: Long): String = dayKeyFormat.format(Date(timestampMs))
-
-private fun localDayRange(year: Int, month: Int, day: Int): Pair<Long, Long> {
-    val start = Calendar.getInstance().apply {
-        clear()
-        set(year, month - 1, day, 0, 0, 0)
-        set(Calendar.MILLISECOND, 0)
-    }
-    val startMs = start.timeInMillis
-    start.add(Calendar.DAY_OF_MONTH, 1)
-    return startMs to start.timeInMillis
-}
 
 private fun dayLabel(dayKey: String): String {
     val today = Calendar.getInstance().apply {

@@ -134,9 +134,12 @@ import com.qingheng.app.ui.screen.stats.StatsLedgerDrilldown
 import com.qingheng.app.ui.screen.subscriptions.SubscriptionsManageScreen
 import com.qingheng.app.ui.screen.transactions.TransactionDetailScreen
 import com.qingheng.app.ui.screen.transactions.TransactionListScreen
+import com.qingheng.app.ui.screen.transactions.DrilldownLedgerScreen
 import com.qingheng.app.ui.screen.transactions.TransactionViewModel
 import com.qingheng.app.ui.screen.transactions.VoiceCapturePanel
 import com.qingheng.app.ui.screen.transactions.VoiceEntryRequest
+
+private const val DRILLDOWN_LEDGER = "drilldown_ledger"
 
 // 根 NavHost：底部 tab 切换
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
@@ -149,7 +152,11 @@ fun RootNavigation(
     onNotificationReviewOpenConsumed: (Long) -> Unit = {},
 ) {
     val navController = rememberNavController()
-    var pendingLedgerDrilldown by remember { mutableStateOf<StatsLedgerDrilldown?>(null) }
+    var ledgerScope by rememberSaveable { mutableStateOf<StatsLedgerDrilldown?>(null) }
+    fun openScopedLedger(request: StatsLedgerDrilldown) {
+        ledgerScope = request
+        navController.navigate(DRILLDOWN_LEDGER) { launchSingleTop = true }
+    }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     // A destination listener is synchronous with navigate/pop. The Compose
@@ -357,8 +364,6 @@ fun RootNavigation(
                     TransactionListScreen(
                         viewModel = transactionViewModel,
                         onOpenBillImport = { showBillImportSheet = true },
-                        drilldown = pendingLedgerDrilldown,
-                        onDrilldownConsumed = { pendingLedgerDrilldown = null },
                         onOpenDetail = ::openTransaction,
                         onLedgerDetail = { id, bounds ->
                             ledgerOriginId = id
@@ -394,6 +399,27 @@ fun RootNavigation(
                     )
                     }
                 }
+                // Push, don't switch tabs: the caller and the ordinary ledger keep their own scroll/filter state.
+                composable(route = DRILLDOWN_LEDGER) {
+                    val request = ledgerScope
+                    if (request == null) {
+                        LaunchedEffect(Unit) { navController.popBackStack() }
+                    } else {
+                        CompositionLocalProvider(LocalReceiptRowAnchors provides receiptRows) {
+                            DrilldownLedgerScreen(
+                                request = request,
+                                viewModel = transactionViewModel,
+                                onBack = { navController.popBackStack() },
+                                onLedgerDetail = { id, bounds ->
+                                    ledgerOriginId = id
+                                    detailAvatarOrigin = bounds
+                                    activeDetailId = id
+                                },
+                                returnedLedgerDetail = returnedLedgerDetail,
+                            )
+                        }
+                    }
+                }
                 composable(
                     route = BottomNavItem.Calendar.route,
                 ) {
@@ -410,14 +436,7 @@ fun RootNavigation(
                     route = BottomNavItem.Stats.route,
                 ) {
                     StatsScreen(
-                        onOpenLedger = { drilldown ->
-                            pendingLedgerDrilldown = drilldown
-                            navController.navigate(BottomNavItem.Transactions.route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onOpenLedger = ::openScopedLedger,
                         onOpenTransaction = ::openTransaction,
                         onOpenOtherCleanup = { navController.navigate(AppRoutes.MERCHANT_RULES_CLEANUP) },
                         onOpenSubscriptions = { pendingCancel ->
@@ -481,14 +500,7 @@ fun RootNavigation(
                     route = BottomNavItem.Budget.route,
                 ) {
                     BudgetScreen(
-                        onOpenLedger = { drilldown ->
-                            pendingLedgerDrilldown = drilldown
-                            navController.navigate(BottomNavItem.Transactions.route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onOpenLedger = ::openScopedLedger,
                         onOpenSubscriptions = { pendingCancel ->
                             navController.navigate(AppRoutes.subscriptions(pendingCancel))
                         },
