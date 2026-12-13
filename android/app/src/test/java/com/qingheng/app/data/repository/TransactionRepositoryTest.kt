@@ -127,6 +127,7 @@ class TransactionRepositoryTest {
             key: String,
             name: String,
             colorArgb: Long?,
+            icon: String,
             deletedAtMs: Long?,
             serverRevision: Long,
             createdBy: String,
@@ -136,6 +137,7 @@ class TransactionRepositoryTest {
                 key = key,
                 name = name,
                 colorArgb = colorArgb,
+                icon = icon,
                 deletedAtMs = deletedAtMs,
                 serverRevision = serverRevision,
                 pendingSync = false,
@@ -154,6 +156,12 @@ class TransactionRepositoryTest {
         override suspend fun restore(id: Long, nowMs: Long) {
             tags[id] = tags.getValue(id).copy(deletedAtMs = null, updatedAtMs = nowMs)
         }
+
+        override suspend fun updateIcon(id: Long, icon: String, nowMs: Long) {
+            tags[id] = tags.getValue(id).copy(icon = icon, updatedAtMs = nowMs)
+        }
+
+        override suspend fun countAll(): Int = tags.size
 
         override suspend fun rename(id: Long, name: String, nowMs: Long) {
             tags[id] = tags.getValue(id).copy(name = name, updatedAtMs = nowMs)
