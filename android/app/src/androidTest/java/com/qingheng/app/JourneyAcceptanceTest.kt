@@ -3,6 +3,8 @@ package com.qingheng.app
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.graphics.Bitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -45,7 +47,34 @@ class JourneyAcceptanceTest {
         }
     }
 
+    private var stage = "launch"
+
+    private fun journey(block: (ActivityScenario<MainActivity>) -> Unit) {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            try {
+                block(scenario)
+            } catch (problem: Throwable) {
+                // Capture while the activity and any modal windows still exist.
+                runCatching {
+                    app.openFileOutput("failure.png", 0).use { out ->
+                        instrumentation.uiAutomation.takeScreenshot()?.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                }
+                runCatching {
+                    val roots = ui.onAllNodes(isRoot(), useUnmergedTree = true)
+                    val trees = "Stage: $stage\n" + roots.fetchSemanticsNodes().indices.joinToString("\n") {
+                        roots[it].printToString(maxDepth = 80)
+                    }
+                    app.openFileOutput("semantics.txt", 0).bufferedWriter().use { it.write(trees) }
+                    android.util.Log.e("JourneyFailure", trees.take(3500))
+                }
+                throw AssertionError("Journey failed at $stage", problem)
+            }
+        }
+    }
+
     private fun await(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+        stage = "find $matcher"
         ui.waitUntil(15_000) { ui.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
         return ui.onNode(matcher)
     }
@@ -57,6 +86,7 @@ class JourneyAcceptanceTest {
     }
 
     private fun gone(text: String) {
+        stage = "dismiss $text"
         ui.waitUntil(15_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
     }
 
@@ -66,13 +96,14 @@ class JourneyAcceptanceTest {
         try {
             val dao = db.transactionDao()
             assertTrue(runBlocking { dao.currentActive().isEmpty() })
-            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            journey { scenario ->
                 tap("手动记第一笔")
                 await(hasText("新建账单")).assertIsDisplayed()
                 ui.onNodeWithText("通知权限说明").assertDoesNotExist()
                 val amount = await(hasSetTextAction() and (hasText("0.00") or hasAnyDescendant(hasText("0.00"))))
                 amount.assertIsDisplayed().performTextInput("18")
-                amount.performImeAction()
+                // After input the placeholder no longer exists, so the old matcher is invalid.
+                Espresso.closeSoftKeyboard()
                 tap("保存", scroll = true)
                 gone("新建账单")
                 ui.waitUntil(15_000) { runBlocking { dao.currentActive().isNotEmpty() } }
@@ -107,12 +138,21 @@ class JourneyAcceptanceTest {
                 merchant = name, source = "MANUAL", timestamp = now,
             )
             runBlocking { dao.insertAll(listOf(bill(28200, "QA主单"), bill(1800, "QA改类"))) }
-            ActivityScenario.launch(MainActivity::class.java).use {
+            journey {
                 // Pre-existing bills skip onboarding. Decline the one-time app explanation.
                 tap("暂不")
                 tap("统计")
-                await(hasText("餐饮") and hasContentDescription("查看子分类"))
-                    .performScrollTo().assertIsDisplayed().performClick()
+                val parent = hasText("餐饮") and hasContentDescription("查看子分类")
+                val row = await(parent).performScrollTo()
+                // Minimal scrolling can leave the legend under the floating navigation bar.
+                // Center it within the stats LazyColumn before sending an actual pointer tap.
+                val list = ui.onNode(hasScrollToIndexAction() and hasAnyDescendant(parent))
+                val shift = row.fetchSemanticsNode().boundsInRoot.center.y -
+                    list.fetchSemanticsNode().boundsInRoot.center.y
+                if (shift > 0f) list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, shift) }
+                row.assertIsDisplayed().performClick()
+                await(hasContentDescription("返回全部分类")).assertExists()
+                await(hasText("外卖") and hasClickAction()).assertExists()
                 tap("全部账单", scroll = true)
                 await(hasText("在账单中查看")).assertIsDisplayed()
                 await(hasText("· 2 笔", substring = true)).assertIsDisplayed()
