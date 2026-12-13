@@ -897,6 +897,16 @@ class TransactionViewModel @Inject constructor(
         tagRepository.createTag(rawName).name
     }
 
+    /** Renames through the tag manager path so every linked ledger row follows. */
+    suspend fun renameTag(tagId: Long, name: String) = withContext(Dispatchers.IO) {
+        tagRepository.renameTag(tagId, name)
+    }
+
+    /** Usage count shown in the delete confirmation of the entry form's tag manager. */
+    suspend fun tagUsageCount(tagId: Long): Int = withContext(Dispatchers.IO) {
+        tagRepository.usageCount(tagId)
+    }
+
     /**
      * Tombstones a tag through the same repository path as the tag manager:
      * unlink every ledger row, keep the rows, and let the existing catalog

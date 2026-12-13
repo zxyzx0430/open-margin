@@ -76,6 +76,8 @@ import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.entry.EntryOrderStore
 import com.qingheng.app.data.entry.applyStoredOrder
 import com.qingheng.app.data.entry.defaultUsageOrder
+import com.qingheng.app.data.entry.shouldShowTagSection
+import com.qingheng.app.data.entry.tagMoreOrder
 import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.tag.TagNames
@@ -325,6 +327,7 @@ internal fun EntryCategoryGrid(
     isExpense: Boolean,
     onSelect: (String) -> Unit,
     onManageCategories: (() -> Unit)? = null,
+    onManageTags: (() -> Unit)? = null,
     tags: List<TagUsageRow> = emptyList(),
     selectedTags: List<String> = emptyList(),
     onToggleTag: (String) -> Unit = {},
@@ -452,17 +455,22 @@ internal fun EntryCategoryGrid(
                 }
             }
         }
-        if (tags.isNotEmpty()) {
+        // 一个标签都没有的新用户也要看到标题行和「更多」瓦片：那是进入
+        // 「管理标签」→「新建标签」的唯一入口。没有接管理入口时保持旧行为。
+        if (shouldShowTagSection(tags.size, onManageTags != null)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 EntryRowLabel(tr("标签"))
                 Spacer(Modifier.weight(1f))
-                EntrySortToggle(
-                    sorting = tagSortMode,
-                    onToggle = { tagSortMode = !tagSortMode },
-                )
+                // 没有标签时排序态没有可拖的格子，入口只在有标签时出现。
+                if (tags.isNotEmpty()) {
+                    EntrySortToggle(
+                        sorting = tagSortMode,
+                        onToggle = { tagSortMode = !tagSortMode },
+                    )
+                }
             }
             ReorderableTagRow(
                 tags = visibleTags,
@@ -512,6 +520,13 @@ internal fun EntryCategoryGrid(
             title = tr("全部标签"),
             groups = tagMoreGroups(orderedTags, selectedTags),
             onItemClick = { item -> onToggleTag(item.key) },
+            onManage = onManageTags?.let { manage ->
+                {
+                    moreTarget = null
+                    manage()
+                }
+            },
+            manageLabel = tr("管理标签"),
             onDismiss = { moreTarget = null },
         )
         null -> Unit
@@ -559,8 +574,7 @@ private fun tagMoreGroups(
     tags: List<TagUsageRow>,
     selectedTags: List<String>,
 ): List<EntryMoreGroup> {
-    val selected = tags.filter { isTagSelected(selectedTags, it.name) }
-    val rest = tags.filterNot { isTagSelected(selectedTags, it.name) }
+    val order = tagMoreOrder(tags) { isTagSelected(selectedTags, it.name) }
     fun items(rows: List<TagUsageRow>, checked: Boolean) = rows.map { tag ->
         EntryMoreItem(
             key = tag.name,
@@ -570,8 +584,8 @@ private fun tagMoreGroups(
         )
     }
     return listOf(
-        EntryMoreGroup(tr("已选"), items(selected, true)),
-        EntryMoreGroup(tr("全部标签"), items(rest, false)),
+        EntryMoreGroup(tr("已选"), items(order.selected, true)),
+        EntryMoreGroup(tr("全部标签"), items(order.rest, false)),
     )
 }
 
@@ -587,6 +601,7 @@ private fun EntryMoreSheet(
     groups: List<EntryMoreGroup>,
     onItemClick: (EntryMoreItem) -> Unit,
     onManage: (() -> Unit)? = null,
+    manageLabel: String = tr("管理分类"),
     onDismiss: () -> Unit,
 ) {
     QingGestureSheet(onDismissRequest = onDismiss) {
@@ -676,7 +691,7 @@ private fun EntryMoreSheet(
             ) {
                 if (onManage != null) {
                     TextButton(onClick = onManage) {
-                        Text(tr("管理分类"))
+                        Text(manageLabel)
                     }
                 }
                 Spacer(Modifier.weight(1f))

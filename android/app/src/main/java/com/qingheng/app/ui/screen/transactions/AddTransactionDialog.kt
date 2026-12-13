@@ -36,6 +36,7 @@ import com.qingheng.app.data.category.CategoryCatalog
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.ui.screen.settings.CategoryManagerSheet
+import com.qingheng.app.ui.screen.settings.TagManagerSheet
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.i18n.tr
@@ -78,6 +79,11 @@ fun AddTransactionDialog(
     initialTags: List<String> = emptyList(),
     availableTags: List<TagUsageRow> = emptyList(),
     onDeleteTag: (suspend (Long) -> Unit)? = null,
+    // 标签管理入口由这三个回调一起启用：缺一个就不显示「管理标签」，
+    // 免得打开一个改不了、删不掉的空壳。新建走同一个仓库路径。
+    onCreateTag: (suspend (String) -> Unit)? = null,
+    onRenameTag: (suspend (Long, String) -> Unit)? = null,
+    onTagUsageCount: (suspend (Long) -> Int)? = null,
     onConfirm: suspend (
         amountCents: Long,
         type: TransactionType,
@@ -130,6 +136,17 @@ fun AddTransactionDialog(
         allCatalogCategories.filter { !it.isDeleted }
     }
     var showCategoryManager by remember { mutableStateOf(false) }
+    var showTagManager by remember { mutableStateOf(false) }
+    // 「更多」里的「管理标签」只在新建/改名/删除/计数四条回调都接好时出现，
+    // 否则打开的是一个改不了也删不掉的空壳。
+    val tagManagerAvailable = onCreateTag != null && onRenameTag != null &&
+        onDeleteTag != null && onTagUsageCount != null
+    val openTagManager: (() -> Unit)? =
+        if (tagManagerAvailable) {
+            { showTagManager = true }
+        } else {
+            null
+        }
     var selectedCategory by remember(initial?.id) {
         mutableStateOf(initial?.category?.takeIf { it.isNotBlank() } ?: TransactionCategory.FOOD.name)
     }
@@ -532,6 +549,7 @@ fun AddTransactionDialog(
                     quickEntryPreview = quickEntryPreview?.copy(category = null)
                 },
                 onManageCategories = { showCategoryManager = true },
+                onManageTags = openTagManager,
                 tags = availableTags,
                 selectedTags = selectedTags,
                 onToggleTag = { name ->
@@ -651,6 +669,35 @@ fun AddTransactionDialog(
                 selectedCategory = newId
                 categoryTouched = true
             },
+        )
+    }
+
+    if (showTagManager && tagManagerAvailable) {
+        TagManagerSheet(
+            tags = availableTags,
+            onDismiss = { showTagManager = false },
+            onCreate = { name -> onCreateTag?.invoke(name) },
+            onRename = { tagId, name ->
+                // 先记下旧名再把已选标签换成新名；否则保存时会按旧名把标签建回来。
+                val previous = availableTags.firstOrNull { it.id == tagId }?.name
+                onRenameTag?.invoke(tagId, name)
+                if (previous != null) {
+                    selectedTags = selectedTags.map {
+                        if (it.equals(previous, ignoreCase = true)) name else it
+                    }
+                }
+            },
+            onDelete = { tagId ->
+                // 删掉的标签不能留在已选里，否则保存时又把它建回来（与行内删除一致）。
+                val deleted = availableTags.firstOrNull { it.id == tagId }?.name
+                onDeleteTag?.invoke(tagId)
+                if (deleted != null) {
+                    selectedTags = selectedTags.filterNot {
+                        it.equals(deleted, ignoreCase = true)
+                    }
+                }
+            },
+            onUsageCount = { tagId -> onTagUsageCount?.invoke(tagId) ?: 0 },
         )
     }
 
