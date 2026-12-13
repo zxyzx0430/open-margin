@@ -468,6 +468,15 @@ fun VoiceCapturePanel(
                             state = current,
                             onRetry = { if (!settled) restart() },
                             onOpenSettings = { openAppSettings(context) },
+                            onManual = {
+                                // Explicit fallback opens a draft, never a ledger write.
+                                if (!settled) {
+                                    settled = true
+                                    activeSessionId = null
+                                    engine?.cancelSession()
+                                    latestSubmit(current.manualDraft, diagnosticAttemptId)
+                                }
+                            },
                             onCancel = { cancel() },
                         )
 
@@ -738,6 +747,7 @@ private fun FailedBody(
     state: VoiceCaptureState.Failed,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
+    onManual: () -> Unit,
     onCancel: () -> Unit,
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -758,6 +768,9 @@ private fun FailedBody(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = onRetry) { Text(tr("重试")) }
             OutlinedButton(onClick = onCancel) { Text(tr("取消")) }
+        }
+        TextButton(onClick = onManual) {
+            Text(if (state.manualDraft.isBlank()) tr("改为手动填写") else tr("保留已识别文字，继续手填"))
         }
         if (state.code == AsrErrorCode.PERMISSION_DENIED) {
             // 拒绝一次后再申请，系统可能不再弹框：必须给一条去系统设置的路。

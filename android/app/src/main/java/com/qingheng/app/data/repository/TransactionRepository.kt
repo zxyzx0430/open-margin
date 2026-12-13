@@ -294,11 +294,24 @@ class TransactionRepository @Inject constructor(
         deferPostCommitEffects = false,
     )
 
+    suspend fun insertWithTags(
+        transaction: TransactionEntity,
+        tags: List<String>,
+        diagnosticInput: TransactionDiagnosticInput = TransactionDiagnosticInput(),
+    ): Long = insertInternal(
+        transaction = transaction,
+        notifySuccess = false,
+        diagnosticInput = diagnosticInput,
+        deferPostCommitEffects = false,
+        newTags = tags,
+    )
+
     private suspend fun insertInternal(
         transaction: TransactionEntity,
         notifySuccess: Boolean,
         diagnosticInput: TransactionDiagnosticInput,
         deferPostCommitEffects: Boolean,
+        newTags: List<String>? = null,
     ): Long {
         val operationStage = if (transaction.source == "MANUAL") {
             TransactionDiagnostics.STAGE_ENTRY
@@ -336,8 +349,13 @@ class TransactionRepository @Inject constructor(
             callSite = callSite,
             inputSummary = money,
         )
+        // Record success only after *both* the new row and its links commit.
         val id = try {
-            dao.insert(transaction)
+            if (newTags == null) {
+                dao.insert(transaction)
+            } else {
+                ledgerTagWrite.insert(newTags, System.currentTimeMillis()) { dao.insert(transaction) }
+            }
         } catch (failure: Exception) {
             diagnostics.record(
                 attemptId = diagnosticInput.attemptId,
@@ -409,7 +427,10 @@ class TransactionRepository @Inject constructor(
                 )
             }
         }
-        if (!deferPostCommitEffects) requestSync(diagnosticInput, saved)
+        if (!deferPostCommitEffects) {
+            if (newTags == null) requestSync(diagnosticInput, saved)
+            else requestSyncAfterCommit(diagnosticInput, id, committed = null, fallback = saved)
+        }
         return id
     }
 

@@ -668,9 +668,6 @@ class TransactionViewModel @Inject constructor(
         diagnosticInput: TransactionDiagnosticInput = TransactionDiagnosticInput(),
         tags: List<String> = emptyList(),
     ): Long = viewModelScope.async {
-        // Validate tag names before inserting the row: a bad name must fail the
-        // save as a whole instead of leaving a transaction without its tags.
-        val tagNames = TagNames.normalize(tags)
         val entity = TransactionEntity(
             amountCents = amountCents,
             type = type.name,
@@ -681,13 +678,16 @@ class TransactionViewModel @Inject constructor(
             source = TransactionSource.MANUAL.name,
             timestamp = timestampMs,
         )
-        val id = repository.insert(entity, diagnosticInput = diagnosticInput)
-        if (tagNames.isNotEmpty()) {
-            tagRepository.setTags(id, tagNames)
-        }
-        if (merchant.isNotBlank() && categoryKey.isNotBlank()) {
-            // Learning stores the category key, so custom categories are kept too.
-            settings.recordCategoryLearning(merchant, categoryKey)
+        val id = repository.insertWithTags(entity, tags, diagnosticInput)
+        // Never teach a fallback category or report an already committed bill as failed.
+        if (merchant.isNotBlank() && categoryKey.isNotBlank() && categoryKey != TransactionCategory.OTHER.name) {
+            try {
+                settings.recordCategoryLearning(merchant, categoryKey)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Learning is optional; the transaction and tags have already committed.
+            }
         }
         id
     }.await()

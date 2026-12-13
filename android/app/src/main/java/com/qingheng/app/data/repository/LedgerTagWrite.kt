@@ -41,6 +41,23 @@ internal class LedgerTagWrite(
     private val tagDao: TagDao,
     private val runner: LedgerTransactionRunner,
 ) {
+    /** For a new row the link key is the ID allocated inside this transaction. */
+    suspend fun insert(
+        tags: List<String>,
+        nowMs: Long,
+        writeRow: suspend () -> Long,
+    ): Long {
+        val names = TagNames.normalize(tags)
+        return runner.run {
+            val id = writeRow()
+            check(id > 0) { "Ledger row was not inserted" }
+            if (names.isNotEmpty()) {
+                tagDao.replaceLinksForTransaction(id, names, markDirty = true, nowMs = nowMs)
+            }
+            id
+        }
+    }
+
     /**
      * Runs [writeRow] and the tag write in one transaction, returning whatever
      * [writeRow] returned.

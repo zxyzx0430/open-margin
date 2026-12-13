@@ -251,6 +251,40 @@ class TransactionRepositoryTest {
     )
 
     @Test
+    fun failedNewEntryLeavesNothingAndRetryLinksExactlyOneGeneratedRow() = runBlocking {
+        val dao = FakeTagDao()
+        val runner = RollbackRunner()
+        val write = LedgerTagWrite(dao, runner)
+        val rows = mutableListOf<Long>()
+        var generated = 41L
+        val before = dao.snapshot()
+        runner.track(snapshot = {}, restore = { rows.clear(); dao.restore(before) })
+        suspend fun save() = write.insert(listOf("报销", "报销"), 2_000L) {
+            (++generated).also { rows.add(it) }
+        }
+        dao.failOnLink = IllegalStateException("failed after row insert")
+        assertTrue(runCatching { save() }.exceptionOrNull() is IllegalStateException)
+        assertTrue(rows.isEmpty() && dao.tags.isEmpty() && dao.links.isEmpty())
+        assertEquals(1, runner.rolledBack)
+        dao.failOnLink = null
+        val id = save()
+        assertEquals(43L, id)
+        assertEquals(listOf(id), rows)
+        assertEquals(setOf(id to dao.tags.keys.single()), dao.links)
+        assertEquals(1, runner.committed)
+    }
+
+    @Test
+    fun newEntryWithoutTagsDoesNotTouchLinks() = runBlocking {
+        val dao = FakeTagDao()
+        val runner = RollbackRunner()
+        val id = LedgerTagWrite(dao, runner).insert(emptyList(), 2_000L) { 42L }
+        assertEquals(42L, id)
+        assertTrue(dao.tags.isEmpty() && dao.links.isEmpty() && dao.dirtyTransactions.isEmpty())
+        assertEquals(1, runner.committed)
+    }
+
+    @Test
     fun tagWriteFailureRollsBackTheLedgerRowAndKeepsTheOldLinks() = runBlocking {
         val tagDao = FakeTagDao()
         val oldTag = tagDao.addTag("出差")

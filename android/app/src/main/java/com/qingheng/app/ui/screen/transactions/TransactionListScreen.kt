@@ -257,10 +257,10 @@ fun TransactionListScreen(
     val hasAnyTransactions = ui.allTransactions.isNotEmpty()
     val duplicateCandidates = ui.reviews
 
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
     // 新建表单顶部「一句话记账」的预填：语音 Final 或空（点 FAB 手填）。
-    var addDialogQuickEntry by remember { mutableStateOf("") }
-    var addDialogDiagnosticAttemptId by remember { mutableStateOf<String?>(null) }
+    var addDialogQuickEntry by rememberSaveable { mutableStateOf("") }
+    var addDialogDiagnosticAttemptId by rememberSaveable { mutableStateOf<String?>(null) }
     var showCaptureReview by remember { mutableStateOf(false) }
     // 通知带来的聚焦请求留在本地：外层消费后会把参数置空，弹窗仍要记得聚焦哪一笔。
     var dialogReviewFocus by remember { mutableStateOf<CaptureReviewOpenRequest?>(null) }

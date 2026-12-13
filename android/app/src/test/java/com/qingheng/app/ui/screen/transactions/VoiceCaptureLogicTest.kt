@@ -336,6 +336,9 @@ class VoiceCaptureLogicTest {
             AsrErrorCode.AUDIO_INIT_FAILED,
         )
         assertEquals(AsrErrorCode.AUDIO_INIT_FAILED, (listeningError as VoiceCaptureState.Failed).code)
+        assertEquals("吃饭", listeningError.manualDraft)
+        assertEquals("", VoiceCaptureLogic.permissionDenied().manualDraft)
+        assertNull(VoiceCaptureLogic.submit(listeningError))
     }
 
     @Test

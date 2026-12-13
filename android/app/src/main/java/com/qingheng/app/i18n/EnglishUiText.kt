@@ -1795,6 +1795,17 @@ internal object EnglishUiText {
         "重说" to "Say again",
         "正在识别最后几个字…" to "Finishing recognition…",
         "本地识别，音频不会上传" to "On-device; audio isn't uploaded",
+        "改为手动填写" to "Enter manually",
+        "保留已识别文字，继续手填" to "Keep transcription and edit manually",
+        "放弃这笔未保存的账单？" to "Discard this unsaved transaction?",
+        "放弃后，已填写的内容会被清空。" to "Your entries will be cleared.",
+        "放弃草稿" to "Discard draft",
+        "继续填写" to "Keep editing",
+        "用语音替换原句？" to "Replace the original text with this transcript?",
+        "替换原句" to "Replace text",
+        "保留原句" to "Keep original",
+        "选付款截图" to "Payment screenshot",
+        "未选分类时，保存为「其他」" to "Without a category, this will be saved as Other.",
         "去系统设置授权" to "Allow in system settings",
         // 引擎错误码 → 用户可读提示（VoiceCaptureLogic.messageFor 的原文）。
         "没有麦克风权限，无法语音记账" to
