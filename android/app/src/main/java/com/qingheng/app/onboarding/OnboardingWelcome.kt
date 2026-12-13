@@ -72,7 +72,9 @@ internal fun OnboardingWelcome(
     onStart: () -> Unit,
     onSkip: () -> Unit,
     onOpenAutomationGuide: () -> Unit,
-    onImportBills: () -> Unit = {},
+    onImportBills: () -> Unit,
+    onImportScreenshot: () -> Unit,
+    onManualEntry: () -> Unit,
 ) {
     val colors = qingColors
     val pagerState = rememberPagerState(pageCount = { 5 })
@@ -135,14 +137,16 @@ internal fun OnboardingWelcome(
                 .weight(1f),
         ) { page ->
             when (page) {
-                0 -> AutoCapturePage()
-                1 -> PlusButtonPage()
-                2 -> InsightsAndWalletPage()
-                3 -> ScenariosBoundaryPage()
-                else -> ReadyChecklistPage(
+                0 -> ReadyChecklistPage(
+                    onManualEntry = onManualEntry,
                     onOpenAutomationGuide = onOpenAutomationGuide,
                     onImportBills = onImportBills,
+                    onImportScreenshot = onImportScreenshot,
                 )
+                1 -> AutoCapturePage()
+                2 -> PlusButtonPage()
+                3 -> InsightsAndWalletPage()
+                else -> ScenariosBoundaryPage()
             }
         }
 
@@ -202,7 +206,11 @@ internal fun OnboardingWelcome(
                 colors = ButtonDefaults.buttonColors(containerColor = QingPrimary),
             ) {
                 Text(
-                    text = if (isLastPage) tr("开始使用") else tr("下一步"),
+                    text = when {
+                        isLastPage -> tr("开始使用")
+                        pagerState.currentPage == 0 -> tr("继续了解清衡")
+                        else -> tr("下一步")
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -624,6 +632,8 @@ private fun ScenariosBoundaryPage() {
 
 @Composable
 private fun ReadyChecklistPage(
+    onManualEntry: () -> Unit,
+    onImportScreenshot: () -> Unit,
     onOpenAutomationGuide: () -> Unit,
     onImportBills: () -> Unit,
 ) {
@@ -651,18 +661,22 @@ private fun ReadyChecklistPage(
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            text = tr("一切就绪，开始使用清衡"),
+            text = tr("你想怎么开始记账？"),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = colors.textPrimary,
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = tr("下面两项可现在完成，也可以先跳过，随时在设置中开启。"),
+            text = tr("手动记账无需授权。自动记账可稍后在「设置 → 自动记账向导」中配置。"),
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
         )
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(16.dp))
+        Button(onClick = onManualEntry, modifier = Modifier.fillMaxWidth()) {
+            Text(tr("手动记第一笔"))
+        }
+        Spacer(Modifier.height(12.dp))
 
         Column(
             modifier = Modifier
@@ -756,13 +770,13 @@ private fun ReadyChecklistPage(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = tr("导入微信 / 支付宝历史账单"),
+                        text = tr("导入账单文件"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textPrimary,
                     )
                     Text(
-                        text = tr("支持 CSV、XLSX 与截图，快速建立初始账本"),
+                        text = tr("微信或支付宝导出的 CSV、XLSX 文件"),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                     )
@@ -781,6 +795,30 @@ private fun ReadyChecklistPage(
                         modifier = Modifier.size(18.dp),
                     )
                 }
+            }
+            HorizontalDivider(modifier = Modifier.padding(start = 68.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button, onClick = onImportScreenshot)
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(QingPrimaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(20.dp), tint = QingPrimaryDeep)
+                }
+                Text(
+                    text = tr("选择付款截图"),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                )
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = QingPrimary)
             }
         }
     }

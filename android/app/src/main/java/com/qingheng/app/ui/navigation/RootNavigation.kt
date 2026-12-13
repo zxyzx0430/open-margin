@@ -172,6 +172,7 @@ fun RootNavigation(
     val writeFailure by transactionViewModel.writeFailure.collectAsState()
     val tour by onboarding.state.collectAsState()
     var focusUpdateSettings by remember { mutableStateOf(false) }
+    var openManualEntry by rememberSaveable { mutableStateOf(false) }
     var openAutomationSettings by rememberSaveable { mutableStateOf(false) }
 
     fun finishOnboarding(skipped: Boolean) {
@@ -386,6 +387,8 @@ fun RootNavigation(
                             voiceSheetOpen = false
                         },
                         voiceBusy = voiceSheetOpen,
+                        openManualEntry = openManualEntry && tour == TourState.Hidden,
+                        onManualEntryConsumed = { openManualEntry = false },
                         voiceRequest = voiceRequest,
                         onVoiceRequestConsumed = { voiceRequest = null },
                     )
@@ -766,6 +769,21 @@ fun RootNavigation(
             OnboardingWelcome(
                 onStart = { finishOnboarding(skipped = false) },
                 onSkip = { finishOnboarding(skipped = true) },
+                onManualEntry = {
+                    finishOnboarding(skipped = false)
+                    openManualEntry = true
+                },
+                onImportScreenshot = {
+                    runCatching {
+                        context.startActivity(com.qingheng.app.capture.screenshot.ScreenshotImportActivity.intent(context))
+                    }.onSuccess {
+                        finishOnboarding(skipped = false)
+                    }.onFailure {
+                        android.widget.Toast.makeText(
+                            context, tr("无法打开截图导入"), android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
                 onOpenAutomationGuide = {
                     // Keep the entire authorization flow in Settings. Opening it does
                     // not request any system permissions until the user selects a step.

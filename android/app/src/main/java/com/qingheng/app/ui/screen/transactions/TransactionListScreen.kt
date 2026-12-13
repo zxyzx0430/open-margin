@@ -226,6 +226,8 @@ fun TransactionListScreen(
     // 语音面板确认交付的文本。非 null 就打开新建表单并预填。
     voiceRequest: VoiceEntryRequest? = null,
     onVoiceRequestConsumed: () -> Unit = {},
+    openManualEntry: Boolean = false,
+    onManualEntryConsumed: () -> Unit = {},
 ) {
     val ui by viewModel.ledgerUiState.collectAsStateWithLifecycle()
     val filters by viewModel.ledgerFilterUiState.collectAsStateWithLifecycle()
@@ -364,6 +366,13 @@ fun TransactionListScreen(
     }
     LaunchedEffect(duplicateCandidates.isEmpty()) {
         if (duplicateCandidates.isEmpty()) duplicateListExpanded = false
+    }
+    LaunchedEffect(openManualEntry) {
+        if (!openManualEntry) return@LaunchedEffect
+        addDialogQuickEntry = ""
+        addDialogDiagnosticAttemptId = null
+        showAddDialog = true
+        onManualEntryConsumed()
     }
     // 语音面板交回 Final 文本：打开新建表单并预填。文本为 null（没听清）也开表单，
     // 只是不预填——比让用户重来一次长按更快。
