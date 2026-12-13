@@ -1191,6 +1191,7 @@ internal object EnglishUiText {
         "全部标签" to "All tags",
         "已选" to "Selected",
         "管理分类" to "Manage categories",
+        "管理标签" to "Manage tags",
         "还没有可选项" to "No options yet",
         "刷新状态" to "Refresh status",
         "可选，用于读取银行交易短信" to "Optional; reads bank transaction SMS",
