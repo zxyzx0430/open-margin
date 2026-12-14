@@ -9,6 +9,10 @@ mkdir -p "$out"
 adb shell svc wifi disable
 adb shell svc data disable
 adb shell cmd uimode night no
+# A long unattended journey must not hit Android's screen timeout.
+adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 1800000
+adb shell input keyevent KEYCODE_WAKEUP
 { adb shell getprop ro.build.version.sdk; adb shell wm size; adb shell wm density; adb shell settings get system font_scale; } > "$out/device.txt"
 failed=0
 for side in before after; do
@@ -21,6 +25,7 @@ for side in before after; do
   run_test() {
     local class="$1" method="$2" file
     shift 2
+    adb shell input keyevent KEYCODE_WAKEUP
     adb shell pm clear "$pkg" | grep -F Success
     echo "::group::$side / $class#$method"
     timeout 150 adb shell am instrument -r -w -e disposableJourney true -e evidenceSide "$side" \
@@ -32,6 +37,8 @@ for side in before after; do
        grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|^I$|AssumptionViolatedException' "$dir/$method.txt"; then
       echo "::error::$side $class#$method did not pass"
       failed=1
+      adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" > "$dir/$method-focus.txt" || true
+      adb shell dumpsys power | grep -E "mWakefulness=|Display Power" >> "$dir/$method-focus.txt" || true
       for file in failure.png semantics.txt "stats-$side-failure.png" "stats-$side-semantics.txt"; do
         if adb shell run-as "$pkg" ls "files/$file" >/dev/null 2>&1; then
           adb exec-out run-as "$pkg" cat "files/$file" > "$dir/$method-$file" || true
@@ -39,10 +46,12 @@ for side in before after; do
       done
     fi
     for file in "$@"; do
-      if ! adb exec-out run-as "$pkg" cat "files/$file" > "$dir/$file" ||
-         [[ "$(od -An -tx1 -N8 "$dir/$file" | tr -d ' ')" != 89504e470d0a1a0a ]]; then
+      if ! adb exec-out run-as "$pkg" cat "files/$file" > "$RUNNER_TEMP/$file" ||
+         [[ "$(od -An -tx1 -N8 "$RUNNER_TEMP/$file" | tr -d ' ')" != 89504e470d0a1a0a ]]; then
         echo "::error::Missing $file"
         failed=1
+      else
+        mv "$RUNNER_TEMP/$file" "$dir/$file"
       fi
     done
     echo "::endgroup::"

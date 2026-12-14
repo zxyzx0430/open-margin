@@ -192,8 +192,19 @@ class StatsJourneyEvidenceTest {
         }
         ui.waitUntil(20_000L) { visibleAmountRows().isNotEmpty() }
         visibleAmountRows().last().assertIsDisplayed()
-        // Select the lower card's badge, not the identical summary badge.
-        await(hasText(rate) and hasAnySibling(hasText("  " + caption))).assertIsDisplayed()
+        // The dashboard and the comparison card both show a rate and caption.
+        // Select the visible badge physically below the comparison heading.
+        val heading = await(hasText("月份对比")).fetchSemanticsNode().boundsInRoot
+        val rateFinder = hasText(rate) and hasAnySibling(hasText("  " + caption))
+        stage = "visible rate $rate next to $caption under 月份对比"
+        fun ratesUnderHeading(): List<SemanticsNodeInteraction> {
+            val rates = ui.onAllNodes(rateFinder)
+            return rates.fetchSemanticsNodes().indices.map { rates[it] }.filter {
+                it.isDisplayed() && it.fetchSemanticsNode().boundsInRoot.center.y > heading.center.y
+            }
+        }
+        ui.waitUntil(20_000L) { ratesUnderHeading().isNotEmpty() }
+        ratesUnderHeading().last().assertIsDisplayed()
     }
 
     private fun await(matcher: SemanticsMatcher): SemanticsNodeInteraction {
