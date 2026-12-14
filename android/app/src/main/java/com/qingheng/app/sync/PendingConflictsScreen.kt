@@ -83,7 +83,7 @@ fun PendingConflictsScreen(onBack: () -> Unit) {
     }
 
     val installation = prefs.getString("installation_id", "").orEmpty()
-    val conflicts = remember(snapshot.conflictIds, snapshot.missingIds, pendingRows, installation) {
+    val conflicts = remember(snapshot.previewRevisions, snapshot.missingIds, pendingRows, installation) {
         snapshot.conflictIds
             .map { eventId -> buildConflictEntry(eventId, prefs, pendingRows, installation, snapshot) }
             .sortedByDescending { it.phone?.timestampMs ?: it.server?.timestampMs ?: 0L }
@@ -136,7 +136,8 @@ fun PendingConflictsScreen(onBack: () -> Unit) {
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                itemsIndexed(conflicts, key = { _, entry -> entry.eventId }) { index, entry ->
+                itemsIndexed(conflicts, key = { _, entry -> entry.eventId }) { index, raw ->
+                    val entry = raw.withLocalTags(pendingViewModel)
                     ConflictCard(
                         entry = entry,
                         index = index + 1,
