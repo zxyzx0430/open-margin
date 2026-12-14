@@ -280,6 +280,7 @@ fun SettingsScreen(
     var showExportGuide by remember { mutableStateOf(false) }
     var showImportExportSheet by remember { mutableStateOf(false) }
     var showExportSheet by rememberSaveable { mutableStateOf(false) }
+    var preferBackup by rememberSaveable { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
     var showTagManager by remember { mutableStateOf(false) }
     var showSupportedScenarios by remember { mutableStateOf(false) }
@@ -345,6 +346,7 @@ fun SettingsScreen(
     fun dismissImportExportSheet() {
         if (!importViewModel.state.value.importing) {
             showImportExportSheet = false
+        preferBackup = false
             importViewModel.reset()
         }
     }
@@ -734,6 +736,7 @@ fun SettingsScreen(
                         showExportSheet = true
                     },
                     viewModel = importViewModel,
+                    preferBackup = preferBackup,
                 )
             }
         }
@@ -742,6 +745,11 @@ fun SettingsScreen(
             BillExportSheet(
                 viewModel = viewModel,
                 onDismiss = { showExportSheet = false },
+                onOpenBackup = {
+                    showExportSheet = false
+                    preferBackup = true
+                    showImportExportSheet = true
+                },
             )
         }
 
