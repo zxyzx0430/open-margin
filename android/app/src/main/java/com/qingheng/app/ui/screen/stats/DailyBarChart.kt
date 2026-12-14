@@ -10,9 +10,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -67,6 +66,10 @@ fun DailyBarChart(
     dailyTotals: List<DailyTotal>,
     monthKey: String,
     dayText: (Int) -> String,
+    selectedDay: Int,
+    onSelectDay: (Int) -> Unit,
+    trendLabel: String,
+    averageLabel: String,
     modifier: Modifier = Modifier,
     barColor: Color = QingMint,
     selectedColor: Color = QingPrimary,
@@ -85,9 +88,8 @@ fun DailyBarChart(
     if (dailyTotals.isEmpty()) return
 
     val maxCents = dailyTotals.maxOfOrNull { it.totalCents }?.coerceAtLeast(1L) ?: 1L
-    var selectedDay by remember(dailyTotals) {
-        mutableIntStateOf(dailyTotals.maxByOrNull { it.totalCents }?.day ?: -1)
-    }
+    // 唯一点击入口；画布和账单入口都使用由上层保存的日期。
+    val latestOnSelectDay by rememberUpdatedState(onSelectDay)
     val labelColor = QingTextSecondary
     val tooltipColor = QingPrimaryDeep
     val tooltipTextColor = QingSurface
@@ -95,23 +97,26 @@ fun DailyBarChart(
     // 一旦进了 Canvas 的 DrawScope 就取不到了。
     val dotRingColor = QingSurface
     val maxDay = dailyTotals.maxByOrNull { it.totalCents }
-    val nonZeroDays = dailyTotals.count { it.totalCents > 0L }
     // 日均：优先用上层给的口径，没给就用本图数据估算（与月度汇总「总额/当月天数」一致）
     val averageCents = dailyAverageCents
         ?: (dailyTotals.sumOf { it.totalCents } / dailyTotals.size.coerceAtLeast(1))
-    val averageLabel = tr("日均")
     // 文案在组合期算好：draw 每秒跑 60 次，别在 Canvas 里反复 String.format / 拼串
     val averageText = "$averageLabel ${formatCny(averageCents)}"
     val peakIndex = dailyTotals.indices.maxByOrNull { dailyTotals[it].totalCents } ?: -1
     val peakText = dailyTotals.getOrNull(peakIndex)
         ?.takeIf { it.totalCents > 0L }
         ?.let { formatCny(it.totalCents) }
-    val selectedItem = dailyTotals.firstOrNull { it.day == selectedDay && it.totalCents > 0L }
+    val selectedItem = dailyTotals.firstOrNull { it.day == selectedDay }
     val selectedIndex = if (selectedItem == null) -1 else dailyTotals.indexOf(selectedItem)
     val tooltipText = selectedItem?.let { "${dayText(it.day)} ${formatCny(it.totalCents)}" }
-    val chartDescription = tr("每日趋势：%d 天有支出").format(nonZeroDays) +
-        (maxDay?.let { "，最高 ${dayText(it.day)} ${formatCny(it.totalCents)}" } ?: "") +
-        "，$averageText"
+    val chartDescription = listOfNotNull(
+        trendLabel,
+        maxDay?.takeIf { it.totalCents > 0L }?.let {
+            tr("最高") + " " + dayText(it.day) + " " + formatCny(it.totalCents)
+        },
+        averageText,
+        tooltipText,
+    ).joinToString(", ")
 
     // 画笔与虚线样式提到 draw 外面，避免每帧在 Canvas 里 new Paint / new PathEffect。
     // 颜色随主题变化，所以在 draw 里赋值（写入字段不分配对象）。
@@ -173,7 +178,7 @@ fun DailyBarChart(
             .fillMaxWidth()
             .height(190.dp)
             .semantics { contentDescription = chartDescription }
-            .pointerInput(dailyTotals) {
+            .pointerInput(dailyTotals, monthKey) {
                 detectTapGestures { position ->
                     val leftPad = 4.dp.toPx()
                     val rightPad = 4.dp.toPx()
@@ -183,7 +188,7 @@ fun DailyBarChart(
                     val index = ((position.x - leftPad) / slot).toInt()
                         .coerceIn(0, dailyTotals.lastIndex)
                     if (position.x >= leftPad && position.x <= leftPad + chartWidth) {
-                        selectedDay = dailyTotals[index].day
+                        latestOnSelectDay(dailyTotals[index].day)
                     }
                 }
             }
