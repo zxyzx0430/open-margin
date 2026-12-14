@@ -490,27 +490,40 @@ private fun dayKey(timestampMs: Long, timeZone: TimeZone): Long {
         calendar.get(Calendar.DAY_OF_MONTH).toLong()
 }
 
-/**
- * 把「本期 vs 某个基线」算成同一份 [YoYComparison]，供同比卡切换参照系。
- *
- * [monthsBack] 为 null 表示上年同期；1/2/3 表示本年内往前数第几个月。
- * 往前数越界（例如 1 月没有上月）时基线记 0，deltaRatio 返回 null ——
- * 「没有可比对象」和「基线是 0 元」在界面上都必须读作无数据，不能编一个百分比。
- */
+/** 1/2/3 为往前的自然月，null 为去年同期；不要把上一年的 12 月查成今年的 12 月。 */
+private fun MonthParts.baseline(monthsBack: Int?): MonthParts? {
+    val offset = monthsBack ?: 12
+    if (offset !in 1..12) return null
+    val target = month - offset
+    return when {
+        target > 0 -> MonthParts(year, target)
+        year > 2000 -> MonthParts(year - 1, target + 12)
+        else -> null
+    }
+}
+
+/** 图例和取数共用一个参照月，避免金额正确却标为「上一年无数据」。 */
+internal fun comparisonMonthKey(currentMonthKey: String, monthsBack: Int?): String? {
+    val target = parseMonthKey(currentMonthKey)?.baseline(monthsBack) ?: return null
+    return target.year.toString() + "-" + target.month.toString().padStart(2, '0')
+}
+
+/** 往前的自然月或上年同期。没有基线或基线为零都不假造百分比。 */
 fun computeBaselineComparison(
     monthlyTotals: List<MonthlyTotal>,
     currentMonthKey: String,
     monthsBack: Int?,
     lastYearMonthlyTotals: List<MonthlyTotal> = emptyList(),
 ): YoYComparison {
-    val month = parseMonthKey(currentMonthKey)?.month
+    val current = parseMonthKey(currentMonthKey)
         ?: return YoYComparison(currentCents = 0L, lastYearCents = 0L, deltaRatio = null)
-    val currentCents = monthlyTotals.filter { it.month == month }.sumOf { it.totalCents }
-    val baselineCents = if (monthsBack == null) {
-        lastYearMonthlyTotals.filter { it.month == month }.sumOf { it.totalCents }
+    val currentCents = monthlyTotals.filter { it.month == current.month }.sumOf { it.totalCents }
+    val target = current.baseline(monthsBack)
+    val baselineCents = if (target == null) {
+        0L
     } else {
-        val targetMonth = month - monthsBack
-        if (targetMonth < 1) 0L else monthlyTotals.filter { it.month == targetMonth }.sumOf { it.totalCents }
+        val totals = if (target.year == current.year) monthlyTotals else lastYearMonthlyTotals
+        totals.filter { it.month == target.month }.sumOf { it.totalCents }
     }
     val deltaRatio = if (baselineCents > 0L) {
         (currentCents - baselineCents).toFloat() / baselineCents.toFloat()
@@ -518,4 +531,14 @@ fun computeBaselineComparison(
         null
     }
     return YoYComparison(currentCents, baselineCents, deltaRatio)
+}
+
+/** 没有主动选择时跟随峰值；选过的零元日也要保留，不因账单更新跳回峰值。 */
+internal fun resolveTrendSelection(totals: List<DailyTotal>, requestedDay: Int?): DailyTotal? =
+    totals.firstOrNull { it.day == requestedDay } ?: totals.maxByOrNull { it.totalCents }
+
+/** 仅允许在当前月相邻日期间移动，首尾不循环。 */
+internal fun adjacentTrendDay(totals: List<DailyTotal>, day: Int, delta: Int): DailyTotal? {
+    if (delta != -1 && delta != 1) return null
+    return totals.firstOrNull { it.day == day + delta }
 }

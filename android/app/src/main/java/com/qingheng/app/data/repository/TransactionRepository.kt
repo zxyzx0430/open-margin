@@ -1349,9 +1349,18 @@ class TransactionRepository @Inject constructor(
 
     // 用户在交易页确认“两笔都是真的”：清除本地标记，并把状态同步为已确认。
     suspend fun keepBoth(transaction: TransactionEntity) {
-        if (transaction.duplicateOfId == null &&
-            transaction.remoteReviewStatus != ReviewStatus.POSSIBLE_DUPLICATE) return
-        update(transaction.copy(duplicateOfId = null, remoteReviewStatus = ReviewStatus.CONFIRMED))
+        val diagnostic = TransactionDiagnosticInput()
+        val committed = database.withTransaction {
+            // Do not overwrite a newer edit, a completed merge, or a tombstone with the UI snapshot.
+            check(dao.getById(transaction.id) == transaction)
+            updateInternal(
+                transaction = DuplicateReviewPolicy.confirmedSeparate(transaction),
+                diagnosticInput = diagnostic,
+                operationStage = TransactionDiagnostics.STAGE_EDIT,
+                requestSyncAfterWrite = false,
+            )
+        }
+        requestSyncAfterCommit(diagnostic, committed.id, committed, committed)
     }
 
     /**
@@ -1362,22 +1371,24 @@ class TransactionRepository @Inject constructor(
         duplicate: TransactionEntity,
         diagnosticInput: TransactionDiagnosticInput = TransactionDiagnosticInput(),
     ) {
-        val now = System.currentTimeMillis()
-        val latestOriginal = dao.getById(original.id) ?: original
-        val latestDuplicate = dao.getById(duplicate.id) ?: duplicate
-        val plan = CaptureMergePolicy.mergePendingDuplicate(latestOriginal, latestDuplicate)
-        val keep = plan.keep.copy(
-            syncDirty = true,
-            syncModifiedMs = now,
-            syncMutationId = UUID.randomUUID().toString(),
-        )
-        val absorbed = plan.absorbed.copy(
-            syncDirty = true,
-            syncModifiedMs = now,
-            syncMutationId = UUID.randomUUID().toString(),
-        )
+        val (keep, absorbed) = database.withTransaction {
+            // Re-check both rows while holding the same write transaction used to save the decision.
+            // A stale confirmation must never re-create an absent row or merge a newly edited amount.
+            check(dao.getById(original.id) == original && dao.getById(duplicate.id) == duplicate)
+            check(DuplicateReviewPolicy.canMergeReviewedPair(original, duplicate))
+            val plan = CaptureMergePolicy.mergePendingDuplicate(original, duplicate)
+            val now = System.currentTimeMillis()
+            fun TransactionEntity.forCommit() = copy(
+                syncDirty = true,
+                syncModifiedMs = now,
+                syncMutationId = UUID.randomUUID().toString(),
+            )
+            val retained = plan.keep.forCommit()
+            val removed = plan.absorbed.forCommit()
+            dao.importBatch(emptyList(), listOf(retained, removed))
+            retained to removed
+        }
         val callSite = diagnosticInput.callSite ?: "TransactionRepository.mergeDuplicate"
-        dao.importBatch(emptyList(), listOf(keep, absorbed))
         diagnostics.record(
             attemptId = diagnosticInput.attemptId,
             stage = TransactionDiagnostics.STAGE_EDIT,
@@ -1387,7 +1398,7 @@ class TransactionRepository @Inject constructor(
             callSite = callSite,
             outputSummary = "已将 #${absorbed.id} 合并到 #${keep.id}",
         )
-        requestSync(diagnosticInput, keep)
+        requestSyncAfterCommit(diagnosticInput, keep.id, keep, keep)
     }
 
     suspend fun update(

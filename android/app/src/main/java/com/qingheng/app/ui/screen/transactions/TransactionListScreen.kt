@@ -1443,7 +1443,7 @@ private fun LedgerDayCardRow(
 // LedgerTransactionRow 及配套状态/来源标注已抽离至 LedgerTransactionRow.kt，供主页与截图导入结果页共用。
 
 @Composable
-private fun DuplicateReviewCard(
+internal fun DuplicateReviewCard(
     candidates: List<TransactionViewModel.DuplicateCandidate>,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
@@ -1481,7 +1481,7 @@ private fun DuplicateReviewCard(
                 }
             }
             Text(
-                text = tr("这些记录金额和时间相近，但没有足够证据自动合并。请确认每笔是否真实；确认前不计入本机统计。"),
+                text = tr("新记录已保存，暂未计入统计。请核对实际交易次数，不确定可以稍后再处理。"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1496,81 +1496,13 @@ private fun DuplicateReviewCard(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = (if (item.original != null) tr("新记录：") else tr("待确认记录：")) +
-                                    transactionSummary(row),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = item.original?.let {
-                                    tr("疑似原记录：") + transactionSummary(it)
-                                } ?: tr("原记录不可用（可能来自服务器）"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        val original = item.original
-                        if (original != null) {
-                            Surface(
-                                onClick = { onMerge(original, row) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(38.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = tr("合并为一笔"),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = { onKeepBoth(row) },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp),
-                            ) {
-                                Text(
-                                    text = if (item.original != null) tr("保留两笔") else tr("确认不是重复"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                )
-                            }
-                            Surface(
-                                onClick = { onDeleteNew(row) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = if (item.original != null) tr("删除新记录") else tr("删除此记录"),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.error,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
+                        DuplicateReviewChoices(
+                            original = item.original,
+                            row = row,
+                            onMerge = onMerge,
+                            onKeepBoth = onKeepBoth,
+                            onDeleteNew = onDeleteNew,
+                        )
                     }
                 }
             }
@@ -1587,13 +1519,6 @@ private fun DuplicateReviewCard(
             }
         }
     }
-}
-
-private fun transactionSummary(row: TransactionEntity): String {
-    val merchant = row.merchant.ifBlank { row.source }
-    val amount = "%.2f".format(Locale.CHINA, row.amountCents / 100.0)
-    return row.currency + " " + amount + " · " + merchant + " · " +
-        timeOnlyFormat.format(Date(row.timestamp))
 }
 
 @Composable
