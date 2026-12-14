@@ -360,7 +360,7 @@ fun CaptureReviewDialog(
                                     candidate = candidate,
                                     restoring = state.restoring,
                                     onRestore = { viewModel.restoreIgnored(candidate) },
-                                    onDelete = { viewModel.deleteIgnored(candidate) },
+                                    onDeleteConfirmed = { viewModel.deleteIgnored(candidate) },
                                     onOpenPreview = candidate.screenshotPath?.let { path ->
                                         {
                                             previewState = previewState.onThumbnailTapped(
@@ -1056,13 +1056,39 @@ private fun CaptureUndoRow(
 
 /** “已忽略的截图”里的一行：可恢复为待确认或彻底删除，不提供直接入账入口。 */
 @Composable
-private fun IgnoredCandidateRow(
+internal fun IgnoredCandidateRow(
     candidate: CaptureCandidate,
     restoring: Boolean,
     onRestore: () -> Unit,
-    onDelete: () -> Unit,
+    onDeleteConfirmed: () -> Unit,
     onOpenPreview: (() -> Unit)? = null,
 ) {
+    var confirmingDelete by remember(candidate, restoring) { mutableStateOf(false) }
+    if (confirmingDelete && !restoring) {
+        QingConfirmationSheet(
+            onDismissRequest = { confirmingDelete = false },
+            title = { Text(tr("永久删除这条已忽略记录？")) },
+            text = {
+                val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
+                    .format(Date(CaptureReviewMapping.transactionTime(candidate)))
+                Text(
+                    captureAmountLabel(candidate) + " · " + time + "\n" +
+                        tr("删除后无法恢复到待确认，已入账的账单不受影响。"),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (confirmingDelete && !restoring) {
+                        confirmingDelete = false
+                        onDeleteConfirmed()
+                    }
+                }) { Text(tr("永久删除"), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingDelete = false }) { Text(tr("取消")) }
+            },
+        )
+    }
     val thumbnail by produceState<ImageBitmap?>(initialValue = null, candidate.screenshotPath) {
         value = candidate.screenshotPath?.let { path ->
             withContext(Dispatchers.IO) {
@@ -1136,7 +1162,7 @@ private fun IgnoredCandidateRow(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onDelete, enabled = !restoring) {
+                TextButton(onClick = { confirmingDelete = true }, enabled = !restoring) {
                     Text(
                         text = tr("删除"),
                         color = MaterialTheme.colorScheme.error,
@@ -1157,10 +1183,11 @@ private fun captureAmountLabel(candidate: CaptureCandidate): String {
         candidate.kind != CaptureCandidate.KIND_REFUND
     val income = candidate.kind == CaptureCandidate.KIND_REFUND ||
         candidate.direction == CaptureCandidate.DIRECTION_INCOME
-    val prefix = when {
-        unknown -> "¥"
-        income -> "+¥"
-        else -> "−¥"
+    val sign = when {
+        unknown -> ""
+        income -> "+"
+        else -> "−"
     }
-    return prefix + "%.2f".format(Locale.CHINA, cents / 100.0)
+    val currency = candidate.transactionCurrency?.takeIf { it != "CNY" }?.let { "$it " } ?: "¥"
+    return sign + currency + java.math.BigDecimal.valueOf(cents, 2).toPlainString()
 }

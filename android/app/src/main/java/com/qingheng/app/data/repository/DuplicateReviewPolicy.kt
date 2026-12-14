@@ -1,5 +1,6 @@
 package com.qingheng.app.data.repository
 
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionSource
 import kotlin.math.abs
@@ -32,12 +33,32 @@ object DuplicateReviewPolicy {
             abs(existing.timestamp - candidate.timestamp) <= WINDOW_MS
     }
 
-    private fun samePlatformDistinctOrders(existing: TransactionEntity, candidate: TransactionEntity): Boolean {
-        if (existing.source != candidate.source || existing.source !in setOf("WECHAT", "ALIPAY")) return false
-        val a = existing.sourceTransactionId?.trim()?.takeIf(String::isNotEmpty) ?: return false
-        val b = candidate.sourceTransactionId?.trim()?.takeIf(String::isNotEmpty) ?: return false
-        return !a.equals(b, ignoreCase = true)
+    /** Full IDs are comparable only within the same payment platform, never by their suffix. */
+    internal fun matchingOrder(existing: TransactionEntity, candidate: TransactionEntity): Boolean? {
+        if (existing.source != candidate.source || existing.source !in setOf("WECHAT", "ALIPAY")) return null
+        val a = existing.sourceTransactionId?.trim()?.takeIf(String::isNotEmpty) ?: return null
+        val b = candidate.sourceTransactionId?.trim()?.takeIf(String::isNotEmpty) ?: return null
+        return a.equals(b, ignoreCase = true)
     }
+
+    private fun samePlatformDistinctOrders(existing: TransactionEntity, candidate: TransactionEntity): Boolean =
+        matchingOrder(existing, candidate) == false
+
+    /** The preview and write use the very same transition, including server-only pending records. */
+    internal fun confirmedSeparate(incoming: TransactionEntity): TransactionEntity {
+        require(CaptureMergePolicy.needsManualReview(incoming))
+        return incoming.copy(duplicateOfId = null, remoteReviewStatus = ReviewStatus.CONFIRMED)
+    }
+
+    /** Only an explicit user choice can resolve a weak match. Never merge a missing or changed pair. */
+    internal fun canMergeReviewedPair(original: TransactionEntity, incoming: TransactionEntity): Boolean =
+        original.id != incoming.id && incoming.duplicateOfId == original.id &&
+            !CaptureMergePolicy.needsManualReview(original) &&
+            CaptureMergePolicy.needsManualReview(incoming) &&
+            CaptureMergePolicy.canReceiveMerge(original) && CaptureMergePolicy.canReceiveMerge(incoming) &&
+            original.type == incoming.type && original.currency == incoming.currency &&
+            original.amountCents == incoming.amountCents &&
+            !samePlatformDistinctOrders(original, incoming)
 
     /**
      * 一条新采集记录要挂到哪条已有记录上，作为复核卡片里的「疑似原记录」。
