@@ -65,6 +65,12 @@ for side in before after; do
   run_test ReviewDecisionUiTest reviewScreenshots "${review[@]}"
   run_test sync.SyncConflictCardDeviceTest reviewOnlyAndDeferDoNotWrite "$side-sync-review.png"
   run_test StatsJourneyEvidenceTest compareMonthAndTrend "${stats[@]}"
+  csv=("ledger-$side-05-transfer.png" "ledger-$side-06-export.png")
+  if [[ "$side" == after ]]; then csv+=(ledger-after-07-warning.png ledger-after-08-backup.png); fi
+  run_test LedgerPriorityProofTest exportSafety "${csv[@]}"
+  run_test LedgerPriorityProofTest firstEmptyLedger "ledger-$side-00-empty.png"
+  run_test LedgerPriorityProofTest manualAmount "ledger-$side-01-manual.png"
+  run_test LedgerPriorityProofTest budgetAndSearch "ledger-$side-02-overview.png" "ledger-$side-03-filter.png" "ledger-$side-04-zero.png"
   if [[ "$side" == after ]]; then
     run_test ReviewDecisionUiTest cancellationNeverWritesAndTwoPaymentsRemainSeparate
     run_test ReviewDecisionUiTest consentDoesNotFollowAReplacementRow

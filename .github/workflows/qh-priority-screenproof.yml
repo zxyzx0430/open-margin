@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: '09a793168638e0e952a1a7f3341bf2158cf3bbc7'
+          ref: '335c6f50d72c4a07ee043fbabdb5f1c9850cebdc'
           path: after
           persist-credentials: false
       - uses: actions/setup-java@v4
@@ -31,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C before rev-parse HEAD)" = '7b0663a26a9cacbda0570a371af39a8541fc7ba8'
-          test "$(git -C after rev-parse HEAD)" = '09a793168638e0e952a1a7f3341bf2158cf3bbc7'
+          test "$(git -C after rev-parse HEAD)" = '335c6f50d72c4a07ee043fbabdb5f1c9850cebdc'
           before_src=before/android/app/src
           after_src=after/android/app/src
           test_dir=androidTest/java/com/qingheng/app
@@ -77,7 +77,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: priority-7b0663a-vs-09a79316
+          name: priority-7b0663a-vs-335c6f50
           path: priority-receipts/
           if-no-files-found: error
           retention-days: 7
