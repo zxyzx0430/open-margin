@@ -46,6 +46,7 @@ internal object BillExportXlsx {
         selection: Set<BillExportField>,
         totalCents: Long,
         timeZone: TimeZone = TimeZone.getDefault(),
+        reportOnly: Boolean = false,
     ): ByteArray {
         val fields = BillExportFields.ordered(selection)
         require(fields.isNotEmpty()) { "At least one export field is required" }
@@ -53,7 +54,8 @@ internal object BillExportXlsx {
         val formatter = BillExportFieldFormatter(timeZone)
         val rows = ArrayList<String>(list.size + 2)
         rows += row(1, fields.mapIndexed { index, field ->
-            inlineCell("${columnName(index)}1", field.zh, STYLE_HEADER)
+            val label = if (reportOnly && field == BillExportField.DATE) BillReportContract.DATE_HEADER else field.zh
+            inlineCell("${columnName(index)}1", label, STYLE_HEADER)
         })
 
         list.forEachIndexed { index, record ->

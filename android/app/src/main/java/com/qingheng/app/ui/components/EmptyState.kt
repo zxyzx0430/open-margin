@@ -54,7 +54,7 @@ fun LedgerEmptyState(
     val body = when {
         filterActive -> tr("换个关键词或清空筛选试试")
         hasAnyTransactions -> tr("查看全部账单，或切换月份范围")
-        else -> tr("点击右上角 + 添加第一笔")
+        else -> tr("轻点「+」手动记第一笔，无需授权")
     }
 
     Card(

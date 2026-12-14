@@ -76,6 +76,7 @@ import com.qingheng.app.billexport.BillExportRequestCodec
 import com.qingheng.app.billexport.BillExportSnapshot
 import com.qingheng.app.billexport.BillExportSummary
 import com.qingheng.app.billexport.BillExportXlsx
+import com.qingheng.app.billexport.BillReportContract
 import com.qingheng.app.billexport.summarize
 import com.qingheng.app.data.MoneyAmount
 import com.qingheng.app.data.budget.BudgetMonth
@@ -151,6 +152,7 @@ private val BillExportRequestSaver = Saver<BillExportRequest?, String>(
 internal fun BillExportSheet(
     viewModel: SettingsViewModel,
     onDismiss: () -> Unit,
+    onOpenBackup: () -> Unit,
 ) {
     val context = LocalContext.current
     var snapshot by remember { mutableStateOf<BillExportSnapshot?>(null) }
@@ -260,8 +262,8 @@ internal fun BillExportSheet(
         pendingRequest = request
         outcome = null
         when (format) {
-            BillExportFormat.CSV -> csvLauncher.launch(BillExport.defaultFileName())
-            BillExportFormat.XLSX -> xlsxLauncher.launch(BillExportXlsx.defaultFileName())
+            BillExportFormat.CSV -> csvLauncher.launch(BillReportContract.reportName(BillExport.defaultFileName()))
+            BillExportFormat.XLSX -> xlsxLauncher.launch(BillReportContract.reportName(BillExportXlsx.defaultFileName()))
         }
     }
 
@@ -385,6 +387,7 @@ internal fun BillExportSheet(
                     onPresetFields = ::updateFields,
                     onBack = { step = ExportStep.RANGE },
                     onExport = ::launchExport,
+                onOpenBackup = onOpenBackup,
                     onClose = onDismiss,
                 )
             }
@@ -440,7 +443,7 @@ private fun ColumnScope.ExportRangeStep(
     exporting: Boolean,
 ) {
     ExportHeader(
-        title = bilingual("导出账单", "Export bills"),
+        title = bilingual("导出报表", "Export report"),
         showBack = false,
         onBack = {},
         onClose = onClose,
@@ -585,13 +588,14 @@ private fun ColumnScope.ExportFormatStep(
     onPresetFields: (Set<BillExportField>) -> Unit,
     onBack: () -> Unit,
     onExport: () -> Unit,
+    onOpenBackup: () -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     var fieldMenuOpen by remember { mutableStateOf(false) }
 
     ExportHeader(
-        title = bilingual("选择导出格式", "Choose export format"),
+        title = bilingual("选择报表格式", "Choose report format"),
         showBack = true,
         onBack = onBack,
         onClose = onClose,
@@ -605,25 +609,28 @@ private fun ColumnScope.ExportFormatStep(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Text(
+            text = bilingual(
+                "报表用于查看或分享，不是账本备份。它不保留审核状态，日期也可能不含具体时间。",
+                "Reports are for viewing or sharing, not for restoring your ledger. Review status is omitted and times may be lost.",
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        OutlinedButton(onClick = onOpenBackup, enabled = !exporting, modifier = Modifier.fillMaxWidth()) {
+            Text(bilingual("改用完整备份 (.zip)", "Use full backup (.zip) instead"))
+        }
         ExportPreviewCard(
             loading = loading || fields == null,
             preview = preview,
             fieldCount = fields?.size,
         )
-        Text(
-            text = bilingual(
-                "CSV 适合再导入或写脚本；Excel 适合直接发给别人看。",
-                "CSV is best for re-importing or scripting; Excel is best for sharing.",
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = QingTextSecondary,
-        )
         ExportFormatCard(
             selected = format == BillExportFormat.CSV,
             title = "CSV",
             subtitle = bilingual(
-                "通用表格格式，可继续导入清衡。",
-                "Universal table format that can be imported back.",
+                "适合用表格软件或脚本分析。",
+                "For spreadsheet tools and scripts.",
             ),
             onClick = { onFormat(BillExportFormat.CSV) },
         )
@@ -673,7 +680,7 @@ private fun ColumnScope.ExportFormatStep(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text(bilingual("旧版 8 列", "Legacy 8 columns")) },
+                        text = { Text(bilingual("简洁 8 列", "Compact 8 columns")) },
                         onClick = {
                             fieldMenuOpen = false
                             // 只有恰好这 8 个字段时 CSV 才复用冻结的 v1 写入器，

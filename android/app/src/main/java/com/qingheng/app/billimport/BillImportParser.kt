@@ -1,5 +1,6 @@
 package com.qingheng.app.billimport
 
+import com.qingheng.app.billexport.BillReportContract
 import com.qingheng.app.data.tag.TagNames
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -162,6 +163,9 @@ object BillImportParser {
         format: BillFormat,
         options: BillParserOptions,
     ): BillImportPreview {
+        if (BillReportContract.isReport(rows, fileName, options.rejectHistoricalReports)) {
+            return BillImportPreview(BillSource.UNKNOWN, format, emptyList(), reportOnly = true)
+        }
         val header = findHeader(rows)
             ?: return errorPreview(
                 source = detectSource(fileName, emptyList()),
