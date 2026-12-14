@@ -29,7 +29,7 @@ class BillReportSafetyTest {
     private fun reportRows() = records().map {
         BillExport.Record(timestampMs = it.timestamp, amountCents = it.amountCents,
             merchant = it.merchant, type = it.type, category = it.category,
-            source = it.source, note = "", reviewStatus = it.remoteReviewStatus, id = it.id)
+            source = it.source, account = it.account, note = "", reviewStatus = it.remoteReviewStatus, id = it.id)
     }
 
     @Test
