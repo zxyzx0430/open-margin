@@ -1,0 +1,83 @@
+name: Qingheng priority UX comparison and journeys
+on:
+  push:
+    branches: ['qa/qh-priority-screenproof']
+permissions:
+  contents: read
+jobs:
+  priority-journeys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '7b0663a26a9cacbda0570a371af39a8541fc7ba8'
+          path: before
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '09a793168638e0e952a1a7f3341bf2158cf3bbc7'
+          path: after
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: ./.github/actions/prepare-asr-model
+      - name: Build both pinned revisions with the exact same test-only fixture
+        run: |
+          set -euo pipefail
+          test "$(git -C before rev-parse HEAD)" = '7b0663a26a9cacbda0570a371af39a8541fc7ba8'
+          test "$(git -C after rev-parse HEAD)" = '09a793168638e0e952a1a7f3341bf2158cf3bbc7'
+          before_src=before/android/app/src
+          after_src=after/android/app/src
+          test_dir=androidTest/java/com/qingheng/app
+          for side in before after; do
+            git -C "$side" diff --exit-code -- android/app/src
+          done
+          # Only expose the two pre-existing private functions for the baseline harness.
+          for pair in 'transactions/TransactionListScreen.kt:DuplicateReviewCard' 'capture/CaptureReviewDialog.kt:IgnoredCandidateRow'; do
+            path="$before_src/main/java/com/qingheng/app/ui/screen/${pair%:*}"
+            fn="${pair#*:}"
+            test "$(grep -c "^private fun $fn(" "$path")" -eq 1
+            sed -i "s/^private fun $fn(/internal fun $fn(/" "$path"
+          done
+          test "$(git -C before diff --shortstat -- android/app/src/main | xargs)" = "2 files changed, 2 insertions(+), 2 deletions(-)"
+          for file in ReviewDecisionUiTest.kt sync/SyncConflictCardDeviceTest.kt; do
+            mkdir -p "$before_src/$test_dir/$(dirname "$file")"
+            test ! -e "$before_src/$test_dir/$file"
+            cp "$after_src/$test_dir/$file" "$before_src/$test_dir/$file"
+          done
+          for side in before after; do
+            app="$side/android/app"
+            mkdir -p "$app/src/main/assets" "$app/libs"
+            cp -a android/app/src/main/assets/asr "$app/src/main/assets/"
+            cp -a android/app/libs/. "$app/libs/"
+            cp scripts/priority-proof/*.kt "$app/src/$test_dir/"
+            bash "$app/download-asr-model.sh" --check
+            if test "$side" = after; then git -C after diff --exit-code -- android/app/src/main; fi
+            (cd "$side/android" && bash gradlew --no-daemon --max-workers=2 --stacktrace \
+              -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" \
+              -PopenMarginAppIdSuffix=.journey -PopenMarginQaDebugX86_64=true \
+              -PopenMarginScreenshotWatcher=true :app:assembleDebug :app:assembleDebugAndroidTest)
+          done
+      - name: Enable KVM on ephemeral Actions runner
+        run: sudo chown "$(id -u)" /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/priority-proof/record.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: priority-7b0663a-vs-09a79316
+          path: priority-receipts/
+          if-no-files-found: error
+          retention-days: 7
