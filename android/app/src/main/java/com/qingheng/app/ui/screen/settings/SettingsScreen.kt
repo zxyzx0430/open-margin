@@ -332,6 +332,16 @@ fun SettingsScreen(
         permissionRefreshKey++
     }
 
+    fun requestGuidePermission(guide: PermissionGuide) {
+        val permissions = permissionsForGuide(guide, Build.VERSION.SDK_INT)
+        if (permissions.isNotEmpty()) {
+            runtimePermissionLauncher.launch(permissions)
+        } else if (guide == PermissionGuide.SYSTEM_NOTIFICATIONS) {
+            // Below Android 13 the app notification switch only exists in Settings.
+            openAppNotificationSettings(context)
+        }
+    }
+
     fun dismissImportExportSheet() {
         if (!importViewModel.state.value.importing) {
             showImportExportSheet = false
@@ -413,7 +423,7 @@ fun SettingsScreen(
                 val needsAttention = !requiredReady || pendingConflicts > 0
                 val overviewSubtitle = when {
                     pendingConflicts > 0 -> tr("%d 笔同步冲突待处理").format(pendingConflicts)
-                    !notificationEnabled -> tr("通知使用权未开启，自动采集不可用")
+                    !notificationEnabled -> tr("未开启通知使用权，无法从付款通知记账")
                     !postNotificationsGranted -> tr("通知采集已授权，系统提醒未开启")
                     pageRecognitionState == PageRecognitionState.DISABLED ->
                         tr("页面识别未开启，账单细节读不到")
@@ -746,10 +756,7 @@ fun SettingsScreen(
                         pageRecognitionReady = pageRecognitionReady,
                         checkingPageRecognition = pageRecognitionState == PageRecognitionState.UNKNOWN,
                         postNotificationsGranted = postNotificationsGranted,
-                        smsGranted = smsGranted,
-                        onRequestRuntimePermissions = {
-                            runtimePermissionLauncher.launch(runtimePermissionsToRequest())
-                        },
+                        onRequestReminder = { requestGuidePermission(PermissionGuide.SYSTEM_NOTIFICATIONS) },
                         onOpenNotificationSettings = {
                             NotificationListenerHelper.openSettings(context)
                         },
@@ -758,7 +765,7 @@ fun SettingsScreen(
                                 context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                             }
                         },
-                        onOpenAppSettings = { openAppDetailsSettings(context) },
+                        onOpenReminderSettings = { openAppNotificationSettings(context) },
                         onRefresh = { permissionRefreshKey++ },
                         batteryOptimizationMissing = batteryOptimizationMissing,
                         onOpenRomGuide = { detailDialog = "romFromAutomation" },
@@ -824,9 +831,7 @@ fun SettingsScreen(
                             accessibilityAuthorized = accessibilityHealth.authorized,
                             batteryOptimizationMissing = batteryOptimizationMissing,
                             onDismiss = { detailDialog = null },
-                            onRequestRuntimePermissions = {
-                                runtimePermissionLauncher.launch(runtimePermissionsToRequest())
-                            },
+                            onRequestRuntimePermissions = { requestGuidePermission(guide) },
                             onRequestBatteryAllowlist = {
                                 requestBatteryOptimizationAllowlist(context)
                                 permissionRefreshKey++
@@ -1153,12 +1158,14 @@ private fun areNotificationsGranted(context: Context): Boolean {
 // 进度会显示成「4/4」而实际还有下一屏，用户以为完了。
 private val AUTOMATION_WIZARD_STEPS = AutomationWizardStep.entries.size
 
-private fun runtimePermissionsToRequest(): Array<String> = buildList {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        add(Manifest.permission.POST_NOTIFICATIONS)
-    }
-    addAll(SmsPermissionHelper.REQUIRED_PERMISSIONS.toList())
-}.toTypedArray()
+// Never show a bank SMS prompt after the user chose only app notifications.
+internal fun permissionsForGuide(guide: PermissionGuide, sdk: Int): Array<String> = when (guide) {
+    PermissionGuide.SYSTEM_NOTIFICATIONS ->
+        if (sdk >= Build.VERSION_CODES.TIRAMISU) arrayOf(Manifest.permission.POST_NOTIFICATIONS)
+        else emptyArray()
+    PermissionGuide.SMS -> SmsPermissionHelper.REQUIRED_PERMISSIONS.copyOf()
+    else -> emptyArray()
+}
 
 internal enum class AutomationWizardStep {
     RUNTIME_PERMISSIONS,
@@ -1194,6 +1201,15 @@ internal fun initialWizardStep(
 internal fun nextWizardStep(step: AutomationWizardStep): AutomationWizardStep =
     AutomationWizardStep.entries.getOrNull(step.ordinal + 1) ?: step
 
+// A deferred reminder does not imply consent. Visit the remaining capture steps
+// and background guidance, but keep the missing reminder in the final summary.
+internal fun afterReminderStep(listenerEnabled: Boolean, recognitionReady: Boolean): AutomationWizardStep =
+    when {
+        !listenerEnabled -> AutomationWizardStep.NOTIFICATION_ACCESS
+        !recognitionReady -> AutomationWizardStep.PAGE_RECOGNITION
+        else -> AutomationWizardStep.BACKGROUND_CONFIG
+    }
+
 private fun wizardProgress(step: AutomationWizardStep): String =
     String.format(Locale.getDefault(), "%d/%d", step.ordinal + 1, AUTOMATION_WIZARD_STEPS)
 
@@ -1203,11 +1219,10 @@ private fun AutomationSetupPanel(
     pageRecognitionReady: Boolean,
     checkingPageRecognition: Boolean,
     postNotificationsGranted: Boolean,
-    smsGranted: Boolean,
-    onRequestRuntimePermissions: () -> Unit,
+    onRequestReminder: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
-    onOpenAppSettings: () -> Unit,
+    onOpenReminderSettings: () -> Unit,
     onRefresh: () -> Unit,
     batteryOptimizationMissing: Boolean,
     onOpenRomGuide: () -> Unit,
@@ -1229,47 +1244,51 @@ private fun AutomationSetupPanel(
     val requiredReady = resumeStep == AutomationWizardStep.ROM_GUIDANCE
 
     when (val displayedStep = step) {
-        AutomationWizardStep.RUNTIME_PERMISSIONS -> AutomationStepCard(
-            stepLabel = wizardProgress(step),
-            stepIndex = step.ordinal + 1,
-            title = tr("允许通知和短信"),
-            body = tr("系统会同时请求通知权限和短信权限。通知权限为必需；短信权限用于补充银行短信识别，可选、可跳过。"),
-            status = when {
-                !postNotificationsGranted && attempted ->
-                    tr("尚未检测到通知权限，请重试或打开应用设置。")
-                !smsGranted -> tr("短信权限可选，可跳过。")
-                else -> null
-            },
-            statusIsError = !postNotificationsGranted && attempted,
-            primaryLabel = if (postNotificationsGranted) tr("下一步") else tr("请求权限"),
-            onPrimary = {
-                if (postNotificationsGranted) {
-                    step = nextWizardStep(displayedStep)
-                    attempted = false
-                } else {
-                    attempted = true
-                    onRequestRuntimePermissions()
-                }
-            },
-            secondaryLabel = when {
-                !postNotificationsGranted -> tr("打开应用设置")
-                !smsGranted -> tr("请求短信")
-                else -> null
-            },
-            onSecondary = when {
-                !postNotificationsGranted -> onOpenAppSettings
-                !smsGranted -> onRequestRuntimePermissions
-                else -> null
-            },
-            skipLabel = tr("跳过，稍后再说"),
-            onSkip = onSkipWizard,
-        )
+        AutomationWizardStep.RUNTIME_PERMISSIONS -> {
+            val useSettings = attempted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+            val continueSetup: () -> Unit = {
+                step = afterReminderStep(notificationEnabled, pageRecognitionReady)
+                attempted = false
+            }
+            AutomationStepCard(
+                stepLabel = wizardProgress(step),
+                stepIndex = step.ordinal + 1,
+                title = tr("接收清衡的记账提醒"),
+                body = tr("这一步只允许清衡发提醒。读取付款通知需要单独开启「通知使用权」。"),
+                status = when {
+                    postNotificationsGranted -> tr("已允许")
+                    attempted -> tr("提醒未开启，你仍可继续配置。")
+                    else -> null
+                },
+                statusIsError = false,
+                primaryLabel = when {
+                    postNotificationsGranted -> tr("下一步")
+                    useSettings -> tr("打开通知设置")
+                    else -> tr("允许通知")
+                },
+                onPrimary = {
+                    when {
+                        postNotificationsGranted -> continueSetup()
+                        useSettings -> onOpenReminderSettings()
+                        else -> {
+                            attempted = true
+                            onRequestReminder()
+                        }
+                    }
+                },
+                secondaryLabel = if (!postNotificationsGranted) tr("先不开提醒，继续配置") else null,
+                onSecondary = continueSetup,
+                skipLabel = tr("退出向导，稍后继续"),
+                onSkip = onSkipWizard,
+            )
+        }
         AutomationWizardStep.NOTIFICATION_ACCESS -> {
             AutomationStepCard(
             stepLabel = wizardProgress(step),
             stepIndex = step.ordinal + 1,
             title = tr("开启通知使用权"),
-            body = numberedPermissionSteps(notificationAccessSteps()),
+                body = tr("这项权限让清衡读取通知，用于识别付款，与发提醒不同。") +
+                    "\n" + numberedPermissionSteps(notificationAccessSteps()),
             status = if (attempted && !notificationEnabled) {
                 tr("尚未检测到，请确认已开启后重试。")
             } else null,
@@ -1286,7 +1305,7 @@ private fun AutomationSetupPanel(
             },
             secondaryLabel = if (attempted && !notificationEnabled) tr("重新检查") else null,
             onSecondary = onRefresh,
-            skipLabel = tr("跳过，稍后再说"),
+            skipLabel = tr("退出向导，稍后继续"),
             onSkip = onSkipWizard,
         )
             RestrictedSettingsHint()
@@ -1313,7 +1332,7 @@ private fun AutomationSetupPanel(
             },
             secondaryLabel = if (attempted && !pageRecognitionReady) tr("重新检查") else null,
             onSecondary = onRefresh,
-            skipLabel = tr("跳过，稍后再说"),
+            skipLabel = tr("退出向导，稍后继续"),
             onSkip = onSkipWizard,
         )
             RestrictedSettingsHint()
@@ -1340,7 +1359,7 @@ private fun AutomationSetupPanel(
             },
             secondaryLabel = tr("看机型设置路径"),
             onSecondary = onOpenRomGuide,
-            skipLabel = tr("跳过，稍后再说"),
+            skipLabel = tr("退出向导，稍后继续"),
             onSkip = onSkipWizard,
         )
         AutomationWizardStep.ROM_GUIDANCE -> {
@@ -1357,7 +1376,7 @@ private fun AutomationSetupPanel(
                 )
             } else {
                 val missingNames = buildList {
-                    if (!postNotificationsGranted) add(tr("通知权限"))
+                    if (!postNotificationsGranted) add(tr("系统通知"))
                     if (!notificationEnabled) add(tr("通知使用权"))
                     if (!pageRecognitionReady) add(tr("页面识别"))
                     if (batteryOptimizationMissing) add(tr("电池优化白名单"))
@@ -1371,13 +1390,15 @@ private fun AutomationSetupPanel(
                         missingNames.size,
                     ),
                     body = tr("缺少：") + missingNames.joinToString(" / "),
-                    status = null,
-                    statusIsError = true,
-                    primaryLabel = tr("重试"),
+                    status = if (!postNotificationsGranted) tr("提醒未开启，你仍可保留其他设置。") else null,
+                    statusIsError = false,
+                    primaryLabel = tr("继续配置"),
                     onPrimary = {
                         step = resumeStep
                         attempted = false
                     },
+                    secondaryLabel = tr("暂不配置，返回设置"),
+                    onSecondary = onSkipWizard,
                 )
             }
             Text(
@@ -1964,7 +1985,6 @@ private fun notificationAccessSteps(): List<String> {
     return listOf(
         tr("在「通知使用权」或「设备和应用通知」里找到「%s」。").format(appLabel),
         tr("打开「允许通知使用权」，在系统弹窗中确认，然后返回清衡。"),
-        tr("设置好后返回清衡，看状态是否更新。"),
     )
 }
 

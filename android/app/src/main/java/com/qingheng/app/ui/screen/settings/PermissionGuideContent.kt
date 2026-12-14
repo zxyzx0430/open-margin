@@ -90,6 +90,13 @@ internal fun PermissionGuideSheet(
                     }
                 },
             )
+            if (!postNotificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                PermissionGuideAction(
+                    text = tr("打开通知设置"),
+                    onClick = { openAppNotificationSettings(context) },
+                    emphasized = false,
+                )
+            }
             PermissionGuidePath(
                 tr("通用路径：设置 → 通知 → 应用通知 → 找到清衡 → 允许通知。"),
             )
@@ -223,6 +230,12 @@ internal fun PermissionGuideSheet(
             statusOk = smsGranted,
             onDismiss = onDismiss,
         ) {
+            if (!smsGranted) {
+                PermissionGuideAction(
+                    text = tr("允许读取和接收短信"),
+                    onClick = onRequestRuntimePermissions,
+                )
+            }
             PermissionGuideAction(
                 text = tr("打开应用权限设置"),
                 onClick = { openAppDetailsSettings(context) },
@@ -231,7 +244,7 @@ internal fun PermissionGuideSheet(
             PermissionGuidePath(tr("通用路径：设置 → 应用管理 → 找到清衡 → 权限 → 短信 → 允许。"))
             PermissionGuideWhy {
                 Text(
-                    text = tr("银行扣款短信里有完整金额和后四位卡号，是信用卡账单最准的来源。不用信用卡、不靠短信记账的话，这一项可以一直不开。"),
+                    text = tr("此权限允许清衡读取和接收短信，用于识别银行扣款。不用短信记账就不必开启。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
