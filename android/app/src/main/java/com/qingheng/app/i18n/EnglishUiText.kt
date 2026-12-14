@@ -610,6 +610,9 @@ internal object EnglishUiText {
         "已记录支出" to "Recorded expenses",
         "本机交易 · 不是账户余额，尚需对照官方账单" to "Device records, not your account balance. Reconcile with official statements.",
         "全部" to "All",
+        "收支不限" to "All types",
+        "筛选结果 · %d 笔" to "Filtered transactions: %d",
+        "轻点「+」手动记第一笔，无需授权" to "Tap + to add your first bill manually. No permissions needed.",
         // === 账本筛选：日期区间与商户 ===
         "日期区间" to "Date range",
         "按本地时区，包含起止当天；只设一端也可以。" to
