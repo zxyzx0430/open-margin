@@ -1,0 +1,64 @@
+name: Qingheng first-run comparison
+on:
+  push:
+    branches: ['qa/qh-first-run-7b0663a']
+permissions:
+  contents: read
+jobs:
+  first-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 'd87d0c6506a2b3e66e9b48690f376a464b104e1a'
+          path: before
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '7b0663a26a9cacbda0570a371af39a8541fc7ba8'
+          path: after
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: ./.github/actions/prepare-asr-model
+      - name: Build both pinned revisions with the exact same test-only fixture
+        run: |
+          set -euo pipefail
+          test "$(git -C before rev-parse HEAD)" = 'd87d0c6506a2b3e66e9b48690f376a464b104e1a'
+          test "$(git -C after rev-parse HEAD)" = '7b0663a26a9cacbda0570a371af39a8541fc7ba8'
+          for side in before after; do
+            app="$side/android/app"
+            mkdir -p "$app/src/main/assets" "$app/libs"
+            cp -a android/app/src/main/assets/asr "$app/src/main/assets/"
+            cp -a android/app/libs/. "$app/libs/"
+            cp scripts/first-run-proof/FirstRunEvidenceTest.kt "$app/src/androidTest/java/com/qingheng/app/"
+            bash "$app/download-asr-model.sh" --check
+            git -C "$side" diff --exit-code -- android/app/src/main
+            (cd "$side/android" && bash gradlew --no-daemon --max-workers=2 --stacktrace \
+              -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" \
+              -PopenMarginAppIdSuffix=.journey -PopenMarginQaDebugX86_64=true \
+              -PopenMarginScreenshotWatcher=true :app:assembleDebug :app:assembleDebugAndroidTest)
+          done
+      - name: Enable KVM on ephemeral Actions runner
+        run: sudo chown "$(id -u)" /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/first-run-proof/record.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-run-d87d0c6-vs-7b0663a
+          path: first-run-receipts/
+          if-no-files-found: warn
+          retention-days: 7
