@@ -29,7 +29,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Mic
@@ -120,7 +119,7 @@ internal fun OnboardingWelcome(
             if (!isLastPage) {
                 TextButton(onClick = onSkip) {
                     Text(
-                        text = tr("跳过"),
+                        text = if (pagerState.currentPage == 0) tr("直接进账本") else tr("跳过"),
                         color = colors.textSecondary,
                         fontWeight = FontWeight.Medium,
                     )
@@ -189,31 +188,32 @@ internal fun OnboardingWelcome(
                 }
             }
 
-            Button(
-                onClick = {
-                    if (isLastPage) {
-                        onStart()
-                    } else {
-                        scope.launch {
-                            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+            if (pagerState.currentPage == 0) {
+                // The tour is optional. Keep the actual first bill as the only filled action.
+                TextButton(
+                    onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(tr("继续了解清衡"))
+                }
+            } else {
+                Button(
+                    onClick = {
+                        if (isLastPage) onStart()
+                        else scope.launch {
+                            pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(4))
                         }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = QingPrimary),
-            ) {
-                Text(
-                    text = when {
-                        isLastPage -> tr("开始使用")
-                        pagerState.currentPage == 0 -> tr("继续了解清衡")
-                        else -> tr("下一步")
                     },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = QingPrimary),
+                ) {
+                    Text(
+                        text = if (isLastPage) tr("开始使用") else tr("下一步"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }
@@ -267,8 +267,8 @@ private fun OnboardingPageShell(
 private fun AutoCapturePage() {
     val colors = qingColors
     OnboardingPageShell(
-        title = tr("付款即记账，几乎无感"),
-        description = tr("自动识别微信、支付宝支付通知与付款页，匹配官方品牌图标，消费完账单就已经记好。"),
+        title = tr("付款后，去哪里看账单？"),
+        description = tr("开启自动记账后，已识别的付款会出现在账单里。信息不足时，请在「待确认」里核对。"),
     ) {
         Column(
             modifier = Modifier
@@ -645,21 +645,6 @@ private fun ReadyChecklistPage(
             .padding(vertical = 12.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(QingPrimaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.AutoAwesome,
-                contentDescription = null,
-                tint = QingPrimary,
-                modifier = Modifier.size(28.dp),
-            )
-        }
-        Spacer(Modifier.height(16.dp))
         Text(
             text = tr("你想怎么开始记账？"),
             style = MaterialTheme.typography.headlineSmall,
@@ -673,7 +658,12 @@ private fun ReadyChecklistPage(
             color = colors.textSecondary,
         )
         Spacer(Modifier.height(16.dp))
-        Button(onClick = onManualEntry, modifier = Modifier.fillMaxWidth()) {
+        Button(
+            onClick = onManualEntry,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = QingPrimary),
+        ) {
             Text(tr("手动记第一笔"))
         }
         Spacer(Modifier.height(12.dp))
@@ -717,7 +707,7 @@ private fun ReadyChecklistPage(
                         color = colors.textPrimary,
                     )
                     Text(
-                        text = tr("去设置，按提示授权通知使用权和页面识别"),
+                        text = tr("分步设置付款通知和页面识别，短信可选"),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                     )

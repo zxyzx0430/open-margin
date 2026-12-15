@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -112,7 +114,7 @@ fun SyncStatusPanel(onOpenSyncSettings: () -> Unit) {
 
     val kind = snapshot.kind
     val installation = prefs.getString("installation_id", "").orEmpty()
-    val conflicts = remember(snapshot.conflictIds, snapshot.missingIds, pendingRows, installation) {
+    val conflicts = remember(snapshot.previewRevisions, snapshot.missingIds, pendingRows, installation) {
         snapshot.conflictIds
             .map { eventId -> buildConflictEntry(eventId, prefs, pendingRows, installation, snapshot) }
             .sortedByDescending { it.phone?.timestampMs ?: it.server?.timestampMs ?: 0L }
@@ -133,6 +135,7 @@ fun SyncStatusPanel(onOpenSyncSettings: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             SyncPendingRow(
+                viewModel = pendingViewModel,
                 uploads = snapshot.uploads,
                 conflicts = conflicts,
                 deferred = deferred,
@@ -204,6 +207,7 @@ private fun SyncStatusHeadline(kind: SyncStateKind, lastSuccessMs: Long) {
  */
 @Composable
 private fun SyncPendingRow(
+    viewModel: PendingSyncViewModel,
     uploads: Int,
     conflicts: List<ConflictEntry>,
     deferred: Set<String>,
@@ -226,7 +230,11 @@ private fun SyncPendingRow(
             fontWeight = FontWeight.Medium,
             color = summaryColor,
         )
-        conflicts.take(MAX_VISIBLE_CONFLICTS).forEachIndexed { index, entry ->
+    }
+    if (conflicts.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        conflicts.take(MAX_VISIBLE_CONFLICTS).forEachIndexed { index, raw ->
+            val entry = raw.withLocalTags(viewModel)
             ConflictCard(
                 entry = entry,
                 index = index + 1,
@@ -503,6 +511,18 @@ private val SyncStateKind.tone: StatusTone
         SyncStateKind.NOT_ENABLED, SyncStateKind.NOT_CONFIGURED -> StatusTone.NEUTRAL
     }
 
+/** Only observe visible conflicts whose remote side would replace the local tags. */
+@Composable
+internal fun ConflictEntry.withLocalTags(viewModel: PendingSyncViewModel): ConflictEntry {
+    val local = row ?: return this
+    if (server?.tags == null) return this
+    return key(eventId, local.id, local.syncMutationId, local.syncModifiedMs) {
+        val names by remember(viewModel, local.id) { viewModel.tagNames(local.id) }
+            .collectAsState(initial = null)
+        copy(phone = phone?.copy(tags = names))
+    }
+}
+
 /**
  * 一笔冲突。必须能回答「冲突的是哪一笔、哪一项」：
  * 两侧各一行（来源 · 日期时间 · 商户 · 金额），下面逐条列出不一致的字段。
@@ -521,6 +541,23 @@ internal fun ConflictCard(
 ) {
     val phone = entry.phone
     val server = entry.server
+    var confirmDelete by remember(entry) { mutableStateOf(false) }
+    if (confirmDelete && !deferred && entry.canResolve && !resolving) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(tr("采用服务器的删除操作？")) },
+            text = { Text(tr("本机这笔账也会被删除。取消后仍保留冲突。")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onKeepServer()
+                }) { Text(tr("确认删除")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text(tr("取消")) }
+            },
+        )
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -563,9 +600,17 @@ internal fun ConflictCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (entry.missingOnServer) {
+            val unavailable = when {
+                entry.missingOnServer -> tr("服务器上找不到这条记录")
+                entry.serverDeleted -> tr("服务器版本已删除")
+                server == null || server.invalid || entry.revision < 0L ||
+                    (entry.row != null && entry.row.syncMutationId.isNullOrBlank()) ->
+                    tr("服务器预览不完整，请重新同步后再选择。")
+                else -> null
+            }
+            if (unavailable != null) {
                 Text(
-                    text = tr("服务器上找不到这条记录"),
+                    text = unavailable,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -574,34 +619,33 @@ internal fun ConflictCard(
                     text = conflictSideLine(tr("服务器"), server),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (entry.serverDeleted) {
-                    Text(
-                        text = tr("服务器版本已删除"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-            if (!deferred && !entry.missingOnServer && !entry.serverDeleted &&
-                phone != null && server != null
-            ) {
-                val fields = SyncConflictDiff.differingFields(phone, server)
-                if (fields.isEmpty()) {
-                    Text(
-                        text = tr("内容相同，仅版本号不同"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    Text(
-                        text = tr("不一致"),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    fields.forEach { field ->
+                if (!deferred && phone != null) {
+                    val fields = SyncConflictDiff.differingFields(phone, server)
+                    if (fields.isNotEmpty()) {
                         Text(
-                            text = conflictFieldLine(field, phone, server),
+                            text = tr("不一致"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        fields.forEach { field ->
+                            Text(
+                                text = conflictFieldLine(field, phone, server),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                    val notice = when {
+                        entry.waitingForTags -> tr("正在核对本机标签…")
+                        server.usesDefaults -> tr("服务器部分字段缺失，预览按同步默认值显示。")
+                        fields.isEmpty() -> tr("已展示的字段未发现差异，不代表两笔完全相同。不确定可稍后处理。")
+                        server.partialCatalog -> tr("仅比较账单字段，未核对分类层级和标签图标。")
+                        else -> null
+                    }
+                    if (notice != null) {
+                        Text(
+                            text = notice,
                             style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -626,12 +670,14 @@ internal fun ConflictCard(
                         onClick = onKeepPhone,
                         enabled = entry.canResolve && !resolving,
                         modifier = Modifier.weight(1f),
-                    ) { Text(tr("保留本机"), maxLines = 1) }
+                    ) { Text(tr("保留本机"), textAlign = TextAlign.Center) }
                     OutlinedButton(
-                        onClick = onKeepServer,
+                        onClick = {
+                            if (entry.serverDeleted) confirmDelete = true else onKeepServer()
+                        },
                         enabled = entry.canResolve && !resolving,
                         modifier = Modifier.weight(1f),
-                    ) { Text(tr("采用服务器"), maxLines = 1) }
+                    ) { Text(tr("采用服务器"), textAlign = TextAlign.Center) }
                 }
                 TextButton(
                     onClick = onDefer,
@@ -640,27 +686,6 @@ internal fun ConflictCard(
             }
         }
     }
-}
-
-private fun conflictFieldLine(
-    field: SyncConflictField,
-    phone: SyncConflictSide,
-    server: SyncConflictSide,
-): String {
-    val phoneValue = when (field) {
-        SyncConflictField.TIME -> formatConflictTime(phone.timestampMs)
-        SyncConflictField.MERCHANT -> formatConflictMerchant(phone.merchant)
-        SyncConflictField.AMOUNT -> formatConflictAmount(phone.amountCents, phone.currency)
-        SyncConflictField.CATEGORY -> formatConflictCategory(phone.category)
-    }
-    val serverValue = when (field) {
-        SyncConflictField.TIME -> formatConflictTime(server.timestampMs)
-        SyncConflictField.MERCHANT -> formatConflictMerchant(server.merchant)
-        SyncConflictField.AMOUNT -> formatConflictAmount(server.amountCents, server.currency)
-        SyncConflictField.CATEGORY -> formatConflictCategory(server.category)
-    }
-    return tr(field.label) + tr("本机") + " " + phoneValue +
-        " / " + tr("服务器") + " " + serverValue
 }
 
 /** 状态页需要的一次性快照；prefs 是唯一数据源，不新增数据库表。 */
@@ -681,6 +706,7 @@ internal data class SyncSnapshot(
     val catalogNotice: String,
     val catalogPending: Int,
     val catalogAtMs: Long,
+    val previewRevisions: Map<String, Long> = emptyMap(),
 ) {
     val configured: Boolean
         get() = !needsReauth && SyncState.isConfigured(url, token)
@@ -693,6 +719,7 @@ internal fun readSyncSnapshot(
     credentials: SyncCredentialStore,
 ): SyncSnapshot {
     val counts = readPendingCounts(prefs)
+    val ids = prefs.getStringSet(TransactionSyncWorker.PENDING_CONFLICT_IDS, emptySet()).orEmpty().toSet()
     // 唯一解密入口：区分「从未配置」与「需要重新认证」。
     val credential = credentials.read()
     val token = (credential as? SyncCredentialState.Available)?.token.orEmpty()
@@ -707,8 +734,11 @@ internal fun readSyncSnapshot(
         resultAtMs = prefs.getLong(TransactionSyncWorker.LAST_RESULT_MS, 0L),
         lastSuccessMs = prefs.getLong("last_success_ms", 0L),
         uploads = counts.uploads,
-        conflictIds = prefs.getStringSet(TransactionSyncWorker.PENDING_CONFLICT_IDS, emptySet())
-            .orEmpty().toSet(),
+        conflictIds = ids,
+        // The same conflict id can receive a newer revision while the screen is open.
+        previewRevisions = ids.associateWith { id ->
+            readConflictPreview(prefs, id)?.optLong("revision", -1L) ?: -1L
+        },
         missingIds = prefs.getStringSet(
             TransactionSyncWorker.PENDING_CONFLICT_MISSING_IDS,
             emptySet(),
@@ -721,17 +751,10 @@ internal fun readSyncSnapshot(
     )
 }
 
-internal data class ConflictEntry(
-    val eventId: String,
-    val row: TransactionEntity?,
-    val phone: SyncConflictSide?,
-    val server: SyncConflictSide?,
-    val serverDeleted: Boolean,
-    val missingOnServer: Boolean,
-    val revision: Long,
-) {
-    val canResolve: Boolean get() = row != null && revision >= 0L
-}
+private fun readConflictPreview(prefs: SharedPreferences, eventId: String): JSONObject? =
+    runCatching {
+        prefs.getString("conflict_server_preview:$eventId", null)?.let { JSONObject(it) }
+    }.getOrNull()
 
 internal fun buildConflictEntry(
     eventId: String,
@@ -743,41 +766,8 @@ internal fun buildConflictEntry(
     val row = pendingRows.firstOrNull { pending ->
         (pending.remoteEventId ?: "android:$installation:${pending.id}") == eventId
     }
-    val preview = runCatching {
-        prefs.getString("conflict_server_preview:$eventId", null)?.let { JSONObject(it) }
-    }.getOrNull()
-    val serverRecord = preview?.optJSONObject("record")
-    val revision = preview?.optLong("revision", -1L) ?: -1L
-    val recordId = serverRecord?.optString("id", "").orEmpty()
-        .ifBlank { preview?.optString("event_id", "").orEmpty() }
-        .ifBlank { eventId }
-    // 没有预览只有两种来源：服务器上根本没有这条（current == null），
-    // 或旧版本没写预览。两种都当「服务器上找不到这条」讲，不能假装有对比。
-    val missingOnServer = eventId in snapshot.missingIds || preview == null
-    return ConflictEntry(
-        eventId = eventId,
-        row = row,
-        phone = row?.let {
-            SyncConflictSide(
-                recordId = it.id.takeIf { id -> id > 0L }?.toString().orEmpty(),
-                timestampMs = it.timestamp,
-                merchant = it.merchant,
-                amountCents = it.amountCents,
-                currency = it.currency,
-                category = it.category,
-            )
-        },
-        server = if (serverRecord == null) null else SyncConflictSide(
-            recordId = recordId,
-            timestampMs = serverRecord.longOrNull("timestamp_ms"),
-            merchant = serverRecord.textOrNull("merchant"),
-            amountCents = serverRecord.longOrNull("amount_cents"),
-            currency = serverRecord.textOrNull("currency"),
-            category = serverRecord.textOrNull("category"),
-        ),
-        serverDeleted = preview?.optString("action") == "delete",
-        missingOnServer = missingOnServer,
-        revision = revision,
+    return conflictPreview(
+        eventId, row, readConflictPreview(prefs, eventId), missingOnServer = eventId in snapshot.missingIds,
     )
 }
 
@@ -790,6 +780,7 @@ internal fun applyConflictChoice(
     entry: ConflictEntry,
     keepPhone: Boolean,
 ) {
+    if (!entry.canResolve) return
     val row = entry.row ?: return
     prefs.edit()
         .putString("conflict_choice:${entry.eventId}", if (keepPhone) "keep_phone" else "keep_server")
@@ -798,9 +789,3 @@ internal fun applyConflictChoice(
         .putString("conflict_choice_mutation_id:${entry.eventId}", row.syncMutationId)
         .apply()
 }
-
-private fun JSONObject.longOrNull(key: String): Long? =
-    if (has(key) && !isNull(key)) optLong(key) else null
-
-private fun JSONObject.textOrNull(key: String): String? =
-    if (has(key) && !isNull(key)) optString(key).takeIf { it.isNotBlank() } else null

@@ -75,6 +75,8 @@ data class BillImportPreview(
     val optionalColumns: List<String> = emptyList(),
     /** Header cells this parser does not understand; they are ignored, not errors. */
     val ignoredColumns: List<String> = emptyList(),
+    /** Spreadsheet report, not a bill source or a device backup. */
+    val reportOnly: Boolean = false,
 ) {
     val validRows: List<BillImportRow>
         get() = rows.mapNotNull { if (it.kind == BillPreviewKind.VALID) it.parsed else null }
@@ -114,6 +116,7 @@ data class BillParserOptions(
     val existingDuplicateKeys: Set<String> = emptySet(),
     val timeZoneId: String = "Asia/Shanghai",
     val maxRows: Int = 50_000,
+    val rejectHistoricalReports: Boolean = false,
 )
 
 /**

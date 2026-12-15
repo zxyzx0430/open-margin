@@ -5,7 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qingheng.app.billexport.BillExportField
-import com.qingheng.app.billexport.BillExportFields
+import com.qingheng.app.billexport.BillReportContract
 import com.qingheng.app.billexport.BillExportFilter
 import com.qingheng.app.billexport.BillExportFormat
 import com.qingheng.app.billexport.BillExportSnapshot
@@ -214,13 +214,14 @@ class SettingsViewModel @Inject constructor(
                     output.use {
                         when (format) {
                             BillExportFormat.CSV -> it.write(
-                                BillExportFields.csvBytes(selection.records, fields),
+                                BillReportContract.csvBytes(selection.records, fields),
                             )
                             BillExportFormat.XLSX -> it.write(
                                 BillExportXlsx.bytes(
                                     selection.records,
                                     fields,
                                     totalCents = selection.totals.grossCents,
+                            reportOnly = true,
                                 ),
                             )
                         }

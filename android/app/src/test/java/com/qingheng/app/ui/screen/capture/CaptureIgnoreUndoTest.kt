@@ -166,6 +166,24 @@ class CaptureIgnoreUndoTest {
     }
 
     @Test
+    fun `permanent deletion removes only an ignored row and cannot consume a restored sibling`() {
+        val store = newStore()
+        for (id in listOf("keep", "remove")) {
+            val card = candidate(id, fingerprint = "b".repeat(64))
+            assertNotNull(store.save(card, null))
+            assertTrue(store.mark(card, CaptureCandidate.STATUS_IGNORED))
+        }
+        assertTrue(store.deleteIgnored("remove"))
+        assertFalse(store.deleteIgnored("remove"))
+        assertEquals(listOf("keep"), store.ignored().map { it.candidateId })
+        assertTrue(store.pending().isEmpty())
+        assertEquals(RestoreOutcome.RESTORED, store.restore("keep"))
+        assertFalse(store.deleteIgnored("keep"))
+        assertEquals(CaptureCandidate.STATUS_PENDING, store.pending().single().status)
+        assertTrue(store.ignored().isEmpty())
+    }
+
+    @Test
     fun `restoring a card that no longer exists fails explicitly`() {
         val store = newStore()
         assertNotNull(store.save(candidate("kept"), null))

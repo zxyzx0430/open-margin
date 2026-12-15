@@ -22,8 +22,6 @@ import com.qingheng.app.ui.theme.animateQingFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -95,7 +93,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -113,7 +110,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.qingheng.app.data.budget.BudgetMonth
 import com.qingheng.app.data.budget.MonthComparison
 import com.qingheng.app.data.category.CategoryHierarchy
-import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
@@ -255,15 +251,7 @@ fun StatsScreen(
         2 -> 3
         else -> null
     }
-    val yoyPreviousLabel = remember(selectedMonth, yoyBaseline) {
-        val parsed = BudgetMonth.parse(selectedMonth)
-        when {
-            parsed == null -> selectedMonth
-            yoyMonthsBack == null -> BudgetMonth.keyOf(parsed.year - 1, parsed.month)
-            parsed.month - yoyMonthsBack < 1 -> tr("上一年无数据")
-            else -> BudgetMonth.keyOf(parsed.year, parsed.month - yoyMonthsBack!!)
-        }
-    }
+    val yoyPreviousLabel = comparisonMonthKey(selectedMonth, yoyMonthsBack) ?: "—"
     val yoyCaption = when (yoyBaseline) {
         0 -> tr("较上月")
         1 -> tr("较前 2 个月")
@@ -301,7 +289,12 @@ fun StatsScreen(
     // 环图高亮与账单弹窗是两个状态：点扇区只高亮，点图例才开弹窗。
     var highlightedTag by remember { mutableStateOf<String?>(null) }
     var openedTag by remember(selectedMonth, viewingType, period) { mutableStateOf<String?>(null) }
-    var selectedTrendDay by remember(selectedMonth, viewingType, period) { mutableStateOf<Int?>(null) }
+    // 日期由统计页持有；切换图形、查看详情和返回都不能改掉用户刚选的日期。
+    var focusedTrendDay by rememberSaveable(selectedMonth, viewingType, period) { mutableStateOf<Int?>(null) }
+    var showTrendDetails by rememberSaveable(selectedMonth, viewingType, period) { mutableStateOf(false) }
+    val selectedTrend = remember(dailyTotals, focusedTrendDay) {
+        resolveTrendSelection(dailyTotals, focusedTrendDay)
+    }
     var accountsExpanded by rememberSaveable(selectedMonth, selectedYear, selectedDate, viewingType, period) {
         mutableStateOf(false)
     }
@@ -458,8 +451,11 @@ fun StatsScreen(
                                             dailyTotals = dailyTotals,
                                             dailyAverageCents = dailyAverage,
                                             monthKey = selectedMonth,
+                                            selected = selectedTrend,
+                                            onSelectDay = { focusedTrendDay = it },
                                             onOpenLedger = { day ->
-                                                selectedTrendDay = day
+                                                focusedTrendDay = day
+                                                showTrendDetails = true
                                             },
                                         )
                                         StatsPeriod.YEAR -> MonthlyTrendCard(
@@ -499,6 +495,12 @@ fun StatsScreen(
                                                 tr("前3"),
                                                 tr("去年"),
                                             ),
+                                            comparisonTitle = if (yoyMonthsBack == null) {
+                                                tr("同比")
+                                            } else {
+                                                bilingual("月份对比", "Month comparison")
+                                            },
+                                            isExpense = viewingType == TransactionType.EXPENSE,
                                             selectedBaseline = yoyBaseline,
                                             onSelectBaseline = { yoyBaseline = it },
                                         )
@@ -662,13 +664,13 @@ fun StatsScreen(
         )
     }
 
-    selectedTrendDay?.let { day ->
+    if (showTrendDetails && selectedTrend != null) {
         DayDetailDialog(
             month = selectedMonth,
-            day = day,
+            day = selectedTrend.day,
             type = viewingType,
             transactions = periodTransactions,
-            onDismiss = { selectedTrendDay = null },
+            onDismiss = { showTrendDetails = false },
             onOpenTransaction = onOpenTransaction,
         )
     }
@@ -2159,11 +2161,13 @@ private fun DailyTrendCard(
     dailyTotals: List<DailyTotal>,
     dailyAverageCents: Long,
     monthKey: String,
+    selected: DailyTotal?,
+    onSelectDay: (Int) -> Unit,
     onOpenLedger: (Int) -> Unit,
 ) {
-    var selectedDay by remember(dailyTotals, monthKey) {
-        mutableIntStateOf(dailyTotals.maxByOrNull { it.totalCents }?.day ?: 1)
-    }
+    if (selected == null) return
+    val previous = adjacentTrendDay(dailyTotals, selected.day, -1)
+    val next = adjacentTrendDay(dailyTotals, selected.day, 1)
     // 图表形态只是展示偏好，不必落库；用 rememberSaveable 保证转屏、切后台回来不重置。
     var lineMode by rememberSaveable(monthKey) { mutableStateOf(false) }
     val chartStyle = if (lineMode) DailyChartStyle.LINE else DailyChartStyle.BARS
@@ -2217,54 +2221,55 @@ private fun DailyTrendCard(
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(190.dp)
-                    .pointerInput(dailyTotals, monthKey) {
-                        awaitEachGesture {
-                            awaitFirstDown(
-                                requireUnconsumed = false,
-                                pass = PointerEventPass.Initial,
-                            )
-                            var tappedPosition: Offset? = null
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val change = event.changes.firstOrNull() ?: break
-                                if (!change.pressed) {
-                                    if (!change.isConsumed) tappedPosition = change.position
-                                    break
-                                }
-                            }
-                            val up = tappedPosition ?: return@awaitEachGesture
-                            // 必须和 DailyBarChart 画布内的 leftPad 一致（都是 4dp）。
-                            // 这里原本写 34dp，导致点第 10 天会选中第 11 天左右，越靠右偏得越多。
-                            val leftPad = 4.dp.toPx()
-                            val rightPad = 4.dp.toPx()
-                            val chartWidth = size.width.toFloat() - leftPad - rightPad
-                            if (chartWidth <= 0f || dailyTotals.isEmpty()) return@awaitEachGesture
-                            if (up.x !in leftPad..(leftPad + chartWidth)) return@awaitEachGesture
-                            val slot = chartWidth / dailyTotals.size
-                            val index = ((up.x - leftPad) / slot).toInt()
-                                .coerceIn(0, dailyTotals.lastIndex)
-                            selectedDay = dailyTotals[index].day
-                        }
-                    },
+            DailyBarChart(
+                dailyTotals = dailyTotals,
+                monthKey = monthKey,
+                dayText = { day -> dayLabel(monthKey, day) },
+                selectedDay = selected.day,
+                onSelectDay = onSelectDay,
+                trendLabel = tr("每日趋势"),
+                averageLabel = tr("日均"),
+                modifier = Modifier.fillMaxWidth().height(190.dp),
+                dailyAverageCents = dailyAverageCents,
+                style = chartStyle,
+            )
+            // 逐日按钮与中间的账单入口是真实控件，不用在 31 个窄柱上精确落指。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                DailyBarChart(
-                    dailyTotals = dailyTotals,
-                    monthKey = monthKey,
-                    dayText = { day -> dayLabel(monthKey, day) },
-                    modifier = Modifier.fillMaxSize(),
-                    dailyAverageCents = dailyAverageCents,
-                    style = chartStyle,
-                )
-            }
-            TextButton(
-                onClick = { onOpenLedger(selectedDay) },
-                modifier = Modifier.align(Alignment.End),
-            ) {
-                Text(tr("查看") + " " + dayLabel(monthKey, selectedDay) + " " + tr("账单"))
+                IconButton(
+                    enabled = previous != null,
+                    onClick = { previous?.let { onSelectDay(it.day) } },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(Icons.Default.KeyboardArrowLeft, contentDescription = tr("前一天"))
+                }
+                TextButton(
+                    onClick = { onOpenLedger(selected.day) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = tr("查看") + " " + dayLabel(monthKey, selected.day) + " " + tr("账单"),
+                            textAlign = TextAlign.Center,
+                        )
+                        AutoSizeAmountText(
+                            text = formatCny(selected.totalCents),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = QingPrimaryDeep,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                IconButton(
+                    enabled = next != null,
+                    onClick = { next?.let { onSelectDay(it.day) } },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(Icons.Default.KeyboardArrowRight, contentDescription = tr("后一天"))
+                }
             }
         }
     }
@@ -2287,6 +2292,8 @@ private fun MonthlyTrendCard(
     val series = remember(monthlyTotals) {
         monthlyTotals.map { DailyTotal(day = it.month, totalCents = it.totalCents) }
     }
+    var focusedMonth by rememberSaveable(year, type) { mutableStateOf<Int?>(null) }
+    val selected = resolveTrendSelection(series, focusedMonth) ?: return
     val monthlyAverage = remember(monthlyTotals) {
         if (monthlyTotals.isEmpty()) 0L else monthlyTotals.sumOf { it.totalCents } / monthlyTotals.size
     }
@@ -2336,7 +2343,11 @@ private fun MonthlyTrendCard(
                 DailyBarChart(
                     dailyTotals = series,
                     monthKey = year.toString(),
-                    dayText = { month -> "$month 月" },
+                    dayText = { month -> bilingual("$month 月", "Month $month") },
+                    selectedDay = selected.day,
+                    onSelectDay = { focusedMonth = it },
+                    trendLabel = tr("月度趋势"),
+                    averageLabel = bilingual("月均", "Monthly avg"),
                     modifier = Modifier.fillMaxSize(),
                     barColor = amountColor.copy(alpha = 0.30f),
                     selectedColor = amountColor,
@@ -2650,10 +2661,7 @@ private fun DayDetailDialog(
             .filter {
                 calendar.timeInMillis = it.timestamp
                 calendar.get(Calendar.DAY_OF_MONTH) == day &&
-                    it.type == type.name &&
-                    it.currency == "CNY" &&
-                    it.duplicateOfId == null &&
-                    it.remoteReviewStatus !in ReviewStatus.NOT_COUNTED_IN_STATS
+                    StatsTransactionPolicy.matches(it, type)
             }
             .sortedByDescending { it.timestamp }
     }

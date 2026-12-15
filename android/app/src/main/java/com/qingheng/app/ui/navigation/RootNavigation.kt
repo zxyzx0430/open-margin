@@ -267,6 +267,7 @@ fun RootNavigation(
     // 账单页与设置页共用同一个导入 / 导出底部面板
     var showBillImportSheet by remember { mutableStateOf(false) }
     var showBillExportSheet by rememberSaveable { mutableStateOf(false) }
+    var preferBillBackup by rememberSaveable { mutableStateOf(false) }
     val billImportViewModel: BillImportViewModel = hiltViewModel()
     val billSettingsViewModel: SettingsViewModel = hiltViewModel()
 
@@ -460,7 +461,14 @@ fun RootNavigation(
                 composable(
                     route = AppRoutes.BILL_IMPORT,
                 ) {
-                    BillImportScreen(onClose = { navController.popBackStack() })
+                    BillImportScreen(
+                    onClose = { navController.popBackStack() },
+                    onOpenBackup = {
+                        navController.popBackStack()
+                        preferBillBackup = true
+                        showBillImportSheet = true
+                    },
+                )
                 }
                 composable(
                     route = AppRoutes.PENDING_CONFLICTS,
@@ -640,6 +648,7 @@ fun RootNavigation(
                 onDismissRequest = {
                     if (!billImportViewModel.state.value.importing) {
                         showBillImportSheet = false
+                        preferBillBackup = false
                         billImportViewModel.reset()
                     }
                 },
@@ -649,17 +658,20 @@ fun RootNavigation(
                     onClose = {
                         if (!billImportViewModel.state.value.importing) {
                             showBillImportSheet = false
+                            preferBillBackup = false
                             billImportViewModel.reset()
                         }
                     },
                     onExportBills = {
                         if (!billImportViewModel.state.value.importing) {
                             showBillImportSheet = false
+                            preferBillBackup = false
                             billImportViewModel.reset()
                             showBillExportSheet = true
                         }
                     },
                     viewModel = billImportViewModel,
+                    preferBackup = preferBillBackup,
                 )
             }
         }
@@ -668,6 +680,11 @@ fun RootNavigation(
             BillExportSheet(
                 viewModel = billSettingsViewModel,
                 onDismiss = { showBillExportSheet = false },
+                onOpenBackup = {
+                    showBillExportSheet = false
+                    preferBillBackup = true
+                    showBillImportSheet = true
+                },
             )
         }
 

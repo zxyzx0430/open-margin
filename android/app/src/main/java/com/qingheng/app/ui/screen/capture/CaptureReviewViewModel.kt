@@ -380,8 +380,9 @@ class CaptureReviewViewModel @Inject constructor(
                 it.copy(
                     ignored = ignored,
                     restoring = false,
-                    undo = it.undo?.takeIf { offer -> offer.candidate.candidateId != candidateId },
-                    message = if (deleted) AppLanguage.tr(context, "已删除") else null,
+                    undo = it.undo?.takeUnless { offer -> deleted && offer.candidate.candidateId == candidateId },
+                    message = if (deleted) AppLanguage.tr(context, "已删除")
+                        else AppLanguage.tr(context, "删除失败，请重新打开已忽略记录核对。"),
                 )
             }
         }
@@ -423,9 +424,9 @@ class CaptureReviewViewModel @Inject constructor(
                 it.copy(
                     ignored = snapshot.second,
                     restoring = false,
-                    // Only the offer that pointed at this card is spent.
-                    undo = it.undo?.takeIf { offer ->
-                        !(viaUndo && offer.candidate.candidateId == candidateId)
+                    // Restoring from the list also spends this card's offer; never consume a sibling's.
+                    undo = it.undo?.takeUnless { offer ->
+                        outcome == RestoreOutcome.RESTORED && offer.candidate.candidateId == candidateId
                     },
                 )
             }

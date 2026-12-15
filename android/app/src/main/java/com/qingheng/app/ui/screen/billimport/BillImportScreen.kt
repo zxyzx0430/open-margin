@@ -102,6 +102,7 @@ private fun categoryDisplayName(key: String, categories: List<CategoryDefinition
 @Composable
 fun BillImportScreen(
     onClose: () -> Unit,
+    onOpenBackup: () -> Unit,
     viewModel: BillImportViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
@@ -136,15 +137,15 @@ fun BillImportScreen(
                 )
             }
             Text(
-                text = bilingual("导入与搬家", "Import & migrate"),
+                text = bilingual("导入账单", "Import bills"),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
         }
         Text(
             text = bilingual(
-                "自动识别微信 / 支付宝 / 清衡 / 钱迹 / 一木 / 鲨鱼账单（CSV / XLSX / 文本），确认前不会写入账本。",
-                "Auto-detects WeChat / Alipay / Open Margin / Qianji / Yimu / Shark bills (CSV / XLSX / text); nothing is written until you confirm.",
+                "自动识别微信 / 支付宝 / 钱迹 / 一木 / 鲨鱼账单（CSV / XLSX / 文本），确认前不会写入账本。",
+                "Auto-detects WeChat / Alipay / Qianji / Yimu / Shark bills (CSV / XLSX / text); nothing is written until you confirm.",
             ),
             style = MaterialTheme.typography.bodySmall,
             color = QingTextSecondary,
@@ -188,6 +189,11 @@ fun BillImportScreen(
             )
         }
 
+        if (state.preview?.reportOnly == true) {
+            Spacer(Modifier.height(14.dp))
+            BillReportOnlyNotice(onRestore = onOpenBackup, onBack = viewModel::reset)
+            return@Column
+        }
         state.preview?.let { preview ->
             Spacer(Modifier.height(14.dp))
             ImportSummary(preview = preview)
@@ -250,6 +256,7 @@ internal fun BillImportExportSheet(
     onExportBills: () -> Unit,
     viewModel: BillImportViewModel,
     backupViewModel: FullBackupViewModel = hiltViewModel(),
+    preferBackup: Boolean = false,
 ) {
     val state by viewModel.state.collectAsState()
     val backupState by backupViewModel.state.collectAsState()
@@ -303,7 +310,15 @@ internal fun BillImportExportSheet(
         }
 
         val preview = state.preview
-        if (preview != null) {
+        if (preview?.reportOnly == true) {
+            BillReportOnlyNotice(
+                onRestore = {
+                    viewModel.reset()
+                    zipImportLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
+                },
+                onBack = viewModel::reset,
+            )
+        } else if (preview != null) {
             // 账单导入预览与确认（保留完整滚动列表体验；捕获局部不可变 preview，防止 reset 时 LazyColumn 重组 NPE）
             ImportSummary(preview = preview)
             LazyColumn(
@@ -364,7 +379,8 @@ internal fun BillImportExportSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // 1. 导入与搬家区
+                val migration: @Composable () -> Unit = {
+                // 1. 导入账单区
                 MigrationSectionCard(
                     loading = state.loading,
                     disabled = sheetBusy,
@@ -380,6 +396,8 @@ internal fun BillImportExportSheet(
                     },
                 )
 
+                }
+                val backup: @Composable () -> Unit = {
                 // 2. 导出与换机备份区
                 BackupSectionCard(
                     includeEvidence = backupState.includeEvidence,
@@ -406,6 +424,8 @@ internal fun BillImportExportSheet(
                         )
                     },
                 )
+                }
+                if (preferBackup) { backup(); migration() } else { migration(); backup() }
             }
         }
     }
@@ -420,6 +440,29 @@ internal fun BillImportExportSheet(
             onDismiss = backupViewModel::dismissRestorePreview,
             onConfirm = backupViewModel::confirmRestore,
         )
+    }
+}
+
+@Composable
+private fun BillReportOnlyNotice(onRestore: () -> Unit, onBack: () -> Unit) {
+    Text(
+        text = bilingual("这是清衡报表，未写入账本", "This is an Open Margin report. Nothing was imported."),
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Text(
+        text = bilingual(
+            "报表没有完整交易时间和审核状态。请从原设备导出完整备份 (.zip)，再用备份恢复。",
+            "Reports lack full transaction times and review status. Export a full backup (.zip) from the original device to restore it here.",
+        ),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Button(onClick = onRestore, modifier = Modifier.fillMaxWidth()) {
+        Text(bilingual("从完整备份 (.zip) 恢复", "Restore from full backup (.zip)"))
+    }
+    TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+        Text(bilingual("选择其他账单", "Choose another bill file"))
     }
 }
 
@@ -444,7 +487,7 @@ private fun MigrationSectionCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = bilingual("导入与搬家", "Import & migrate"),
+                text = bilingual("导入账单", "Import bills"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -474,8 +517,7 @@ private fun MigrationSectionCard(
                         listOf(
                             bilingual("微信", "WeChat"),
                             bilingual("支付宝", "Alipay"),
-                            bilingual("清衡", "Open Margin"),
-                            bilingual("钱迹", "Qianji"),
+                                    bilingual("钱迹", "Qianji"),
                             bilingual("一木", "Yimu"),
                             bilingual("鲨鱼", "Shark"),
                         ).forEach { sourceName ->
@@ -577,7 +619,7 @@ private fun BackupSectionCard(
                 enabled = !disabled,
             ) {
                 Text(
-                    bilingual("导出账单（CSV / Excel）", "Export bills (CSV / Excel)"),
+                    bilingual("导出报表（CSV / Excel）", "Export report (CSV / Excel)"),
                     maxLines = 2,
                     textAlign = TextAlign.Center,
                     overflow = TextOverflow.Ellipsis,
@@ -585,8 +627,8 @@ private fun BackupSectionCard(
             }
             Text(
                 text = bilingual(
-                    "可选择时间、商户、分类、标签、账户和审核状态，保存前显示笔数与合计。",
-                    "Choose time, merchant, category, tag, account and review status; the count and total are previewed before saving.",
+                    "CSV / Excel 仅用于查看或分享。换机、保留审核状态与票据，请使用下面的完整备份。",
+                    "CSV and Excel are for viewing or sharing. Use full backup below to move devices and preserve review status and receipts.",
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = QingTextSecondary,

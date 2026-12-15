@@ -64,6 +64,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -171,6 +174,7 @@ internal fun EntryAmountHero(
     focusRequester: FocusRequester,
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
+    val amountLabel = tr("金额")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -192,12 +196,6 @@ internal fun EntryAmountHero(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = "¥",
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor,
-                )
                 BasicTextField(
                     value = amountText,
                     onValueChange = onValueChange,
@@ -216,19 +214,41 @@ internal fun EntryAmountHero(
                     keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }),
                     modifier = Modifier
                         .weight(1f)
-                        .focusRequester(focusRequester),
+                        .heightIn(min = 48.dp)
+                        .focusRequester(focusRequester)
+                        .semantics { contentDescription = amountLabel },
                     decorationBox = { innerTextField ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (amountText.isEmpty()) {
+                        Column {
+                            Text(
+                                text = amountLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = QingTextSecondary,
+                                modifier = Modifier.clearAndSetSemantics {},
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 Text(
-                                    text = placeholder,
-                                    fontSize = 34.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = QingTextSecondary.copy(alpha = 0.35f),
-                                    maxLines = 1,
+                                    text = "¥",
+                                    fontSize = 26.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor,
+                                    modifier = Modifier.clearAndSetSemantics {},
                                 )
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                    if (amountText.isEmpty()) {
+                                        Text(
+                                            text = placeholder,
+                                            fontSize = 34.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = QingTextSecondary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    innerTextField()
+                                }
                             }
-                            innerTextField()
                         }
                     },
                 )

@@ -78,7 +78,10 @@ class BillImportViewModel @Inject constructor(
                     val parsed = BillImportParser.parse(
                         bytes = bytes,
                         fileName = metadata.displayName,
-                        options = BillParserOptions(existingDuplicateKeys = existingKeys),
+                        options = BillParserOptions(
+                        existingDuplicateKeys = existingKeys,
+                        rejectHistoricalReports = true,
+                    ),
                     )
                     BillImportMapping.markExistingRows(
                         preview = BillImportMapping.annotateCategories(parsed, categories),
@@ -116,7 +119,7 @@ class BillImportViewModel @Inject constructor(
     fun confirm() {
         val current = _state.value
         val preview = current.preview ?: return
-        if (current.importing || current.done) return
+        if (current.importing || current.done || preview.reportOnly) return
         val fileInput = fileAttempt
         _state.value = current.copy(importing = true, error = null)
         viewModelScope.launch {

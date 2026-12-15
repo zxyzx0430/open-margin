@@ -1,6 +1,9 @@
 package com.qingheng.app.ui.screen.stats
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -805,6 +809,8 @@ fun YoYCard(
     /** 可选的参照系标签；为空时不显示切换片，保持原样。 */
     baselineOptions: List<String> = emptyList(),
     selectedBaseline: Int = 3,
+    comparisonTitle: String = tr("同比"),
+    isExpense: Boolean = true,
     onSelectBaseline: (Int) -> Unit = {},
 ) {
     val reduceMotion = rememberReduceMotion()
@@ -837,36 +843,45 @@ fun YoYCard(
     // 0.05% 以内按持平处理：浮点算出来的 0.004% 标成「↑ 0.0%」会让人以为哪里算错了。
     val isFlat = ratio != null && abs(ratioValue) < 0.0005f
     val deltaLabel = when {
-        ratio == null -> tr("去年无数据")
+        ratio == null -> "—"
         isFlat -> tr("持平")
         else -> (if (ratioValue > 0f) "↑ " else "↓ ") + percentText(abs(ratioValue))
     }
     val deltaColor = when {
         ratio == null || isFlat -> QingTextSecondary
-        ratioValue > 0f -> QingExpense
-        else -> QingIncome
+        ratioValue > 0f -> if (isExpense) QingExpense else QingIncome
+        else -> if (isExpense) QingIncome else QingExpense
     }
 
-    InsightCard(title = tr("同比"), modifier = modifier.then(revealModifier)) {
+    InsightCard(title = comparisonTitle, modifier = modifier.then(revealModifier)) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // 参照系切换放在最上面：同比的结论完全取决于跟谁比，
             // 不把「跟谁比」放在读数前面，数字就没有意义。
             if (baselineOptions.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     baselineOptions.forEachIndexed { index, label ->
                         val selected = index == selectedBaseline
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) QingPrimaryDeep else QingTextSecondary,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (selected) QingMintSoft else Color.Transparent)
-                                .clickable(role = Role.Button) { onSelectBaseline(index) }
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
-                        )
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .selectable(selected, role = Role.RadioButton) { onSelectBaseline(index) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) QingPrimaryDeep else QingTextSecondary,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) QingMintSoft else Color.Transparent)
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -891,8 +906,7 @@ fun YoYCard(
             ) {
                 Text(
                     text = deltaLabel,
-                    // 「去年无数据」是一句说明而不是一个指标，用小一号的字，
-                    // 免得它和真正的变化率一样抢眼。
+                    // 缺失或为零的参照月只能标为不可比较，不能一律写成「去年无数据」。
                     style = if (ratio == null) {
                         MaterialTheme.typography.bodySmall
                     } else {

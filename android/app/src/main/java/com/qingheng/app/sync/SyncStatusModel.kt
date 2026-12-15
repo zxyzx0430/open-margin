@@ -1,5 +1,6 @@
 package com.qingheng.app.sync
 
+import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.i18n.tr
 import java.text.DateFormat
@@ -87,6 +88,15 @@ internal data class SyncConflictSide(
     val amountCents: Long? = null,
     val currency: String? = null,
     val category: String? = null,
+    val direction: String? = null,
+    val reviewStatus: String? = null,
+    val source: String? = null,
+    val needsTimeCheck: Boolean? = null,
+    // Server: null preserves links, [] clears them. Phone: null means still loading.
+    val tags: List<String>? = null,
+    val usesDefaults: Boolean = false,
+    val partialCatalog: Boolean = false,
+    val invalid: Boolean = false,
 )
 
 internal enum class SyncConflictField(val label: String) {
@@ -94,13 +104,15 @@ internal enum class SyncConflictField(val label: String) {
     MERCHANT("商户不同："),
     AMOUNT("金额不同："),
     CATEGORY("分类不同："),
+    DIRECTION("收支方向不同："),
+    REVIEW("统计状态不同："),
+    SOURCE("来源不同："),
+    TIME_CHECK("时间确认状态不同："),
+    TAGS("标签不同："),
 }
 
 internal object SyncConflictDiff {
-    /**
-     * 只比较用户能看懂的四项，不比较 revision/mutation id：
-     * 版本号不同但内容相同不需要用户做选择。
-     */
+    /** Only compare fields that sync actually applies. An empty diff is not proof of equality. */
     fun differingFields(
         phone: SyncConflictSide,
         server: SyncConflictSide,
@@ -121,7 +133,74 @@ internal object SyncConflictDiff {
         if (phone.category.orEmpty() != server.category.orEmpty()) {
             add(SyncConflictField.CATEGORY)
         }
+        if (server.direction != null && phone.direction != server.direction) add(SyncConflictField.DIRECTION)
+        if (server.reviewStatus != null && phone.reviewStatus != server.reviewStatus) add(SyncConflictField.REVIEW)
+        if (server.source != null && phone.source != server.source) add(SyncConflictField.SOURCE)
+        if (server.needsTimeCheck != null && phone.needsTimeCheck != server.needsTimeCheck) {
+            add(SyncConflictField.TIME_CHECK)
+        }
+        if (server.tags != null && phone.tags != null && !SyncPayloadPolicy.sameTags(phone.tags, server.tags)) {
+            add(SyncConflictField.TAGS)
+        }
     }
+}
+
+internal fun conflictFieldLine(
+    field: SyncConflictField,
+    phone: SyncConflictSide,
+    server: SyncConflictSide,
+): String {
+    fun value(side: SyncConflictSide): String = when (field) {
+        SyncConflictField.TIME -> side.timestampMs?.let {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.CHINA).format(Date(it))
+        } ?: "—"
+        SyncConflictField.MERCHANT -> formatConflictMerchant(side.merchant)
+        SyncConflictField.AMOUNT -> formatConflictAmount(side.amountCents, side.currency)
+        SyncConflictField.CATEGORY -> formatConflictCategory(side.category)
+        SyncConflictField.DIRECTION -> when (side.direction) {
+            "EXPENSE" -> tr("支出")
+            "INCOME" -> tr("收入")
+            else -> "—"
+        }
+        SyncConflictField.REVIEW -> side.reviewLabel()
+        SyncConflictField.SOURCE -> when (side.source) {
+            "WECHAT" -> tr("微信")
+            "ALIPAY" -> tr("支付宝")
+            "BANK_SMS" -> tr("银行短信")
+            "MANUAL" -> tr("手动")
+            "OTHER" -> tr("其他")
+            else -> "—"
+        }
+        SyncConflictField.TIME_CHECK -> when (side.needsTimeCheck) {
+            true -> tr("时间待确认")
+            false -> tr("时间无需确认")
+            null -> "—"
+        }
+        SyncConflictField.TAGS -> side.tags?.joinToString("、")?.ifEmpty { tr("无标签") } ?: "—"
+    }
+    return tr(field.label) + tr("本机") + " " + value(phone) +
+        " / " + tr("服务器") + " " + value(server)
+}
+
+private fun SyncConflictSide.reviewLabel(): String {
+    val status = reviewStatus ?: return tr("状态未知")
+    val label = when (status) {
+        ReviewStatus.CONFIRMED -> tr("已确认")
+        ReviewStatus.UNVERIFIED -> tr("未核实")
+        ReviewStatus.TRANSFER -> tr("转账")
+        ReviewStatus.REFUND -> tr("退款")
+        ReviewStatus.EXCLUDED -> return tr("不计入统计")
+        ReviewStatus.DUPLICATE -> tr("已确认重复")
+        ReviewStatus.POSSIBLE_DUPLICATE -> tr("待确认重复")
+        else -> return tr("状态未知")
+    }
+    val impact = when {
+        status in ReviewStatus.NOT_COUNTED_IN_STATS -> tr("不计入统计")
+        currency != "CNY" -> tr("不计入人民币合计")
+        status in ReviewStatus.NOT_COUNTED_IN_BUDGET -> tr("不计入消费预算")
+        else -> tr("计入统计")
+    }
+    return "$label · $impact"
 }
 
 internal fun formatConflictTime(timestampMs: Long?): String =

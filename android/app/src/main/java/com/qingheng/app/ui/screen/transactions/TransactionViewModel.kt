@@ -1030,7 +1030,7 @@ class TransactionViewModel @Inject constructor(
     }
 
     fun mergeDuplicate(original: TransactionEntity, duplicate: TransactionEntity) {
-        viewModelScope.launch { repository.mergeDuplicate(original, duplicate) }
+        launchWrite("操作失败，请重试") { repository.mergeDuplicate(original, duplicate) }
     }
 
     fun applyMerchantIcon(

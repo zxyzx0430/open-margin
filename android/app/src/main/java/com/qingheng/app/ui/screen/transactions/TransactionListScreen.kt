@@ -34,6 +34,7 @@ import com.qingheng.app.ui.components.LocalQingChromeOverlap
 import com.qingheng.app.ui.components.WalletCardSurface
 import com.qingheng.app.ui.theme.QingRadiusTokens
 import com.qingheng.app.ui.theme.qingColors
+import com.qingheng.app.data.budget.BudgetCalculations
 import com.qingheng.app.data.budget.BudgetMonth
 import com.qingheng.app.data.budget.BudgetPreferences
 import com.qingheng.app.data.budget.BudgetSettings
@@ -62,6 +63,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -133,6 +135,7 @@ import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.ledger.isLedgerTotalsCandidate
+import com.qingheng.app.data.ledger.LedgerTotals
 import com.qingheng.app.data.ledger.ledgerTotals
 import com.qingheng.app.data.repository.CaptureMergePolicy
 import com.qingheng.app.i18n.AppLanguage
@@ -162,6 +165,7 @@ import com.qingheng.app.ui.components.QuickEntryHintPrefs
 import com.qingheng.app.ui.components.QuickEntryRule
 import com.qingheng.app.ui.components.StatusChip
 import com.qingheng.app.ui.components.StatusTone
+import com.qingheng.app.ui.screen.budget.countsAsBudgetExpense
 import com.qingheng.app.ui.components.VoiceFab
 import com.qingheng.app.capture.screenshot.ScreenshotImportActivity
 import com.qingheng.app.ui.components.VoiceHintBubble
@@ -236,8 +240,6 @@ fun TransactionListScreen(
     val ledgerLoadState = ui.load
     val allTransactions = ui.allTransactions
     val captureReview by captureReviewViewModel.state.collectAsStateWithLifecycle()
-    val periodExpense = ui.expense
-    val periodIncome = ui.income
     val searchQuery = filters.query
     val typeFilter = filters.type
     val categoryFilter = filters.category
@@ -248,9 +250,8 @@ fun TransactionListScreen(
     val activeTags by viewModel.activeTags.collectAsStateWithLifecycle()
     val dateRangeFilter = filters.dateRange
     val timeFilter = filters.time
-    val budgetMonth = filters.month
     val budgetContext = LocalContext.current.applicationContext
-    val heroMonth = if (timeFilter == LedgerTimeFilter.ALL) BudgetMonth.currentKey() else budgetMonth
+    val heroMonth = BudgetMonth.currentKey()
     val budgetFlow = remember(budgetContext, heroMonth) { BudgetPreferences(budgetContext).observe(heroMonth) }
     val monthlyBudget by budgetFlow.collectAsStateWithLifecycle(initialValue = BudgetSettings())
     val periodTransactions = ui.periodTransactions
@@ -514,13 +515,10 @@ fun TransactionListScreen(
         }
     } else emptyMap()
     val visibleDayGroups = ledgerRows.groups
-    val defaultMonthHero = timeFilter == LedgerTimeFilter.ALL && dateRangeFilter == null
     val currentMonthTotals by androidx.compose.runtime.key(heroMonth) {
-        produceState<Pair<Long, Long>?>(null, allTransactions, heroMonth) {
+        produceState<LedgerMonthSummary?>(null, allTransactions, heroMonth) {
             value = withContext(Dispatchers.Default) {
-                val (start, end) = BudgetMonth.range(heroMonth)
-                val items = allTransactions.filter { !it.syncDeleted && it.timestamp >= start && it.timestamp < end }
-                items.ledgerTotals().let { it.expenseCents to it.incomeCents }
+                ledgerMonthSummary(allTransactions, heroMonth)
             }
         }
     }
@@ -533,6 +531,9 @@ fun TransactionListScreen(
             status.syncTone != StatusTone.POSITIVE,
         hasSiteUpdateBanner = siteUpdateBanner != null,
         hasCaptureReviewSection = hasCaptureReviewSection,
+        showSummary = !filterActive && (
+            hasAnyTransactions || monthlyBudget.monthlyTotalCents > 0L || ledgerLoadState != LedgerLoadState.READY
+        ),
     )
     val duplicatesIndex = headerLayout.duplicatesIndex
     val dayGroupsStartIndex = headerLayout.dayGroupsStartIndex(duplicateCandidates.isNotEmpty())
@@ -671,52 +672,39 @@ fun TransactionListScreen(
             // One source for "what renders" and "where the day groups start":
             // the loop below walks exactly the keys the scroll indices counted.
             val headerContents: Map<String, @Composable LazyItemScope.() -> Unit> = mapOf(
-                "period" to {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = tr("全部账单"),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                },
                 "summary" to {
-                    if (ledgerLoadState == LedgerLoadState.READY && (!defaultMonthHero || currentMonthTotals != null)) {
-                        MonthlySummaryCard(
-                            expenseCents = if (defaultMonthHero) (currentMonthTotals?.first ?: 0L) else periodExpense,
-                            incomeCents = if (defaultMonthHero) (currentMonthTotals?.second ?: 0L) else periodIncome,
-                            monthly = defaultMonthHero ||
-                                (timeFilter == LedgerTimeFilter.MONTH && dateRangeFilter == null),
-                            budgetCents = monthlyBudget.monthlyTotalCents,
-                            animateExpense = searchQuery.isBlank(),
-                            expenseContext = listOf(
-                                timeFilter,
-                                budgetMonth,
-                                typeFilter,
-                                categoryFilter,
-                                accountFilter,
-                                merchantFilter,
-                                dateRangeFilter,
-                            ),
-                        )
-                    } else {
-                        LoadingMonthlySummaryCard()
-                    }
+                    val month = currentMonthTotals.takeIf { ledgerLoadState == LedgerLoadState.READY }
+                    val budget = if (month != null && monthlyBudget.monthlyTotalCents > 0L) {
+                        BudgetCalculations.summary(heroMonth, monthlyBudget.monthlyTotalCents, month.budgetSpentCents)
+                    } else null
+                    MonthlySummaryCard(
+                        expenseCents = month?.totals?.expenseCents ?: 0L,
+                        incomeCents = month?.totals?.incomeCents ?: 0L,
+                        budget = budget,
+                        loading = month == null,
+                        animateExpense = month != null,
+                        expenseContext = heroMonth,
+                    )
                 },
                 "status" to {
                     Column {
                         Row(
-                            Modifier.fillMaxWidth().clickable { statusExpanded = !statusExpanded }.padding(vertical = 6.dp),
+                            Modifier.fillMaxWidth()
+                                .clickable { statusExpanded = !statusExpanded }
+                                .heightIn(min = 48.dp)
+                                .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(tr("采集与同步状态"), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(status.captureText, style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val showSync = prioritizeLedgerSyncStatus(status.captureTone, status.syncTone)
+                            val tone = if (showSync) status.syncTone else status.captureTone
+                            Text(
+                                text = if (showSync) status.syncText else status.captureText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (tone == StatusTone.ERROR) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             Icon(if (statusExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                                 contentDescription = if (statusExpanded) tr("收起") else tr("展开"),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -825,7 +813,7 @@ fun TransactionListScreen(
                         // 已有的账户、日期筛选。任何屏宽都不换行，放不下就横向滚动。
                         LedgerFilterRow(modifier = Modifier.fillMaxWidth()) {
                             LedgerFilterChip(
-                                label = tr("全部"),
+                                label = tr("收支不限"),
                                 selected = typeFilter == null,
                                 onClick = { viewModel.setTypeFilter(null) },
                             )
@@ -887,14 +875,17 @@ fun TransactionListScreen(
                                 selected = dateRangeFilter != null,
                                 onClick = { showDateRangeSheet = true },
                             )
-                            if (filterActive) {
-                                LedgerFilterChip(
-                                    label = tr("清空"),
-                                    selected = false,
-                                    onClick = {
-                                        viewModel.clearFilters()
-                                    },
+                        }
+                        // Zero results have a separate reset action in LedgerEmptyState.
+                        if (filterActive && ledgerLoadState == LedgerLoadState.READY && transactions.isNotEmpty()) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    tr("筛选结果 · %d 笔").format(transactions.size),
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                TextButton(onClick = viewModel::clearFilters) { Text(tr("清空筛选")) }
                             }
                         }
                     }
@@ -1443,7 +1434,7 @@ private fun LedgerDayCardRow(
 // LedgerTransactionRow 及配套状态/来源标注已抽离至 LedgerTransactionRow.kt，供主页与截图导入结果页共用。
 
 @Composable
-private fun DuplicateReviewCard(
+internal fun DuplicateReviewCard(
     candidates: List<TransactionViewModel.DuplicateCandidate>,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
@@ -1481,7 +1472,7 @@ private fun DuplicateReviewCard(
                 }
             }
             Text(
-                text = tr("这些记录金额和时间相近，但没有足够证据自动合并。请确认每笔是否真实；确认前不计入本机统计。"),
+                text = tr("新记录已保存，暂未计入统计。请核对实际交易次数，不确定可以稍后再处理。"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1496,81 +1487,13 @@ private fun DuplicateReviewCard(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = (if (item.original != null) tr("新记录：") else tr("待确认记录：")) +
-                                    transactionSummary(row),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = item.original?.let {
-                                    tr("疑似原记录：") + transactionSummary(it)
-                                } ?: tr("原记录不可用（可能来自服务器）"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        val original = item.original
-                        if (original != null) {
-                            Surface(
-                                onClick = { onMerge(original, row) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(38.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = tr("合并为一笔"),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = { onKeepBoth(row) },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp),
-                            ) {
-                                Text(
-                                    text = if (item.original != null) tr("保留两笔") else tr("确认不是重复"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                )
-                            }
-                            Surface(
-                                onClick = { onDeleteNew(row) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = if (item.original != null) tr("删除新记录") else tr("删除此记录"),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.error,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
+                        DuplicateReviewChoices(
+                            original = item.original,
+                            row = row,
+                            onMerge = onMerge,
+                            onKeepBoth = onKeepBoth,
+                            onDeleteNew = onDeleteNew,
+                        )
                     }
                 }
             }
@@ -1589,46 +1512,26 @@ private fun DuplicateReviewCard(
     }
 }
 
-private fun transactionSummary(row: TransactionEntity): String {
-    val merchant = row.merchant.ifBlank { row.source }
-    val amount = "%.2f".format(Locale.CHINA, row.amountCents / 100.0)
-    return row.currency + " " + amount + " · " + merchant + " · " +
-        timeOnlyFormat.format(Date(row.timestamp))
+internal data class LedgerMonthSummary(val totals: LedgerTotals, val budgetSpentCents: Long)
+
+internal fun ledgerMonthSummary(rows: List<TransactionEntity>, month: String): LedgerMonthSummary {
+    val (start, end) = BudgetMonth.range(month)
+    val items = rows.filter { !it.syncDeleted && it.timestamp >= start && it.timestamp < end }
+    // Cash flow and budget intentionally use their existing, distinct policies.
+    return LedgerMonthSummary(
+        totals = items.ledgerTotals(),
+        budgetSpentCents = items.sumOf { if (it.countsAsBudgetExpense()) it.amountCents else 0L },
+    )
 }
 
-@Composable
-private fun LoadingMonthlySummaryCard() {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            listOf(tr("支出"), tr("收入"), tr("结余")).forEach { label ->
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = "—",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        textAlign = TextAlign.Start,
-                    )
-                }
-            }
-        }
+internal fun prioritizeLedgerSyncStatus(capture: StatusTone, sync: StatusTone): Boolean {
+    fun severity(tone: StatusTone) = when (tone) {
+        StatusTone.ERROR -> 3
+        StatusTone.WARNING -> 2
+        StatusTone.NEUTRAL -> 1
+        StatusTone.POSITIVE -> 0
     }
+    return severity(sync) > severity(capture)
 }
 
 private fun drilldownPeriodLabel(request: StatsLedgerDrilldown): String {
@@ -1852,10 +1755,10 @@ internal fun ledgerHeaderLayout(
     showStatusRow: Boolean,
     hasSiteUpdateBanner: Boolean,
     hasCaptureReviewSection: Boolean,
+    showSummary: Boolean = true,
 ): LedgerHeaderLayout = LedgerHeaderLayout(
     buildList {
-        add("period")
-        add("summary")
+        if (showSummary) add("summary")
         if (showStatusRow) add("status")
         if (hasSiteUpdateBanner) add("site_update_banner")
         if (hasCaptureReviewSection) add("capture_review")
