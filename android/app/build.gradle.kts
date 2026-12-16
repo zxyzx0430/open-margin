@@ -20,11 +20,11 @@ android {
         applicationId = "com.qingheng.app$openMarginAppIdSuffix"
         minSdk = 24
         targetSdk = 35
-        versionCode = 80
+        versionCode = 81
         // 注意：不要往 versionName 里塞 sha。ReleaseVersion 会用版本号解析
         // 「v1.48.4」这类 tag，带后缀会直接让版本比较全部失效（已踩过）。
         // 构建标识走独立的 BUILD_STAMP，只用于验收时人眼对号。
-        versionName = "1.50.0"
+        versionName = "1.50.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["openMarginProfileable"] = "false"
