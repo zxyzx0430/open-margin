@@ -3,13 +3,11 @@ package com.qingheng.app.ui.screen.transactions
 import com.qingheng.app.ui.motion.journeyDrawerEntry
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -23,7 +21,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import com.qingheng.app.capture.screenshot.ScreenshotImportActivity
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -534,45 +531,6 @@ fun AddTransactionDialog(
                 },
             )
         },
-        footer = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Spacer(Modifier.height(14.dp))
-                saveError?.let { error ->
-                    Text(
-                        text = error,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Button(
-                    onClick = requestSave,
-                    enabled = !checking && !saving &&
-                        (amountValid || (amountText.isBlank() && QuickEntryRule.canSubmit(quickEntry))),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    Text(
-                        when {
-                            checking -> tr("正在检查…")
-                            saving -> tr("正在保存…")
-                            else -> tr("保存")
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-            }
-        },
     ) {
         // 不自动聚焦金额框。
         // 以前新建账单打开就抢焦点、弹键盘，用户还没想好记什么，屏幕先被键盘占掉一半，
@@ -607,22 +565,6 @@ fun AddTransactionDialog(
                 accentColor = accentColor,
                 focusRequester = amountFocusRequester,
             )
-
-            if (initial == null) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton(enabled = !saving && !checking, onClick = { voiceOpen = true }) {
-                        Text(tr("语音记账"))
-                    }
-                    TextButton(enabled = !saving && !checking, onClick = {
-                        runCatching { context.startActivity(ScreenshotImportActivity.intent(context)) }
-                            .onFailure {
-                                android.widget.Toast.makeText(
-                                    context, tr("无法打开截图导入"), android.widget.Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                    }) { Text(tr("选付款截图")) }
-                }
-            }
 
             // 2. 一句话快记轻条（保留最详细的单条示例）
             QuickEntryBar(
@@ -668,9 +610,6 @@ fun AddTransactionDialog(
             )
 
             // 3. 分类图标网格 + 紧贴其下的标签行（同一套 tile，同一块）
-            if (initial == null && !categoryTouched && selectedCategory == TransactionCategory.OTHER.name) {
-                Text(tr("未选分类时，保存为「其他」"), style = MaterialTheme.typography.bodySmall)
-            }
             EntryCategoryGrid(
                 activeCategories = activeCategories,
                 selectedCategory = selectedCategory,
@@ -726,6 +665,37 @@ fun AddTransactionDialog(
                         quickEntryPreview = quickEntryPreview?.copy(category = null)
                     }
                 },
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        saveError?.let { error ->
+            Text(
+                text = error,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Button(
+            onClick = requestSave,
+            enabled = !checking && !saving &&
+                (amountValid || (amountText.isBlank() && QuickEntryRule.canSubmit(quickEntry))),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+        ) {
+            Text(
+                when {
+                    checking -> tr("正在检查…")
+                    saving -> tr("正在保存…")
+                    else -> tr("保存")
+                },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
             )
         }
     }
