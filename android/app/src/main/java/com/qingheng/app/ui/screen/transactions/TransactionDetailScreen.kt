@@ -269,7 +269,6 @@ fun TransactionDetailScreenContent(
                 onRenameTag = onRenameTag,
                 onTagUsageCount = onTagUsageCount,
                 onCancel = { editing = false },
-                onDelete = { confirmingDelete = true },
                 onSave = { fields, tags, onResult ->
                     onSave(entry, fields, tags) { saved ->
                         // 只有写库成功才退出编辑页；失败留在页面上提示重试。

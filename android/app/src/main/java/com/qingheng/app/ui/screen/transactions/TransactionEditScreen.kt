@@ -86,7 +86,6 @@ import kotlinx.coroutines.delay
 fun TransactionEditScreen(
     initial: TransactionEntity,
     onCancel: () -> Unit,
-    onDelete: () -> Unit,
     onSave: (TransactionEditFields, List<String>, (Boolean) -> Unit) -> Unit,
     initialTags: List<String> = emptyList(),
     availableTags: List<TagUsageRow> = emptyList(),
@@ -318,13 +317,6 @@ fun TransactionEditScreen(
                         TextButton(onClick = { previewingEvidence = true }) {
                             Text(tr("查看原图"))
                         }
-                    }
-                    TextButton(onClick = onDelete) {
-                        Text(
-                            text = tr("删除"),
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 1,
-                        )
                     }
                 },
             )

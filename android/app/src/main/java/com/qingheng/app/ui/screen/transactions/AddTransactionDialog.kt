@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -478,7 +479,11 @@ fun AddTransactionDialog(
             onDismissRequest = { confirmDiscard = false },
             title = { Text(tr("放弃这笔未保存的账单？")) },
             text = { Text(tr("放弃后，已填写的内容会被清空。")) },
-            confirmButton = { TextButton(onClick = onDismiss) { Text(tr("放弃草稿")) } },
+            confirmButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(tr("放弃草稿"), color = MaterialTheme.colorScheme.error)
+                }
+            },
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text(tr("继续填写")) } },
         )
         return
@@ -528,6 +533,45 @@ fun AddTransactionDialog(
                     }
                 },
             )
+        },
+        footer = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Spacer(Modifier.height(14.dp))
+                saveError?.let { error ->
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Button(
+                    onClick = requestSave,
+                    enabled = !checking && !saving &&
+                        (amountValid || (amountText.isBlank() && QuickEntryRule.canSubmit(quickEntry))),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                ) {
+                    Text(
+                        when {
+                            checking -> tr("正在检查…")
+                            saving -> tr("正在保存…")
+                            else -> tr("保存")
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
         },
     ) {
         // 不自动聚焦金额框。
@@ -682,37 +726,6 @@ fun AddTransactionDialog(
                         quickEntryPreview = quickEntryPreview?.copy(category = null)
                     }
                 },
-            )
-        }
-
-        Spacer(Modifier.height(14.dp))
-        saveError?.let { error ->
-            Text(
-                text = error,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Button(
-            onClick = requestSave,
-            enabled = !checking && !saving &&
-                (amountValid || (amountText.isBlank() && QuickEntryRule.canSubmit(quickEntry))),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-        ) {
-            Text(
-                when {
-                    checking -> tr("正在检查…")
-                    saving -> tr("正在保存…")
-                    else -> tr("保存")
-                },
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
             )
         }
     }

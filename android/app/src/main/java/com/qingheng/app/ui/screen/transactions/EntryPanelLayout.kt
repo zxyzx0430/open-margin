@@ -2,6 +2,7 @@ package com.qingheng.app.ui.screen.transactions
 
 import com.qingheng.app.ui.components.QingGestureSheet
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -46,6 +47,7 @@ internal fun EntryPanelLayout(
     modifier: Modifier = Modifier,
     canDismiss: Boolean = true,
     headerTrailing: @Composable RowScope.() -> Unit = {},
+    footer: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // 保存中不允许下滑把面板藏起来：否则写入失败时用户看不到也改不了。
@@ -59,9 +61,7 @@ internal fun EntryPanelLayout(
                 .fillMaxWidth()
                 .heightIn(max = 720.dp)
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 16.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(bottom = 16.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -80,7 +80,24 @@ internal fun EntryPanelLayout(
                     Icon(Icons.Filled.Close, contentDescription = null)
                 }
             }
-            content()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .padding(top = 10.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                content()
+            }
+            // 底部操作区不随字段滚动；键盘弹出时由 imePadding 顶起。
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding(),
+            ) {
+                footer()
+            }
         }
     }
 }
