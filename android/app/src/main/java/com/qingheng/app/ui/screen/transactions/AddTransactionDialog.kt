@@ -3,7 +3,6 @@ package com.qingheng.app.ui.screen.transactions
 import com.qingheng.app.ui.motion.journeyDrawerEntry
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -22,7 +21,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import com.qingheng.app.capture.screenshot.ScreenshotImportActivity
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -568,22 +566,6 @@ fun AddTransactionDialog(
                 focusRequester = amountFocusRequester,
             )
 
-            if (initial == null) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton(enabled = !saving && !checking, onClick = { voiceOpen = true }) {
-                        Text(tr("语音记账"))
-                    }
-                    TextButton(enabled = !saving && !checking, onClick = {
-                        runCatching { context.startActivity(ScreenshotImportActivity.intent(context)) }
-                            .onFailure {
-                                android.widget.Toast.makeText(
-                                    context, tr("无法打开截图导入"), android.widget.Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                    }) { Text(tr("选付款截图")) }
-                }
-            }
-
             // 2. 一句话快记轻条（保留最详细的单条示例）
             QuickEntryBar(
                 value = quickEntry,
@@ -628,9 +610,6 @@ fun AddTransactionDialog(
             )
 
             // 3. 分类图标网格 + 紧贴其下的标签行（同一套 tile，同一块）
-            if (initial == null && !categoryTouched && selectedCategory == TransactionCategory.OTHER.name) {
-                Text(tr("未选分类时，保存为「其他」"), style = MaterialTheme.typography.bodySmall)
-            }
             EntryCategoryGrid(
                 activeCategories = activeCategories,
                 selectedCategory = selectedCategory,

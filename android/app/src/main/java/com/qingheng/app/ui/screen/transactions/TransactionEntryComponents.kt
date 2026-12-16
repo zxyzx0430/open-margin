@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -309,6 +310,18 @@ private fun EntrySortToggle(
 ) {
     Box(
         modifier = Modifier
+            // Keep the 48dp touch target but report a compact row footprint so the
+            // new-bill form still fits one screen without scrolling (v1.49.7 layout).
+            // The target is centered on the row and overflows it equally top/bottom.
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(
+                    constraints.copy(minWidth = 0, minHeight = 0),
+                )
+                val compactHeight = minOf(placeable.height, 20.dp.roundToPx())
+                layout(placeable.width, compactHeight) {
+                    placeable.placeRelative(0, (compactHeight - placeable.height) / 2)
+                }
+            }
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClick = onToggle),

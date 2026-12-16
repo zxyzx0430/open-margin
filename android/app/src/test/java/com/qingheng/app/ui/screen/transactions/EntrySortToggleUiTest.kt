@@ -6,11 +6,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.qingheng.app.data.category.CategoryDefinition
 import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.ui.components.LedgerFilterChip
@@ -133,6 +137,33 @@ class EntrySortToggleUiTest {
 
         compose.onNodeWithText("社团").performClick()
         assertEquals("社团", toggled)
+    }
+
+    @Test
+    fun sortToggleHitAreaCoversFull48dpAboveCompactRow() {
+        compose.setContent {
+            BookkeepingAppTheme {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    EntryCategoryGrid(
+                        activeCategories = categories,
+                        selectedCategory = "OTHER",
+                        isExpense = true,
+                        onSelect = {},
+                        tags = tags,
+                        selectedTags = emptyList(),
+                        onToggleTag = {},
+                    )
+                }
+            }
+        }
+        compose.onAllNodesWithText("排序").assertCountEquals(2)
+        assertAtLeast48Dp("排序", 0)
+        // Click 4dp below the top of the 48dp target, above the compact label row.
+        val edgeOffsetPx = with(compose.density) { 4.dp.toPx() }
+        compose.onAllNodesWithText("排序")[0].performTouchInput {
+            click(Offset(centerX, edgeOffsetPx))
+        }
+        compose.onNodeWithText("完成").assertExists()
     }
 
     @Test
