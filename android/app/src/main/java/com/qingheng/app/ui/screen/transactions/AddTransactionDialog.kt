@@ -36,10 +36,10 @@ import com.qingheng.app.data.diagnostics.TransactionDiagnosticInput
 import com.qingheng.app.data.diagnostics.TransactionDiagnostics
 import androidx.compose.ui.platform.LocalContext
 import com.qingheng.app.data.category.CategoryCatalog
+import com.qingheng.app.data.entry.canManageTags
 import com.qingheng.app.data.local.entity.TransactionCategory
 import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.ui.screen.settings.CategoryManagerSheet
-import com.qingheng.app.ui.screen.settings.TagManagerSheet
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.i18n.tr
@@ -142,8 +142,12 @@ fun AddTransactionDialog(
     var showTagManager by remember { mutableStateOf(false) }
     // 「更多」里的「管理标签」只在新建/改名/删除/计数四条回调都接好时出现，
     // 否则打开的是一个改不了也删不掉的空壳。
-    val tagManagerAvailable = onCreateTag != null && onRenameTag != null &&
-        onDeleteTag != null && onTagUsageCount != null
+    val tagManagerAvailable = canManageTags(
+        hasCreate = onCreateTag != null,
+        hasRename = onRenameTag != null,
+        hasDelete = onDeleteTag != null,
+        hasUsageCount = onTagUsageCount != null,
+    )
     val openTagManager: (() -> Unit)? =
         if (tagManagerAvailable) {
             { showTagManager = true }
@@ -756,31 +760,16 @@ fun AddTransactionDialog(
         )
     }
 
-    if (showTagManager && tagManagerAvailable) {
-        TagManagerSheet(
+    if (tagManagerAvailable) {
+        EntryTagManagerHost(
+            visible = showTagManager,
             tags = availableTags,
+            selectedTags = selectedTags,
+            onSelectedTagsChange = { selectedTags = it },
             onDismiss = { showTagManager = false },
             onCreate = { name -> onCreateTag?.invoke(name) },
-            onRename = { tagId, name ->
-                // 先记下旧名再把已选标签换成新名；否则保存时会按旧名把标签建回来。
-                val previous = availableTags.firstOrNull { it.id == tagId }?.name
-                onRenameTag?.invoke(tagId, name)
-                if (previous != null) {
-                    selectedTags = selectedTags.map {
-                        if (it.equals(previous, ignoreCase = true)) name else it
-                    }
-                }
-            },
-            onDelete = { tagId ->
-                // 删掉的标签不能留在已选里，否则保存时又把它建回来（与行内删除一致）。
-                val deleted = availableTags.firstOrNull { it.id == tagId }?.name
-                onDeleteTag?.invoke(tagId)
-                if (deleted != null) {
-                    selectedTags = selectedTags.filterNot {
-                        it.equals(deleted, ignoreCase = true)
-                    }
-                }
-            },
+            onRename = { tagId, name -> onRenameTag?.invoke(tagId, name) },
+            onDelete = { tagId -> onDeleteTag?.invoke(tagId) },
             onUsageCount = { tagId -> onTagUsageCount?.invoke(tagId) ?: 0 },
         )
     }

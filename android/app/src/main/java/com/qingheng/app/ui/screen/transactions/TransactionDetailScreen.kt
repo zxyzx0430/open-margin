@@ -154,6 +154,8 @@ fun TransactionDetailScreen(
         },
         onSaveTags = { current, tags -> transactionViewModel.updateTags(current, tags) },
         onCreateTag = { name -> transactionViewModel.createTag(name) },
+        onRenameTag = transactionViewModel::renameTag,
+        onTagUsageCount = transactionViewModel::tagUsageCount,
         onToggleExclude = { current ->
             transactionViewModel.setReviewStatus(
                 current,
@@ -219,6 +221,8 @@ fun TransactionDetailScreenContent(
     onDeleteTag: (suspend (Long) -> Unit)? = null,
     onSaveTags: ((TransactionEntity, List<String>) -> Unit)? = null,
     onCreateTag: (suspend (String) -> String)? = null,
+    onRenameTag: (suspend (Long, String) -> Unit)? = null,
+    onTagUsageCount: (suspend (Long) -> Int)? = null,
 ) {
     // Room 的 Flow 首帧是 null。详情页现在是同一帧切过来（没有转场遮挡），
     // 直接渲染「这笔记录已不存在」会闪一下错误文案，所以先留一帧缓冲；
@@ -261,6 +265,9 @@ fun TransactionDetailScreenContent(
                 initialTags = initialTags,
                 availableTags = availableTagEntities,
                 onDeleteTag = onDeleteTag,
+                onCreateTag = onCreateTag?.let { create -> { name -> create(name) } },
+                onRenameTag = onRenameTag,
+                onTagUsageCount = onTagUsageCount,
                 onCancel = { editing = false },
                 onDelete = { confirmingDelete = true },
                 onSave = { fields, tags, onResult ->

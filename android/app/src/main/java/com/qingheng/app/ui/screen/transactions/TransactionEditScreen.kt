@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.qingheng.app.capture.screenshot.ReceiptEvidenceStore
 import com.qingheng.app.data.category.CategoryCatalog
+import com.qingheng.app.data.entry.canManageTags
 import com.qingheng.app.data.local.entity.ReviewStatus
 import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.data.local.entity.TransactionEntity
@@ -90,6 +91,10 @@ fun TransactionEditScreen(
     initialTags: List<String> = emptyList(),
     availableTags: List<TagUsageRow> = emptyList(),
     onDeleteTag: (suspend (Long) -> Unit)? = null,
+    // 与新建账单同一套标签管理入口：四条回调缺一就不显示「管理标签」。
+    onCreateTag: (suspend (String) -> Unit)? = null,
+    onRenameTag: (suspend (Long, String) -> Unit)? = null,
+    onTagUsageCount: (suspend (Long) -> Int)? = null,
 ) {
     // 状态都以 initial.id 为 key：同步把新行刷进来时不会覆盖用户正在编辑的内容。
     var amountText by remember(initial.id) {
@@ -143,6 +148,19 @@ fun TransactionEditScreen(
     }
     var reviewStatusTouched by remember(initial.id) { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showTagManager by remember { mutableStateOf(false) }
+    val tagManagerAvailable = canManageTags(
+        hasCreate = onCreateTag != null,
+        hasRename = onRenameTag != null,
+        hasDelete = onDeleteTag != null,
+        hasUsageCount = onTagUsageCount != null,
+    )
+    val openTagManager: (() -> Unit)? =
+        if (tagManagerAvailable) {
+            { showTagManager = true }
+        } else {
+            null
+        }
     // 保存是异步写库：写成功前不关页，失败留在页面上给出可见提示，
     // 避免「页面已经退出、账单其实没保存」（C1）。
     var saving by remember(initial.id) { mutableStateOf(false) }
@@ -473,6 +491,7 @@ fun TransactionEditScreen(
                     quickEntryPreview = quickEntryPreview?.copy(category = null)
                 },
                 onManageCategories = null,
+                onManageTags = openTagManager,
                 tags = availableTags,
                 selectedTags = selectedTags,
                 onToggleTag = { name ->
@@ -583,6 +602,23 @@ fun TransactionEditScreen(
                 }
             }
         }
+    }
+
+    if (tagManagerAvailable) {
+        EntryTagManagerHost(
+            visible = showTagManager,
+            tags = availableTags,
+            selectedTags = selectedTags,
+            onSelectedTagsChange = { updated ->
+                tagsTouched = true
+                selectedTags = updated
+            },
+            onDismiss = { showTagManager = false },
+            onCreate = { name -> onCreateTag?.invoke(name) },
+            onRename = { tagId, name -> onRenameTag?.invoke(tagId, name) },
+            onDelete = { tagId -> onDeleteTag?.invoke(tagId) },
+            onUsageCount = { tagId -> onTagUsageCount?.invoke(tagId) ?: 0 },
+        )
     }
 
     if (showDatePicker) {
