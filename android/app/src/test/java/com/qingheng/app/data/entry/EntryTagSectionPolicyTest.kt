@@ -52,4 +52,67 @@ class EntryTagSectionPolicyTest {
         assertTrue(order.selected.isEmpty())
         assertTrue(order.rest.isEmpty())
     }
+
+    @Test
+    fun editFormRenameSyncsSelectedTagNameIgnoringCase() {
+        // 改名后表单里已选中的旧名必须跟着换，否则保存会按旧名把标签建回来。
+        val selected = listOf("工作", "早餐", "Wifi")
+
+        assertEquals(
+            listOf("工作", "通勤", "Wifi"),
+            syncSelectedTagOnRename(selected, previousName = "早餐", newName = "通勤"),
+        )
+        assertEquals(
+            listOf("工作", "早餐", "WiFi"),
+            syncSelectedTagOnRename(selected, previousName = "wifi", newName = "WiFi"),
+        )
+    }
+
+    @Test
+    fun editFormRenameLeavesUnselectedTagsUntouched() {
+        val selected = listOf("早餐", "旅行")
+
+        assertEquals(
+            selected,
+            syncSelectedTagOnRename(selected, previousName = "工作", newName = "通勤"),
+        )
+    }
+
+    @Test
+    fun editFormDeleteRemovesSelectedTagIgnoringCase() {
+        assertEquals(
+            listOf("早餐", "旅行"),
+            syncSelectedTagsOnDelete(listOf("早餐", "工作", "旅行"), deletedName = "工作"),
+        )
+        assertEquals(
+            listOf("早餐", "工作"),
+            syncSelectedTagsOnDelete(listOf("早餐", "wifi", "工作"), deletedName = "WIFI"),
+        )
+    }
+
+    @Test
+    fun editFormZeroTagsShowsTagSectionWhenManagerIsWired() {
+        val available = canManageTags(
+            hasCreate = true,
+            hasRename = true,
+            hasDelete = true,
+            hasUsageCount = true,
+        )
+
+        assertTrue(available)
+        assertTrue(shouldShowTagSection(tagCount = 0, hasTagManager = available))
+    }
+
+    @Test
+    fun editFormMissingAnyManagerCallbackKeepsZeroTagSectionHidden() {
+        assertFalse(
+            canManageTags(
+                hasCreate = true,
+                hasRename = true,
+                hasDelete = true,
+                hasUsageCount = false,
+            )
+        )
+        assertFalse(shouldShowTagSection(tagCount = 0, hasTagManager = false))
+    }
 }

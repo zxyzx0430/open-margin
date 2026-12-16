@@ -80,12 +80,15 @@ import com.qingheng.app.data.entry.EntryOrderStore
 import com.qingheng.app.data.entry.applyStoredOrder
 import com.qingheng.app.data.entry.defaultUsageOrder
 import com.qingheng.app.data.entry.shouldShowTagSection
+import com.qingheng.app.data.entry.syncSelectedTagOnRename
+import com.qingheng.app.data.entry.syncSelectedTagsOnDelete
 import com.qingheng.app.data.entry.tagMoreOrder
 import com.qingheng.app.data.local.dao.TagUsageRow
 import com.qingheng.app.data.local.entity.TransactionType
 import com.qingheng.app.data.tag.TagNames
 import com.qingheng.app.i18n.tr
 import com.qingheng.app.ui.components.CategoryIcon
+import com.qingheng.app.ui.screen.settings.TagManagerSheet
 import com.qingheng.app.ui.components.CategoryIconCatalog
 import com.qingheng.app.ui.components.MerchantHistorySuggestions
 import com.qingheng.app.ui.components.QingGestureSheet
@@ -551,6 +554,51 @@ internal fun EntryCategoryGrid(
         )
         null -> Unit
     }
+}
+
+/**
+ * Single wiring point for the tag manager opened from an entry form's tag
+ * "更多" sheet. Both the new-bill dialog and the edit-bill screen go through
+ * this host, so the selected-tag sync on rename/delete cannot drift between
+ * the two forms.
+ */
+@Composable
+internal fun EntryTagManagerHost(
+    visible: Boolean,
+    tags: List<TagUsageRow>,
+    selectedTags: List<String>,
+    onSelectedTagsChange: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+    onCreate: suspend (String) -> Unit,
+    onRename: suspend (Long, String) -> Unit,
+    onDelete: suspend (Long) -> Unit,
+    onUsageCount: suspend (Long) -> Int,
+) {
+    if (!visible) return
+    TagManagerSheet(
+        tags = tags,
+        onDismiss = onDismiss,
+        onCreate = onCreate,
+        onRename = { tagId, name ->
+            // 先记下旧名再把已选标签换成新名；否则保存时会按旧名把标签建回来。
+            val previous = tags.firstOrNull { it.id == tagId }?.name
+            onRename(tagId, name)
+            if (previous != null) {
+                onSelectedTagsChange(
+                    syncSelectedTagOnRename(selectedTags, previous, name)
+                )
+            }
+        },
+        onDelete = { tagId ->
+            // 删掉的标签不能留在已选里，否则保存时又把它建回来（与行内删除一致）。
+            val deleted = tags.firstOrNull { it.id == tagId }?.name
+            onDelete(tagId)
+            if (deleted != null) {
+                onSelectedTagsChange(syncSelectedTagsOnDelete(selectedTags, deleted))
+            }
+        },
+        onUsageCount = onUsageCount,
+    )
 }
 
 private enum class EntryMoreTarget { CATEGORY, TAG }
