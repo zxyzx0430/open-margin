@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -534,45 +533,6 @@ fun AddTransactionDialog(
                 },
             )
         },
-        footer = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Spacer(Modifier.height(14.dp))
-                saveError?.let { error ->
-                    Text(
-                        text = error,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Button(
-                    onClick = requestSave,
-                    enabled = !checking && !saving &&
-                        (amountValid || (amountText.isBlank() && QuickEntryRule.canSubmit(quickEntry))),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    Text(
-                        when {
-                            checking -> tr("正在检查…")
-                            saving -> tr("正在保存…")
-                            else -> tr("保存")
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-            }
-        },
     ) {
         // 不自动聚焦金额框。
         // 以前新建账单打开就抢焦点、弹键盘，用户还没想好记什么，屏幕先被键盘占掉一半，
@@ -726,6 +686,37 @@ fun AddTransactionDialog(
                         quickEntryPreview = quickEntryPreview?.copy(category = null)
                     }
                 },
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        saveError?.let { error ->
+            Text(
+                text = error,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Button(
+            onClick = requestSave,
+            enabled = !checking && !saving &&
+                (amountValid || (amountText.isBlank() && QuickEntryRule.canSubmit(quickEntry))),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+        ) {
+            Text(
+                when {
+                    checking -> tr("正在检查…")
+                    saving -> tr("正在保存…")
+                    else -> tr("保存")
+                },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
             )
         }
     }
