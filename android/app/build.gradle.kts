@@ -103,6 +103,12 @@ android {
         compose = true
         buildConfig = true   // 启用 BuildConfig.DEBUG 用于日志门控
     }
+    testOptions {
+        unitTests {
+            // Robolectric Compose UI tests read real Android resources/theme.
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 // 语音记账的本地 ASR：模型与原生库由 android/app/download-asr-model.sh 准备。
@@ -182,6 +188,9 @@ dependencies {
     // Real SQLite for the JVM migration tests: runs MIGRATION_16_17 against a
     // v1.49.3 file, proves rollback/idempotence, and never touches a device.
     testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.robolectric)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
@@ -195,6 +204,10 @@ val blindEvalManifest = providers.gradleProperty("blindEvalManifest")
 val blindEvalOut = providers.gradleProperty("blindEvalOut")
 val stressEvalOut = providers.gradleProperty("stressEvalOut")
 tasks.withType<Test>().configureEach {
+    // Optional override for offline/C-drive-constrained Robolectric runs.
+    providers.systemProperty("robolectric.dependency.dir").orNull?.let {
+        systemProperty("robolectric.dependency.dir", it)
+    }
     val evaluator = "com.qingheng.app.eval.OpenMarginEvalRunnerTest"
     val blindEvaluator = "com.qingheng.app.eval.OpenMarginBlindEvalTest"
     val stressEvaluator = "com.qingheng.app.eval.OpenMarginStressEvalTest"

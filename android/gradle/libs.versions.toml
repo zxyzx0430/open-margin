@@ -29,6 +29,7 @@ mlkitTextChinese = "16.0.1"
 zxingEmbedded = "4.3.0"
 zxingCore = "3.4.1"
 orgJson = "20240303"
+robolectric = "4.14.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -82,6 +83,8 @@ zxing-android-embedded = { group = "com.journeyapps", name = "zxing-android-embe
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 # Real org.json for JVM unit tests; Android provides it at runtime.
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
+# Compose UI regression tests on the JVM (no emulator required).
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
