@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,39 +46,45 @@ fun LedgerFilterChip(
     leadingIcon: ImageVector? = null,
 ) {
     val colors = qingColors
-    Surface(
+    Box(
         modifier = modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(999.dp))
+            .heightIn(min = 48.dp)
             .clickable(role = Role.Button, onClick = onClick),
-        shape = RoundedCornerShape(999.dp),
-        color = if (selected) QingPrimaryContainer else colors.surfaceElevated,
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            contentAlignment = Alignment.Center,
+        Surface(
+            modifier = Modifier
+                .height(34.dp)
+                .clip(RoundedCornerShape(999.dp)),
+            shape = RoundedCornerShape(999.dp),
+            color = if (selected) QingPrimaryContainer else colors.surfaceElevated,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Box(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                leadingIcon?.let {
-                    Icon(
-                        imageVector = it,
-                        contentDescription = null,
-                        tint = if (selected) QingPrimaryDeep else colors.textSecondary,
-                        modifier = Modifier.size(14.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    leadingIcon?.let {
+                        Icon(
+                            imageVector = it,
+                            contentDescription = null,
+                            tint = if (selected) QingPrimaryDeep else colors.textSecondary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) QingPrimaryDeep else colors.textSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (selected) QingPrimaryDeep else colors.textSecondary,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }

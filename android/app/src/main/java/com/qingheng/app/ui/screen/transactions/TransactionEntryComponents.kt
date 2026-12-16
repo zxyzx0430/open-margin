@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -64,6 +65,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -321,16 +323,20 @@ private fun EntrySortToggle(
     sorting: Boolean,
     onToggle: () -> Unit,
 ) {
-    Text(
-        text = if (sorting) tr("完成") else tr("排序"),
-        style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
-        color = QingPrimary,
-        fontWeight = FontWeight.SemiBold,
+    Box(
         modifier = Modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-    )
+            .clickable(role = Role.Button, onClick = onToggle),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (sorting) tr("完成") else tr("排序"),
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+            color = QingPrimary,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
 }
 
 /**
