@@ -180,4 +180,39 @@ class AccessibilityPaymentPageDetectorTest {
         assertFalse(result.isSuccessPage)
         assertEquals("unsupported package", result.reason)
     }
+
+    /**
+     * Beta feedback: the button labels 更多 and 转入 were written into the
+     * merchant field. The node path shares MerchantTextRules with the OCR card
+     * path; this pins the real page order.
+     */
+    @Test
+    fun uiActionLabelsNextToTheShopAreNotMerchantNames() {
+        val result = detect(
+            AccessibilityPaymentPageDetector.PKG_WECHAT,
+            "支付成功",
+            "更多",
+            "转入",
+            "赵一鸣",
+            "¥15.24",
+        )
+
+        assertTrue(result.isSuccessPage)
+        assertEquals(listOf("赵一鸣"), result.merchantCandidates)
+    }
+
+    /** Beta feedback: the English payment row "Paid by Balance" became the merchant. */
+    @Test
+    fun englishPaidByBalanceRowIsNotAMerchantName() {
+        val result = detect(
+            AccessibilityPaymentPageDetector.PKG_WECHAT,
+            "Payment successful",
+            "Paid by Balance",
+            "Starbucks",
+            "¥15.24",
+        )
+
+        assertTrue(result.isSuccessPage)
+        assertEquals(listOf("Starbucks"), result.merchantCandidates)
+    }
 }
