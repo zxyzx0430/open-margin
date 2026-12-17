@@ -11,9 +11,9 @@ import wave
 
 from eval_data import EVAL, ROOT, VERSION, canonical, commit, decode, json_write, load_dataset, safe_asset_path
 
-APP = "com.bookkeeping.app.sync3"
-TEST = f"{APP}.test/androidx.test.runner.AndroidJUnitRunner"
-CLASS = "com.bookkeeping.app.eval.PrivateMediaEvalTest"
+APP = "com.qingheng.app.sync3"
+RUNNER = "androidx.test.runner.AndroidJUnitRunner"
+CLASS = "com.qingheng.app.eval.PrivateMediaEvalTest"
 STAGE = "cache/open-margin-private-eval"
 MAX_BYTES = 12 * 1024 * 1024
 
@@ -51,7 +51,12 @@ def prepare_file(path, mode):
         return raw
 
 
-def evaluate(adb, serial, asset, case, private_root):
+def installed(adb, serial, app_id):
+    output = run_adb(adb, serial, ["shell", "pm", "list", "packages", app_id], timeout=30)
+    return f"package:{app_id}" in output.decode("utf-8", "replace").split()
+
+
+def evaluate(adb, serial, asset, case, private_root, app_id):
     mode = case["input"]["op"]
     data = prepare_file(asset, mode)
     sidecar = confined(private_root, safe_asset_path(case["asset_relpath"]).with_suffix(".json"))
@@ -82,14 +87,14 @@ def evaluate(adb, serial, asset, case, private_root):
         raise ValueError("unsupported language lane")
     spec = {"mode": mode, "expected": {**case["expected"], **expected}, "reference": reference, "language": language}
     run = lambda args, data=None: run_adb(adb, serial, args, data)
-    cmd = lambda action: ["shell", "-T", f"run-as {APP} sh -c {shlex.quote(action)}"]
+    cmd = lambda action: ["shell", "-T", f"run-as {app_id} sh -c {shlex.quote(action)}"]
     run(cmd(f"mkdir {STAGE}"))
     try:
         run(cmd(f"cat > {STAGE}/source.bin"), data)
         run(cmd(f"cat > {STAGE}/case.json"), canonical(spec).encode("utf-8"))
         run(["shell", "am", "instrument", "-w", "-e", "class", CLASS,
-             "-e", "openMarginPrivateEval", "true", TEST])
-        reply = decode(run(["exec-out", "run-as", APP, "cat", f"{STAGE}/observation.json"]).decode("utf-8"))
+             "-e", "openMarginPrivateEval", "true", f"{app_id}.test/{RUNNER}"])
+        reply = decode(run(["exec-out", "run-as", app_id, "cat", f"{STAGE}/observation.json"]).decode("utf-8"))
         if reply.get("version") != VERSION:
             raise ValueError("installed evaluation app version differs")
         if reply.get("status") == "error":
@@ -104,7 +109,7 @@ def evaluate(adb, serial, asset, case, private_root):
         run(cmd(f"rm -f {STAGE}/source.bin {STAGE}/case.json {STAGE}/observation.json && rmdir {STAGE}"))
 
 
-def collect(cases, root, adb, serial):
+def collect(cases, root, adb, serial, app_id):
     results = []
     for case in cases:
         row = {"id": case["id"], "split": case["split"], "source": case["input"]["op"]}
@@ -117,7 +122,7 @@ def collect(cases, root, adb, serial):
             elif not serial:
                 row.update(status="blocked", error="No dedicated Android evaluation device selected")
             else:
-                row.update(evaluate(adb, serial, path, case, root))
+                row.update(evaluate(adb, serial, path, case, root, app_id))
         except (OSError, RuntimeError, ValueError, TypeError, KeyError, wave.Error, EOFError, subprocess.TimeoutExpired) as exc:
             row.update(status="error", error=type(exc).__name__)
         row["duration_ms"] = round((perf_counter() - tick) * 1000, 3)
@@ -130,6 +135,7 @@ def main():
     parser.add_argument("--out", type=Path, default=EVAL / "reports/local/multimodal.json")
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--serial", help="Explicit serial of a disposable, prepared Android eval device")
+    parser.add_argument("--app-id", default=APP, help=f"Installed debug application id (default: {APP})")
     args = parser.parse_args()
     source = os.getenv("OPEN_MARGIN_PRIVATE_EVAL_DIR")
     root = Path(source).resolve() if source else None
@@ -140,7 +146,18 @@ def main():
     ):
         parser.error("private observation reports must be external or under the ignored reports/local directory")
     cases = [row for row in load_dataset() if row["subset"] == "08"]
-    rows = collect(cases, root, args.adb, args.serial)
+    has_assets = root is not None and any(
+        confined(root, safe_asset_path(case["asset_relpath"])).is_file() for case in cases
+    )
+    if args.serial and has_assets:
+        try:
+            present = installed(args.adb, args.serial, args.app_id)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            parser.error(f"cannot query packages on {args.serial}: {exc}")
+        if not present:
+            parser.error(f"{args.app_id} is not installed on {args.serial}; "
+                         "install the matching debug build or pass --app-id")
+    rows = collect(cases, root, args.adb, args.serial, args.app_id)
     counts = Counter(row["status"] for row in rows)
     assets = sum(row.get("asset_present", False) for row in rows)
     pairs = [row for row in rows if row["status"] == "executed" and type(row.get("text_exact")) is bool]

@@ -2,13 +2,14 @@
 from collections import Counter
 import copy
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import unittest
 
 from backfill_seeds import backfill
 from eval_data import EVAL, NAMES, canonical, decode, load_dataset, safe_asset_path
-from run_multimodal_eval import confined
+from run_multimodal_eval import APP, CLASS, confined
 
 
 class Contract(unittest.TestCase):
@@ -85,6 +86,20 @@ class Contract(unittest.TestCase):
                 safe_asset_path(path)
         with self.assertRaises(ValueError):
             confined(self.root, Path("../external.png"))
+
+    def test_default_app_id_matches_android_build(self):
+        build = (EVAL.parent / "android/app/build.gradle.kts").read_text(encoding="utf-8")
+        namespace = re.search(r'^\s*namespace\s*=\s*"([^"]+)"', build, re.MULTILINE)
+        application_id = re.search(r'^\s*applicationId\s*=\s*"([^"]+)"', build, re.MULTILINE)
+        debug_suffix = re.search(
+            r'applicationIdSuffix\s*=\s*if\s*\([^)]*\)\s*"[^"]*"\s*else\s*"([^"]+)"', build
+        )
+        self.assertIsNotNone(namespace, "namespace missing from build.gradle.kts")
+        self.assertIsNotNone(application_id, "applicationId missing from build.gradle.kts")
+        self.assertIsNotNone(debug_suffix, "conditional debug applicationIdSuffix missing")
+        self.assertEqual(namespace.group(1) + debug_suffix.group(1), APP)
+        self.assertEqual(application_id.group(1) + debug_suffix.group(1), APP)
+        self.assertTrue(CLASS.startswith(namespace.group(1) + "."), CLASS)
 
     def test_rejects_duplicate_dataset_id(self):
         lines = self.voice.read_text(encoding="utf-8").splitlines()
