@@ -1,0 +1,209 @@
+# Manual, non-required experiment (Orca item 213): run ONE existing Android
+# instrumented test suite on aglose/apksim, headless in Linux Docker without KVM.
+# Docs pinned to v0.107.0: docs/ci-quickstart.md, docs/examples/device-tests.yml,
+# docs/skills/apksim-ci/SKILL.md, docs/linux-docker.md, website/pages/instrumented-tests.md.
+# workflow_dispatch only: never enters push/PR required checks. Until this file is
+# merged to the default branch, GitHub cannot dispatch it (workflow_dispatch requires
+# the workflow to exist on the default branch).
+name: Android apksim trial
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite_class:
+        description: 'Single androidTest class to run on apksim'
+        required: false
+        default: 'com.qingheng.app.ReviewDecisionUiTest'
+        type: string
+      runner:
+        description: 'Hosted Linux runner; the multi-arch apksim image matches its CPU'
+        required: false
+        default: 'ubuntu-latest'
+        type: choice
+        options:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+      espresso_override:
+        description: 'Trial-only dependency override; none keeps the repo version (3.6.1, incompatible with apksim API 37)'
+        required: false
+        default: 'none'
+        type: choice
+        options:
+          - none
+          - 3.7.0
+
+permissions:
+  contents: read
+
+env:
+  # Pinned apksim release (published 2026-12-26). Bump deliberately, never :latest.
+  APKSIM_VERSION: '0.107.0'
+
+jobs:
+  apksim-trial:
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Runner diagnostics
+        run: |
+          uname -a
+          nproc
+          free -h
+          df -h /
+          docker --version
+          java -version
+      - uses: ./.github/actions/prepare-asr-model
+      - name: Build debug and androidTest APKs
+        id: build
+        working-directory: android
+        env:
+          ESPRESSO_OVERRIDE: ${{ inputs.espresso_override || 'none' }}
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          chmod +x gradlew
+          gradle_args=(--no-daemon --max-workers=2 --stacktrace
+            -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
+            -PopenMarginQaDebugX86_64=true
+            -PopenMarginBuildStamp="${GITHUB_SHA::7}")
+          # Trial-only override; never edits the repo's version catalog. apksim runs
+          # Android 17 (API 37), where Espresso < 3.7.0 fails on
+          # InputManager.getInstance(); see apksim docs/instrumented-tests.
+          if [[ "$ESPRESSO_OVERRIDE" != "none" ]]; then
+            init_script="$RUNNER_TEMP/apksim-espresso-override.init.gradle"
+            cat > "$init_script" <<EOF
+          allprojects {
+              configurations.configureEach {
+                  resolutionStrategy {
+                      force 'androidx.test.espresso:espresso-core:${ESPRESSO_OVERRIDE}'
+                  }
+              }
+          }
+          EOF
+            cat "$init_script"
+            gradle_args+=(--init-script "$init_script")
+          fi
+          # Same Gradle flags as android-build.yml. openMarginQaDebugX86_64 is the
+          # QA-only opt-in that keeps x86_64 beside arm64-v8a so one APK pair can run
+          # on either apksim image architecture.
+          ./gradlew "${gradle_args[@]}" :app:assembleDebug :app:assembleDebugAndroidTest
+          end=$(date +%s)
+          echo "build_seconds=$((end - start))" >> "$GITHUB_OUTPUT"
+          mkdir -p ../apks
+          cp app/build/outputs/apk/debug/app-debug.apk ../apks/app.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk ../apks/test.apk
+          ls -lh ../apks
+          echo 'Native ABIs in app.apk:'
+          unzip -l ../apks/app.apk | grep -o 'lib/[^/]*/' | sort | uniq -c
+      - name: Pull pinned apksim image and record digest
+        id: image
+        run: |
+          set -euo pipefail
+          image="ghcr.io/aglose/apksim:$APKSIM_VERSION"
+          docker pull "$image"
+          digest=$(docker image inspect "$image" --format '{{index .RepoDigests 0}}')
+          arch=$(docker image inspect "$image" --format '{{.Architecture}}')
+          size=$(docker image inspect "$image" --format '{{.Size}}')
+          echo "image=$digest arch=$arch size_bytes=$size"
+          {
+            echo "digest=$digest"
+            echo "arch=$arch"
+            echo "size_bytes=$size"
+          } >> "$GITHUB_OUTPUT"
+          echo '--- machine as throughput.py sees it ---'
+          docker run --rm --entrypoint throughput.py "$image" --machine
+      - name: Compatibility check
+        working-directory: apks
+        run: |
+          docker run --rm -v "$PWD:/work" "ghcr.io/aglose/apksim:$APKSIM_VERSION" compat app.apk
+      - name: Run one androidTest suite on apksim
+        id: apksim
+        working-directory: apks
+        env:
+          SUITE_CLASS: ${{ inputs.suite_class || 'com.qingheng.app.ReviewDecisionUiTest' }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/aglose/apksim:$APKSIM_VERSION"
+          start=$(date +%s)
+          set +e
+          docker run --rm --init -v "$PWD:/work" -e APKSIM_TIMINGS=/work/timings \
+            --entrypoint instrument.py "$image" \
+            app.apk test.apk \
+            -e class "$SUITE_CLASS" \
+            --shards 1 \
+            --test-timeout 600 \
+            --xml results/junit.xml \
+            --bundles results/bundles \
+            -- --timezone UTC 2>&1 | tee run.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          end=$(date +%s)
+          echo "test_seconds=$((end - start))" >> "$GITHUB_OUTPUT"
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+      - name: Summarize JUnit XML
+        if: always()
+        working-directory: apks
+        env:
+          BUILD_SECONDS: ${{ steps.build.outputs.build_seconds }}
+          TEST_SECONDS: ${{ steps.apksim.outputs.test_seconds }}
+          TEST_EXIT: ${{ steps.apksim.outputs.exit_code }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          IMAGE_ARCH: ${{ steps.image.outputs.arch }}
+          RUNNER: ${{ inputs.runner || 'ubuntu-latest' }}
+          SUITE_CLASS: ${{ inputs.suite_class || 'com.qingheng.app.ReviewDecisionUiTest' }}
+        run: |
+          python3 - <<'PY' > summary.md
+          import os, xml.etree.ElementTree as ET
+          try:
+              root = ET.parse("results/junit.xml").getroot()
+              cases = root.findall("testcase")
+              passed = sum(1 for c in cases if c.find("failure") is None and c.find("skipped") is None)
+              failed = sum(1 for c in cases if c.find("failure") is not None)
+              skipped = sum(1 for c in cases if c.find("skipped") is not None)
+              print("## apksim trial result")
+              print(f"- runner: `{os.environ['RUNNER']}` ({os.environ['IMAGE_ARCH']} image)")
+              print(f"- suite: `{os.environ['SUITE_CLASS']}`")
+              print(f"- apksim: `{os.environ['APKSIM_VERSION']}` image `{os.environ['IMAGE_DIGEST']}`")
+              print(f"- build: {os.environ.get('BUILD_SECONDS') or '?'} s; test: {os.environ.get('TEST_SECONDS') or '?'} s (exit {os.environ.get('TEST_EXIT') or '?'})")
+              print(f"- tests={len(cases)} passed={passed} failed={failed} skipped={skipped}")
+              print("")
+              print("| class | test | time (s) | outcome |")
+              print("|---|---|---|---|")
+              for c in cases:
+                  outcome = "failed" if c.find("failure") is not None else ("skipped" if c.find("skipped") is not None else "passed")
+                  print(f"| {c.get('classname','')} | {c.get('name','')} | {c.get('time','')} | {outcome} |")
+              props = []
+              for p in root.findall("properties/property"):
+                  props.append(f"{p.get('name')}={p.get('value')}")
+              if props:
+                  print("")
+                  print("Suite properties: `" + "`, `".join(props) + "`")
+              for c in cases:
+                  f = c.find("failure")
+                  if f is not None:
+                      print("")
+                      print(f"Failure {c.get('classname')}#{c.get('name')}:")
+                      print("```")
+                      print((f.text or "")[:4000])
+                      print("```")
+          except Exception as exc:
+              print("## apksim trial result")
+              print(f"no parsable JUnit XML ({exc}); see run.log artifact")
+          PY
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          cat summary.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apksim-trial-results
+          path: |
+            apks/results/
+            apks/run.log
+          retention-days: 7
+          if-no-files-found: warn
