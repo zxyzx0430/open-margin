@@ -77,7 +77,7 @@ private fun ReviewEvidence(label: String, row: TransactionEntity, modifier: Modi
         )
         Text(row.merchant.ifBlank { tr("未知商户") }, style = MaterialTheme.typography.bodyMedium)
         Text(
-            time + (if (row.eventTimeNeedsConfirmation) " · " + tr("时间待确认") else "") + "\n" + details,
+            time + "\n" + details,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

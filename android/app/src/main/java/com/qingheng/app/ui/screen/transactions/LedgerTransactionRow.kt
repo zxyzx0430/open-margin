@@ -70,7 +70,7 @@ import java.util.Locale
 /**
  * 主页与截图批量导入结果页共用的账单行卡片。
  *
- * 保持与账本主页完全一致的视觉层级：商户/分类头像、商户名 + 状态、来源/时间待确认徽章 +
+ * 保持与账本主页完全一致的视觉层级：商户/分类头像、商户名 + 状态、来源徽章 +
  * 分类/账户/时间副标题、右侧自适应金额。
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -220,9 +220,6 @@ internal fun LedgerTransactionRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (model.eventTimeNeedsConfirmation) {
-                    SoftBadge(text = tr("时间待确认"), tone = StatusTone.WARNING)
-                }
                 Text(
                     text = "$sourceTag · " + transactionSubtitle(
                         categoryLabel = tr(categoryDisplayName(model.categoryKey)),

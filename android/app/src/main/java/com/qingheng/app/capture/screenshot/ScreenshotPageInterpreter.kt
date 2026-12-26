@@ -2168,18 +2168,29 @@ object ScreenshotPageInterpreter {
      */
     private fun isOwnAppUiPage(allText: String): Boolean {
         val hasAppBrand = allText.contains("清衡")
+        val hasSyncStatus = allText.contains("同步未开启") ||
+            allText.contains("同步正常") ||
+            allText.contains("同步异常")
         val hasHomeChrome = allText.contains("全部账单") ||
             allText.contains("已忽略的截图") ||
             allText.contains("待确认扫描结果") ||
             allText.contains("搜索商户、备注或精确金额") ||
-            allText.contains("同步未开启") ||
-            allText.contains("同步正常") ||
-            allText.contains("同步异常") ||
+            hasSyncStatus ||
             (allText.contains("结余") && allText.contains("支出") && allText.contains("收入"))
         if (hasAppBrand && hasHomeChrome) return true
+        // The per-row time badge was removed from the ledger list, so own-UI
+        // recognition cannot depend on it. These strings only exist in this
+        // app's own screens: ledger list/status chrome and the detail screen's
+        // screenshot-time hint bar.
         return allText.contains("已忽略的截图") ||
             allText.contains("待确认扫描结果") ||
             allText.contains("搜索商户、备注或精确金额") ||
+            allText.contains("采集与同步状态") ||
+            allText.contains("收支不限") ||
+            allText.contains("时间为截图时间，建议核对") ||
+            hasSyncStatus ||
+            // Legacy compatibility: screenshots taken before the badge was
+            // removed still show 「时间待确认」 next to these same screens.
             (allText.contains("时间待确认") && (allText.contains("同步未开启") || allText.contains("未计入")))
     }
 

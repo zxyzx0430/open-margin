@@ -55,6 +55,21 @@ class SyncConflictPreviewTest {
         assertEquals(listOf(SyncConflictField.SOURCE, SyncConflictField.TIME_CHECK), diff(e))
     }
 
+    @Test fun timeConfirmationConflictUsesNeutralLabels() {
+        val line = conflictFieldLine(
+            SyncConflictField.TIME_CHECK,
+            SyncConflictSide(needsTimeCheck = true),
+            SyncConflictSide(needsTimeCheck = false),
+        )
+        assertTrue(line.contains("时间确认状态不同："))
+        assertTrue(line.contains("本机 未确认"))
+        assertTrue(line.contains("服务器 已确认"))
+        assertFalse(line.contains("时间待确认"))
+        assertFalse(line.contains("时间无需确认"))
+        assertEquals("Unconfirmed", EnglishUiText.translate("未确认"))
+        assertEquals("Confirmed", EnglishUiText.translate("已确认"))
+    }
+
     @Test fun explicitClearDiffersFromMissingTagsAndUnloadedLocalTags() {
         val absent = entry(record())
         assertNull(absent.server?.tags)

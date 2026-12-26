@@ -42,6 +42,20 @@ class ScreenshotAuditNotificationSafetyTest {
     }
 
     @Test
+    fun `pending event time keeps the time line without the removed badge suffix`() {
+        val detail = ScreenshotReviewNotifier.candidateDetails(
+            candidate(CaptureCandidate.DIRECTION_EXPENSE).copy(
+                eventTimeMs = 1795064400000L,
+                eventTimeNeedsConfirmation = true,
+            ),
+        )
+        assertTrue(detail.contains("发生时间："))
+        assertTrue(detail.contains("2026-"))
+        assertFalse(detail.contains("时间待确认"))
+        assertFalse(detail.contains("Time to be confirmed"))
+    }
+
+    @Test
     fun `weak duplicate and ambiguous notification key are warned before record action`() {
         val weakDuplicate = candidate(CaptureCandidate.DIRECTION_EXPENSE).copy(
             reason = CaptureCandidate.REASON_LIKELY_DUPLICATE,

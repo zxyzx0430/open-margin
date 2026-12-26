@@ -230,7 +230,6 @@ object ScreenshotReviewNotifier {
             ?: tr("未知商户")
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
             .format(Date(candidate.eventTimeMs ?: candidate.capturedAtMs))
-        val pendingTime = if (candidate.eventTimeNeedsConfirmation) " · ${tr("时间待确认")}" else ""
         val platform = when {
             candidate.transactionSource == "BANK_SMS" -> tr("银行短信")
             candidate.transactionSource == "WECHAT" ||
@@ -251,7 +250,7 @@ object ScreenshotReviewNotifier {
             "${tr("金额")}：$amount",
             "${tr("收支类型")}：${tr(if (!directionKnown) "方向待确认" else if (income) "收入" else "支出")}",
             "${tr("商户")}：$merchant · $platform",
-            "${tr("发生时间")}：$time$pendingTime",
+            "${tr("发生时间")}：$time",
             "${tr("状态")}：$status",
         )
         val review = "${tr("确认原因")}：${reviewReason(candidate)}"
