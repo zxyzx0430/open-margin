@@ -1501,14 +1501,6 @@ private fun ImportCandidateCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (resolved.eventTimeNeedsConfirmation) {
-                Text(
-                    text = tr("时间待确认"),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
             if (!candidate.ledgerWriteAllowed) {
                 Text(
                     text = tr("仅预览，不能记入账本"),
