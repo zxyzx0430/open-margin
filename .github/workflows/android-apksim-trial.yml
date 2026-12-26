@@ -6,6 +6,13 @@
 name: Android apksim trial
 
 on:
+  # TEMPORARY experiment-only trigger: workflow_dispatch cannot be dispatched until
+  # the workflow exists on the default branch. Removed before the PR.
+  push:
+    branches:
+      - zxyzx0430/item-213-apksim-trial
+    paths:
+      - .github/workflows/android-apksim-trial.yml
   workflow_dispatch:
     inputs:
       suite_class:
@@ -31,7 +38,7 @@ env:
 
 jobs:
   apksim-trial:
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -96,7 +103,7 @@ jobs:
         id: apksim
         working-directory: apks
         env:
-          SUITE_CLASS: ${{ inputs.suite_class }}
+          SUITE_CLASS: ${{ inputs.suite_class || 'com.qingheng.app.ReviewDecisionUiTest' }}
         run: |
           set -euo pipefail
           image="ghcr.io/aglose/apksim:$APKSIM_VERSION"
@@ -126,8 +133,8 @@ jobs:
           TEST_EXIT: ${{ steps.apksim.outputs.exit_code }}
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
           IMAGE_ARCH: ${{ steps.image.outputs.arch }}
-          RUNNER: ${{ inputs.runner }}
-          SUITE_CLASS: ${{ inputs.suite_class }}
+          RUNNER: ${{ inputs.runner || 'ubuntu-latest' }}
+          SUITE_CLASS: ${{ inputs.suite_class || 'com.qingheng.app.ReviewDecisionUiTest' }}
         run: |
           python3 - <<'PY' > summary.md
           import os, xml.etree.ElementTree as ET
