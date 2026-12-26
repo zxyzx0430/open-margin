@@ -1,18 +1,13 @@
 # Manual, non-required experiment (Orca item 213): run ONE existing Android
 # instrumented test suite on aglose/apksim, headless in Linux Docker without KVM.
 # Docs pinned to v0.107.0: docs/ci-quickstart.md, docs/examples/device-tests.yml,
-# docs/skills/apksim-ci/SKILL.md, docs/linux-docker.md.
-# workflow_dispatch only: never enters push/PR required checks.
+# docs/skills/apksim-ci/SKILL.md, docs/linux-docker.md, website/pages/instrumented-tests.md.
+# workflow_dispatch only: never enters push/PR required checks. Until this file is
+# merged to the default branch, GitHub cannot dispatch it (workflow_dispatch requires
+# the workflow to exist on the default branch).
 name: Android apksim trial
 
 on:
-  # TEMPORARY experiment-only trigger: workflow_dispatch cannot be dispatched until
-  # the workflow exists on the default branch. Removed before the PR.
-  push:
-    branches:
-      - zxyzx0430/item-213-apksim-trial
-    paths:
-      - .github/workflows/android-apksim-trial.yml
   workflow_dispatch:
     inputs:
       suite_class:
@@ -67,7 +62,7 @@ jobs:
         id: build
         working-directory: android
         env:
-          ESPRESSO_OVERRIDE: ${{ inputs.espresso_override || '3.7.0' }}
+          ESPRESSO_OVERRIDE: ${{ inputs.espresso_override || 'none' }}
         run: |
           set -euo pipefail
           start=$(date +%s)
