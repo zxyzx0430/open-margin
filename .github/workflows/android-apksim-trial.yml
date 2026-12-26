@@ -28,6 +28,14 @@ on:
         options:
           - ubuntu-latest
           - ubuntu-24.04-arm
+      espresso_override:
+        description: 'Trial-only dependency override; none keeps the repo version (3.6.1, incompatible with apksim API 37)'
+        required: false
+        default: 'none'
+        type: choice
+        options:
+          - none
+          - 3.7.0
 
 permissions:
   contents: read
@@ -58,18 +66,37 @@ jobs:
       - name: Build debug and androidTest APKs
         id: build
         working-directory: android
+        env:
+          ESPRESSO_OVERRIDE: ${{ inputs.espresso_override || 'none' }}
         run: |
           set -euo pipefail
           start=$(date +%s)
           chmod +x gradlew
+          gradle_args=(--no-daemon --max-workers=2 --stacktrace
+            -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
+            -PopenMarginQaDebugX86_64=true
+            -PopenMarginBuildStamp="${GITHUB_SHA::7}")
+          # Trial-only override; never edits the repo's version catalog. apksim runs
+          # Android 17 (API 37), where Espresso < 3.7.0 fails on
+          # InputManager.getInstance(); see apksim docs/instrumented-tests.
+          if [[ "$ESPRESSO_OVERRIDE" != "none" ]]; then
+            init_script="$RUNNER_TEMP/apksim-espresso-override.init.gradle"
+            cat > "$init_script" <<EOF
+          allprojects {
+              configurations.configureEach {
+                  resolutionStrategy {
+                      force 'androidx.test.espresso:espresso-core:${ESPRESSO_OVERRIDE}'
+                  }
+              }
+          }
+          EOF
+            cat "$init_script"
+            gradle_args+=(--init-script "$init_script")
+          fi
           # Same Gradle flags as android-build.yml. openMarginQaDebugX86_64 is the
           # QA-only opt-in that keeps x86_64 beside arm64-v8a so one APK pair can run
           # on either apksim image architecture.
-          ./gradlew --no-daemon --max-workers=2 --stacktrace \
-            -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" \
-            -PopenMarginQaDebugX86_64=true \
-            -PopenMarginBuildStamp="${GITHUB_SHA::7}" \
-            :app:assembleDebug :app:assembleDebugAndroidTest
+          ./gradlew "${gradle_args[@]}" :app:assembleDebug :app:assembleDebugAndroidTest
           end=$(date +%s)
           echo "build_seconds=$((end - start))" >> "$GITHUB_OUTPUT"
           mkdir -p ../apks
@@ -103,7 +130,7 @@ jobs:
         id: apksim
         working-directory: apks
         env:
-          SUITE_CLASS: ${{ inputs.suite_class || 'com.qingheng.app.ReviewDecisionUiTest' }}
+          SUITE_CLASS: ${{ inputs.suite_class || 'com.qingheng.app.LauncherRenderingTest' }}
         run: |
           set -euo pipefail
           image="ghcr.io/aglose/apksim:$APKSIM_VERSION"
@@ -134,7 +161,7 @@ jobs:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
           IMAGE_ARCH: ${{ steps.image.outputs.arch }}
           RUNNER: ${{ inputs.runner || 'ubuntu-latest' }}
-          SUITE_CLASS: ${{ inputs.suite_class || 'com.qingheng.app.ReviewDecisionUiTest' }}
+          SUITE_CLASS: ${{ inputs.suite_class || 'com.qingheng.app.LauncherRenderingTest' }}
         run: |
           python3 - <<'PY' > summary.md
           import os, xml.etree.ElementTree as ET
