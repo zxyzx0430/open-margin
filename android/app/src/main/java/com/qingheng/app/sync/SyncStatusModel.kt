@@ -172,8 +172,8 @@ internal fun conflictFieldLine(
             else -> "—"
         }
         SyncConflictField.TIME_CHECK -> when (side.needsTimeCheck) {
-            true -> tr("时间待确认")
-            false -> tr("时间无需确认")
+            true -> tr("未确认")
+            false -> tr("已确认")
             null -> "—"
         }
         SyncConflictField.TAGS -> side.tags?.joinToString("、")?.ifEmpty { tr("无标签") } ?: "—"

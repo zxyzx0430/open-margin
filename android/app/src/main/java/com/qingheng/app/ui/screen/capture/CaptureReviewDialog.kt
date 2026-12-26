@@ -466,7 +466,7 @@ fun CaptureReviewDialog(
 }
 
 @Composable
-private fun CaptureCandidateCard(
+internal fun CaptureCandidateCard(
     candidate: CaptureCandidate,
     busy: Boolean,
     highlighted: Boolean = false,
@@ -650,21 +650,6 @@ private fun CaptureCandidateCard(
                                 color = QingTextSecondary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
-                        }
-                        if (candidate.eventTimeNeedsConfirmation && correctedTimeMs == null) {
-                            Surface(
-                                onClick = { timeConfirmed = !timeConfirmed },
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (timeConfirmed) QingPrimaryContainer else QingWarningContainer,
-                            ) {
-                                Text(
-                                    text = if (timeConfirmed) tr("时间已确认") else tr("时间待确认 · 点此确认"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (timeConfirmed) QingPrimary else QingWarning,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
-                            }
                         }
                     }
                     val amountCents = resolved.amountCents

@@ -508,7 +508,7 @@ $notice=$_GET['notice'] ?? '';
               <div class="ledger-mark"><i class="fa-solid <?= ledger_escape($icon) ?>"></i></div>
               <div class="ledger-text">
                 <div class="ledger-name"><?= ledger_escape($entry['merchant']?:($sourceNames[$entry['source']]??'交易记录')) ?></div>
-                <div class="ledger-details"><?= ledger_escape($date) ?> · <?= ledger_escape($labels[$category]??$category) ?> · <?= ledger_escape($sourceNames[$entry['source']]??$entry['source']) ?><?php if($needsTimeConfirmation): ?> · <strong class="ledger-time-pending">时间待确认</strong><?php endif; ?></div>
+                <div class="ledger-details"><?= ledger_escape($date) ?> · <?= ledger_escape($labels[$category]??$category) ?> · <?= ledger_escape($sourceNames[$entry['source']]??$entry['source']) ?><?php if($needsTimeConfirmation): ?> · <strong class="ledger-time-pending">时间未确认</strong><?php endif; ?></div>
               </div>
               <div class="ledger-amount ledger-money">
                 <?= $entry['direction']==='INCOME'?'+':'−' ?><?= ledger_escape(ledger_money(intval($entry['amount_cents']),$entry['currency'])) ?>

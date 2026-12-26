@@ -192,7 +192,6 @@ class EnglishUiTextTest {
     @Test
     fun screenshotImportConfirmationLabelsTranslate() {
         val expected = mapOf(
-            "时间待确认" to "Time to be confirmed",
             "金额待补" to "Amount missing",
             "确认原因" to "Why confirmation is needed",
             "交易已完成" to "Completed",
