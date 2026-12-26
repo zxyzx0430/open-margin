@@ -1,11 +1,16 @@
 package com.qingheng.app.notification.accessibility
 
+import com.qingheng.app.capture.screenshot.IntakeSource
+import com.qingheng.app.capture.screenshot.ScreenshotImportPipeline
+import com.qingheng.app.capture.screenshot.ScreenshotIntakeRequest
 import com.qingheng.app.capture.screenshot.ScreenshotPageInterpreter
 import com.qingheng.app.capture.screenshot.TextBlock
 import com.qingheng.app.data.local.entity.TransactionEntity
 import com.qingheng.app.notification.capture.CaptureCandidate
 import com.qingheng.app.notification.capture.CaptureCandidateStore
+import com.qingheng.app.notification.capture.ScreenshotCapturePolicy.Action
 import java.nio.file.Files
+import java.util.Calendar
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -326,6 +331,82 @@ class UserFeedbackRegressionTest {
             assertEquals(1, store.pending().size)
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    /**
+     * Beta feedback: one tiny transfer produced both a "-expense" row and a
+     * "+income" row.
+     *
+     * In a WeChat chat screenshot, the matching 已被接收 and 已收款 bubbles are
+     * the two sides of one transfer, not two payments. With or without a chat
+     * time divider, the decision layer must expose exactly one income transfer
+     * candidate and never an expense one.
+     */
+    @Test
+    fun `tiny transfer pairs never produce both an expense and an income decision`() {
+        val zone = TimeZone.getTimeZone("Asia/Shanghai")
+        val capture = Calendar.getInstance(zone).apply {
+            clear()
+            set(2026, Calendar.NOVEMBER, 19, 22, 0, 0)
+            isLenient = false
+        }.timeInMillis
+        fun b(text: String, left: Int, top: Int, right: Int) =
+            TextBlock(text = text, left = left, top = top, right = right, bottom = top + 20)
+
+        // ¥0.02 pair with an HH:mm divider above the first bubble.
+        val withClock = listOf(
+            b("20:21", 40, 20, 140),
+            b("马奕轩", 160, 90, 340),
+            b("20:21", 480, 500, 600),
+            b("¥0.02", 120, 620, 300),
+            b("已被接收", 120, 680, 300),
+            b("转账", 120, 730, 220),
+            b("¥0.02", 680, 860, 860),
+            b("已收款", 680, 920, 860),
+            b("转账", 680, 970, 780),
+        )
+        // ¥0.01 pair with no time divider, but a real chat shell (按住说话).
+        val withoutClock = listOf(
+            b("联系人", 290, 105, 400),
+            b("在吗", 100, 250, 220),
+            b("¥0.01", 210, 745, 320),
+            b("已被接收", 210, 780, 330),
+            b("转账", 120, 830, 170),
+            b("找到了", 110, 900, 210),
+            b("¥0.01", 400, 1000, 510),
+            b("已收款", 400, 1040, 510),
+            b("转账", 180, 1090, 240),
+            b("按住说话", 260, 1450, 440),
+        )
+
+        listOf(2L to withClock, 1L to withoutClock).forEach { (amountCents, blocks) ->
+            val plan = ScreenshotImportPipeline.plan(
+                request = ScreenshotIntakeRequest(
+                    source = IntakeSource.SHARE,
+                    uri = "content://media/external/images/media/2",
+                    mimeType = "image/jpeg",
+                    capturedAtMs = capture,
+                    byteSize = 300_000L,
+                ),
+                blocks = blocks,
+                existing = emptyList(),
+                timeZone = zone,
+            )
+
+            assertEquals("one transfer pair is one decision", 1, plan.decisions.size)
+            val decision = plan.decisions.single()
+            assertEquals(amountCents, decision.draft.amountCents)
+            assertEquals(CaptureCandidate.KIND_TRANSFER, decision.draft.kind)
+            assertEquals(CaptureCandidate.DIRECTION_INCOME, decision.draft.direction)
+            assertEquals(Action.ASK_USER, decision.action)
+            assertTrue("a transfer pair is never auto booked without review", plan.bookings.isEmpty())
+            assertEquals(
+                "the same transfer must not also generate an expense candidate",
+                0,
+                plan.decisions.count { it.draft.direction == CaptureCandidate.DIRECTION_EXPENSE },
+            )
+            assertEquals(1, plan.needsConfirmation.size)
         }
     }
 }

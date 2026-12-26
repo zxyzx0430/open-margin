@@ -473,4 +473,31 @@ class ScreenshotAuditMerchantTransferTest {
         assertEquals(CaptureCandidate.DIRECTION_INCOME, incoming.direction)
         assertTrue(incoming.directionExplicit)
     }
+
+    /**
+     * Beta feedback: the merchant field was polluted by UI labels
+     * (更多 / 转入 / 刚刚).
+     *
+     * A real success page lays buttons and relative timestamps above the shop.
+     * The screenshot path must still pick the shop instead of writing those
+     * rows into merchantCandidates.
+     */
+    @Test
+    fun `screen furniture rows above the shop never become the merchant`() {
+        val blocks = listOf(
+            block("微信支付", 10),
+            block("更多", 40),
+            block("刚刚", 70),
+            block("转入", 100),
+            block("杭州游卡", 130),
+            block("使用零钱支付", 160),
+            block("¥13.00", 190),
+            block("支付成功", 220),
+        )
+
+        val draft = ScreenshotPageInterpreter.interpret(blocks, capturedAt, zone).drafts.single()
+
+        assertEquals(listOf("杭州游卡"), draft.merchantCandidates)
+        assertEquals(1300L, draft.amountCents)
+    }
 }
