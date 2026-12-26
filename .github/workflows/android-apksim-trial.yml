@@ -67,7 +67,7 @@ jobs:
         id: build
         working-directory: android
         env:
-          ESPRESSO_OVERRIDE: ${{ inputs.espresso_override || 'none' }}
+          ESPRESSO_OVERRIDE: ${{ inputs.espresso_override || '3.7.0' }}
         run: |
           set -euo pipefail
           start=$(date +%s)
@@ -130,7 +130,7 @@ jobs:
         id: apksim
         working-directory: apks
         env:
-          SUITE_CLASS: ${{ inputs.suite_class || 'com.qingheng.app.LauncherRenderingTest' }}
+          SUITE_CLASS: ${{ inputs.suite_class || 'com.qingheng.app.ReviewDecisionUiTest' }}
         run: |
           set -euo pipefail
           image="ghcr.io/aglose/apksim:$APKSIM_VERSION"
@@ -161,7 +161,7 @@ jobs:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
           IMAGE_ARCH: ${{ steps.image.outputs.arch }}
           RUNNER: ${{ inputs.runner || 'ubuntu-latest' }}
-          SUITE_CLASS: ${{ inputs.suite_class || 'com.qingheng.app.LauncherRenderingTest' }}
+          SUITE_CLASS: ${{ inputs.suite_class || 'com.qingheng.app.ReviewDecisionUiTest' }}
         run: |
           python3 - <<'PY' > summary.md
           import os, xml.etree.ElementTree as ET
